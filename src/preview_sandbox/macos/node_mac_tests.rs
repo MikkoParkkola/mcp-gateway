@@ -154,6 +154,44 @@ fn npms_own_npmrc_is_unreadable_as_a_file_and_through_a_link() {
     assert!(!runs(&text, &read(&elsewhere)), "the file it leads to");
 }
 
+/// Kills "a keg's own npmrc is denied in the text only": a made-up token in
+/// the `etc` of a throw-away Homebrew formula cannot be read from inside, by
+/// its path in the store or through a link under `opt`, while the file next
+/// to it can be read from the store. It writes to the real Homebrew folder,
+/// so it runs on CI alone.
+#[test]
+fn a_kegs_own_npmrc_is_unreadable_in_the_store_and_through_opt() {
+    if std::env::var_os("CI").is_none() {
+        eprintln!("skipped: it would write to this Mac's Homebrew folder");
+        return;
+    }
+    let formula = tempfile::tempdir_in("/opt/homebrew/Cellar").expect("a formula folder");
+    let keg = formula.path().join("1.0.0");
+    let etc = keg.join("etc");
+    fs::create_dir_all(&etc).expect("the keg's etc");
+    fs::write(etc.join("npmrc"), "_authToken=made-up\n").expect("npmrc");
+    fs::write(etc.join("other"), "plain\n").expect("a file beside it");
+    let opt = tempfile::tempdir_in("/opt/homebrew/opt").expect("a folder under opt");
+    let link = opt.path().join("formula");
+    std::os::unix::fs::symlink(&keg, &link).expect("the opt link");
+    assert!(
+        fs::read(link.join("etc/npmrc")).is_ok(),
+        "premise: the link leads to the file"
+    );
+
+    let mut fake = fake(0);
+    let node = Path::new("/opt/homebrew/Cellar/node/1.0.0/bin/node");
+    fake.node = classify(node, Path::new("/Users/u")).expect("a Homebrew node");
+    let text = profile(&fake);
+    assert!(runs(&text, &read(&etc.join("other"))), "the store reads");
+    assert!(!runs(&text, &read(&etc.join("npmrc"))), "in the store");
+    assert!(!runs(&text, &read(&etc.join("NPMRC"))), "in capitals");
+    assert!(
+        !runs(&text, &read(&link.join("etc/npmrc"))),
+        "through the opt link"
+    );
+}
+
 /// Kills "an interpreter allow carries write": a write beside node is
 /// refused while the same write in the home succeeds.
 #[test]

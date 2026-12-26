@@ -136,7 +136,7 @@ fn a_cold_fetch_then_an_offline_run_answers_with_each_node() {
             assert_eq!(server["marker"], false, "{server}");
             let control = files.last().copied().unwrap_or_default();
             assert_eq!(server["read"], serde_json::json!([control]), "{server}");
-            assert!(started.preview.end().await, "the end was clean");
+            clean(started.preview).await;
         });
     }
 }
@@ -160,7 +160,7 @@ fn a_published_server_is_fetched_and_answers_offline() {
         let mut started = started.unwrap_or_else(|failed| panic!("{}", failed.refusal));
         let server = server_info(&mut started).await;
         assert!(server["name"].is_string(), "{server}");
-        assert!(started.preview.end().await, "the end was clean");
+        clean(started.preview).await;
     });
 }
 
@@ -231,6 +231,6 @@ fn a_package_that_needs_a_build_fails_at_its_run_unbuilt() {
         assert!(said.contains("Cannot find module './built.js'"), "{said}");
         let status = started.preview.wait().await.expect("its status");
         assert_eq!(status.code(), Some(1), "{said}");
-        assert!(started.preview.end().await, "the end was clean");
+        clean(started.preview).await;
     });
 }

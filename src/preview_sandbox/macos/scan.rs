@@ -112,6 +112,12 @@ pub(crate) fn scan(table: &mut dyn Table, group: Kill, preview: Preview) -> Scan
     };
     let pids: Vec<u32> = kills.sent.into_values().collect();
     let clean = settled && !matches!(group, Kill::NotTaken);
+    eprintln!(
+        "DIAG scan: settled={settled} group={group:?} doubt={} left={:?} remaining={:?}",
+        last.doubt,
+        last.left,
+        until.saturating_sub(table.now())
+    );
     let mut reported = last.left;
     reported.extend(kills.refused);
     Scanned {
@@ -158,6 +164,7 @@ fn one_pass(
             // EPERM is another user's process, or a set-uid one: out. Gone
             // before its read, or a failed read: unresolved.
             if first != Ident::Denied {
+                eprintln!("DIAG pass: {pid} has no first identity: {first:?}");
                 pass.left.insert(pid);
             }
             continue;
@@ -170,6 +177,7 @@ fn one_pass(
             // dead before this list, and its children are listed.
             pass.zombies.insert(uniqueid);
             if !zombies_before.contains(&uniqueid) {
+                eprintln!("DIAG pass: {pid} is a new zombie");
                 pass.left.insert(pid);
             }
             continue;
@@ -178,6 +186,9 @@ fn one_pass(
         let again = table.identity(pid);
         let same = matches!(again, Ident::Known { uniqueid: u, idversion: v, zombie: false, .. }
             if u == uniqueid && v == idversion);
+        if !(same && mark == Mark::Absent) {
+            eprintln!("DIAG pass: {pid} same={same} mark={mark:?} again={again:?}");
+        }
         match (same, mark) {
             (true, Mark::Absent) => {}
             (true, Mark::Present) => {

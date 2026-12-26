@@ -311,6 +311,39 @@ fn a_dropped_preview_is_killed_before_its_teardown_runs() {
     assert!(!rig.home.exists(), "the teardown then removed the home");
 }
 
+/// Kills "the teardown after a drop loses a leader the guard itself holds": a
+/// preview dropped before its watchdog took over still ends whole.
+#[test]
+fn a_dropped_guard_that_holds_its_leader_ends_it() {
+    let _serial = real_tool_rows();
+    let (_runtime, rig) = rig_on(Held::Guard);
+    drop(rig.guard);
+    let until = Instant::now() + crate::test_wait::HANG_BOUND;
+    while (exists(rig.leader) || rig.home.exists()) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!exists(rig.leader), "the leader is ended and reaped");
+    assert!(gone_soon(rig.child), "its group is ended");
+    assert!(!rig.home.exists(), "the home is detached and removed");
+}
+
+/// Kills "a dropped preview's unclean end is thrown away": nobody waits for
+/// that end, so the log names what it left open.
+#[test]
+fn a_dropped_previews_unclean_end_is_logged() {
+    let _serial = real_tool_rows();
+    let (_runtime, mut rig) = rig_on(Held::Watchdog);
+    rig.guard.scanner = |_, _, _| Scanned {
+        reported: vec![42],
+        ..Scanned::default()
+    };
+    let ((), log) = crate::test_log_capture::capture_warnings(|| rig.guard.finish_dropped());
+    let child_gone = gone_soon(rig.child);
+    detach_kept(&mut rig);
+    assert!(log.contains("processes found, not killed: 42"), "{log}");
+    assert!(child_gone, "cleanup: the group is ended");
+}
+
 /// The preview folders of this process that exist now.
 fn previews() -> Vec<PathBuf> {
     let prepared = prepare_root(&std::env::temp_dir()).expect("the preview root");
@@ -320,10 +353,20 @@ fn previews() -> Vec<PathBuf> {
         .collect()
 }
 
+/// When an entry was last made or removed in the folder that holds this
+/// process's previews.
+fn last_change() -> std::time::SystemTime {
+    let prepared = prepare_root(&std::env::temp_dir()).expect("the preview root");
+    std::fs::metadata(prepared.folder().path())
+        .and_then(|meta| meta.modified())
+        .expect("the folder's time")
+}
+
 /// A launch of `/bin/echo` with `arg` that must be refused: the refusal's
-/// text, and the preview folders that it left. `/usr/bin/true` stands in for
-/// the gateway.
-fn refused_launch(arg: std::ffi::OsString, order: &Order) -> (String, Vec<PathBuf>) {
+/// text, whether it made a preview folder, which every image lies in, even
+/// one it removed again, and the preview folders that it left.
+/// `/usr/bin/true` stands in for the gateway.
+fn refused_launch(arg: std::ffi::OsString, order: &Order) -> (String, bool, Vec<PathBuf>) {
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
     let _inside = runtime.enter();
     let target = Target {
@@ -331,10 +374,12 @@ fn refused_launch(arg: std::ffi::OsString, order: &Order) -> (String, Vec<PathBu
         args: vec![arg],
     };
     let before = previews();
+    let changed = last_change();
     let launched = launch(Path::new("/usr/bin/true"), &target, &[], order);
+    let made = last_change() != changed;
     let mut left = previews();
     left.retain(|made| !before.contains(made));
-    (launched.expect_err("refused").to_string(), left)
+    (launched.expect_err("refused").to_string(), made, left)
 }
 
 /// Kills "a step refused once the home exists returns before the teardown":
@@ -346,14 +391,16 @@ fn a_refusal_after_the_home_is_made_comes_after_its_teardown() {
     let _serial = real_tool_rows();
     let deadline = tokio::time::Instant::now() + crate::test_wait::HANG_BOUND;
     let order = Order::new(deadline, None);
-    let (said, left) = refused_launch(std::ffi::OsString::from_vec(vec![0xff]), &order);
+    let (said, made, left) = refused_launch(std::ffi::OsString::from_vec(vec![0xff]), &order);
     assert!(said.contains("reading an argument (not UTF-8)"), "{said}");
+    assert!(made, "a home made and removed again shows");
     assert!(left.is_empty(), "{left:?}");
 }
 
 /// Kills "a caller that has left still gets a home made": the argument that
 /// is not UTF-8 would be refused right after the home, so the word of the
-/// caller comes from the check before it.
+/// caller comes from a check before that; and no preview folder was made, so
+/// no image was, not even one the teardown removed.
 #[test]
 fn a_launch_whose_caller_has_left_makes_no_home() {
     use std::os::unix::ffi::OsStringExt as _;
@@ -361,8 +408,9 @@ fn a_launch_whose_caller_has_left_makes_no_home() {
     let deadline = tokio::time::Instant::now() + crate::test_wait::HANG_BOUND;
     let order = Order::new(deadline, None);
     order.dropped.cancel();
-    let (said, left) = refused_launch(std::ffi::OsString::from_vec(vec![0xff]), &order);
+    let (said, made, left) = refused_launch(std::ffi::OsString::from_vec(vec![0xff]), &order);
     assert!(said.contains("the request was dropped"), "{said}");
+    assert!(!made, "a preview folder was made");
     assert!(left.is_empty(), "{left:?}");
 }
 
@@ -385,6 +433,25 @@ fn a_refused_start_whose_detach_fails_says_so() {
     let (mut guard, _home, _temp) = fixture::guard_with_home();
     let refusal = Refusal::Command("a reason".to_owned());
     assert_eq!(torn_down(&mut guard, refusal.clone()), refusal);
+}
+
+/// Kills "a refused start hides that its watchdog ended it": the refusal
+/// keeps its kind and gives the watchdog's reason first, then what the
+/// teardown left open.
+#[test]
+fn a_refused_start_names_why_its_watchdog_ended_it() {
+    let _serial = real_tool_rows();
+    let (_runtime, mut rig) = rig_on(Held::Surviving);
+    rig.guard.scanner = settled_scan;
+    let said = torn_down(&mut rig.guard, Refusal::Command("a reason".to_owned()));
+    detach_kept(&mut rig);
+    let said = match said {
+        Refusal::Command(said) => said,
+        other => panic!("another kind of refusal: {other:?}"),
+    };
+    let why = "a reason; its processes together passed 4 GiB; ";
+    assert!(said.starts_with(why), "{said}");
+    assert!(said.ends_with(&format!("; {HOME_OPEN}")), "{said}");
 }
 
 #[test]

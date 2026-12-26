@@ -18,6 +18,7 @@ fn main() -> ExitCode {
     // thread and any runtime: they change their own privileges, which must
     // happen while the process has one thread (ADR-027).
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    #[cfg(feature = "webui")]
     if let Some(code) = mcp_gateway::preview_sandbox::dispatch_helper(&args) {
         return code;
     }

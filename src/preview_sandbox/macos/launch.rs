@@ -259,7 +259,9 @@ impl Guard {
                 ended.left = left.difference(&killed).copied().collect();
                 ended.killed = killed.into_iter().collect();
             }
-            clean &= reap(leader);
+            let reaped = reap(leader);
+            eprintln!("DIAG end: scan clean={clean} reaped={reaped}");
+            clean &= reaped;
         }
         ended.unsettled = !clean;
         ended.home_unconfirmed = self.image.is_some();
@@ -270,6 +272,16 @@ impl Guard {
         ended.home_unconfirmed &= !ended.clean;
         self.known.tell(&ended);
         ended
+    }
+
+    /// The end of a dropped preview, which has no caller left to report to:
+    /// one that was not clean is logged.
+    fn finish_dropped(&mut self) {
+        let ended = self.finish();
+        if !ended.clean {
+            let said = said_of(&ended).join("; ");
+            tracing::warn!("a dropped command preview's end was not clean: {said}");
+        }
     }
 
     /// The escapee scan after the group kill; clean only when it settled.
@@ -360,14 +372,14 @@ impl Drop for Guard {
             .name("preview-teardown".to_owned())
             .spawn(move || {
                 if let Ok(mut taken) = take.recv() {
-                    taken.finish();
+                    taken.finish_dropped();
                 }
             });
         if let Err(e) = spawned {
             tracing::error!("a dropped command preview's teardown has no thread of its own: {e}");
         }
         if let Err(std::sync::mpsc::SendError(mut taken)) = give.send(taken) {
-            taken.finish();
+            taken.finish_dropped();
         }
     }
 }
@@ -464,21 +476,32 @@ fn launch(
     })
 }
 
-/// `refusal`, once all that `guard` holds is torn down, with what that end
-/// left open. A fetch step whose own end was not clean has said so in its
-/// refusal and let go of the home, so nothing is said twice.
+/// `refusal`, once all that `guard` holds is torn down, with why its watchdog
+/// ended it, if it did, and what an end that was not clean left open. A fetch
+/// step whose own end was not clean has said so in its refusal and let go of
+/// the home, so nothing is said twice.
 fn torn_down(guard: &mut Guard, refusal: Refusal) -> Refusal {
-    let ended = guard.finish();
-    if ended.clean {
+    let said = said_of(&guard.finish());
+    if said.is_empty() {
         return refusal;
     }
-    let open = ended.unconfirmed().join("; ");
+    let said = said.join("; ");
     match refusal {
-        Refusal::Step(why) => Refusal::Step(format!("{why}; {open}")),
-        Refusal::Command(why) => Refusal::Command(format!("{why}; {open}")),
+        Refusal::Step(why) => Refusal::Step(format!("{why}; {said}")),
+        Refusal::Command(why) => Refusal::Command(format!("{why}; {said}")),
         // The host's own refusals all come before a home exists.
-        other => Refusal::Step(format!("{other}; {open}")),
+        other => Refusal::Step(format!("{other}; {said}")),
     }
+}
+
+/// Why the watchdog ended a preview, if it did, and what an end that was not
+/// clean left open.
+fn said_of(ended: &Ended) -> Vec<String> {
+    let mut said: Vec<String> = ended.cause.map(ToOwned::to_owned).into_iter().collect();
+    if !ended.clean {
+        said.extend(ended.unconfirmed());
+    }
+    said
 }
 
 /// The helper's three pipes, once it runs leading its own group under the
