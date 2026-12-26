@@ -40,14 +40,16 @@ fn i1_each_scheme_in_text_a_key_and_an_array_value_is_stable() {
     let bearer = bearer();
     let token = "t".repeat(20);
     for scheme in SCHEMES {
-        for text in [
-            format!("{scheme}://{bearer}"),
-            format!(r#"{{"{scheme}://":"{bearer}"}}"#),
-            // An array, not an object: `","b":"Bearer` is already ten
-            // characters, so pass 1 would match there and redact both.
-            format!(r#"["{scheme}://","{bearer}"]"#),
-        ] {
-            assert_stable(&text, &token);
+        for slashes in ["//", r"\/\/", r"\\\/\\\/"] {
+            for text in [
+                format!("{scheme}:{slashes}{bearer}"),
+                format!(r#"{{"{scheme}:{slashes}":"{bearer}"}}"#),
+                // An array, not an object: `","b":"Bearer` is already ten
+                // characters, so pass 1 would match there and redact both.
+                format!(r#"["{scheme}:{slashes}","{bearer}"]"#),
+            ] {
+                assert_stable(&text, &token);
+            }
         }
     }
 }
@@ -254,6 +256,9 @@ fn i12_the_tracked_run_agrees_with_a_rescan() {
         // a long run and wider than its letters suggest.
         format!("po\u{17f}tgre\u{17f}://{x}"),
         format!("{x}po\u{17f}tgre\u{17f}://{x}"),
+        // Escaped slashes, the last with more backslashes than a window holds.
+        format!(r"{x}mongodb:\/\/{x}"),
+        format!("{x}redis:{0}/{0}/{x}", r"\".repeat(80)),
     ];
     for text in [
         "redis://",
@@ -274,6 +279,11 @@ fn i12_the_tracked_run_agrees_with_a_rescan() {
         "xredis://",
         "postgres://\u{2028}",
         "red is://",
+        r"redis:\/\/",
+        r"redis:/\\\/x",
+        r"redis\://",
+        r"red\is:\/\/",
+        r"redis:\x//",
     ]
     .into_iter()
     .chain(long_runs.iter().map(String::as_str))
@@ -303,9 +313,10 @@ fn i13_each_suffix_spelling_takes_its_first_free_number() {
 /// rule's prefix alternation names, and no other.
 #[test]
 fn i14_the_writer_and_the_rule_name_the_same_schemes() {
-    let alternation = connection_prefix!()
+    let (alternation, _slashes) = connection_prefix!()
         .trim_start_matches("(?i)(?:")
-        .trim_end_matches(")://");
+        .split_once("):")
+        .expect("the schemes, then a colon");
     let rule: Vec<String> = alternation
         .split('|')
         .map(|scheme| format!("{scheme}://"))
@@ -322,7 +333,7 @@ fn i14_the_writer_and_the_rule_name_the_same_schemes() {
 }
 
 /// The writer agrees with a rescan after every push, over seeded random
-/// sequences of pushes drawn from scheme letters, long s, `:` and `/`,
+/// sequences of pushes drawn from scheme letters, long s, `:`, `/` and `\`,
 /// ASCII and non-ASCII whitespace and wide characters, with runs both under
 /// and past the writer's short-run limit.
 #[test]
@@ -330,7 +341,9 @@ fn i15_random_push_sequences_agree_with_a_rescan() {
     const FILLER: &str = "0123456789abcdef0123456789abcdef";
     // The filler three times, so runs past the short-run limit are common;
     // single letters and long s, so a scheme can span three or more pushes.
-    const PIECES: [&str; 25] = [
+    const PIECES: [&str; 27] = [
+        r"\",
+        r":\/\/",
         "postgres://",
         "po\u{17f}tgre\u{17f}://",
         "REDIS",

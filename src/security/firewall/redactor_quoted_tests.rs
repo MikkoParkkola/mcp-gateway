@@ -203,6 +203,39 @@ fn a_rule_hit_raw_and_quoted_reports_once() {
     }
 }
 
+/// `line` around `sent`, then around `want`, as an encoder that also escapes
+/// `/` writes it: in plain text, in a document's string and one level deeper.
+fn assert_escaped_slashes(sent: &str, want: &str, endings: &[&str]) {
+    let encoded = |text: &str| raw(text).replace('/', r"\/");
+    let once = |secret: &str| encoded(&format!("sent {secret} end"));
+    let twice = |secret: &str| encoded(&format!(r#"{{"note":"{}","n":1}}"#, once(secret)));
+    assert_delivers(&once(sent), &once(want), endings, sent);
+    assert_literal(&once(sent), &once(want), endings);
+    assert_literal(&twice(sent), &twice(want), endings);
+}
+
+#[test]
+fn a_bearer_token_with_escaped_slashes_is_redacted_whole() {
+    for before in [8, 30] {
+        let token = format!("{}/{}", "a".repeat(before), "b".repeat(40));
+        assert_escaped_slashes(&format!("Bearer {token}"), REDACTED, &["Bearer Token"]);
+    }
+}
+
+#[test]
+fn a_connection_string_with_escaped_slashes_is_redacted_whole() {
+    for scheme in ["postgres", "mysql", "mongodb", "redis"] {
+        let sent = format!("{scheme}://user:word@host.invalid/base");
+        assert_escaped_slashes(&sent, REDACTED, &["Database Connection String"]);
+    }
+}
+
+#[test]
+fn a_web_address_with_escaped_slashes_is_left_as_sent() {
+    let address = "https://example.invalid/docs/a/long/enough/path";
+    assert_escaped_slashes(address, address, &[]);
+}
+
 /// Where decoding stops: the third layer is read, the fourth is not.
 #[test]
 fn text_nested_past_the_depth_is_left_as_sent() {
