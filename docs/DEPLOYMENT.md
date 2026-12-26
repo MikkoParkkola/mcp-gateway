@@ -762,6 +762,8 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now mcp-gateway
 ```
 
+Run commands by hand as the service account, not as root.
+
 To use a `gateway.yaml` you already have, skip `init` and copy the file with its token file and
 `capabilities/`. `init` writes the token's full path into the config, so the copy must name the
 new place: see
