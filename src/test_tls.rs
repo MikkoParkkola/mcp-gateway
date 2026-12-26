@@ -79,7 +79,7 @@ pub(crate) fn provider(groups: Option<&[&'static dyn SupportedKxGroup]>) -> Arc<
 }
 
 /// What the server side of one TLS handshake reports.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub(crate) struct Negotiated {
     pub(crate) group: Option<NamedGroup>,
     /// `Full`: the first hello carried a key share for `group`, so the server
