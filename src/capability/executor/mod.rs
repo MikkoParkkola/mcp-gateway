@@ -585,6 +585,7 @@ impl CapabilityExecutor {
             idempotent,
             &self.health,
             if paced { 1 } else { MAX_SEND_ATTEMPTS },
+            save_file::answer_limit(config.save_file.as_ref()),
         )
         .await?;
         // The paced client follows no redirect: its 3xx is the call's answer.
@@ -632,6 +633,10 @@ fn paced_redirect_error(request_url: &str, response: &reqwest::Response) -> Erro
         response.status().as_u16(),
     ))
 }
+
+#[cfg(tp4)]
+#[cfg(test)]
+mod answer_cap_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]
