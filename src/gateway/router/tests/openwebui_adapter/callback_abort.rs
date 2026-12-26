@@ -96,7 +96,7 @@ async fn t_c05a_callback_after_revoke_is_fenced_and_revokes_fresh_tokens() {
     // WHEN
     let outcome = complete(&gw, &flow).await;
     // THEN
-    assert_outcome(&outcome, "superseded_grant; provider_revoked");
+    assert_outcome(&outcome, "superseded_grant; the provider has ended");
     let status = journey_status(&gw, ALICE, &flow.id).await;
     assert_eq!(status["status"], "failed");
     assert_eq!(status["reason"], "superseded_grant");
@@ -149,7 +149,7 @@ async fn a_disconnect_fence_revokes_even_when_the_status_write_fails() {
     // WHEN
     let outcome = complete(&gw, &flow).await;
     // THEN
-    assert_outcome(&outcome, "storage_unavailable; provider_revoked");
+    assert_outcome(&outcome, "storage_unavailable; the provider has ended");
     assert_eq!(revoked(&gw, &refresh(2)), 1);
     assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "revoked");
 }
@@ -165,14 +165,17 @@ async fn a_disconnect_fence_reports_how_the_revoke_went() {
     gw.fixture.answer(503);
     // WHEN / THEN
     let outcome = complete(&gw, &flow).await;
-    assert_outcome(&outcome, "superseded_grant; provider_revoke_failed");
+    assert_outcome(&outcome, "its access may still be active at the provider");
+    assert_outcome(&outcome, "myaccount.google.com/connections");
+    assert!(!outcome.2.contains("provider_revoke"), "{}", outcome.2);
     assert_eq!(revoked(&gw, &refresh(2)), 1);
     // GIVEN: no revocation endpoint
     let (_owui, gw) = journey_gateway(RevocationEndpoint::Absent).await;
     let flow = fenced_by_a_disconnect(&gw).await;
     // WHEN / THEN
     let outcome = complete(&gw, &flow).await;
-    assert_outcome(&outcome, "superseded_grant; provider_revoke_unsupported");
+    assert_outcome(&outcome, "its access may still be active at the provider");
+    assert!(!outcome.2.contains("provider_revoke"), "{}", outcome.2);
     assert!(
         gw.fixture.received().is_empty(),
         "{:?}",
@@ -483,7 +486,7 @@ async fn a_reconnect_waits_for_the_revoke_of_a_disconnect_fenced_callback() {
     let (a_status, a_body) = page_of(a_pending).await;
     assert_eq!(a_status, StatusCode::OK, "{a_body}");
     assert!(
-        a_body.contains("superseded_grant; provider_revoked"),
+        a_body.contains("superseded_grant; the provider has ended"),
         "{a_body}"
     );
     let (b_status, b_body) = page_of(b_pending).await;

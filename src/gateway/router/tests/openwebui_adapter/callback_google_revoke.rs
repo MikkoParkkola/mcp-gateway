@@ -85,9 +85,10 @@ async fn a_fenced_sign_in_beside_another_google_holder_revokes_nothing() {
     // THEN
     assert_eq!(answer["provider_revocation"], "not_sent", "{answer}");
     assert!(
-        page.contains("superseded_grant; provider_not_sent"),
+        page.contains("Google was not asked") && page.contains("may still be active"),
         "{page}"
     );
+    assert!(!page.contains("provider_not_sent"), "{page}");
     assert!(
         gw.fixture.received().is_empty(),
         "{:?}",
@@ -110,7 +111,7 @@ async fn a_fenced_sign_in_alone_still_revokes_its_fresh_tokens() {
     // THEN
     assert_eq!(answer["provider_revocation"], "confirmed", "{answer}");
     assert!(
-        page.contains("superseded_grant; provider_revoked"),
+        page.contains("superseded_grant; the provider has ended"),
         "{page}"
     );
     let sent: Vec<String> = gw.fixture.received().into_iter().map(|(t, _)| t).collect();
