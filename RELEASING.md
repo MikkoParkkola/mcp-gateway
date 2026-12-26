@@ -115,14 +115,32 @@ or its mention removed from the draft.
    `[Unreleased]` and the fragments, so nothing is copied from `[4.0.0-beta.3]`,
    `[4.0.0-beta.4]` or `[4.0.0-beta.5]`). The beta sections keep their bullets as
    history. Create a missing subsection in the order Added, Changed, Removed, Fixed, Security.
-3. Delete the old heading and its "Not tagged yet" note.
+3. Delete the old heading and its "Not tagged yet" note. Its other two notes go right under the new
+   heading, above Highlights. In the copied bullets, leave out what is only about this repository's
+   CI: the beta.1 bullet on the `-full` smoke gate, and the sentences on the new CI step and the
+   kind check in the two Helm chart bullets.
 4. Reword the beta prefaces (beta.1, beta.2 and beta.3) so each one says what that beta was, in the past tense, and points to
    the `[4.0.0]` section above as the complete list. Remove any text under `[4.0.0]` that calls
-   criteria open or lists known gaps.
+   criteria open or lists known gaps, the last sentence of Highlights included.
 5. Give every Security entry in the new heading the versions it affects and what an operator
    has to do, or "no action" when there is nothing to do. Fragment bullets already carry this
-   (checked above by `check_security_fragments.py`); the older section's bullets do not.
-6. Add a new empty `## [Unreleased]` above.
+   (checked above by `check_security_fragments.py`); the older section's ten bullets do not.
+   Their lines are ready in `docs/release/v4.0.0-gate-day-procedure.md`, freeze day step 2. Run that
+   check again when the bullets are in place: with the version bumped, it reads the new heading too.
+   Some bullets copied from beta.1 and beta.2 no longer describe 4.0. Correct them in the copy, and
+   drop tracker ids there, which the hygiene check refuses in new lines:
+   - "WebSocket is not a configurable backend transport": leave out; `url` takes `ws://` and `wss://`.
+   - The required audit log: it rotates, and is on by default with auth on, so no
+     `enabled: true` is needed.
+   - "A config or env file other users can read": Windows checks files too, by their access list.
+   - Undeclared argument keys: "an unlisted tool is forwarded and counted" holds only under
+     `standard`. The gateway lists the backend's tools first, and `closed`, the default, refuses a
+     tool the list lacks.
+   - Attestation: `enforce` is accepted, and covers the direct route.
+   - Cost budgets: a blocked budget opens again at the host's local midnight, not at UTC midnight.
+6. Add a new empty `## [Unreleased]` above, and move the "New entries go in" comment to it. In the
+   links at the end of the file, compare `[Unreleased]` from `v4.0.0` to `HEAD` and end `[4.0.0]`
+   at `v4.0.0`.
 7. Check the Known limitations section of `docs/release/v4.0.0-release-notes-DRAFT.md`.
    Every MIK id named there must be open and in a milestone later than 4.0.0 (4.0.1 or after).
    If a named ticket is in the 4.0.0 milestone, or already Done, the line is stale. One example

@@ -118,6 +118,13 @@ impl CapabilityBackend {
         held
     }
 
+    /// Whether no capability is served. Copies none: the web UI's decision
+    /// tick asks this every 2 s.
+    #[cfg(feature = "webui")]
+    fn serves_none(&self) -> bool {
+        self.capabilities.read().winners().next().is_none()
+    }
+
     /// The lock itself as a finding, when the disk holds no usable lock: none
     /// (a lock is in place), a missing lock with capabilities loaded (the 3.x
     /// upgrade), a corrupt, unusable or misplaced one. Its `digest` is the
@@ -130,7 +137,7 @@ impl CapabilityBackend {
         // a reload holds the catalogue write lock and then writes the state.
         let (kind, digest) = match &self.lock_observed() {
             Observed::Present(_) => return None,
-            Observed::Missing if self.list_capabilities().is_empty() => return None,
+            Observed::Missing if self.serves_none() => return None,
             Observed::Missing => (FindingKind::LockMissing, "missing".to_owned()),
             Observed::Unreadable(Unreadable::Parse(_)) => {
                 let bytes = super::super::lock_place::lock_bytes(&config)?;
@@ -252,6 +259,8 @@ impl CapabilityBackend {
     /// then the catalogue lock, then the lock state, never the reverse. A
     /// refresh holds only this guard and the lock state, never the catalogue.
     pub(crate) async fn hold_lock_refresh(&self) -> RefreshGuard<'_> {
+        #[cfg(test)]
+        super::super::op_gate::reach(super::super::op_gate::Step::Refresh);
         RefreshGuard {
             _held: self.lock_refresh.lock().await,
         }

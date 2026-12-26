@@ -241,7 +241,7 @@ ordering window permanently -- any post-hoc corpus or threshold set after
 that point no longer satisfies MIK-3274.RANKING.3 as written.
 
 The section 4 floors are enforced by the harness: it asserts every frozen
-floor after writing `results.json`, so a selection-quality regression turns
+floor after measuring, so a selection-quality regression turns
 `cargo test --test mik_3274_ranking_3_baseline` red. The three unmeasured
 families in section 3 have no floor and are asserted on by nothing.
 

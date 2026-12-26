@@ -18,8 +18,7 @@ Every mutant is classified from what cargo printed, never from an exit code alon
             summary); the job fails
 
 Modes: `plan` (integrity checks, writes has_linux/has_windows to $GITHUB_OUTPUT),
-`run --platform linux|windows`, `--self-test` (classifier on canned outputs).
-Standard library only; runs on Linux and on Windows.
+`run --platform linux|windows`, `--self-test` (classifier on canned outputs). Stdlib only; Linux and Windows.
 """
 from __future__ import annotations
 
@@ -39,14 +38,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 RELEASE_LINE = "docs/ranking-1-release-line"
-REF_RE = re.compile(r"^refs/heads/throwaway/mutants-[0-9]+$")
+REF_RE = re.compile(r"^refs/heads/throwaway/mutants-(?:gate-(?:trial-)?)?[0-9]+$")  # gate-: gate_batch.py
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 PLATFORMS = ("linux", "windows")
 MUTANTS_DIR = ".mutants"
 # The harness may ride along in the batch commit (a source head older than it
 # lacks it) only when it is byte-identical to the reviewed copy.
 HARNESS = (".github/workflows/mutants.yml", "scripts/ci/mutants/run_mutants.py",
-           ".github/actions/add-swap/action.yml")
+           "scripts/ci/mutants/gate_batch.py", ".github/actions/add-swap/action.yml")
 COMPILE_LIMIT = 30 * 60
 TEST_LIMIT = 20 * 60
 REAP_WAIT = 10  # seconds a killed row's leader has to end before it counts as a leak
@@ -76,6 +75,7 @@ class Verdict:
     detail: str
     executed: int = 0
     evidence: list[str] = field(default_factory=list)
+    panics: list[str] = field(default_factory=list)  # a RED's threads and lines: the job log keeps them if the runner dies
 
 
 class Abort(Exception):
@@ -170,7 +170,9 @@ def classify_test(run: Outcome) -> Verdict:
     if run.exit != 0 and failed:
         if doctest_compile_failure(run.output):
             return Verdict("VOID", "doctest-compile", executed)
-        return Verdict("RED", "named test failed", executed, evidence(run.output))
+        panics = dict.fromkeys(f"thread '{m[1]}' panicked at {m[2]}:{m[3]}" for line in run.output.splitlines()
+                               if (m := PANIC_RE.match(line.strip())))
+        return Verdict("RED", "named test failed", executed, evidence(run.output), list(panics))
     if run.exit == 0 and failed:
         # The harness and the exit code disagree; neither verdict can be trusted.
         return Verdict("ERROR", "exit 0 with a FAILED test summary", executed)
@@ -332,8 +334,8 @@ def plan() -> list[Row]:
     # it: the batch commit, or the source head itself (which may have edited it).
     fetch_release_line()
     for path in HARNESS:
-        if git("rev-parse", f"HEAD:{path}") != git("rev-parse", f"FETCH_HEAD:{path}", check=False):
-            raise Abort(f"{path} differs from the reviewed copy on {RELEASE_LINE}")
+        if git("rev-parse", f"HEAD:{path}", check=False) != git("rev-parse", f"FETCH_HEAD:{path}", check=False):
+            raise Abort(f"{path} is not the reviewed copy on {RELEASE_LINE}: add that copy of it to the batch commit")
     for row in rows:
         if not Path(MUTANTS_DIR, row.patch).is_file():
             raise Abort(f"row {row.id}: patch {row.patch} is missing")
@@ -496,8 +498,8 @@ def judge(row: Row, cargo: list[str], logs: Path) -> Verdict:
     return classify_test(run_cmd([*cargo, *row.args], TEST_LIMIT, logs / f"{row.id}.log"))
 
 
-def run(platform: str, out: Path) -> int:
-    rows = [r for r in plan() if r.platform == platform]
+def run(platform: str, out: Path, keep=lambda rows: rows) -> int:
+    rows = [r for r in keep(plan()) if r.platform == platform]
     meta = header(rows)
     logs = out / "logs"
     cargo = ["cargo", "test", "--all-features"]
@@ -516,7 +518,7 @@ def run(platform: str, out: Path) -> int:
         if verdict is None:
             verdict = reverting(lambda: judge(row, cargo, logs))
         results.append({"id": row.id, "platform": platform, "args": " ".join(row.args), **verdict.__dict__})
-        print(f"{row.id}: {verdict.result} ({verdict.detail})", flush=True)
+        print("\n".join(f"{row.id}: {said}" for said in (f"{verdict.result} ({verdict.detail})", *verdict.panics)), flush=True)
     write_outputs(out, platform, meta, results)
     return 1 if any(r["result"] == "ERROR" for r in results) else 0
 
@@ -1437,13 +1439,13 @@ def schemata_driver_self_test() -> tuple[int, list[str]]:
             # itself, so a tree under test cannot swap what decides the step's outcome.
             wf = (Path(__file__).resolve().parents[3] / ".github" / "workflows" / "mutants.yml").read_text()
             fetched = 'git show FETCH_HEAD:scripts/ci/with-memory-log.sh > "$RUNNER_TEMP/with-memory-log.sh"'
-            expect("R6 both linux jobs fetch the memory wrapper from the release line", wf.count(fetched), 2)
-            steps = [line.strip() for line in wf.splitlines() if 'run_mutants.py" run --platform linux' in line]
+            expect("R6 every linux job fetches the memory wrapper from the release line", wf.count(fetched), 3)
+            steps = [line.strip() for line in wf.splitlines() if re.search(r'\.py" run --(platform linux|shard)', line)]
             expect("R6 every linux run step calls only the fetched wrapper",
-                   [s.startswith('run: bash "$RUNNER_TEMP/with-memory-log.sh"') for s in steps], [True, True])
+                   [s.startswith('run: bash "$RUNNER_TEMP/with-memory-log.sh"') for s in steps], [True] * 3)
             # Any other line naming the copy (a cp of the checkout's wrapper over it, say) fails the row.
             def stray_wrapper_lines(text: str) -> list[str]:
-                runs = [line.strip() for line in text.splitlines() if 'run_mutants.py" run --platform linux' in line]
+                runs = [line.strip() for line in text.splitlines() if re.search(r'\.py" run --(platform linux|shard)', line)]
                 return [line.strip() for line in text.splitlines() if '"$RUNNER_TEMP/with-memory-log.sh"' in line
                         and line.strip() != fetched and line.strip() not in runs]
             expect("R6 nothing else writes or runs the wrapper copy", stray_wrapper_lines(wf), [])
