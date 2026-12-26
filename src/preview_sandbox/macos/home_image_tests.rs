@@ -52,6 +52,7 @@ fn fake(base: &Path, script: &str) -> Hdiutil {
         chmod: PathBuf::from("/bin/sh"),
         ls: PathBuf::from("/bin/sh"),
         reserve: 0,
+        hold: None,
     }
 }
 
@@ -527,10 +528,7 @@ fn free_bytes(path: &Path) -> u64 {
 /// make a row's outcome depend on its neighbours.
 #[cfg(target_os = "macos")]
 fn serial() -> std::sync::MutexGuard<'static, ()> {
-    static REAL_TOOL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    REAL_TOOL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    super::real_tool_rows()
 }
 
 /// The real image in `dir`. A refused make may leave an attach unresolved,
@@ -691,6 +689,64 @@ fn outside_unmount(mount: &Path) -> bool {
             .arg(mount),
         Duration::from_secs(10),
     )
+}
+
+/// macOS can keep a disk busy past every try, so two endings are right: freed
+/// with no warning, or kept, named, and freed by a later detach. That one
+/// refusal leads to another try is `home_detach_tests.rs`'s row to prove.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_unmounted_volume_refused_once_is_freed_or_kept_and_named() {
+    use super::Detached;
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    let tool = Hdiutil::system();
+    let (image, temp) = real_image(&tool, dir, temp);
+    let device = image.device().to_path_buf();
+    let mut unmount = std::process::Command::new("/usr/sbin/diskutil");
+    let unmounted = ran(
+        unmount.arg("unmount").arg(path.join("home")),
+        Duration::from_secs(60),
+    );
+    // The first detach is refused; every later step is the real tool.
+    let log = temp.path().join("detaches");
+    let mut once = fake(
+        temp.path(),
+        &format!(
+            "if [ \"$1\" = detach ]; then echo \"$*\" >> '{log}'\n\
+               [ $(wc -l < '{log}') -eq 1 ] && echo 'hdiutil: detach failed - Resource busy' >&2 && exit 16\n\
+             fi\n\
+             exec /usr/bin/hdiutil \"$@\"\n",
+            log = log.display()
+        ),
+    );
+    once.detach = Duration::from_secs(10);
+    let (detached, warnings) = crate::test_log_capture::capture_warnings(|| image.detach(&once));
+    let kept = path.join("home.sparseimage").is_file();
+    let later =
+        detached == Detached::Failed && (0..5).any(|_| image.detach(&tool) != Detached::Failed);
+    let free = !device.exists() && !path.exists();
+    if !free {
+        keep(temp);
+    }
+    let tries = std::fs::read_to_string(&log).unwrap_or_default();
+    let said = format!("{detached:?}, tries {tries}, said {warnings}");
+    assert!(unmounted, "diskutil unmounts the volume");
+    assert!(!tries.contains("-force"), "never forced: {said}");
+    let warned = warnings
+        .lines()
+        .find(|l| l.contains("may still be attached"));
+    match detached {
+        Detached::Plain | Detached::NotMounted => assert!(warned.is_none(), "{said}"),
+        Detached::Failed => {
+            let image_file = path.join("home.sparseimage").display().to_string();
+            assert!(kept, "the folder stays: {said}");
+            assert!(warned.is_some_and(|l| l.contains(&image_file)), "{said}");
+            assert!(later, "a later detach frees it: {said}");
+        }
+        Detached::Forced => panic!("not ours to force: {said}"),
+    }
+    assert!(free, "the disk and the folder are gone in the end: {said}");
 }
 
 /// More real-tool rows, in a file of their own; they use this file's

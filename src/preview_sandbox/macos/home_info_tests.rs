@@ -107,6 +107,35 @@ fn our_entry_has_its_first_disk_every_whole_disk_and_its_mount() {
 }
 
 #[test]
+fn our_mount_point_must_be_the_entrys_only_mount() {
+    let (_temp, file, mount) = ours();
+    let path = file.display().to_string();
+    let ours_here = mount.display().to_string();
+    let twice = listing(&[image(
+        &path,
+        &[
+            entity("/dev/disk6", Some(&ours_here)),
+            entity("/dev/disk6s1", Some("/Volumes/x")),
+        ],
+    )]);
+    let read = binding(twice.as_bytes(), &file);
+    assert!(
+        read.only_at(&mount).is_none(),
+        "also mounted elsewhere: {read:?}"
+    );
+    assert!(read.ours_here_or_unmounted(&mount).is_none());
+    // Attached with no mount at all (an attach cut short): ours to detach,
+    // though not a mounted home.
+    let bare = listing(&[image(
+        &path,
+        &[entity("/dev/disk6", None), entity("/dev/disk6s1", None)],
+    )]);
+    let read = binding(bare.as_bytes(), &file);
+    assert!(read.only_at(&mount).is_none());
+    assert!(read.ours_here_or_unmounted(&mount).is_some(), "{read:?}");
+}
+
+#[test]
 fn two_entries_for_our_image_are_not_one() {
     let (_temp, file, mount) = ours();
     let path = file.display().to_string();
@@ -169,6 +198,59 @@ fn an_aliased_root_names_the_same_image() {
         &[entity("/dev/disk6", None)],
     )]);
     assert_eq!(binding(lookalike.as_bytes(), &file), Binding::Unknown);
+}
+
+/// Kills "one half-attached image anywhere makes every read unknown". The
+/// shapes are the ones `hdiutil info` printed on macOS 26.7.3 while other
+/// images were being attached or detached: a container not yet given a disk,
+/// or no entities at all. Such an entry is skipped when it is clearly another
+/// image, and leaves the read unknown when it is ours or names no image.
+#[test]
+fn a_half_attached_neighbour_does_not_hide_our_entry() {
+    let (_temp, file, mount) = ours();
+    let path = file.display().to_string();
+    let no_disk = "<dict><key>content-hint</key><string>container</string></dict>".to_owned();
+    let halves = [
+        vec![
+            entity("/dev/disk8", None),
+            entity("/dev/disk8s1", None),
+            no_disk,
+        ],
+        Vec::new(),
+    ];
+    for half in halves {
+        let neighbour = image("/Users/x/other.dmg", &half);
+        let ours = image(
+            &path,
+            &[
+                entity("/dev/disk6", None),
+                entity("/dev/disk6s1", Some(&mount.display().to_string())),
+            ],
+        );
+        let read = binding(
+            listing(&[neighbour.clone(), ours.clone()]).as_bytes(),
+            &file,
+        );
+        assert!(read.only_at(&mount).is_some(), "ours is read: {read:?}");
+        let alone = binding(listing(std::slice::from_ref(&neighbour)).as_bytes(), &file);
+        assert!(alone.none(), "and ours is listed nowhere: {alone:?}");
+        let own_half = listing(&[image(&path, &half)]);
+        assert_eq!(
+            binding(own_half.as_bytes(), &file),
+            Binding::Unknown,
+            "our own half-attached entry"
+        );
+        for nameless in [
+            neighbour.replace("<key>image-path</key>", "<key>path</key>"),
+            neighbour.replace("/Users/x/other.dmg", ""),
+        ] {
+            assert_eq!(
+                binding(listing(&[nameless, ours.clone()]).as_bytes(), &file),
+                Binding::Unknown,
+                "an entry that names no image could be ours"
+            );
+        }
+    }
 }
 
 #[test]
