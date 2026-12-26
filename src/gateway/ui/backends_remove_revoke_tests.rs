@@ -224,33 +224,48 @@ async fn a_plain_http_revocation_address_beside_an_https_token_address_gets_no_t
 
 /// The credential is held elsewhere until the browser is gone, so the drop
 /// lands after the config write and before the delete.
-#[tokio::test]
-async fn a_request_dropped_after_the_config_write_still_deletes_the_token_file() {
-    let server = Server::new("rm-dropped").await;
-    server.sign_in();
-    let rig = Rig::new(&[&server]).await;
-    let held = server.hold_lock().await;
-    let removal = tokio::spawn(rig.delete(server.name));
-    let gone = crate::test_wait::HANG_BOUND;
-    tokio::time::timeout(gone, async {
-        while rig.configured(server.name) {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("the config write lands");
-    removal.abort();
-    let _ = removal.await;
-    drop(held);
-    tokio::time::pause();
-    let deleted = tokio::time::timeout(Duration::from_secs(90), async {
-        let mut tick = tokio::time::interval(Duration::from_secs(1));
-        while server.token_path().exists() {
-            tick.tick().await;
-        }
-    })
-    .await;
-    assert!(deleted.is_ok(), "the token file stayed");
+///
+/// On the real clock: the deletion first asks the provider who it is, over
+/// HTTP and for at most 10 s, which a paused clock would skip.
+#[test]
+fn a_request_dropped_after_the_config_write_still_deletes_the_token_file() {
+    let (deleted, log) = logged(async {
+        let server = Server::new("rm-dropped").await;
+        server.sign_in();
+        let rig = Rig::new(&[&server]).await;
+        let held = server.hold_lock().await;
+        let removal = tokio::spawn(rig.delete(server.name));
+        let gone = crate::test_wait::HANG_BOUND;
+        tokio::time::timeout(gone, async {
+            while rig.configured(server.name) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the config write lands");
+        removal.abort();
+        let _ = removal.await;
+        drop(held);
+        tokio::time::timeout(gone, async {
+            while server.token_path().exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+    });
+    let reached = |line: &str| log.contains(line);
+    let stage = match (
+        reached("Initializing OAuth client"),
+        reached("OAuth client initialized"),
+    ) {
+        (false, _) => "the deletion never started",
+        (true, false) => "the provider did not say who it is",
+        (true, true) => "the deletion waited for the lock, or failed",
+    };
+    assert!(
+        deleted.is_ok(),
+        "the token file stayed: {stage}. Log:\n{log}"
+    );
 }
 
 #[test]
@@ -359,7 +374,8 @@ async fn the_revoke_of_a_registered_client_sends_its_stored_id_and_no_secret() {
 }
 
 /// A client that already holds the token in memory rereads the file at its
-/// next use, so it has nothing left to send.
+/// next use, so it has nothing left to send. Its server is stopped, so it
+/// opens no sign-in either.
 #[tokio::test]
 async fn a_removed_server_stops_using_its_cached_token() {
     let server = Server::new("rm-cached").await;
@@ -370,14 +386,16 @@ async fn a_removed_server_stops_using_its_cached_token() {
     let (running, mut links) = opening(running);
     assert_eq!(running.get_token().await.expect("held"), ACCESS);
     rig.delete(server.name).await.assert_removed();
-    // With nothing held it asks for a sign-in instead of answering.
-    tokio::select! {
+    let answer = tokio::select! {
         biased;
-        token = running.get_token() => {
-            panic!("the removed server still answers: {:?}", token.is_ok())
-        }
-        link = links.recv() => assert!(link.is_some()),
-    }
+        answer = running.get_token() => answer,
+        _ = links.recv() => panic!("the removed server opened a sign-in"),
+    };
+    assert!(
+        matches!(answer, Err(crate::Error::AuthorizationCancelled { .. })),
+        "the removed server answered {answer:?}"
+    );
+    assert!(links.try_recv().is_err(), "it opened a sign-in");
 }
 
 #[tokio::test]
