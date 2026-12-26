@@ -37,7 +37,8 @@ INLINE_DECISION = 'bash scripts/ci/changed-scope.sh "$MERGE_SHA" "$PR_NUMBER" "$
 PUSH_ONLY_WORKFLOWS = ("affected-map.yml", "codeql.yml", "feature-combos.yml", "mingw-debs.yml", "packaged-suite.yml")
 # Every job that runs tests stays on docs-only PRs, except task-sdk-recovery
 # and gws-dry-run (neither reads a docs file): tests read docs files
-# (include_str!, doc-claim tests), in the lib/bin suite as well as tests/.
+# (include_str!, doc-claim tests), in the lib/bin suite as well as tests/. The Windows
+# shards follow scope's other output, windows_shards, not docs_only (WINDOWS_SHARD_JOBS).
 KEPT = {
     "scope", "public-repo-hygiene", "test", "windows-check",
     # Their shards: the aggregates above only read these results.
@@ -121,6 +122,13 @@ POST_MERGE_SKIPPED = {
     "helm-supply-chain", "helm-airgap", "k8s-kind-rollback", "gws-dry-run", "task-sdk-recovery",
     "linux-keychain",
 }
+# A lane: a same-repository pull request into the release line that is neither a train nor a throwaway.
+LANE = ("github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line'"
+        " && github.event.pull_request.head.repo.full_name == github.repository"
+        " && !startsWith(github.head_ref, 'train/') && !startsWith(github.head_ref, 'throwaway/')")
+# The one case that skips the Windows shards on top of their guard (docs/design/lane-windows-shards.md).
+SHARDS_UNNEEDED = LANE + " && needs.scope.result == 'success' && needs.scope.outputs.windows_shards == 'false'"
+WINDOWS_SHARD_JOBS = {"windows-shards", "windows-lib-shards"}
 POST_MERGE_PUSH = {"event_name": "push", "ref": f"refs/heads/{RELEASE_LINE}"}
 
 
@@ -204,6 +212,14 @@ def runs(job: dict, c: dict) -> bool:
     if not re.search(r"\b(cancelled|always|success|failure)\s*\(", cond) and not all_ok:
         return False
     return evaluate(cond, local) if cond else all_ok
+
+
+def with_scope(c: dict, result: str, windows_shards: str | None) -> dict:
+    """`c` with scope at `result` and its `windows_shards` output at the given value (None: empty)."""
+    outputs = {k: v for k, v in c["needs"]["scope"]["outputs"].items() if k != "windows_shards"}
+    if windows_shards is not None:
+        outputs["windows_shards"] = windows_shards
+    return dict(c, needs=dict(c["needs"], scope={"result": result, "outputs": outputs}))
 
 
 def with_needs(job: dict, c: dict, result: str) -> dict:

@@ -92,9 +92,12 @@ jobs:
       contents: read
     outputs:
       docs_only: ${{ steps.decide.outputs.docs_only }}
+      windows_shards: ${{ steps.windows.outputs.windows_shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The merge commit and its two parents, for the Windows step's diff.
+          fetch-depth: 2
           persist-credentials: false
       - name: Decide
         id: decide
@@ -114,6 +117,15 @@ jobs:
             bash scripts/ci/changed-scope.sh "$MERGE_SHA" "$PR_NUMBER" "$HEAD_SHA" > "$RUNNER_TEMP/changed-scope.out"
             tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/changed-scope.out"
           fi
+      # Whether a lane's diff can matter on Windows (docs/design/lane-windows-shards.md). Lanes only: a train never
+      # asks, and the shards' own condition reads the answer on a lane alone. Only a printed `false` skips them.
+      - name: Decide whether a lane runs the Windows shards
+        id: windows
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'train/') && !startsWith(github.head_ref, 'throwaway/') }}
+        env:
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/os_sensitive_diff.py --windows-shards --base HEAD^1 --head HEAD --labels "$LABELS" --expect-second-parent "$PR_HEAD_SHA" >> "$GITHUB_OUTPUT"
   public-repo-hygiene:
     name: Public repo hygiene
     if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
@@ -842,8 +854,9 @@ jobs:
   # Feature combinations run on every release-line push (feature-combos.yml)
   # and, before a change lands, on its pull request into the release line, lane
   # or merge train. A lane runs two of the 14 shards and catches the breaks
-  # they see; its train runs all 14 and catches the rest. A docs-only pull
-  # request, or a `throwaway/` branch of this repository, skips them. The merge-train tooling judges them on
+  # they see; its train runs all 14 and catches the rest. A pull request that
+  # scope successfully classified as docs-only, or a `throwaway/` branch of this
+  # repository, skips them; when the classification fails, they run. The merge-train tooling judges them on
   # the train, where a lane run that predates them would leave them unrequired;
   # it requires each shard's check, heavy-gate's rollback script only this job's
   # overall result.
@@ -864,10 +877,15 @@ jobs:
   # not after it. Heads reach CI only after the local fast gate (fmt, clippy
   # on both feature sets, touched tests), so a red head that burns Windows
   # runner slots is the exception.
+  # A lane pull request skips the shards when scope succeeded and said its diff
+  # cannot matter there; its merge train runs them all
+  # (docs/design/lane-windows-shards.md). Fail-open: a decision that failed or
+  # never came runs them, hence !cancelled(), and outside a lane it is not read.
   windows-shards:
     name: Windows shard ${{ matrix.shard }}
-    # Anchored: windows-lib-build runs under exactly this guard (*windows-pr-guard).
-    if: &windows-pr-guard ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    needs: scope
+    # Anchored: windows-lib-shards runs under exactly this condition (*windows-shards-if).
+    if: &windows-shards-if ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'train/') && !startsWith(github.head_ref, 'throwaway/') && needs.scope.result == 'success' && needs.scope.outputs.windows_shards == 'false') }}
     runs-on: windows-2025
     timeout-minutes: 90
     strategy:
@@ -971,6 +989,8 @@ jobs:
 
   # The required name. Green only when every Windows shard and the clippy job
   # succeeded: a skipped or cancelled one is red (scripts/ci/check_needs.py).
+  # One exception: on a lane whose scope said the shards are not needed, the two
+  # shard jobs may be skipped, never clippy or the exe build.
   # !cancelled() so a failed shard still yields a verdict, but a cancelled run
   # (superseded by a newer push) creates no aggregate job: always() ran these
   # after the cancel and held the run, and the newer run behind it, for a
@@ -985,7 +1005,7 @@ jobs:
   # it on the train.
   windows-check:
     name: Windows check
-    needs: [windows-shards, windows-clippy, windows-lib-shards, windows-lib-build]
+    needs: [scope, windows-shards, windows-clippy, windows-lib-shards, windows-lib-build]
     if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
     runs-on: ubuntu-24.04
     steps:
@@ -995,15 +1015,22 @@ jobs:
       - name: Every Windows shard and the clippy job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
-          ROLLUP_EXPECTS: windows-shards windows-clippy windows-lib-shards windows-lib-build
+          ROLLUP_EXPECTS: scope windows-shards windows-clippy windows-lib-shards windows-lib-build
+          # The shards' own skip condition, so they may be skipped here exactly when it skipped them.
+          SHARDS_UNNEEDED: ${{ github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'train/') && !startsWith(github.head_ref, 'throwaway/') && needs.scope.result == 'success' && needs.scope.outputs.windows_shards == 'false' }}
         run: |
+          skippable=()
+          if [ "$SHARDS_UNNEEDED" = true ]; then
+            skippable=(--allow-skipped "windows-shards,windows-lib-shards")
+          fi
           # shellcheck disable=SC2086 # ROLLUP_EXPECTS is a space-separated id list on purpose
-          python3 scripts/ci/check_needs.py $ROLLUP_EXPECTS
+          python3 scripts/ci/check_needs.py "${skippable[@]}" $ROLLUP_EXPECTS
 
   # The heavy jobs (the Windows shards, clippy and check, release tooling
   # tests, Task SDK recovery, gws dry-run, Linux keychain, Kani, upgrade
   # rehearsal, feature combinations) run on lane pull requests too, by their
-  # docs-only rule, so a break fails the pull request that made it. This job
+  # docs-only rule (the Windows shards by scope's own decision for them), so a
+  # break fails the pull request that made it. This job
   # is their verdict on every release-line pull request but a throwaway one: on
   # a lane it passes without judging (the lane's own checks fail it), which
   # makes it a check every lane passed, so the merge train needs it to pass on
@@ -1325,26 +1352,31 @@ jobs:
           persist-credentials: false
       - name: The check's own rows
         run: python3 scripts/ci/test_os_sensitive_diff.py
-      # The label is a repository setting, not a file: a rename or a delete would make `gh pr edit --add-label os-int`
-      # fail for every OS-sensitive pull request and block it with a message that names a label nobody can add.
-      - name: The os-int label exists in the repository
+      # A label is a repository setting, not a file: a rename or a delete would make `gh pr edit --add-label os-int`
+      # fail for every OS-sensitive pull request and block it with a message that names a label nobody can add, and
+      # leave no way to ask for the Windows shards by hand.
+      - name: The os-int and windows-shards labels exist in the repository
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! out="$(gh api "repos/$GITHUB_REPOSITORY/labels/os-int" --jq .name 2>&1)"; then
-            case "$out" in
-              *"Not Found"*|*"HTTP 404"*)
-                echo "::error::the os-int label does not exist in $GITHUB_REPOSITORY (renamed or deleted?); this check and the macOS int lane depend on it. Recreate it: gh label create os-int --description 'run the macOS int shard on this pull request'" ;;
-              *)
-                echo "::error::could not read the os-int label (not a missing label; a permission or API error): $out" ;;
-            esac
-            exit 1
-          fi
-          # The lookup ignores case; the check below matches the name exactly, so a rename to another case must fail here.
-          if [ "$out" != "os-int" ]; then
-            echo "::error::the label is now named '$out'; the check and the macOS int lane match 'os-int' exactly. Rename it back: gh label edit '$out' --name os-int"
-            exit 1
-          fi
+          exists() { # <label> <what it runs>
+            if ! out="$(gh api "repos/$GITHUB_REPOSITORY/labels/$1" --jq .name 2>&1)"; then
+              case "$out" in
+                *"Not Found"*|*"HTTP 404"*)
+                  echo "::error::the $1 label does not exist in $GITHUB_REPOSITORY (renamed or deleted?); CI reads it to run $2. Recreate it: gh label create $1 --description 'run $2 on this pull request'" ;;
+                *)
+                  echo "::error::could not read the $1 label (not a missing label; a permission or API error): $out" ;;
+              esac
+              exit 1
+            fi
+            # The lookup ignores case; CI matches the name exactly, so a rename to another case must fail here.
+            if [ "$out" != "$1" ]; then
+              echo "::error::the label is now named '$out'; CI matches '$1' exactly. Rename it back: gh label edit '$out' --name $1"
+              exit 1
+            fi
+          }
+          exists os-int 'the macOS int shard'
+          exists windows-shards 'the Windows shards'
       # HEAD is the pull request's merge with the base, so its first parent is the base the merge was cut from and the
       # diff against it is exactly this pull request's, however far the base has moved since. The script refuses (exit 2)
       # a checkout whose second parent is not the pull request's head: HEAD^1 would then cover only the tip commit.
@@ -1452,8 +1484,7 @@ jobs:
   linux-lib-union:
     name: Linux lib test binary
     needs: [linux-lib-build]
-    # Anchored: windows-lib-shards runs under exactly this guard (*pr-guard-after-build).
-    if: &pr-guard-after-build ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1487,7 +1518,8 @@ jobs:
   # it was built in; the legs refuse an exe from another root. scripts/ci/check_shared_lib.py pins the wiring.
   windows-lib-build:
     name: Windows lib test exe
-    if: *windows-pr-guard
+    # Without the shards' lane skip: the exe is built on every lane, so a library that does not compile fails there.
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
     runs-on: windows-2025
     # The build step's own 80 min plus the 10 min reserve the step-limit rule keeps.
     timeout-minutes: 90
@@ -1521,11 +1553,11 @@ jobs:
           overwrite: true
 
   # The Windows lib legs, from the shared exe: no compile here. `!cancelled()` runs them when the build failed too,
-  # so they end red, never skipped. Same check names as windows-shards.
+  # so they end red, never skipped. Same check names as windows-shards, and the same lane skip.
   windows-lib-shards:
     name: Windows shard ${{ matrix.shard }}
-    needs: [windows-lib-build]
-    if: *pr-guard-after-build
+    needs: [scope, windows-lib-build]
+    if: *windows-shards-if
     runs-on: windows-2025
     timeout-minutes: 60
     strategy:

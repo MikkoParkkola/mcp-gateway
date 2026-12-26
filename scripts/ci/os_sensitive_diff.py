@@ -22,6 +22,10 @@ Docs, a file's name alone and platform cfg lines do not count (docs/ and markdow
 exits 1 with the matched lines and the exact `gh pr edit` command when the label is missing, else 0. The CI job also
 checks that the label exists in the repository at all (a rename or delete would otherwise make `gh pr edit` fail for
 every OS-sensitive pull request) and says how to recreate it.
+
+  os_sensitive_diff.py --windows-shards --base REF --head REF --labels '["a","b"]' [--repo DIR]
+prints windows_shards=true or false: whether a lane pull request runs the Windows shards. `false` is printed only once
+every rule has been read and none matched; any failure exits non-zero and prints nothing, which runs them.
 """
 from __future__ import annotations
 
@@ -157,6 +161,26 @@ def scan_preview(diff_text: str) -> list[tuple[str, int, str]]:
     return [h for h in scan(diff_text, re.compile(r"\S"), (".rs",), view=code_part) if h[0].startswith(PREVIEW)]
 
 
+# A line that behaves by platform. Read with no `view`: an attribute line, which the signal scan skips, is the point here.
+PLATFORM = re.compile(r"\bcfg(?:_attr)?!?\s*\(.*\b(?:windows|unix)\b|target_(?:os|family|env)\b|std::os::|windows_sys|win_acl|private_fs")
+# Both faults that only a Windows shard showed in ten days of lanes sat in files so named.
+WINDOWS_NAMES = re.compile(r"(?:^|[/_.-])(?:locks?|reload|windows|win_acl|private_fs)(?=[/_.-]).*\.rs$")
+# What builds or runs the shards.
+SHARD_INPUTS = re.compile(
+    r"(?:^|/)(?:Cargo\.toml|Cargo\.lock|build\.rs|rust-toolchain\.toml)$|(?:^|/)\.cargo/|^\.github/workflows/ci\.yml$"
+    r"|^scripts/ci/(?:(?:shard_tests|check_needs|os_sensitive_diff)\.py$|windows-)")
+WINDOWS_LABELS = {"windows-shards", LABEL, LABEL_PROC}
+
+
+def windows_reasons(diff_text: str, names: list[str], labels: list[str]) -> list[str]:
+    """Why a lane with this diff runs the Windows shards; empty when nothing in it can matter there
+    (docs/design/lane-windows-shards.md). `names` is every changed path, both sides of a rename: a rename, a mode change
+    or an emptied file shows no line in `diff_text`."""
+    hits = scan(diff_text) + scan_proc(diff_text) + scan_preview(diff_text) + scan(diff_text, PLATFORM)
+    return ([f"{p}:{n}: {t[:100]}" for p, n, t in hits] + [p for p in names if WINDOWS_NAMES.search(p) or SHARD_INPUTS.search(p)]
+            + [f"label {x}" for x in labels if x in WINDOWS_LABELS])
+
+
 # kind -> (label, what the matched lines touch, the shard the label runs)
 _KINDS = {"int": (LABEL, "the secret store, the keychain or a file lock", "int"),
           "preview": (LABEL, "the macOS preview, whose fetch rows run there alone", "int"),
@@ -207,7 +231,9 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", required=True)
     ap.add_argument("--head", required=True)
-    ap.add_argument("--pr", required=True, type=int)
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--pr", type=int, help="check this pull request's labels")
+    mode.add_argument("--windows-shards", action="store_true", help="decide whether its Windows shards run")
     ap.add_argument("--labels", default="[]")
     ap.add_argument("--repo", default=".")
     ap.add_argument("--expect-second-parent", required=True,
@@ -215,7 +241,8 @@ def main() -> int:
     args = ap.parse_args()
     problem = merge_problem(args.repo, args.base, args.head, args.expect_second_parent)
     if problem:
-        print(f"os-int check cannot run: {problem}")
+        # stderr: --windows-shards writes its stdout to the job's output file.
+        print(f"os_sensitive_diff cannot run: {problem}", file=sys.stderr)
         return 2
     # Bytes, decoded leniently: an unrelated non-UTF-8 file must not turn the check into a traceback. --text reads a
     # .rs or .toml that git guesses is binary; the pathspecs keep the dump to the files that can count.
@@ -223,8 +250,15 @@ def main() -> int:
                           "--no-textconv", args.base, args.head, "--", "*.rs", "*.toml"],
                          check=True, capture_output=True).stdout
     text = raw.decode("utf-8", "replace")
-    hits, proc, preview = scan(text), scan_proc(text), scan_preview(text)
     labels = json.loads(args.labels)
+    if args.windows_shards:
+        names = subprocess.run(["git", "-C", args.repo, "diff", "--name-only", "--no-renames", "-z", args.base, args.head],
+                               check=True, capture_output=True).stdout.decode("utf-8", "replace").split("\0")
+        why = windows_reasons(text, names, labels)
+        print("Windows shards: " + ("\n  ".join(["run, for", *why[:SHOWN]]) if why else "nothing here needs them"), file=sys.stderr)
+        print(f"windows_shards={'true' if why else 'false'}")
+        return 0
+    hits, proc, preview = scan(text), scan_proc(text), scan_preview(text)
     messages = [m for m in (verdict(hits, labels, args.pr), verdict(proc, labels, args.pr, kind="proc"),
                             verdict(preview, labels, args.pr, kind="preview")) if m]
     if messages:
