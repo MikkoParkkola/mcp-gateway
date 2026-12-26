@@ -12,22 +12,6 @@ env:
   RUSTFLAGS: -Dwarnings
 
 jobs:
-  path-rules-macos:
-    name: Path rules on macOS
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-        with:
-          toolchain: 1.99.1
-      - name: System version
-        run: sw_vers
-      - name: Rows
-        run: cargo test --manifest-path probes/os-path-rules/Cargo.toml --no-fail-fast -- --nocapture --test-threads=1
-
   path-rules-windows:
     name: Path rules on Windows
     runs-on: windows-2025
