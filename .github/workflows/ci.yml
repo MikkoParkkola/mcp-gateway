@@ -17,7 +17,7 @@ on:
       run:
         description: "the proof, or the breaks its rows must notice"
         type: choice
-        options: [proof, fixes, ends, compile, short, rounds, watchdog, breaks, links]
+        options: [proof, fixes, ends, busy, compile, short, rounds, watchdog, breaks, links]
         default: proof
 
 permissions:
@@ -31,6 +31,20 @@ env:
   # (src/lib.rs), so only the steps that need a part's rows name one.
 
 jobs:
+  # How long the disk-image tool refuses a step, and what it still lists
+  # after a detach that worked. Nothing is built.
+  macos-image-busy:
+    name: Disk image refusals under load
+    if: inputs.run == 'busy'
+    timeout-minutes: 45
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sw_vers
+      - run: python3 -u scripts/dev/measure_image_busy.py 22 14
+
   macos-fetch-step:
     name: macOS fetch step
     if: inputs.run == 'proof' || inputs.run == 'fixes' || inputs.run == 'ends'
