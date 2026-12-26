@@ -331,6 +331,53 @@ impl Drop for ExclusiveFileLock {
     }
 }
 
+/// A shared lock on a lock file this process may only read, released on drop. It conflicts with
+/// [`ExclusiveFileLock`] both ways, and not with another shared lock. Shared, because over NFS an
+/// exclusive lock needs a handle open for writing.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) struct SharedFileLock(File);
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl SharedFileLock {
+    /// Open an existing lock file for reading: never through a link, and without waiting on a
+    /// named pipe. Anything but a regular file is refused.
+    pub(crate) fn open_to_share(lock_path: &Path) -> io::Result<File> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+
+        #[cfg(test)]
+        count_attempt(lock_path);
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(
+                (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK)
+                    .bits()
+                    .cast_signed(),
+            )
+            .open(lock_path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::other("the lock file is not a regular file"));
+        }
+        Ok(file)
+    }
+
+    /// One attempt; `None` when a writer holds the lock.
+    pub(crate) fn try_share(file: File) -> io::Result<Option<Self>> {
+        match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockShared) {
+            Ok(()) => Ok(Some(Self(file))),
+            Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+            Err(error) => Err(io::Error::from_raw_os_error(error.raw_os_error())),
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Drop for SharedFileLock {
+    fn drop(&mut self) {
+        // As for the exclusive lock: a close alone leaves a forked copy holding it.
+        let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
+    }
+}
+
 /// Restrict a newly-created lock file to owner read/write (`0600`) on unix.
 #[cfg(unix)]
 fn set_owner_only(opts: &mut OpenOptions) {
