@@ -16,7 +16,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: never
   RUSTFLAGS: -Dwarnings
-  COMMIT: 554bc101543e22d6c56b089efdcb8e3f78f2cb85
+  COMMIT: 48e84bc5b79103d3b9a644c01357801735668f20
 
 jobs:
   lint:
