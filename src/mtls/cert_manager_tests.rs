@@ -372,11 +372,12 @@ fn build_tls_config_enforces_tls13_only() {
     assert!(!report.join().expect("server thread").finished);
 }
 
-/// The listener's half of the key exchange, for a client that asks for
-/// post-quantum first and for one that knows none. Neither client trusts the
-/// listener's CA: the group is settled before they look at its certificate.
+/// The listener's half of the key exchange, for a client that lists
+/// post-quantum first, one that lists it last, and one that knows none. No
+/// client trusts the listener's CA: the group is settled before they look at
+/// its certificate.
 #[test]
-fn the_listener_agrees_the_group_a_client_asks_for_first() {
+fn the_listener_picks_post_quantum_wherever_the_client_lists_it() {
     use rustls::crypto::aws_lc_rs::kx_group::{X25519, X25519MLKEM768};
     use rustls::{NamedGroup, RootCertStore, crypto::SupportedKxGroup};
 
@@ -403,6 +404,10 @@ fn the_listener_agrees_the_group_a_client_asks_for_first() {
     };
     assert_eq!(
         agreed(&[X25519MLKEM768, X25519]),
+        Some(NamedGroup::X25519MLKEM768)
+    );
+    assert_eq!(
+        agreed(&[X25519, X25519MLKEM768]),
         Some(NamedGroup::X25519MLKEM768)
     );
     assert_eq!(agreed(&[X25519]), Some(NamedGroup::X25519));
