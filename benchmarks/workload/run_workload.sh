@@ -297,7 +297,7 @@ start_gateway() {
   # Log verbosity is pinned rather than inherited. At the default level the
   # gateway writes an audit line per invoke -- nearly nine megabytes a minute,
   # written by the very process whose latency is being measured.
-  HOME="$gwhome" RUST_LOG="${WORKLOAD_RUST_LOG:-error}" \
+  HOME="$gwhome" RUST_LOG="${WORKLOAD_RUST_LOG:-error}" DO_NOT_TRACK=1 \
   "$bin" --config "$config" --port "$port" \
     > "$run/$rep.gateway.stdout" 2> "$run/$rep.gateway.stderr" &
   GW_PID=$!
