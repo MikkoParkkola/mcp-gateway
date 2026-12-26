@@ -197,11 +197,15 @@ class DeclaredLine(Case):
         want = {i: WANT[i] for i in IDS[:2]}
         self.results.job(0, {i: "RED" for i in want}).rename(self.results.dir / "flat")
         flat = self.results.dir / "flat"
+        (flat / "mutants-linux.tsv").write_text("")
         self.assertEqual(gate.problems(want, flat, BATCH, RUN), [])
         self.assertEqual(gate.problems({**want, "ROW_03": WANT["ROW_03"]}, flat, BATCH, RUN), ["ROW_03: no finished result"])
-        # Beside a job's folder, loose files are no result of any job.
-        (flat / "gate-s1-a1").mkdir()
-        self.assertIn("mutants-linux.json: not a gate result", gate.problems(want, flat, BATCH, RUN))
+        # Beside anything else, a job's folder included, loose files are no result of any job.
+        for other in ("gate-s1-a1", "something-else"):
+            with self.subTest(other):
+                (flat / other).mkdir()
+                self.assertIn("mutants-linux.json: not a gate result", gate.problems(want, flat, BATCH, RUN))
+                (flat / other).rmdir()
 
     def test_a_missing_log_is_refused(self) -> None:
         self.assertIn("ROW_01: RED, but its log is missing", self.edit(None))

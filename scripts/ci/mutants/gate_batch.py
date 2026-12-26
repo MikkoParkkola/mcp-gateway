@@ -219,7 +219,9 @@ def problems(want: dict[str, Want], results: Path, batch_sha: str, run_id: str) 
     finished: dict[str, list[Path]] = {}  # row id -> the finished jobs that judged it
     folders = sorted(results.iterdir()) if results.is_dir() else []
     # A run's only artifact is unpacked into `results` itself, without a folder named after it.
-    lone = (results / "mutants-linux.json").is_file() and not any(RESULT_RE.match(f.name) for f in folders)
+    # Nothing else may lie there: one directory, for the logs, and the two result files.
+    loose = {f.name for f in folders if not f.is_dir()}
+    lone = loose == {"mutants-linux.json", "mutants-linux.tsv"} and [f.name for f in folders if f.is_dir()] == ["logs"]
     for job in [results] if lone else folders:
         if not lone and not RESULT_RE.match(job.name):
             out.append(f"{job.name}: not a gate result")
