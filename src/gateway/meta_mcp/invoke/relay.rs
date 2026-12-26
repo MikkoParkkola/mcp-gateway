@@ -312,13 +312,6 @@ tokio::task_local! {
     /// Set while one step of a plan dispatches, with the step's label. Also
     /// turns off the task worker's clock deferral (`worker_clock::armed`).
     static PLAN_STEP: Option<u32>;
-    /// The stored key this delivery's in-plan receipts are captured under
-    /// at commit, when its answer is being stored (`MIK-8408` E1).
-    static REPLAY_CAPTURE: RefCell<Option<replay::Capture>>;
-    /// The stored key this delivery's replayed answer was retained under.
-    static REPLAY_LOOKUP: RefCell<Option<replay::CaptureKey>>;
-    /// The calls this delivery dispatched, with their plan step labels.
-    static REPLAY_CALLS: RefCell<replay::ReplayCallList>;
 }
 
 tokio::task_local! {
