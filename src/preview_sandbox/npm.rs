@@ -292,7 +292,7 @@ impl Install {
 pub(crate) enum Start<'a> {
     /// The bin itself; its first line picks the interpreter (Linux).
     #[cfg_attr(
-        not(any(test, target_os = "linux")),
+        all(target_os = "macos", feature = "sandbox-fixtures", not(test)),
         expect(dead_code, reason = "only the Linux fetch starts a bin directly")
     )]
     Direct,
