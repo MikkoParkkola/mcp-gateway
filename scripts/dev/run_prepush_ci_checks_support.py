@@ -9,6 +9,7 @@ import io
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -377,6 +378,93 @@ def dead_within(pid, timeout_s=2.0):
     return True
 
 
+class Turn(unittest.TestCase):
+    """One pre-push run at a time per user."""
+
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = mock.patch.dict(os.environ, {"HOME": home.name})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def taker(self, then):
+        """A process that waits for its turn, prints `in` and runs `then`."""
+        code = (f"import sys, time, subprocess; sys.path.insert(0, {str(HERE)!r}); import run_prepush_ci_checks as r; "
+                f"turn = r.wait_for_turn('/work/tree-b'); print('in', flush=True); {then}")
+        proc = subprocess.Popen([PY, "-c", code], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        return proc
+
+    def test_t1_a_second_run_names_the_holder_and_waits_for_it(self):
+        held = runner.wait_for_turn("/work/tree-a")
+        second = self.taker("pass")
+        self.assertEqual(second.stdout.readline(), "CI script checks: waiting for another pre-push run "
+                                                   f"(pid {os.getpid()}, /work/tree-a)\n")
+        with self.assertRaises(subprocess.TimeoutExpired):
+            second.wait(timeout=1)
+        held.close()
+        self.assertEqual(second.stdout.readline(), "in\n")
+
+    def test_t2_a_check_that_outlives_a_killed_run_does_not_keep_the_turn(self):
+        first = self.taker("c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], "
+                           "stdout=subprocess.DEVNULL); print(c.pid, flush=True); time.sleep(600)")
+        self.assertEqual(first.stdout.readline(), "in\n")
+        check = int(first.stdout.readline())
+        self.addCleanup(os.kill, check, 9)
+        first.kill()
+        first.wait()
+        self.assertTrue(alive(check))
+        self.assertEqual(self.taker("pass").stdout.readline(), "in\n")
+
+    def test_t3_without_file_locks_the_run_goes_on(self):
+        with mock.patch.dict(sys.modules, {"fcntl": None}):
+            self.assertIsNone(runner.wait_for_turn("/work/tree-a"))
+
+    def test_t4_the_checks_run_while_main_holds_the_turn(self):
+        others = []
+
+        def checks(*_lines, **_bounds):
+            others.append(self.taker("pass"))
+            self.assertIn("waiting for another pre-push run", others[0].stdout.readline())
+            return runner.Report(rc=0, text="")
+
+        answers = {"yaml_status": lambda: "ok", "resolve_base_tip": lambda repo: "tip",
+                   "resolve_gate_py": lambda lines, repo: (None, None), "run": checks}
+        with mock.patch.multiple(runner, **answers):
+            runner.main(["--merge-base", "base"])
+        self.assertEqual(others[0].stdout.readline(), "in\n")
+
+    def test_t5_an_interrupted_run_keeps_its_turn_until_its_checks_end(self):
+        code = (f"import sys, pathlib; sys.path.insert(0, {str(HERE)!r}); import run_prepush_ci_checks as r\n"
+                "r.yaml_status, r.resolve_base_tip = (lambda: 'ok'), (lambda repo: 'tip')\n"
+                "r.resolve_gate_py = lambda lines, repo: (None, None)\n"
+                "r._clone = r._reset = lambda *args, **bounds: None\n"
+                "def check(*command):\n"
+                "    print('checking', flush=True); return 0, sys.stdin.readline()\n"
+                "def run(*lines, **bounds):\n"  # the real worker threads, with one check that waits for this test
+                "    r._pool([r.parse('check')], repo='', commit='', ctx=dict(head='', merge_base='', base_tip=''),\n"
+                "            tmp=pathlib.Path.home(), workers=1, executor=check, line_timeout_s=60, setup_s=60,\n"
+                "            backstop_at=r.time.monotonic() + 60, backstop_s=60)\n"
+                "r.run = run; r.main(['--merge-base', 'base'])")
+        first = subprocess.Popen([PY, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True)
+        for cleanup in (first.stdin.close, first.stdout.close, first.stderr.close, first.wait, first.kill):
+            self.addCleanup(cleanup)  # last added runs first: kill, wait, then the pipes
+        self.assertIn("ok", first.stdout.readline())
+        self.assertEqual(first.stdout.readline(), "checking\n")
+        first.send_signal(signal.SIGINT)
+        while not (line := first.stderr.readline()).startswith("KeyboardInterrupt"):
+            self.assertTrue(line, "the run ended without an interrupt")
+        second = self.taker("pass")
+        self.assertIn("waiting for another pre-push run", second.stdout.readline())
+        first.stdin.write("\n")  # the check ends, and the run with it
+        first.stdin.flush()
+        self.assertEqual(second.stdout.readline(), "in\n")
+
+
 class GatePy(unittest.TestCase):
     """Rows written as "$GATE_PY" <script> need the gates' pinned interpreter. The runner resolves it as the
     pre-push hook does (scripts/dev/gate-env-python.sh); when it cannot, it stops with one setup error instead
@@ -389,11 +477,11 @@ class GatePy(unittest.TestCase):
 
     def test_g1_an_unready_gate_env_is_one_setup_error_naming_gate_py(self):
         with tempfile.TemporaryDirectory() as tmp:
-            h = self.helper(tmp, 'echo "FAIL: the gate environment is missing" >&2\nexit 1\n')
+            h = self.helper(tmp, 'echo "error: uv says why" >&2\necho "FAIL: the gate environment is missing" >&2\nexit 1\n')
             py_path, err = runner.resolve_gate_py(['"$GATE_PY" scripts/x.py\t1\tclosed'], pathlib.Path(tmp), {}, helper=h)
         self.assertIsNone(py_path)
         self.assertIn("GATE_PY", err)
-        self.assertIn("the gate environment is missing", err)
+        self.assertIn("error: uv says why; FAIL: the gate environment is missing", err)
 
     def test_g2_a_ready_gate_env_gives_its_interpreter(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -425,7 +513,7 @@ class GatePy(unittest.TestCase):
 
     def test_g5_main_exports_the_resolved_interpreter_to_every_row(self):
         seen = []
-        with mock.patch.dict(os.environ, {}, clear=False), \
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}), \
                 mock.patch.object(runner, "yaml_status", return_value="PyYAML ok"), \
                 mock.patch.object(runner, "resolve_base_tip", return_value="0" * 40), \
                 mock.patch.object(runner, "resolve_gate_py", return_value=("/pinned/venv/bin/python", None)), \
