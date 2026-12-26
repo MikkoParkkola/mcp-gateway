@@ -21,7 +21,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 use super::journal::Recovered;
@@ -403,22 +403,12 @@ async fn lock_with(
     })
 }
 
-/// Tells the locking thread to stop waiting once its caller is gone.
-pub(crate) struct StopWaiting(Arc<AtomicBool>);
-
-/// The caller's guard, and what the locking thread asks before each further wait: true until the
-/// guard drops.
-pub(crate) fn while_awaited() -> (StopWaiting, impl Fn() -> bool + Send + 'static) {
-    let waiting = Arc::new(AtomicBool::new(true));
-    (StopWaiting(Arc::clone(&waiting)), move || {
-        waiting.load(SeqCst)
-    })
-}
-
-impl Drop for StopWaiting {
-    fn drop(&mut self) {
-        self.0.store(false, SeqCst);
-    }
+/// A token for the caller to keep, and the locking thread's question before each further wait:
+/// does the caller still keep it?
+pub(crate) fn while_awaited() -> (Arc<()>, impl Fn() -> bool + Send + 'static) {
+    let kept = Arc::new(());
+    let caller = Arc::downgrade(&kept);
+    (kept, move || caller.strong_count() > 0)
 }
 
 /// Recover a pending replace journal under a lock already held: what [`lock_config`] does while
