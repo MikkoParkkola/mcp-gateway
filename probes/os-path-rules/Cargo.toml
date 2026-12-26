@@ -1,0 +1,13 @@
+# Throwaway probe, never merged. Its own workspace, so the gateway is not built.
+[package]
+name = "os-path-rules"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dev-dependencies]
+rcgen = "=0.14.10"
+rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls-platform-verifier = "=0.7.0"
