@@ -206,7 +206,7 @@ pub(super) async fn admit(target: &Target, protected: Vec<PathBuf>) -> Result<()
 
 async fn host(protected: Vec<PathBuf>) -> Result<(), Refusal> {
     #[cfg(all(test, unix))]
-    if let Some(answer) = seam::host() {
+    if let Some(answer) = seam::host(&protected) {
         return answer;
     }
     crate::preview_sandbox::availability(protected).await

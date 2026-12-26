@@ -8,6 +8,16 @@
 use super::*;
 use crate::gateway::ui::preview::command::{TEARDOWN, spawn_reaper};
 
+/// R10 (asked with), here for the parent's line ceiling: the host check gets
+/// the protected paths unchanged.
+#[tokio::test(flavor = "current_thread")]
+async fn r10a_the_host_check_gets_the_protected_paths() {
+    seam::script(Scripted::host(vec![Ok(())]));
+    let protected = vec![PathBuf::from("/tmp/r10/cfg")];
+    assert_eq!(admit(&f1_target(), protected.clone()).await, Ok(()));
+    assert_eq!(seam::asked_with(), protected);
+}
+
 // ── One clock, teardown before the answer, Busy until the reap (D1, D4) ─────
 
 /// A start refused before the deadline answers 422 with that refusal.

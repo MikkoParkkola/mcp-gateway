@@ -81,6 +81,8 @@ struct State {
     /// The row has opened the gate.
     gate_open: bool,
     probes: usize,
+    /// The protected paths of the last scripted host answer.
+    asked_with: Vec<PathBuf>,
     starts: usize,
     starts_finished: usize,
     reaps: usize,
@@ -153,6 +155,10 @@ pub(crate) fn probes() -> usize {
     STATE.with_borrow(|state| state.probes)
 }
 
+pub(crate) fn asked_with() -> Vec<PathBuf> {
+    STATE.with_borrow(|state| state.asked_with.clone())
+}
+
 pub(crate) fn starts() -> usize {
     STATE.with_borrow(|state| state.starts)
 }
@@ -170,10 +176,11 @@ pub(crate) fn started_with() -> Vec<(Target, Vec<PathBuf>)> {
 }
 
 /// The scripted host answer, when the row scripted one.
-pub(super) fn host() -> Option<Result<(), Refusal>> {
+pub(super) fn host(protected: &[PathBuf]) -> Option<Result<(), Refusal>> {
     STATE.with_borrow_mut(|state| {
         let answer = state.host.as_mut()?.pop_front()?;
         state.probes += 1;
+        state.asked_with = protected.to_vec();
         Some(answer)
     })
 }
