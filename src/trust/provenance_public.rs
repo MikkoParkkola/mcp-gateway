@@ -727,7 +727,7 @@ mod kid_tests;
 #[path = "provenance_ml_dsa_tests.rs"]
 mod ml_dsa_tests;
 #[cfg(test)]
-#[path = "provenance_ml_dsa_test_support.rs"]
+#[path = "provenance_ml_dsa_test_support_tests.rs"]
 pub(crate) mod test_support;
 #[cfg(test)]
 #[path = "provenance_public_tests.rs"]
