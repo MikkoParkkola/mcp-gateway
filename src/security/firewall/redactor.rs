@@ -60,6 +60,10 @@ pub struct Redactor {
 /// value only, so [`Redactor::spans_of`] answers for it.
 const AWSSK: usize = CREDENTIAL_PATTERNS.len();
 
+/// The index of [`quoted::NAME_PATTERN`], the last rule. Its span is the value
+/// only, and the walks over raw JSON text do not run it.
+const QUOTED_NAME: usize = AWSSK + 1;
+
 /// The connection-string rule's prefix. The barrier [`Spliced`] writes
 /// tracks the same schemes byte by byte; a test pins the lists.
 macro_rules! connection_prefix {
@@ -185,7 +189,7 @@ impl Redactor {
         let descriptions: Vec<&'static str> = CREDENTIAL_PATTERNS
             .iter()
             .map(|(_, d)| *d)
-            .chain([awssk::DESCRIPTION])
+            .chain([awssk::DESCRIPTION, quoted::NAME_DESCRIPTION])
             .collect();
         let regexes: Vec<Regex> = patterns
             .iter()
@@ -206,12 +210,12 @@ impl Redactor {
     }
 
     /// Every pattern the redactor compiles, in index order: the constant
-    /// table, then the AWS secret-key rule built from its alias list. The
-    /// reviewed-pattern pin reads this, so no pattern reaches the matcher
-    /// unreviewed.
+    /// table, then the AWS secret-key rule built from its alias list, then the
+    /// quoted-name rule. The reviewed-pattern pin reads this, so no pattern
+    /// reaches the matcher unreviewed.
     pub(crate) fn pattern_texts() -> Vec<String> {
         (CREDENTIAL_PATTERNS.iter().map(|(p, _)| (*p).to_owned()))
-            .chain([awssk::pattern()])
+            .chain([awssk::pattern(), quoted::NAME_PATTERN.to_owned()])
             .collect()
     }
 
@@ -360,6 +364,9 @@ impl Redactor {
         if idx == AWSSK {
             return awssk::spans(&self.regexes[idx], text);
         }
+        if idx == QUOTED_NAME {
+            return self.quoted_name_spans(text);
+        }
         let mut spans = overlapping_spans(&self.regexes[idx], text);
         if idx == AWS_ACCESS_KEY_RULE {
             spans.retain(|&(start, end)| {
@@ -408,6 +415,7 @@ impl Redactor {
     ) -> JsonText {
         let literals = json_literal::string_literals(text);
         let found_by: Vec<(usize, Vec<(usize, usize)>)> = (self.set.matches(text).iter())
+            .filter(|&idx| idx != QUOTED_NAME)
             .map(|idx| {
                 (
                     idx,
@@ -574,7 +582,7 @@ impl Redactor {
                 .set
                 .matches_at(near, lit.start())
                 .into_iter()
-                .filter(|&idx| idx != AWSSK)
+                .filter(|&idx| idx != AWSSK && idx != QUOTED_NAME)
                 .any(|idx| {
                     self.regexes[idx]
                         .find_at(near, lit.start())
@@ -709,7 +717,8 @@ const OVERLAP_WINDOW: usize = 256;
 /// characters, 40 bytes in UTF-8. Every other pattern's classes exclude `"`,
 /// so its match ends inside the key. The AWS secret-key rule also names a quote,
 /// but its span is a value that must start inside the key, read from the key's
-/// own start by `match_starts_in`. The b2 tests pin which patterns can
+/// own start by `match_starts_in`. The quoted-name rule names one too, and never
+/// runs on raw JSON text. The b2 tests pin which patterns can
 /// match a quote, and the reviewed pattern text this bound was argued for.
 const KEY_MATCH_TAIL: usize = 64;
 

@@ -7,7 +7,8 @@
 //! redact more.
 
 use super::{
-    API_KEY_RULE, AWSSK, JsonText, Redactor, Site, merge_spans, rename_keys, replace_spans,
+    API_KEY_RULE, AWSSK, JsonText, QUOTED_NAME, Redactor, Site, awssk, merge_spans, overlapping_by,
+    rename_keys, replace_spans,
 };
 use crate::security::firewall::Finding;
 use crate::security::firewall::json_literal::{self, decoded, escape_at};
@@ -17,7 +18,22 @@ use crate::security::firewall::json_literal::{self, decoded, escape_at};
 const DEPTH: usize = 3;
 
 /// The rules read in decoded text.
-pub(super) const RULES: [usize; 2] = [API_KEY_RULE, AWSSK];
+pub(super) const RULES: [usize; 3] = [API_KEY_RULE, AWSSK, QUOTED_NAME];
+
+/// The generic API-key rule with the name itself in quotes, the value in a
+/// group. A rule apart from it: on a document's raw text it would match every
+/// ordinary member from inside its key, so the walks leave it out. They pair
+/// members by name, and this pass reads the literals.
+pub(super) const NAME_PATTERN: &str = concat!(
+    "(?i)(?:",
+    api_key_names!(),
+    r#")['"]\s*[:=]\s*['"]("#,
+    api_key_value!(),
+    r#")['"]"#
+);
+
+/// The description of [`NAME_PATTERN`].
+pub(super) const NAME_DESCRIPTION: &str = "Generic API Key with a quoted name";
 
 /// One match, in bytes of the text it is read from.
 struct Hit {
@@ -60,7 +76,13 @@ impl Redactor {
     ) -> Option<String> {
         let (mut ranges, mut rules, mut in_key) = (Vec::new(), Vec::new(), false);
         for lit in json_literal::literals(text) {
-            let hits = self.quoted_hits(&text[lit.start()..lit.end()], DEPTH);
+            let content = &text[lit.start()..lit.end()];
+            let hits = if content.contains('\\') {
+                self.quoted_hits(content, DEPTH)
+            } else {
+                // The walk ran the other rules on these bytes.
+                self.hits(&[QUOTED_NAME], content)
+            };
             if hits.is_empty()
                 || (!lit.key && decoded(text, &lit).is_some_and(|value| exempt(&value)))
             {
@@ -101,19 +123,49 @@ impl Redactor {
         }
         let text = unescaped(content);
         let mut hits = self.quoted_hits(&text, depth - 1);
-        for rule in RULES {
+        hits.extend(self.hits(&RULES, &text));
+        if !hits.is_empty() {
+            to_raw(content, &mut hits);
+        }
+        hits
+    }
+
+    /// What `rules` match in `text`, read as it is.
+    fn hits(&self, rules: &[usize], text: &str) -> Vec<Hit> {
+        let mut hits = Vec::new();
+        for &rule in rules {
             work::scanned(text.len());
-            let spans = self.spans_of(rule, &text, &|_| false);
+            let spans = self.spans_of(rule, text, &|_| false);
             hits.extend(
                 spans
                     .into_iter()
                     .map(|(start, end)| Hit { start, end, rule }),
             );
         }
-        if !hits.is_empty() {
-            to_raw(content, &mut hits);
-        }
         hits
+    }
+
+    /// The values [`NAME_PATTERN`] labels in `text`, without those the AWS
+    /// rule takes: `aws_secret_key` is a name of both, and one secret is
+    /// reported once.
+    pub(super) fn quoted_name_spans(&self, text: &str) -> Vec<(usize, usize)> {
+        let mut found = Vec::new();
+        overlapping_by(text, |at| {
+            let caps = self.regexes[QUOTED_NAME].captures_at(text, at)?;
+            let (whole, value) = (caps.get(0)?, caps.get(1)?);
+            found.push((value.start(), value.end()));
+            Some((whole.start(), whole.end()))
+        });
+        if !found.is_empty() {
+            // Both lists are in text order, so one sweep compares them.
+            let aws = awssk::spans(&self.regexes[AWSSK], text);
+            let mut aws = aws.into_iter().peekable();
+            found.retain(|span| {
+                while aws.next_if(|other| other < span).is_some() {}
+                aws.peek() != Some(span)
+            });
+        }
+        found
     }
 }
 

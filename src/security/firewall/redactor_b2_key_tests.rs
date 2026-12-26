@@ -401,6 +401,11 @@ fn p2_the_patterns_are_the_reviewed_ones() {
         .into_iter()
         .map(str::to_owned)
         .chain([aws])
+        // The walks over raw JSON text skip this one, so no key bound applies.
+        .chain([
+            r#"(?i)(?:api[_-]?key|apikey|secret[_-]?key)['"]\s*[:=]\s*['"]([A-Za-z0-9+/=]{20,})['"]"#
+                .to_owned(),
+        ])
         .collect();
     let live = Redactor::pattern_texts();
     assert_eq!(
@@ -411,7 +416,10 @@ fn p2_the_patterns_are_the_reviewed_ones() {
     let names: Vec<&str> = CREDENTIAL_PATTERNS
         .iter()
         .map(|(_, name)| *name)
-        .chain(["AWS Secret Access Key"])
+        .chain([
+            "AWS Secret Access Key",
+            "Generic API Key with a quoted name",
+        ])
         .collect();
     assert_eq!(names.len(), live.len(), "every compiled pattern has a name");
     let mut crossers = Vec::new();
@@ -444,10 +452,12 @@ fn p2_the_patterns_are_the_reviewed_ones() {
         [
             "Generic API Key in key=value",
             "Database Connection String",
-            "AWS Secret Access Key"
+            "AWS Secret Access Key",
+            "Generic API Key with a quoted name"
         ],
         "a pattern that can match a quote needs its bound: the first two in `KEY_MATCH_TAIL`, \
-         the AWS rule in its own key window (its span is a value, read from the key's start)"
+         the AWS rule in its own key window (its span is a value, read from the key's start); \
+         the last is never run on raw JSON text"
     );
 }
 

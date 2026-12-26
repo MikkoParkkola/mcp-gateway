@@ -190,12 +190,10 @@ fn r2a_r2b_member_in_compact_and_pretty_text() {
 
 #[test]
 fn r2c_member_is_the_only_secret_in_the_leaf() {
-    // No raw pattern matches this text: ruling A must still admit it.
+    // No rule the walk runs matches this text: ruling A must still admit it.
     let text = serde_json::to_string(&json!({ "secret_key": class_value(40) })).expect("json");
-    assert!(
-        redactor().credential_spans(&text).is_empty(),
-        "no raw span on base"
-    );
+    let matched: Vec<usize> = redactor().set.matches(&text).into_iter().collect();
+    assert_eq!(matched, [QUOTED_NAME], "only the rule the walk skips");
     assert_members_redacted(&text, &["/secret_key"]);
 }
 
