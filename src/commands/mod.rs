@@ -603,10 +603,16 @@ fn tls_issue_client(
     match CertGenerator::issue_leaf(&params, &ca_cert_pem, &ca_key_pem) {
         Ok(cert) => {
             if let Err(e) = CertGenerator::write_to_dir(&cert, out, &stem) {
+                let remedy = if matches!(e, mcp_gateway::Error::ConfigValidation(_)) {
+                    "The files are named after --cn; choose a --cn that is also a valid file name."
+                        .to_owned()
+                } else {
+                    out_writable(out)
+                };
                 return fail(
                     CliExit::LocalFailure,
                     &format!("Failed to write client cert files: {e}"),
-                    &out_writable(out),
+                    &remedy,
                 );
             }
             println!("  Cert: {}", out.join(format!("{stem}.crt")).display());

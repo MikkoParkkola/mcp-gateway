@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Top-level mTLS configuration block.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MtlsConfig {
     /// Enable mTLS support.
@@ -145,6 +145,22 @@ pub struct ToolScopeConfig {
 
     /// Tool name patterns.  Supports `"*"` wildcard and glob variants.
     pub tools: Vec<String>,
+}
+
+/// Written by hand so a config built in code is as strict as one read from a
+/// file; a derived default would not require a client certificate.
+impl Default for MtlsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            server_cert: String::new(),
+            server_key: String::new(),
+            ca_cert: String::new(),
+            require_client_cert: default_require_client_cert(),
+            crl_path: None,
+            policies: Vec::new(),
+        }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
