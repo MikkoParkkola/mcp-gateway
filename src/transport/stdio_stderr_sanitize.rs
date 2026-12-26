@@ -151,12 +151,13 @@ fn mask_padded(run: &str, rest: &str) -> String {
 }
 
 /// Whether a token is over where `rest` begins, past any quote or sentence
-/// mark. If not, the `=` before `rest` led to a value and is no padding.
+/// mark. If not, the `=` before `rest` led to a value and is no padding. A `/`
+/// ends no token: `NAME=/path` is a name and its value.
 fn token_ends(rest: &str) -> bool {
     rest.trim_start_matches(['"', '\'', '`', '\\', '.', ':'])
         .chars()
         .next()
-        .is_none_or(|c| c.is_whitespace() || ",;)]}<>&|".contains(c))
+        .is_none_or(|c| c.is_whitespace() || ",;)]}<>&|?#".contains(c))
 }
 
 /// Whether a padded run is whole base64 of 40 characters or more. Both cases
@@ -364,6 +365,8 @@ mod tests {
             for line in [
                 "post https://example.invalid/hooks/KEY failed",
                 "post https://example.invalid/hooks/KEY",
+                "post https://example.invalid/hooks/KEY?x=1",
+                "post https://example.invalid/hooks/KEY#part",
                 r#"{"unlisted": "KEY", "port": 3}"#,
                 "got 'KEY'.",
                 "bad value KEY: refused",
@@ -380,6 +383,7 @@ mod tests {
         for line in [
             "Some_Long_Variable_Name_For_The_Listeners_A=on",
             "Some_Long_Variable_Name_For_The_Listeners_A=\"on\"",
+            "Some_Long_Variable_Name_For_The_Listeners_A=/path",
             "Some_Long_Variable_Name_For_The_Listeners_A==",
             "Some_Long_Variable_Names_For_The_Listeners==on",
         ] {
