@@ -43,30 +43,39 @@ fn documents(body: &str) -> [String; 2] {
 
 /// Redacts `sent` twice. Pass one must give `want` and one finding per entry
 /// of `endings`, in order; pass two must have nothing left to do. A failure
-/// prints only the start, since a padded text is huge.
+/// names the caller's line, `row` and numbers, never the text or a finding.
+#[track_caller]
 fn assert_delivers(sent: &str, want: &str, endings: &[&str], row: &str) {
     let (found, once) = scan(&json!(sent));
-    let start: String = once.to_string().chars().take(300).collect();
-    assert!(once == json!(want), "{row}: got {start}");
-    assert_eq!(found.len(), endings.len(), "{row}: {found:?}");
-    for (finding, ending) in found.iter().zip(endings) {
-        assert!(finding.ends_with(ending), "{row}: {finding}");
+    let got = once.as_str().unwrap_or_default();
+    let pairs = got.bytes().zip(want.bytes());
+    let same = pairs.take_while(|(a, b)| a == b).count();
+    let (is, wanted) = (got.len(), want.len());
+    assert!(
+        once == json!(want),
+        "{row}: {is} bytes, wanted {wanted}, first {same} alike"
+    );
+    assert_eq!(found.len(), endings.len(), "{row}: number of findings");
+    for (index, (finding, ending)) in found.iter().zip(endings).enumerate() {
+        assert!(finding.ends_with(ending), "{row}: finding {index}");
     }
     let (more, twice) = scan(&once);
-    assert!(more.is_empty(), "{row}: pass two reports {more:?}");
+    assert_eq!(more.len(), 0, "{row}: pass two reports findings");
     assert!(twice == once, "{row}: pass two rewrote the text");
 }
 
 /// The same check with `sent` and `want` as the escaped content of a `log`
 /// member, in both sizes of document.
+#[track_caller]
 fn assert_literal(sent: &str, want: &str, endings: &[&str]) {
+    let row = format!("a literal of {} bytes", sent.len());
     let holding = |content: &str| documents(&format!(r#""log":"{content}","n":1"#));
     for (before, after) in holding(sent).iter().zip(&holding(want)) {
         for text in [before, after] {
             let read: Result<Value, _> = serde_json::from_str(text);
-            assert!(read.is_ok(), "{sent}: not valid JSON on both sides");
+            assert!(read.is_ok(), "{row}: not valid JSON on both sides");
         }
-        assert_delivers(before, after, endings, sent);
+        assert_delivers(before, after, endings, &row);
     }
 }
 
@@ -98,6 +107,7 @@ fn an_unquoted_assignment_matches_as_in_plain_text() {
 
 /// Both rules on a quoted value respelled by `escape`, then the AWS rule on
 /// the same value bare.
+#[track_caller]
 fn assert_escaped_values(escape: impl Fn(&str) -> String) {
     assert_literal(
         &format!(r#"api_key: \"{}\"."#, escape(&generic())),
@@ -168,12 +178,13 @@ fn text_around_the_secret_keeps_its_escapes() {
 }
 
 /// Nothing happens to a `log` member the caller exempts.
+#[track_caller]
 fn assert_exempt_kept(log: &str) {
     for text in documents(&format!(r#""log":"{}","n":1"#, raw(log))) {
         let mut leaf = json!(text);
         let found = Redactor::new().scan_and_redact_unless(&mut leaf, &|s| s == log);
-        assert!(found.is_empty(), "{log}: {found:?}");
-        assert!(leaf == json!(text), "{log}: the exemption was ignored");
+        assert_eq!(found.len(), 0, "an exempt value was reported");
+        assert!(leaf == json!(text), "the exemption was ignored");
     }
 }
 
@@ -205,11 +216,13 @@ fn a_rule_hit_raw_and_quoted_reports_once() {
 
 /// `line` around `sent`, then around `want`, as an encoder that also escapes
 /// `/` writes it: in plain text, in a document's string and one level deeper.
+#[track_caller]
 fn assert_escaped_slashes(sent: &str, want: &str, endings: &[&str]) {
     let encoded = |text: &str| raw(text).replace('/', r"\/");
     let once = |secret: &str| encoded(&format!("sent {secret} end"));
     let twice = |secret: &str| encoded(&format!(r#"{{"note":"{}","n":1}}"#, once(secret)));
-    assert_delivers(&once(sent), &once(want), endings, sent);
+    let row = format!("plain text around {} bytes", sent.len());
+    assert_delivers(&once(sent), &once(want), endings, &row);
     assert_literal(&once(sent), &once(want), endings);
     assert_literal(&twice(sent), &twice(want), endings);
 }
@@ -316,14 +329,15 @@ fn an_escaped_assignment_in_plain_text_is_redacted() {
     let cut = |log: &str| format!(r#"{{"log":"{log}","n":"#);
     let line = |log: &str| format!(r"C:\new\u00zz {log} \q");
     let forms: [&dyn Fn(&str) -> String; 2] = [&cut, &line];
-    for form in forms {
+    for (index, form) in forms.iter().enumerate() {
+        let row = format!("form {index}");
         let sent = form(&format!(r#"api_key=\"{}\" end"#, generic()));
         let want = form(&format!("{REDACTED} end"));
-        assert_delivers(&sent, &want, &[API_KEY_DESCRIPTION], &sent);
+        assert_delivers(&sent, &want, &[API_KEY_DESCRIPTION], &row);
         let label = |value: &str| form(&format!(r#"aws_secret_access_key=\"{value}\" end"#));
-        assert_delivers(&label(&aws()), &label(REDACTED), &[RULE], "the AWS rule");
+        assert_delivers(&label(&aws()), &label(REDACTED), &[RULE], &row);
         let name = |value: &str| form(&format!(r#"\"api_key\": \"{value}\" end"#));
-        assert_delivers(&name(&generic()), &name(REDACTED), &[QUOTED], "a name");
+        assert_delivers(&name(&generic()), &name(REDACTED), &[QUOTED], &row);
     }
 }
 
@@ -358,8 +372,9 @@ fn two_rules_that_overlap_raw_and_decoded_leave_one_marker() {
 fn an_escaped_assignment_is_found_on_every_plain_text_route() {
     let secret = format!(r#"api_key=\"{}\""#, generic());
     let (found, out) = scan(&json!({ format!("at {secret} end"): 1 }));
-    assert_eq!(out, json!({ format!("at {REDACTED} end"): 1 }));
-    assert_eq!(found.len(), 1, "{found:?}");
+    let want = json!({ format!("at {REDACTED} end"): 1 });
+    assert!(out == want, "the key is not as wanted");
+    assert_eq!(found.len(), 1);
     let spans = Redactor::new().credential_spans(&format!("at {secret} end"));
     assert_eq!(spans, [(3, 3 + secret.len())]);
 }
@@ -371,9 +386,10 @@ fn plain_text_with_backslashes_and_no_secret_is_left_as_sent() {
         r#"grep \"api_key\" \\host\share"#,
         r#"api_key=\"${API_KEY}\" \x \u12"#,
     ] {
-        assert_delivers(text, text, &[], text);
+        let row = format!("a text of {} bytes", text.len());
+        assert_delivers(text, text, &[], &row);
         let key = json!({ text: 1 });
-        assert_eq!(scan(&key), (Vec::new(), key.clone()));
+        assert!(scan(&key) == (Vec::new(), key.clone()), "{row}, as a key");
     }
 }
 
@@ -381,12 +397,13 @@ fn plain_text_with_backslashes_and_no_secret_is_left_as_sent() {
 fn a_quoted_name_in_plain_text_is_redacted() {
     for quote in ['"', '\''] {
         for sign in [":", ": ", "=", " = "] {
-            for name in ["api_key", "X-Api-Key", "secretKey"] {
+            let names = ["api_key", "X-Api-Key", "secretKey"];
+            for (index, name) in names.iter().enumerate() {
                 let line = |value: &str| {
                     format!("sent {{{quote}{name}{quote}{sign}{quote}{value}{quote}}} ok")
                 };
-                let sent = line(&generic());
-                assert_delivers(&sent, &line(REDACTED), &[QUOTED], &sent);
+                let row = format!("quote {quote}, sign {sign:?}, name {index}");
+                assert_delivers(&line(&generic()), &line(REDACTED), &[QUOTED], &row);
             }
         }
     }
@@ -449,7 +466,8 @@ fn ordinary_json_and_prose_do_not_match() {
         format!(r#"Set "api_key" as the guide at {value} says"#),
     ] {
         let line = format!("see {{{text}}} there");
-        assert_delivers(&line, &line, &[], &text);
+        let row = format!("a text of {} bytes", text.len());
+        assert_delivers(&line, &line, &[], &row);
         assert_literal(&raw(&line), &raw(&line), &[]);
     }
 }
@@ -493,8 +511,8 @@ fn plain_text_routes_get_the_value_alone() {
     );
     let needle = [value[..10].to_owned()];
     let out = crate::security::secret_redaction::redact_untruncated(&text, &needle, &[]);
-    assert!(!out.contains(&value[10..]), "the rest was left: {out}");
+    assert!(!out.contains(&value[10..]), "the rest was left");
     let read: Value = serde_json::from_str(&out).expect("readable JSON");
     assert_eq!(read["n"], 1);
-    assert!(read["api_key"].is_string(), "{out}");
+    assert!(read["api_key"].is_string(), "the member is no string");
 }
