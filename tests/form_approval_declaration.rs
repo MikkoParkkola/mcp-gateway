@@ -276,7 +276,9 @@ async fn a_background_task_does_not_declare_the_form() {
     params["task"] = json!({});
     let mut capabilities = form();
     capabilities["extensions"] = json!({"io.modelcontextprotocol/tasks": {}});
-    let created = client.call(declaring(params, &capabilities)).await;
+    let mut params = declaring(params, &capabilities);
+    params["_meta"]["io.mcp-gateway/idempotency-key"] = json!("form-task");
+    let created = client.call(params).await;
     assert_eq!(
         created.pointer("/result/resultType"),
         Some(&json!("task")),
