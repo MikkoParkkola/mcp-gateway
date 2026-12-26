@@ -66,7 +66,7 @@ async fn both_reference_forms_reach_the_provider_as_their_values() {
         assert_eq!(form["client_id"], "app-1234", "written as {id}");
         assert_eq!(
             form["client_secret"], "value-of-the-secret",
-            "written as {secret}"
+            "written as {id}"
         );
     }
 }
