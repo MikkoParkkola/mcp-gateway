@@ -15,6 +15,11 @@ use crate::gateway::test_helpers::write_owner_only;
 /// The load of one HTTP backend `signed` with `settings` (YAML lines under
 /// it) and an env file holding `vars`; the refusal's text when it fails.
 fn load(settings: &str, vars: &str) -> Result<Config, String> {
+    evaluated(settings, vars).map(|loaded| loaded.config)
+}
+
+/// [`load`], with the variables it was evaluated against.
+fn evaluated(settings: &str, vars: &str) -> Result<super::Evaluated, String> {
     let dir = tempfile::tempdir().unwrap();
     let env = dir.path().join("vars.env");
     write_owner_only(&env, vars).unwrap();
@@ -25,9 +30,7 @@ fn load(settings: &str, vars: &str) -> Result<Config, String> {
         env.display()
     );
     write_owner_only(&file, text).unwrap();
-    Config::load_evaluated(Some(&file))
-        .map(|loaded| loaded.config)
-        .map_err(|error| error.to_string())
+    Config::load_evaluated(Some(&file)).map_err(|error| error.to_string())
 }
 
 /// A backend about to be written, its `oauth` block switched on or off.
@@ -120,9 +123,11 @@ fn a_refused_reference_never_shows_a_value() {
 fn a_filled_in_token_that_starts_like_a_reference_loads() {
     let settings = "auth:\n  enabled: true\n  bearer_token: 'env:OREF_BEARER'\n";
     let held = "env:held-7d20c9b4e6f81a35d2c7b90e4f61";
-    let config = load(settings, &format!("OREF_BEARER={held}\n"))
+    let loaded = evaluated(settings, &format!("OREF_BEARER={held}\n"))
         .unwrap_or_else(|refusal| panic!("the load is refused: {refusal}"));
-    assert_eq!(config.auth.bearer_token.as_deref(), Some(held));
+    // The config keeps the reference here, so that it is not followed twice.
+    let token = loaded.config.auth.resolve_bearer_token(&loaded.overlay);
+    assert_eq!(token.expect("resolves").as_deref(), Some(held));
 }
 
 /// Adds to the files `parsed_with` left in `root`.
