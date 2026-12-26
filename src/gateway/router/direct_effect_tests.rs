@@ -663,3 +663,9 @@ async fn a_direct_cached_failure_records_the_callers_slot_effect() {
 #[cfg(tp1)]
 #[path = "direct_effect_replay_tests.rs"]
 mod replay;
+
+// An answer that cannot be read names no URL key to the caller.
+#[cfg(tp1)]
+#[cfg(feature = "firewall")]
+#[path = "url_key_answer_tests.rs"]
+mod url_key_answer;

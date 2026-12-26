@@ -410,7 +410,12 @@ fn pinned_cache(ca_pem: &str) -> JwksCache {
 /// The fetch failed because the redirect policy refused a hop, not because a
 /// server was unreachable or TLS failed.
 fn refused_redirect<T>(result: &Result<T, OidcError>) -> bool {
-    matches!(result, Err(OidcError::HttpError(e)) if e.is_redirect())
+    let Err(OidcError::HttpError(error)) = result else {
+        return false;
+    };
+    std::error::Error::source(error)
+        .and_then(|cause| cause.downcast_ref::<reqwest::Error>())
+        .is_some_and(reqwest::Error::is_redirect)
 }
 
 /// MIK-8281 OIDCPIN.1: a discovery URL that redirects to a different origin

@@ -54,6 +54,7 @@ use super::{
 };
 use crate::gateway::oauth::GatewayKeyPair;
 use crate::key_server::oidc::VerifiedIdentity;
+use crate::security::safe_reqwest_message;
 
 /// RFC 8693 §2.1 grant type identifier.
 const GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
@@ -340,7 +341,15 @@ impl TokenExchangeStrategy {
             .form(&form)
             .send()
             .await
-            .map_err(|e| PropagationError::Refuse(format!("token-exchange request failed: {e}")))?;
+            .map_err(|e| {
+                // One wording for every failed send: a stored refusal is
+                // compared with a live one, and whether an old connection
+                // broke or a new one was refused is chance.
+                PropagationError::Refuse(format!(
+                    "token-exchange request failed: {}",
+                    e.without_url()
+                ))
+            })?;
 
         if resp.status().is_redirection() {
             return Err(PropagationError::Refuse(format!(
@@ -357,7 +366,10 @@ impl TokenExchangeStrategy {
         }
 
         let body: TokenExchangeResponseBody = resp.json().await.map_err(|e| {
-            PropagationError::Refuse(format!("token-exchange response unparsable: {e}"))
+            PropagationError::Refuse(safe_reqwest_message(
+                "token-exchange response unparsable",
+                &e,
+            ))
         })?;
         if body.access_token.trim().is_empty() {
             return Err(PropagationError::Refuse(
