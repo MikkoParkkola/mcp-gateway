@@ -541,9 +541,10 @@ fn a_mounted_volume_whose_plain_tries_are_refused_is_forced_inside_the_bound() {
             log = log.display()
         ),
     );
-    // The teardown's own budgets: 10 s for the plain tries, 5 s forced.
-    refusing.detach = Duration::from_secs(10);
-    refusing.forced = Duration::from_secs(5);
+    // The teardown's own budgets.
+    refusing.detach = tool.detach;
+    refusing.forced = tool.forced;
+    refusing.info = tool.info;
     let started = std::time::Instant::now();
     let detached = image.detach(&refusing);
     let elapsed = started.elapsed();
@@ -553,10 +554,15 @@ fn a_mounted_volume_whose_plain_tries_are_refused_is_forced_inside_the_bound() {
     let tries = std::fs::read_to_string(&log).unwrap_or_default();
     let (before, forced) = forced_in(&tries);
     assert_eq!(detached, Detached::Forced, "{tries}");
-    assert!(before > 3, "plain tries for the whole budget: {tries}");
+    // How many fit the budget depends on how busy the Mac is.
+    assert!(before >= 1, "a plain try came first: {tries}");
     assert_eq!(forced, 1, "then one forced: {tries}");
     assert!(
-        elapsed < Duration::from_secs(22),
+        elapsed >= tool.detach,
+        "forced only after the plain budget: {elapsed:?}"
+    );
+    assert!(
+        elapsed < crate::preview_sandbox::MACOS_END_CAP,
         "inside the teardown's bound: {elapsed:?}"
     );
     assert!(!path.exists(), "then the folder is removed");
@@ -724,7 +730,7 @@ fn a_disk_no_detach_frees_is_kept_inside_the_bound() {
         assert!(line.contains(part), "{part} in {line}");
     }
     assert!(
-        elapsed < Duration::from_secs(22),
+        elapsed < crate::preview_sandbox::MACOS_END_CAP,
         "inside the teardown's bound: {elapsed:?}"
     );
     assert_ne!(retried, Detached::Failed, "a later call detaches it");

@@ -5,7 +5,9 @@
 use std::time::Instant;
 
 use super::super::home::{ImageDisk, PreviewDir, Unheld};
-use super::{Hdiutil, Image, Output, Ran, finish, gone, listed_by, plain_tries};
+use super::{
+    Hdiutil, Image, Output, Ran, finish, gone, listed_by, plain_tries, without_disk_names,
+};
 use crate::preview_sandbox::Refusal;
 
 /// The step a refused create is told as.
@@ -34,7 +36,10 @@ pub(crate) fn make_home(
     if !refused_busy(&refusal) || !matches!(first.try_exists(), Ok(false)) {
         return Err(refusal);
     }
-    std::thread::sleep(tool.pause);
+    // Asked on both sides of the pause: no wait for a home nobody wants.
+    if wanted() {
+        std::thread::sleep(tool.pause);
+    }
     if !wanted() {
         return Err(refusal);
     }
@@ -67,7 +72,11 @@ pub(super) fn create(tool: &Hdiutil, image: &std::path::Path) -> Result<(), Stri
         return Ok(());
     }
     let ended = ran.told(began);
-    if String::from_utf8_lossy(&errors.bytes).contains(BUSY) {
+    let words = String::from_utf8_lossy(&errors.bytes);
+    // The log alone gets all of them; the user is told the rest.
+    let logged = without_disk_names(&words);
+    tracing::info!(%ended, hdiutil = %logged, "creating a preview's home image failed");
+    if words.contains(BUSY) {
         Err(format!("{CREATING} ({BUSY}, {ended})"))
     } else {
         Err(format!("{CREATING} ({ended})"))

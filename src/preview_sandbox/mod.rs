@@ -319,8 +319,8 @@ pub(crate) const REFUSED_AT: &str = "preview-sandbox: refused at ";
 pub(crate) const TEARDOWN_CAP: Duration = Duration::from_secs(5);
 
 /// How long a macOS preview's end may take, each of its steps at its own
-/// limit; a row adds them up.
-#[cfg(any(test, all(target_os = "macos", feature = "webui")))]
+/// limit; a row adds them up, on every Unix.
+#[cfg(any(all(test, unix), all(target_os = "macos", feature = "webui")))]
 pub(crate) const MACOS_END_CAP: Duration = Duration::from_secs(52);
 
 /// A start refused once `unshare` existed: the refusal, and the killed
