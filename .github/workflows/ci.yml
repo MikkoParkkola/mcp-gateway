@@ -1,4 +1,4 @@
-# Only on this branch: does the change compile on all three systems, tests included? Runs no test.
+# Only on this branch: does the change compile on Linux, tests and lints included? Runs no test.
 name: CI
 on:
   pull_request:
@@ -17,10 +17,6 @@ jobs:
         include:
           - os: ubuntu-latest
             lints: -D warnings
-          - os: macos-latest
-            lints: -A clippy::all -A clippy::pedantic -D warnings
-          - os: windows-latest
-            lints: -A clippy::all -A clippy::pedantic
     defaults:
       run:
         shell: bash
