@@ -73,6 +73,13 @@ fn creates(log: &std::path::Path) -> Vec<String> {
 fn a_create_refused_once_as_busy_is_made_in_a_new_folder() {
     let (_temp, root, tool, log) = creating(&format!("[ $n = 1 ] && {{ {BUSY}; }}"), FREES);
     let text = refused(&root, &tool, true);
+    // The refused attach keeps the second folder, its mount point with mode
+    // 0000: opened up, so the temporary tree can be removed after the row.
+    std::fs::set_permissions(
+        root.path().join("g/n-2/home"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .expect("the kept mount point");
     assert_eq!(creates(&log), ["n", "n-2"], "{:?}", calls(&log));
     assert!(!root.path().join("g/n").exists(), "the first folder went");
     let told = "attaching the preview home image (exit status: 1 after ";
