@@ -344,6 +344,17 @@ mod tests {
         format!("http://{addr}")
     }
 
+    #[tokio::test]
+    async fn a_stats_answer_over_16_mib_is_refused() {
+        let over = 16 * 1024 * 1024 + 1;
+        let base = crate::test_big_answer::serve(200, over, |_| "{}".to_string()).await;
+        let client = stats_client().expect("client");
+        let refused = stats_outcome(&client, &base, crate::cli::output::Render::Text)
+            .await
+            .expect_err("over the limit");
+        assert!(refused.contains("16 MiB"), "{refused}");
+    }
+
     /// The gateway stub: POST `/mcp` answers the stats payload.
     fn stats_stub() -> axum::Router {
         axum::Router::new().route(

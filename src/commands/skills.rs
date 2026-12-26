@@ -502,6 +502,18 @@ mod redirect_tests {
         (base, hits)
     }
 
+    #[tokio::test]
+    async fn a_skill_file_over_16_mib_is_refused() {
+        let skill = "---\nname: big\ndescription: big\n---\nbody\n";
+        let over = 16 * 1024 * 1024 + 1;
+        let base = crate::test_big_answer::serve(200, over, |_| skill.to_string()).await;
+        let client = skill_fetch_client().expect("client");
+        let refused = fetch_skill_from_url(&client, &format!("{base}/SKILL.md"))
+            .await
+            .expect_err("over the limit");
+        assert!(refused.contains("16 MiB"), "{refused}");
+    }
+
     /// T16 (RED): a 302 on the skill URL is reported, not followed.
     #[tokio::test]
     async fn skill_fetch_reports_a_redirect_without_following_it() {

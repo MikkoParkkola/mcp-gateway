@@ -379,6 +379,26 @@ mod redirect_tests {
         format!("http://{addr}")
     }
 
+    #[tokio::test]
+    async fn an_answer_over_16_mib_fails_both_probes() {
+        let over = 16 * 1024 * 1024 + 1;
+        let health = r#"{"status":"healthy","version":"1.0.0"}"#;
+        let base = crate::test_big_answer::serve(200, over, |_| health.to_string()).await;
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("client");
+        let probe = probe_gateway_health(&client, &base).await;
+        assert!(!probe.gateway_detected, "an oversized answer is no gateway");
+        let shown = format!("{:?}", probe.result);
+        assert!(shown.contains("16 MiB"), "{shown}");
+        let Err(refused) = post_mcp_probe(&client, &base, Value::Null, None).await else {
+            panic!("the MCP probe read an oversized answer")
+        };
+        let shown = format!("{refused:?}");
+        assert!(shown.contains("16 MiB"), "{shown}");
+    }
+
     /// A counting listener; returns its base URL and hit count.
     async fn serve_counter() -> (String, Arc<AtomicUsize>) {
         let hits = Arc::new(AtomicUsize::new(0));

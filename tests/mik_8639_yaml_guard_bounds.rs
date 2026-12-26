@@ -342,6 +342,63 @@ fn many_documents_accepted() {
     );
 }
 
+/// Small texts of many tiny items, each over the memory budget.
+#[test]
+fn texts_made_of_tiny_items_are_refused() {
+    let scalars = format!("[{}]", vec!["a"; 2_000_000].join(","));
+    let mappings = format!("[{}]", vec!["{a: 1}"; 400_000].join(","));
+    let blank = format!("{}a: 1\n", "\n".repeat(15 * 1024 * 1024));
+    for (input, what) in [
+        (scalars, "scalars"),
+        (mappings, "one-entry mappings"),
+        (blank, "blank lines"),
+    ] {
+        let err = refused(&input, what);
+        assert!(err.to_string().contains("640 MiB"), "{what}: {err}");
+    }
+}
+
+/// The budget is one total for the stream: no document resets it.
+#[test]
+fn a_stream_of_tiny_documents_is_refused() {
+    let input = "---\na: 1\n".repeat(400_000);
+    let first = yaml::documents(&input).next().expect("one reading");
+    let err = first.expect_err("over the budget");
+    assert!(err.to_string().contains("640 MiB"), "{err}");
+}
+
+/// ACCEPTED: 1.7 million scalars are just inside the budget.
+#[test]
+fn a_document_just_inside_the_budget_loads() {
+    let input = format!("[{}]", vec!["a"; 1_700_000].join(","));
+    let list = yaml::from_str::<Vec<String>>(&input).expect("inside the budget");
+    assert_eq!(list.len(), 1_700_000);
+}
+
+/// ACCEPTED: just under 16 MiB, with names and texts of ordinary length.
+#[test]
+fn a_large_ordinary_document_passes_the_guard() {
+    let mut input = String::from("paths:\n");
+    let mut row = 0;
+    while input.len() < MAX_YAML_BYTES - 1024 {
+        let _ = writeln!(input, "  - operationId: list-resources-number-{row}");
+        input.push_str(
+            "    summary: Lists the resources of one account
+    parameters:
+      - {name: page, in: query}
+    description: Returns every resource the signed-in account may read, newest first.
+",
+        );
+        row += 1;
+    }
+    let (passed, work) = yaml::guard_work(&input);
+    assert!(passed.is_ok(), "{passed:?}");
+    assert!(work <= 2 * input.len() as u64, "work: {work}");
+    let read: std::collections::HashMap<String, Vec<serde_json::Value>> =
+        yaml::from_str(&input).expect("an ordinary document loads");
+    assert_eq!(read["paths"].len(), row, "every row");
+}
+
 #[test]
 fn anchor_reuse_after_multibyte_reports_byte_offset() {
     let input = String::from("note: \"ä€😀\"\nx: &a 1\ny: &a 2\n");

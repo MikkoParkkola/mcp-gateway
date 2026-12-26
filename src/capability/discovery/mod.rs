@@ -332,6 +332,57 @@ mod tests {
         text
     }
 
+    /// What `discover` says of a host whose `/openapi.json` is `lead` padded
+    /// with spaces to `len` bytes, sent with no length.
+    async fn discover_from(lead: String, len: usize) -> String {
+        let app = axum::Router::new().route(
+            "/openapi.json",
+            axum::routing::get(move || {
+                let answer = crate::test_big_answer::body(&lead, len);
+                async move { answer }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let engine = DiscoveryEngine {
+            client: discovery_client(
+                crate::security::ssrf::pinned_client_builder()
+                    .resolve("spec.discovery-fixture.test", address),
+                crate::test_wait::HANG_BOUND,
+            ),
+            options: DiscoveryOptions::default(),
+        };
+        engine
+            .discover(&format!(
+                "http://spec.discovery-fixture.test:{}",
+                address.port()
+            ))
+            .await
+            .map(|found| found.len())
+            .expect_err("refused")
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn a_description_over_64_mib_is_named_as_too_large() {
+        let spec = r#"{"openapi":"3.0.0","info":{"title":"t","version":"1"},"paths":{}}"#;
+        let text = discover_from(spec.to_string(), 64 * 1024 * 1024 + 1).await;
+        assert!(text.contains("64 MiB"), "{text}");
+    }
+
+    /// Refused by the format check, the first parse, not by the converter.
+    #[tokio::test]
+    async fn a_description_made_of_tiny_items_is_refused_by_the_format_check() {
+        let items = vec![r#"{"":0}"#; 800_000].join(",");
+        let bomb = format!(
+            r#"{{"openapi":"3.0.0","info":{{"title":"t","version":"1"}},"paths":{{}},"x-items":[{items}]}}"#
+        );
+        let text = discover_from(bomb, 0).await;
+        assert!(text.contains("640 MiB"), "{text}");
+        assert!(!text.contains("Failed to convert"), "{text}");
+    }
+
     #[tokio::test]
     async fn discover_refuses_a_base_name_resolving_to_loopback() {
         let (port, accepted) = counting_listener().await;

@@ -742,6 +742,15 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_capability_file_over_16_mib_is_refused() {
+        let over = 16 * 1024 * 1024 + 1;
+        let base = crate::test_big_answer::serve(200, over, |_| "name: x\n".to_string()).await;
+        let (_, port) = base.rsplit_once(':').expect("a port");
+        let text = failed_fetch_text(port.parse().expect("port")).await;
+        assert!(text.contains("16 MiB"), "{text}");
+    }
+
+    #[tokio::test]
     async fn a_refused_capability_fetch_leaves_out_the_address() {
         let text = failed_fetch_text(closed_port()).await;
         assert!(text.contains("HTTP error"), "premise: {text}");

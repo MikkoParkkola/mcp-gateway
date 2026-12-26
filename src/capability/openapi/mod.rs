@@ -39,4 +39,7 @@ pub(crate) use sanitize::sanitize_description;
 
 #[cfg(tp5)]
 #[cfg(test)]
+mod limits_tests;
+#[cfg(tp5)]
+#[cfg(test)]
 mod tests;

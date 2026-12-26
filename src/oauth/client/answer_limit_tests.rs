@@ -1,0 +1,151 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! A sign-in server's answer over 1 MiB is refused while it is read, with an
+//! error naming the limit and the status, and proves nothing about the client.
+
+use std::sync::Arc;
+
+use super::*;
+use crate::test_big_answer::serve;
+
+const RESOURCE: &str = "https://backend.example.com/mcp";
+const BACKEND: &str = "limit-backend";
+const OVER: usize = 1024 * 1024 + 1;
+const REJECTED: &str = r#"{"error":"invalid_client"}"#;
+const TOKEN: &str = r#"{"access_token":"at-1","token_type":"Bearer","expires_in":60}"#;
+
+/// A client whose id came from registration, so a rejection would purge it.
+fn client(dir: &std::path::Path, issuer: &str) -> OAuthClient {
+    let storage = Arc::new(TokenStorage::new(dir.to_path_buf()).unwrap());
+    let mut client = OAuthClient::new(
+        Client::builder().no_proxy().build().unwrap(),
+        BACKEND.to_string(),
+        RESOURCE.to_string(),
+        vec![],
+        storage,
+        OAuthClientConfig::default(),
+    );
+    client.auth_metadata = Some(
+        serde_json::from_value(serde_json::json!({
+            "issuer": issuer,
+            "authorization_endpoint": format!("{issuer}/authorize"),
+            "token_endpoint": format!("{issuer}/token"),
+            "grant_types_supported": ["client_credentials"],
+            "code_challenge_methods_supported": ["S256"],
+        }))
+        .unwrap(),
+    );
+    let key = client.credential_key().unwrap();
+    client
+        .storage
+        .save_client_id(&key, RESOURCE, "registered-1")
+        .unwrap();
+    *client.client_id.write() = Some("registered-1".to_string());
+    *client.client_id_source.write() = Some(ClientIdSource::Registered);
+    client
+}
+
+fn assert_limit(error: &Error, status: u16) {
+    let text = error.to_string();
+    assert!(text.contains("1 MiB"), "names the limit: {text}");
+    assert!(text.contains(&status.to_string()), "names {status}: {text}");
+}
+
+fn assert_still_registered(client: &OAuthClient) {
+    let key = client.credential_key().unwrap();
+    assert_eq!(client.client_id.read().as_deref(), Some("registered-1"));
+    assert_eq!(
+        client.storage.load_client_id(&key, RESOURCE).as_deref(),
+        Some("registered-1")
+    );
+}
+
+#[tokio::test]
+async fn an_oversized_client_credentials_answer_is_refused_and_keeps_the_client() {
+    for (status, lead) in [(401, REJECTED), (200, TOKEN)] {
+        let dir = tempfile::tempdir().unwrap();
+        let issuer = serve(status, OVER, |_| lead.to_string()).await;
+        let client = client(dir.path(), &issuer);
+        let error = client
+            .try_client_credentials(client.issuer_current().unwrap())
+            .await
+            .expect_err("over the limit");
+        assert_limit(&error, status);
+        assert_still_registered(&client);
+    }
+}
+
+#[tokio::test]
+async fn an_oversized_code_exchange_answer_is_refused_and_keeps_the_client() {
+    for (status, lead) in [(401, REJECTED), (200, TOKEN)] {
+        let dir = tempfile::tempdir().unwrap();
+        let issuer = serve(status, OVER, |_| lead.to_string()).await;
+        let client = client(dir.path(), &issuer);
+        let spent = client.issuer_current().unwrap().spend(&client).unwrap();
+        let error = client
+            .exchange_code(spent, "code", "http://127.0.0.1:9/callback", "verifier")
+            .await
+            .expect_err("over the limit");
+        assert_limit(&error, status);
+        assert_still_registered(&client);
+    }
+}
+
+/// Uncertain, not rejected: the sent refresh token may have been used, so its
+/// error reaches the caller and the client is kept.
+#[tokio::test]
+async fn an_oversized_refresh_answer_is_uncertain_and_keeps_the_client() {
+    for (status, lead) in [(401, REJECTED), (200, TOKEN)] {
+        let dir = tempfile::tempdir().unwrap();
+        let issuer = serve(status, OVER, |_| lead.to_string()).await;
+        let client = client(dir.path(), &issuer);
+        let mut token = TokenInfo::from_response(
+            "old".to_string(),
+            Some("Bearer".to_string()),
+            Some("refresh-1".to_string()),
+            Some(3600),
+            None,
+        );
+        token.expires_at = Some(1);
+        let key = client.credential_key().unwrap();
+        client.storage.save(&key, RESOURCE, &token).unwrap();
+        *client.current_token.write() = Some(token);
+        let error = client
+            .refresh_token(crate::oauth::login_gate::FlightWait::Queue)
+            .await
+            .expect_err("over the limit");
+        assert_limit(&error, status);
+        assert_still_registered(&client);
+    }
+}
+
+#[tokio::test]
+async fn an_oversized_registration_answer_is_refused() {
+    for (status, lead) in [(400, "{}"), (201, r#"{"client_id":"reg-1"}"#)] {
+        let dir = tempfile::tempdir().unwrap();
+        let base = serve(status, OVER, |_| lead.to_string()).await;
+        let error = client(dir.path(), &base)
+            .register_client(&format!("{base}/register"), "http://127.0.0.1:9/callback")
+            .await
+            .expect_err("over the limit");
+        assert_limit(&error, status);
+    }
+}
+
+#[tokio::test]
+async fn an_oversized_metadata_document_is_refused() {
+    let base = serve(200, OVER, |base| {
+        serde_json::json!({
+            "issuer": base,
+            "authorization_endpoint": format!("{base}/authorize"),
+            "token_endpoint": format!("{base}/token"),
+        })
+        .to_string()
+    })
+    .await;
+    let http = Client::builder().no_proxy().build().unwrap();
+    let error = AuthorizationServerMetadata::discover(&http, &base, IssuerSource::Origin)
+        .await
+        .expect_err("over the limit");
+    assert_limit(&error, 200);
+}

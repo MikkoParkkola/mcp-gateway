@@ -631,6 +631,9 @@ use url::Url;
 
 #[cfg(tp3)]
 #[cfg(test)]
+mod answer_limit_tests;
+#[cfg(tp3)]
+#[cfg(test)]
 mod configured_reference_tests;
 mod grants;
 pub(crate) use grants::OAUTH_AUTHORIZATION_WINDOW;

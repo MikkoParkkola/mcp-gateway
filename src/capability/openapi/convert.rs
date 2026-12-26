@@ -161,15 +161,23 @@ impl OpenApiConverter {
             }
         }
 
-        let response = crate::security::ssrf::pinned_client_builder()
+        let client = crate::security::ssrf::pinned_client_builder()
             .user_agent(format!("mcp-gateway/{}", env!("CARGO_PKG_VERSION")))
             .redirect(crate::security::ssrf::ssrf_redirect_policy())
             .build()
-            .map_err(|e| Error::Config(format!("Failed to build HTTP client: {e}")))?
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| Error::Config(fetch_error_message(&e)))?;
+            .map_err(|e| Error::Config(format!("Failed to build HTTP client: {e}")))?;
+        self.convert_fetched(&client, url).await
+    }
+
+    /// The fetch half of [`Self::convert_url`], which has checked `url` and
+    /// built the pinned `client`.
+    pub(super) async fn convert_fetched(
+        &self,
+        client: &reqwest::Client,
+        url: &str,
+    ) -> Result<Vec<GeneratedCapability>> {
+        let sent = client.get(url).send().await;
+        let response = sent.map_err(|e| Error::Config(fetch_error_message(&e)))?;
 
         if !response.status().is_success() {
             return Err(Error::Config(format!(

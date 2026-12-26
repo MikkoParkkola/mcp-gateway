@@ -42,6 +42,29 @@ async fn counting_jwks_server() -> (String, Arc<AtomicUsize>) {
     (format!("http://{addr}/.well-known/jwks.json"), hits)
 }
 
+/// Valid documents, one byte over 1 MiB with the spaces after them.
+#[tokio::test]
+async fn an_oversized_key_or_discovery_document_is_refused() {
+    let over = 1024 * 1024 + 1;
+    let base = crate::test_big_answer::serve(200, over, |base| {
+        format!(r#"{{"issuer":"{base}","jwks_uri":"{base}/jwks","keys":[]}}"#)
+    })
+    .await;
+    let cache = JwksCache::with_http_client(reqwest::Client::new());
+    let keys = cache
+        .get_or_fetch(&base, &format!("{base}/jwks"), false)
+        .await
+        .expect_err("the keys are over the limit")
+        .to_string();
+    assert!(keys.contains("1 MiB"), "{keys}");
+    let found = cache
+        .resolve_jwks_uri(&base, &format!("{base}/discovery"))
+        .await
+        .expect_err("the discovery document is over the limit")
+        .to_string();
+    assert!(found.contains("1 MiB"), "{found}");
+}
+
 #[tokio::test]
 async fn eight_concurrent_forced_refreshes_share_one_fetch() {
     let (uri, hits) = counting_jwks_server().await;

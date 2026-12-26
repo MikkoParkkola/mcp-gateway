@@ -358,6 +358,49 @@ mod tests {
         );
     }
 
+    /// The best path answers only once a lesser one has: it still wins.
+    #[tokio::test]
+    async fn a_slower_answer_of_better_priority_wins() {
+        let lesser = std::sync::Arc::new(tokio::sync::Notify::new());
+        let served = std::sync::Arc::clone(&lesser);
+        let spec = r#"{"openapi":"3.0.0","paths":{}}"#;
+        let app = axum::Router::new()
+            .route(
+                "/.well-known/openapi.json",
+                axum::routing::get(move || async move {
+                    lesser.notified().await;
+                    spec
+                }),
+            )
+            .route(
+                "/openapi.json",
+                axum::routing::get(move || async move {
+                    served.notify_one();
+                    spec
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("addr");
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let client = crate::capability::discovery::discovery_client(
+            crate::security::ssrf::pinned_client_builder()
+                .resolve("spec-a.discovery-fixture.test", address),
+            crate::test_wait::HANG_BOUND,
+        );
+        let base = format!("http://spec-a.discovery-fixture.test:{}", address.port());
+        let found = DiscoveryChain::new(&client, None)
+            .probe(&base)
+            .await
+            .expect("a spec");
+        assert!(
+            found.spec_url.ends_with("/.well-known/openapi.json"),
+            "{}",
+            found.spec_url
+        );
+    }
+
     #[tokio::test]
     async fn probe_follows_safe_cross_host_redirect_to_spec() {
         use std::sync::Arc;

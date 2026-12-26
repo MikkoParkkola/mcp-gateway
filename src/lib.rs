@@ -199,6 +199,8 @@ pub mod stats;
 #[cfg(test)]
 mod home_contention_tests;
 #[cfg(all(test, feature = "cost-governance"))]
+pub(crate) mod test_big_answer;
+#[cfg(test)]
 pub(crate) mod test_day;
 #[cfg(test)]
 mod test_dir_keep;

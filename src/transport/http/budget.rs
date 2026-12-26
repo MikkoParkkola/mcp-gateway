@@ -243,6 +243,41 @@ mod tests {
         assert_eq!(later, first);
     }
 
+    /// An announced length over the limit is refused on the headers alone: the
+    /// peer sends no body and keeps the connection open. The error has nothing
+    /// of the address or the headers in it.
+    #[tokio::test]
+    async fn an_announced_length_over_the_limit_is_refused_before_the_body() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut peer, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 2048];
+            assert!(peer.read(&mut request).await.unwrap() > 0);
+            peer.write_all(b"HTTP/1.1 200 OK\r\nx-note: marker-word\r\ncontent-length: 17\r\n\r\n")
+                .await
+                .unwrap();
+            std::future::pending::<()>().await;
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let answer = client
+            .get(format!("http://{address}/marker-path?q=marker-query"))
+            .send()
+            .await
+            .unwrap();
+        let budget = Arc::new(ByteBudget::for_answer(16));
+        let error = tokio::time::timeout(crate::test_wait::HANG_BOUND, budget.read(answer))
+            .await
+            .expect("refused without waiting for the body")
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::ResponseTooLarge { limit: 16 }),
+            "{error:?}"
+        );
+        assert!(!format!("{error} {error:?}").contains("marker"), "{error}");
+    }
+
     #[test]
     fn responses_past_the_total_name_the_preview_budget() {
         let budget = ByteBudget::new(4 * 1024 * 1024, 8 * 1024 * 1024);

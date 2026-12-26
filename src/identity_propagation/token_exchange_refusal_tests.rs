@@ -80,6 +80,25 @@ async fn an_unparsable_or_empty_sts_answer_is_refused_and_a_good_one_is_not() {
     assert_eq!(good.headers[0].1, "Bearer downstream");
 }
 
+/// Mutant: a token answer is read with no limit.
+#[tokio::test]
+async fn a_token_answer_over_1_mib_is_refused() {
+    let token = r#"{"access_token": "downstream", "expires_in": 60}"#;
+    let over = 1024 * 1024 + 1;
+    let base = crate::test_big_answer::serve(200, over, |_| token.to_string()).await;
+    let backend = BackendDescriptor {
+        id: "mail".to_owned(),
+        audience: "https://mail.invalid".to_owned(),
+        token_exchange_endpoint: Some(format!("{base}/token")),
+        token_exchange_scope: None,
+    };
+    let refused = strategy().propagate(&identity(), &backend).await;
+    let Err(PropagationError::Refuse(text)) = refused else {
+        panic!("over the limit: {refused:?}")
+    };
+    assert!(text.contains("1 MiB") && text.contains("200"), "{text}");
+}
+
 /// The refusal reaches the caller and the audit record. Mutant: it carries the
 /// endpoint's address, where an operator may have put a key.
 #[tokio::test]
