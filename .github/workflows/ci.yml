@@ -26,11 +26,20 @@ jobs:
           rustup toolchain install 1.99.1 --profile minimal --component clippy
           rustup default 1.99.1
       - name: Run the rows
+        timeout-minutes: 40
         env:
           MCP_GATEWAY_TEST_PART: "3"
           RUST_MIN_STACK: "8388608"
         run: |
           cargo test --locked --lib --no-fail-fast -- strict_first:: outgoing_tls::
+      - name: Run the transport rows
+        if: ${{ !cancelled() }}
+        timeout-minutes: 40
+        env:
+          MCP_GATEWAY_TEST_PART: "2"
+          RUST_MIN_STACK: "8388608"
+        run: |
+          cargo test --locked --lib --no-fail-fast -- transport::
       - name: Lint every target
-        if: always()
+        if: ${{ !cancelled() }}
         run: bash scripts/ci/lib-parts.sh clippy --locked -- -D warnings
