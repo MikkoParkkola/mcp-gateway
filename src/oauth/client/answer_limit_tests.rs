@@ -92,7 +92,8 @@ async fn an_oversized_code_exchange_answer_is_refused_and_keeps_the_client() {
 }
 
 /// Uncertain, not rejected: the sent refresh token may have been used, so its
-/// error reaches the caller and the client is kept.
+/// error reaches the caller and the client is kept. A server not yet seen to
+/// keep its refresh tokens may rotate them, so the sent one is retired.
 #[tokio::test]
 async fn an_oversized_refresh_answer_is_uncertain_and_keeps_the_client() {
     for (status, lead) in [(401, REJECTED), (200, TOKEN)] {
@@ -118,7 +119,7 @@ async fn an_oversized_refresh_answer_is_uncertain_and_keeps_the_client() {
         assert_still_registered(&client);
         let stored = client.storage.load(&key, RESOURCE).expect("a stored token");
         assert_eq!(stored.access_token, "old");
-        assert_eq!(stored.refresh_token.as_deref(), Some("refresh-1"));
+        assert_eq!(stored.refresh_token, None, "it may be used up");
     }
 }
 

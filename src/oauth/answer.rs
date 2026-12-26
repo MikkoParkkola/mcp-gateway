@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! A sign-in server's answers, read at most 1 MiB each. A longer one is an
 //! error of its own naming the limit and the status, never an empty body: it
-//! proves nothing about the client or the token that was sent.
+//! proves nothing about the client. A sent refresh token may have been used up,
+//! as after any other answer that cannot be read.
 
 use reqwest::Response;
 use serde::de::DeserializeOwned;
