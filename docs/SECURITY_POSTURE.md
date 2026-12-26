@@ -56,11 +56,26 @@ the other side supports.
 
 | Connection | Post-quantum? |
 |---|---|
-| Outgoing HTTPS and secure WebSocket: backends, REST capabilities, agent-to-agent, sign-in, event callbacks | When the other server supports it and does not itself prefer a classical key exchange. The gateway asks for X25519MLKEM768 first and also offers classical ones |
+| Outgoing HTTPS and secure WebSocket: backends, REST capabilities, agent-to-agent, sign-in, event callbacks | Yes, when the other server supports it, even if it prefers a classical key exchange. The fallback for older servers is described below |
 | Incoming connections with `mtls.enabled: true` | Yes, when the client supports X25519MLKEM768, wherever it lists it |
 | Incoming connections through a reverse proxy | Decided by the proxy and the client |
 | Plain HTTP, such as the default loopback listener | Not encrypted at all |
 | Stdio backends such as `npx` and `uvx` servers | Decided by that program for its own connections |
+
+Outgoing connections start with a post-quantum-only offer: X25519MLKEM768, SecP256r1MLKEM768 or
+SecP384r1MLKEM1024. A server counts as old if it rejects this offer, hangs up, or has not completed the TLS
+handshake 3 seconds after it began, even if it is only slow. It then gets a second connection that
+allows classical key exchange, and for the next hour the gateway allows it from the start. A log
+line with the server's name reports this. A caller that gives up on an unfinished handshake after a
+second or more has the same effect.
+
+Your request travels only over the connection that succeeds, so the server receives it once. With a
+proxy, a repeat means another `CONNECT` if the failed attempt already ran through the proxy's tunnel.
+If the TLS connection to the proxy itself failed, no `CONNECT` had been sent yet.
+
+This protects against recording now and decrypting later. It does not stop someone who can block
+your traffic: by breaking the first attempt they can cause the classical fallback. The server's
+certificate is still checked then.
 
 The certificates that prove who is at the other end still use classical signatures (RSA or
 ECDSA), on every connection.
