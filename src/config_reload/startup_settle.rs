@@ -16,8 +16,8 @@ use crate::config_persistence::journal::v2::{
     JournalV2, OpenJournal, abandoned_path, retired_path,
 };
 use crate::config_persistence::lock::{
-    Locked, NoResult, NotLocked, absent, dispatch_journal, lock_config_deferred, lock_path,
-    no_writer_possible, off_runtime,
+    Locked, NoResult, NoWriter, NotLocked, SharedLock, absent, dispatch_journal,
+    lock_config_deferred, lock_path, no_writer, off_runtime, while_awaited,
 };
 use crate::config_persistence::{CLI_LOCK_WAIT, Unrecovered, recover_recorded};
 use crate::identity_grants::journal::resolved;
@@ -31,9 +31,12 @@ pub(crate) struct StartupSession {
 enum StartupState {
     // Boxed: the held session is far larger than the unlocked variant.
     Locked(Box<DrainSession>),
+    // Reads only: a start in this state never repairs or recovers, whatever it finds.
     ArtifactFreeUnlocked {
         configured: PathBuf,
         target: PathBuf,
+        // Keeps writers out until the second check is done, where the lock file can be read.
+        shared: Option<SharedLock>,
     },
 }
 
@@ -155,10 +158,12 @@ pub(crate) async fn prepare_start_within(
     let configured = config.to_path_buf();
     // The configured path, as given: resolving it here would touch the filesystem on this task.
     let named = configured.clone();
-    match lock_config_deferred(config, Instant::now() + wait).await {
+    let deadline = Instant::now() + wait;
+    match lock_config_deferred(config, deadline).await {
         Err(NotLocked::Busy) => Err(logged(refuse(StartError::Busy, named, "Busy"))),
         Err(NotLocked::Failed(_) | NotLocked::Refused(_)) => {
-            from_worker(named, move || unlocked(configured)).await
+            let (_cancel, waiting) = while_awaited();
+            from_worker(named, move || unlocked(configured, deadline, &waiting)).await
         }
         Ok(locked) => from_worker(named, move || open_locked(locked, configured)).await,
     }
@@ -173,8 +178,17 @@ pub(crate) async fn finish_start(
     let log = log.into();
     let named = session.target().to_path_buf();
     match session.state {
-        StartupState::ArtifactFreeUnlocked { configured, target } => {
-            from_worker(named, move || recheck(&configured, &target)).await
+        StartupState::ArtifactFreeUnlocked {
+            configured,
+            target,
+            shared,
+        } => {
+            let deadline = Instant::now() + CLI_LOCK_WAIT;
+            let (_cancel, waiting) = while_awaited();
+            from_worker(named, move || {
+                recheck(&configured, &target, shared, deadline, &waiting)
+            })
+            .await
         }
         StartupState::Locked(session) => {
             // Captured on the caller: the worker is not inside a runtime until `block_on`.
@@ -222,6 +236,7 @@ pub(crate) fn file_stage(error: DrainError) -> Result<(), StartError> {
 pub(crate) async fn check_sessionless(config: &Path) -> Result<(), StartError> {
     let path = config.to_path_buf();
     let deadline = Instant::now() + CLI_LOCK_WAIT;
+    let (_cancel, waiting) = while_awaited();
     let reads: Box<dyn FnOnce() -> Result<(), Refusal> + Send> =
         match lock_config_deferred(config, deadline).await {
             // Moved into the worker, which lets the lock go once its reads are done.
@@ -231,7 +246,7 @@ pub(crate) async fn check_sessionless(config: &Path) -> Result<(), StartError> {
             }
             Err(_) => {
                 let unheld = path.clone();
-                Box::new(move || probe(&unheld).map(drop))
+                Box::new(move || probe(&unheld, deadline, &waiting).map(drop))
             }
         };
     from_worker(path, reads).await
@@ -309,38 +324,70 @@ fn refuse(class: StartError, path: PathBuf, cause: impl Into<String>) -> Refusal
     }
 }
 
-// Creating the lock sidecar is this probe's only write, and that creation is the refusal.
-fn probe(configured: &Path) -> Result<PathBuf, Refusal> {
+// The resolved config, with the shared lock where its lock file can be read. Creating a missing
+// lock sidecar is this probe's only write, and that creation is the refusal.
+fn probe(
+    configured: &Path,
+    deadline: Instant,
+    waiting: &dyn Fn() -> bool,
+) -> Result<(PathBuf, Option<SharedLock>), Refusal> {
     let target = resolved(configured);
-    if no_writer_possible(&target).is_none() {
-        let path = lock_path(&target);
-        return Err(refuse(
-            StartError::ArtifactCheckFailed,
-            path,
-            "no_writer_possible",
-        ));
-    }
+    let (class, cause) = match no_writer(&target, deadline, waiting) {
+        NoWriter::Proven { shared, .. } => {
+            nothing_left(&target)?;
+            return Ok((target, shared));
+        }
+        NoWriter::Busy => (StartError::Busy, "Busy"),
+        NoWriter::Unproven => (StartError::ArtifactCheckFailed, "no_writer_possible"),
+    };
+    Err(refuse(class, lock_path(&target), cause))
+}
+
+// Nothing a dead writer leaves is beside `target`.
+fn nothing_left(target: &Path) -> Result<(), Refusal> {
     for (path, cause) in [
-        (journal_path(&target), "journal"),
-        (abandoned_path(&target), "abandoned"),
-        (retired_path(&target), "retired"),
+        (journal_path(target), "journal"),
+        (abandoned_path(target), "abandoned"),
+        (retired_path(target), "retired"),
     ] {
         if !absent(&path) {
             return Err(refuse(StartError::ArtifactCheckFailed, path, cause));
         }
     }
-    Ok(target)
+    Ok(())
 }
 
-fn unlocked(configured: PathBuf) -> Result<StartupSession, Refusal> {
-    let target = probe(&configured)?;
+fn unlocked(
+    configured: PathBuf,
+    deadline: Instant,
+    waiting: &dyn Fn() -> bool,
+) -> Result<StartupSession, Refusal> {
+    let (target, shared) = probe(&configured, deadline, waiting)?;
     Ok(StartupSession {
-        state: StartupState::ArtifactFreeUnlocked { configured, target },
+        state: StartupState::ArtifactFreeUnlocked {
+            configured,
+            target,
+            shared,
+        },
     })
 }
 
-fn recheck(configured: &Path, target: &Path) -> Result<(), Refusal> {
-    let found = probe(configured)?;
+// A shared lock held since the first check still shuts writers out, so only the path and the
+// leftovers are checked again. Without one, the whole rule is, as in the first check.
+fn recheck(
+    configured: &Path,
+    target: &Path,
+    shared: Option<SharedLock>,
+    deadline: Instant,
+    waiting: &dyn Fn() -> bool,
+) -> Result<(), Refusal> {
+    let (found, _held) = if shared.is_some() {
+        let found = resolved(configured);
+        nothing_left(&found)?;
+        (found, shared)
+    } else {
+        probe(configured, deadline, waiting)?
+    };
     if found.as_path() == target {
         Ok(())
     } else {
