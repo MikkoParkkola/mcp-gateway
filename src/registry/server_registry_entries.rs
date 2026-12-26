@@ -18,13 +18,14 @@ const fn google_sign_in(scopes: &'static [&'static str]) -> Auth {
         client_secret: GOOGLE_CLIENT[1],
         scopes,
         note: "Logs in through your browser on first use, with an OAuth client you make once \
-               for all Google servers: in a Google Cloud project of type Personal (any other \
-               type: publish it first), a client of type Desktop app with \"Use this client for \
-               an AI-powered agent\" on. Put its id and secret in GOOGLE_MCP_CLIENT_ID and \
+               for all Google servers: in a Google Cloud project of type Personal (Internal \
+               for one organisation; publish an External one first), a client of type Desktop app \
+               with \"Use this client for an AI-powered agent\" on. Put its id and secret in GOOGLE_MCP_CLIENT_ID and \
                GOOGLE_MCP_CLIENT_SECRET, in the environment of the gateway service or an \
                env_files entry, not only in this shell. If Google answers 401 or 403 after you \
-               consent, check the AI-powered agent switch first. A gateway with several users \
-               needs personal accounts for this server (docs/MULTI_USER.md).",
+               consent, check the AI-powered agent switch first. On a gateway with several users, \
+               give each their own account (`account:`) or knowingly share one \
+               (`oauth.shared_account: true`): see docs/REMOTE_BACKENDS.md.",
     }
 }
 

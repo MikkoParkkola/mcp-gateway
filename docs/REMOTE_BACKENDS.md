@@ -226,7 +226,8 @@ whole entry:
 | `google-people` | read-only |
 
 To let a server only read, delete the scopes in its entry that do not end in `.readonly`, before you
-sign in. Never leave `scopes` empty: the gateway then asks for everything the server offers.
+sign in. Keep `calendar.events.freebusy` and `userinfo.profile`: those two only read as well. Never
+leave `scopes` empty: the gateway then asks for everything the server offers.
 
 ### Set it up once
 
@@ -242,8 +243,9 @@ Google does not register the gateway by itself, so you make one OAuth client. It
 2. Make an OAuth client of type **Desktop app**, and turn on its switch for use by an AI agent.
 3. Put the client's id and secret in `GOOGLE_MCP_CLIENT_ID` and `GOOGLE_MCP_CLIENT_SECRET`, in a file
    listed under `env_files`. Names set only in your terminal are gone when the gateway runs as a
-   service. `add -e` refuses both names, so the secret does not end up in `gateway.yaml` or your
-   shell history.
+   service. Write the secret straight into that file with an editor, never on a command line: your
+   shell keeps every command in its history. `add -e` refuses both names, so the secret does not end
+   up in `gateway.yaml`.
 4. Run `mcp-gateway add google-calendar`, and the same for each server you want. If a name is
    missing, the entry is added switched off, and the output says which name. Set it before you
    switch the entry on: an enabled entry without its two names stops the next start of the gateway.
@@ -281,7 +283,8 @@ An entry written by `add` is refused to everyone there until you choose one of t
   entries may name the same account definition: one consent then covers the scopes of all of them,
   and each of those servers receives a token with all those scopes.
 - **Everyone uses one Google account.** Set `shared_account: true` under `oauth`. Everyone who may
-  call the server can then read and change what that account can, so choose this knowingly.
+  call the server then acts as that account, within the scopes granted to the server and the tools
+  the gateway lets them call. Choose this knowingly.
 
 To work with Google Workspace from a shell instead, use Google's own command-line tool, `gwscli`.
 
