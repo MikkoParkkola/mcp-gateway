@@ -89,15 +89,20 @@ def windows_rows(row, make_pr) -> None:
     fn = b"fn f() {}\n"
     plain = make_pr({"b.rs": fn, "README.md": b"windows\n"})
     row("a plain change prints false", decide(*plain), no)
-    # scope's checkout: a shallow clone of the merge commit. Two commits deep holds both parents; one deep gives no answer.
-    with tempfile.TemporaryDirectory() as tmp:
-        for depth, want in (("2", no), ("1", (False, ""))):
-            subprocess.run(["git", "clone", "-q", "--depth", depth, f"file://{plain[0]}", f"{tmp}/{depth}"], check=True)
-            row(f"a clone {depth} deep", decide(f"{tmp}/{depth}", plain[1]), want)
+    # As scope's actions/checkout does it: the merge ref alone, fetched into an empty repository at the workflow's depth
+    # (0 is everything, none given is 1). Two commits deep holds both parents; one deep gives no answer.
     ci = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     scope = re.search(r"^  scope:\n(.*?)(?=^  [\w-]+:\n)", ci, re.S | re.M)
-    row("scope's checkout is 2 deep, or whole (0)",
-        re.findall(r"^          fetch-depth: (\d+)$", scope.group(1) if scope else "", re.M) in (["2"], ["0"]), True)
+    depths = re.findall(r"^          fetch-depth: (\d+)$", scope.group(1) if scope else "", re.M)
+    row("scope's checkout is 2 deep, or whole (0)", depths in (["2"], ["0"]), True)
+    subprocess.run(["git", "-C", plain[0], "update-ref", "refs/pull/12/merge", "HEAD"], check=True)
+    for name, depth, want in (("scope's own depth", (depths or ["1"])[0], no), ("a planted depth", "1", (False, ""))):
+        with tempfile.TemporaryDirectory() as tmp:
+            for args in (["init", "-q"], ["fetch", "-q", "--no-tags", *([] if depth == "0" else [f"--depth={depth}"]),
+                                          f"file://{plain[0]}", "+refs/pull/12/merge:refs/remotes/pull/12/merge"],
+                         ["checkout", "-q", "--detach", "refs/remotes/pull/12/merge"]):
+                subprocess.run(["git", "-C", tmp, *args], check=True)
+            row(f"the merge ref fetched at {name} ({depth})", decide(tmp, plain[1]), want)
     row("a label prints true", decide(*plain, labels='["windows-shards"]'), yes)
     row("a removed line counts", decide(*make_pr({"b.rs": fn}, base={"b.rs": b"#[cfg(unix)]\n" + fn})), yes)
     # What only the name list sees: git shows no changed line for the first three.

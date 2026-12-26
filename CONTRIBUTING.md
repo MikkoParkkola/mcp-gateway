@@ -60,8 +60,9 @@ only in an assertion message is unused there and fails the build with
 The `Windows check` job runs `cargo test --all-features --tests --no-fail-fast`: the
 library, the binary and every integration target under `tests/`, with no `--skip`
 filters. It also runs the privileged owner-only rows (`win_privileged::`, `--ignored`).
-A pull request into the release branch runs these tests only when its diff can matter on
-Windows (**Heavy checks on pull requests** below); its merge train always does.
+A pull request into the release branch runs these tests when its diff can matter on Windows
+(**Heavy checks on pull requests** below), when it has the `windows-shards`, `os-sensitive` or
+`os-int` label, or when the `scope` job that decides this failed. Its merge train always runs them.
 Nothing else is counted as Windows coverage, and no met release criterion cites Windows
 execution evidence (`scripts/release/test_windows_job_scope.py`).
 
