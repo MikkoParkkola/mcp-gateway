@@ -97,8 +97,16 @@ def windows_rows(row, make_pr) -> None:
     row("a mode-only change counts", decide(*make_pr({}, base={"reload.rs": fn}, executable=("reload.rs",))), yes)
     row("an emptied file counts", decide(*make_pr({"build.rs": b""}, base={"build.rs": fn})), yes)
     # The two faults only a Windows shard showed in ten days, as small diffs: d561fbe2c and 05e2c78a7.
-    row("d561fbe2c keeps the shards", decide(*make_pr({"src/capability/backend_reload_roots.rs": fn})), yes)
-    row("05e2c78a7 keeps the shards", decide(*make_pr({"src/gateway/ui/decisions_lock_tests.rs": fn})), yes)
+    faults = {"d561fbe2c": "src/capability/backend_reload_roots.rs", "05e2c78a7": "src/gateway/ui/decisions_lock_tests.rs"}
+    for commit, path in faults.items():
+        row(f"{commit} keeps the shards", decide(*make_pr({path: fn})), yes)
+    # Rule 3 alone catches them: planted without it, neither diff asks for the shards, so each row above would fail.
+    rule3, osd.WINDOWS_NAMES = osd.WINDOWS_NAMES, re.compile(r"(?!)")
+    try:
+        row("without rule 3 neither fault keeps the shards",
+            {commit: asks(diff(path, "+fn f() {}"), [path], []) for commit, path in faults.items()}, dict.fromkeys(faults, []))
+    finally:
+        osd.WINDOWS_NAMES = rule3
     # No answer is never `false`: exit non-zero, nothing printed.
     row("an unreadable base gives no answer", decide(*plain, base="no-such-ref"), (False, ""))
     row("a checkout that is not the merge gives no answer", decide(plain[0], "0" * 40), (False, ""))
