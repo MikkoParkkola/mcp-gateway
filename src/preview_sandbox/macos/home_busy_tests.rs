@@ -114,7 +114,15 @@ fn a_busy_create_whose_image_is_still_held_is_not_tried_again() {
 #[test]
 fn another_error_or_a_passed_deadline_ends_at_the_first_create() {
     let full = "echo 'hdiutil: create failed - No space left on device' >&2; exit 1";
+    let killed = "echo 'a warning' >&2; kill -9 $$";
+    let hung = "echo 'a warning' >&2; exec sleep 30";
     let cases = [
+        (
+            killed,
+            true,
+            "image (a warning), signal: 9 (SIGKILL) after ",
+        ),
+        (hung, true, "image (a warning), not finished after "),
         (
             full,
             true,

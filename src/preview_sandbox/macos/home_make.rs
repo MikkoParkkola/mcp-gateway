@@ -60,8 +60,8 @@ fn refused_busy(refusal: &Refusal) -> bool {
 
 /// Create the 1 GiB sparse APFS image file at `image`. When that fails: the
 /// step and `hdiutil`'s own last line, or its exit and its seconds when it
-/// called itself busy or printed nothing. Never with `-quiet`, which would
-/// keep the reason back.
+/// called itself busy or printed nothing; both when our limit or a signal
+/// ended it. Never with `-quiet`, which would keep the reason back.
 pub(super) fn create(tool: &Hdiutil, image: &std::path::Path) -> Result<(), String> {
     let kind = "create -size 1g -type SPARSE -fs APFS -volname mcp-preview";
     let mut args: Vec<&std::ffi::OsStr> = kind.split(' ').map(std::ffi::OsStr::new).collect();
@@ -81,8 +81,12 @@ pub(super) fn create(tool: &Hdiutil, image: &std::path::Path) -> Result<(), Stri
         return Err(format!("{CREATING} ({BUSY}, {ended})"));
     }
     let reason = errors.reason();
+    // Ended by our limit or a signal: its last line can be a mere warning.
+    let cut = ran == Ran::TimedOut || matches!(ran, Ran::Failed(s) if s.code().is_none());
     if reason.is_empty() {
         Err(format!("{CREATING} ({ended})"))
+    } else if cut {
+        Err(format!("{CREATING}{reason}, {ended}"))
     } else {
         Err(format!("{CREATING}{reason}"))
     }

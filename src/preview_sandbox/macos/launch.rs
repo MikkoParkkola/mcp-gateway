@@ -423,9 +423,7 @@ fn launch(
         None => program_of(target)?,
     };
     let node = node::program(&program, &user_home()?)?;
-    let protected = protected_list(extra)?;
-    let temp = std::env::temp_dir();
-    outside_denied(&Root::place(&temp)?, &protected, node.as_ref())?;
+    let (protected, temp) = home_place(extra, node.as_ref())?;
     let prepared = prepare_root(&temp)?;
     let mark = crate::ids::new_v4().simple().to_string();
     order.wanted()?;
@@ -644,6 +642,20 @@ pub(super) fn can_end(available: bool) -> Result<(), Refusal> {
         "checking that this Mac can end a preview's processes safely (it needs macOS 15 or later)"
             .to_owned(),
     ))
+}
+
+/// What a start protects, with the route's `extra` paths, and the temporary
+/// folder its home goes in; refused where the first cannot be resolved or the
+/// second lies in a place no home may. Path lookups alone, so the route asks
+/// it before each preview.
+pub(crate) fn home_place(
+    extra: &[PathBuf],
+    node: Option<&node::Node>,
+) -> Result<(Vec<String>, PathBuf), Refusal> {
+    let protected = protected_list(extra)?;
+    let temp = std::env::temp_dir();
+    outside_denied(&Root::place(&temp)?, &protected, node)?;
+    Ok((protected, temp))
 }
 
 /// Refuse, by name, a `root` for the homes that lies in any path the profile

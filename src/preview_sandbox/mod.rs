@@ -583,12 +583,15 @@ pub(crate) async fn availability(protected: Vec<PathBuf>) -> Result<(), Refusal>
 
 /// `on`'s answer, probing (the real setup once, with `/bin/true` as the
 /// target) with the gateway binary `gateway` names. Any failure is the
-/// refusal every command preview answers.
+/// refusal every command preview answers. On a Mac the paths are looked at
+/// first, each time: a kept success says nothing about them.
 async fn ask(
     on: &'static Availability,
     gateway: impl FnOnce() -> Result<PathBuf, Refusal> + Send + 'static,
     protected: Vec<PathBuf>,
 ) -> Result<(), Refusal> {
+    #[cfg(target_os = "macos")]
+    macos::launch::home_place(&protected, None)?;
     on.check_with(|answer| async move {
         let probed = match gateway() {
             Ok(gateway) => os::probe(&gateway, &protected).await,

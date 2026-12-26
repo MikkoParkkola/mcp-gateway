@@ -14,6 +14,7 @@ use crate::preview_sandbox::cold_npx;
 
 /// The same server for a Mac, where a bin runs in node. A connection the
 /// sandbox forbids fails with `EPERM`; one that is only not answered does not.
+/// The start puts the port of a registry that is listening for `LIVE_PORT`.
 #[cfg(target_os = "macos")]
 const SERVER: &[u8] = br#"#!/usr/bin/env node
 const answer = seen => require('readline').createInterface({ input: process.stdin }).on('line', line => {
@@ -26,9 +27,10 @@ const answer = seen => require('readline').createInterface({ input: process.stdi
   const said = results[method] ? { result: results[method] } : { error: { code: -32601, message: 'Method not found' } };
   console.log(JSON.stringify({ jsonrpc: '2.0', id, ...said }));
 });
-require('net').connect(443, '127.0.0.1')
-  .on('connect', () => answer('online'))
-  .on('error', e => answer(e.code === 'EPERM' ? 'offline' : e.code));
+const tried = port => new Promise(done => require('net').connect(port, '127.0.0.1')
+  .on('connect', () => done('online'))
+  .on('error', e => done(e.code === 'EPERM' ? 'offline' : e.code)));
+Promise.all([443, LIVE_PORT].map(tried)).then(seen => answer([...new Set(seen)].join(' and ')));
 "#;
 
 /// The fetched package's bin: an MCP stdio server whose one tool says whether

@@ -156,6 +156,22 @@ async fn r11d_every_caller_answers_within_the_deadline() {
     assert_eq!(starts, [Duration::ZERO, Duration::from_secs(12)]);
 }
 
+/// Kills "a kept success answers for paths it never saw": with the temporary
+/// folder protected, no home has a place, so the host refuses without a probe
+/// though an earlier one succeeded; without it, the kept success answers.
+#[cfg(tp1)]
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_kept_success_still_looks_at_the_paths() {
+    let on = fresh();
+    on.available.store(true, Ordering::Release);
+    let gateway = || Err(refused(1));
+    assert_eq!(super::ask(on, gateway, Vec::new()).await, Ok(()));
+    let asked = super::ask(on, gateway, vec![std::env::temp_dir()]).await;
+    let text = asked.expect_err("no place for a home").to_string();
+    assert!(text.contains("placing the preview's home"), "{text}");
+}
+
 /// R11g, kills "availability answers something other than its probe's
 /// answer" (the closure's send): asked with the gateway binary the sandbox
 /// rows use, a capable host is available where the sandbox is required (CI),

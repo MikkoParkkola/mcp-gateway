@@ -9,10 +9,11 @@ use crate::preview_sandbox::fetch_registry::{Registry, script_package};
 /// The one package that registry has.
 const PACKAGE: &str = "mcp-cold";
 
-/// What has to last until the route has answered: the registry, the bundle
-/// that holds its CA, and this row's turn at the disk-image tool.
+/// What has to last until the route has answered: the package's registry and
+/// the one the script tries to reach, the bundle that holds the first one's
+/// CA, and this row's turn at the disk-image tool.
 pub(crate) struct Cold {
-    _registry: Registry,
+    _registries: [Registry; 2],
     _bundle: tempfile::TempDir,
     _turn: std::sync::MutexGuard<'static, ()>,
 }
@@ -37,7 +38,14 @@ pub(crate) async fn start(script: &[u8]) -> Option<(Cold, Started)> {
     let npx = npxs().into_iter().next()?;
     let turn = real_tool_rows();
     let rig = Rig::new(gateway, &user).await;
-    let registry = Registry::start(vec![script_package(PACKAGE, script)], "Mac route CA").await;
+    // The script needs a listening port before its own registry has one.
+    let live = Registry::start(Vec::new(), "Mac live CA").await;
+    tokio::net::TcpStream::connect(("127.0.0.1", live.port))
+        .await
+        .expect("the live port answers outside the sandbox");
+    let script = String::from_utf8_lossy(script).replace("LIVE_PORT", &live.port.to_string());
+    let package = script_package(PACKAGE, script.as_bytes());
+    let registry = Registry::start(vec![package], "Mac route CA").await;
     let folder = tempfile::tempdir().expect("a folder");
     let bundle = folder.path().join("bundle.pem");
     std::fs::write(&bundle, &registry.ca_pem).expect("the bundle");
@@ -47,7 +55,7 @@ pub(crate) async fn start(script: &[u8]) -> Option<(Cold, Started)> {
         .await
         .unwrap_or_else(|e| panic!("{}: {e}", npx.display()));
     let cold = Cold {
-        _registry: registry,
+        _registries: [registry, live],
         _bundle: folder,
         _turn: turn,
     };
