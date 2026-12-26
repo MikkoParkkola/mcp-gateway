@@ -95,9 +95,11 @@ pub(crate) fn client_builder(tls: OutgoingTls) -> Result<reqwest::ClientBuilder,
         Some(identity) => config.with_client_auth_cert(identity.chain, identity.key)?,
         None => config.with_no_client_auth(),
     };
-    // reqwest's HTTP/2 feature is off, so this is all it can speak.
+    // HTTP/1.1 only, also if reqwest's HTTP/2 feature is ever switched on.
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(reqwest::Client::builder().tls_backend_preconfigured(config))
+    Ok(reqwest::Client::builder()
+        .http1_only()
+        .tls_backend_preconfigured(config))
 }
 
 /// `builder` made unbuildable, as on a machine without usable TLS.
