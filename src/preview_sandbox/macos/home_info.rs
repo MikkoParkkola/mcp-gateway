@@ -33,7 +33,8 @@ pub(crate) enum Binding {
 }
 
 impl Binding {
-    /// The read was complete and binds `disk` to our image.
+    /// The read was complete and binds `disk` to our image (rows only).
+    #[cfg(test)]
     pub(crate) fn ties(&self, disk: &Path) -> bool {
         matches!(self, Self::Entries(entries) if entries.iter().any(|e| e.disks.iter().any(|d| d == disk)))
     }

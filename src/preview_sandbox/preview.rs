@@ -210,7 +210,7 @@ impl Preview {
     }
 
     /// This preview, after a fetch whose steps' ends killed `killed`.
-    #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+    #[cfg(target_os = "macos")]
     pub(crate) fn after_fetch(mut self, killed: Vec<u32>) -> Self {
         self.fetch_killed = killed;
         self
@@ -269,7 +269,7 @@ impl Preview {
     pub(crate) fn known(&self) -> Told {
         let known = match &self.inner {
             Inner::Child(_) => Known::default(),
-            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+            #[cfg(target_os = "macos")]
             Inner::Guard(guard) => guard.known(),
         };
         Told {

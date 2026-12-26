@@ -370,6 +370,8 @@ impl AllowlistProxy {
     }
 
     /// Revoke a fetch's credential: it stops working and its tunnels close.
+    /// The Linux control session's; a macOS fetch ends with its proxy.
+    #[cfg(any(test, target_os = "linux"))]
     pub(crate) fn revoke(&self, credential: &Credential) {
         self.shared.revoke(credential);
     }
