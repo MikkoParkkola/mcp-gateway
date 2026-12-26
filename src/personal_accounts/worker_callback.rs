@@ -13,8 +13,7 @@ use crate::key_server::email_trust::GoogleDomains;
 use crate::personal_accounts::config::{AccessType, AccountDescriptor};
 use crate::personal_accounts::consent::FenceCause;
 use crate::personal_accounts::provider::{
-    Clock, ConsentIdentity, PersonalOAuthRefresh, ProviderHttp, ProviderRevocation, SecretSource,
-    TokenTypeHint,
+    Clock, ConsentIdentity, PersonalOAuthRefresh, ProviderHttp, SecretSource,
 };
 use crate::personal_accounts::scope::{ScopeComparison, compare_google, is_google};
 use crate::personal_accounts::service::{
@@ -25,8 +24,8 @@ use crate::personal_accounts::storage::journey::{
     JourneyRefusal, JourneyStatus,
 };
 use crate::personal_accounts::{
-    AccountKey, GOOGLE_NOT_ASKED, GoogleElsewhere, GrantRecord, JourneyService,
-    PersonalAccountStore, ProviderFamily,
+    AccountKey, AccountRevocation, GOOGLE_NOT_ASKED, GoogleElsewhere, GrantRecord, JourneyService,
+    PersonalAccountStore, ProviderFamily, ProviderOutcome, RevocationMaterial,
 };
 use crate::security::TransparencyLogger;
 
@@ -389,12 +388,15 @@ fn grant_of(
     Some((key, record))
 }
 
-fn revocation_text(outcome: ProviderRevocation) -> &'static str {
+fn revocation_text(outcome: ProviderOutcome) -> &'static str {
     match outcome {
-        ProviderRevocation::Confirmed => {
+        ProviderOutcome::Confirmed => {
             "the provider has ended this new sign-in, and nothing was saved."
         }
-        ProviderRevocation::Failed | ProviderRevocation::Unsupported => {
+        ProviderOutcome::Failed
+        | ProviderOutcome::Unsupported
+        | ProviderOutcome::NotApplicable
+        | ProviderOutcome::NotSent => {
             "the new sign-in was not saved, but its access may still be active at the provider. \
              Remove this app in your account settings there \
              (Google: myaccount.google.com/connections)."
@@ -609,9 +611,8 @@ where
                 );
             }
         };
-        let revoke = |reason, mark, fresh| {
-            self.abort_after_exchange(&provider, &journey, reason, mark, fresh, &tokens)
-        };
+        let revoke =
+            |reason, mark, fresh| self.abort_after_exchange(&journey, reason, mark, fresh, &tokens);
         let abort = |reason, mark| revoke(reason, mark, Fresh::Drop);
         // Without a clock we can't know if the journey expired mid-exchange,
         // so the new tokens are discarded and nothing is saved.
@@ -748,7 +749,6 @@ where
     /// another entry may hold a Google grant, when they are only dropped.
     async fn abort_after_exchange(
         &self,
-        provider: &Provider<H, C, S>,
         journey: &Journey,
         reason: JourneyReason,
         mark: Mark,
@@ -767,13 +767,9 @@ where
             }
             Fresh::Revoke => {
                 let account = journey.admitted.account_id.as_str();
-                let refresh = tokens.refresh_token.as_deref();
-                let sent: Vec<_> = refresh
-                    .map(|token| (token, TokenTypeHint::RefreshToken))
-                    .into_iter()
-                    .chain([(tokens.access_token.as_str(), TokenTypeHint::AccessToken)])
-                    .collect();
-                let ended = revocation_text(provider.revoke_each(account, &sent).await);
+                let (refresh, access) = (tokens.refresh_token.clone(), tokens.access_token.clone());
+                let material = RevocationMaterial::of_tokens(refresh, access);
+                let ended = revocation_text(self.revoke_at_provider(account, material).await);
                 format!("{}; {ended}", reason_text(reason))
             }
         };

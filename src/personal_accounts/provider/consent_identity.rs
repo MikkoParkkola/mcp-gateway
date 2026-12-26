@@ -19,8 +19,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::{ProviderHttp, is_https_with_host};
 use crate::key_server::oidc::{ConsentClaims, verify_consent_token};
-use crate::personal_accounts::config::AccountDescriptor;
-use crate::personal_accounts::scope::is_google;
+use crate::personal_accounts::config::{AccountDescriptor, is_google_grant};
 
 const NONCE_DOMAIN: &[u8] = b"mcp-gateway/consent-nonce/v1\0";
 
@@ -73,7 +72,7 @@ pub(super) async fn judge<H: ProviderHttp>(
     body: &str,
     code_verifier: &str,
 ) -> ConsentIdentity {
-    if !is_google(descriptor) {
+    if !is_google_grant(descriptor) {
         return ConsentIdentity::NotRequired;
     }
     let token = serde_json::from_str::<IdTokenField>(body)

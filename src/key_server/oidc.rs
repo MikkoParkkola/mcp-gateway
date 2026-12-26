@@ -267,8 +267,8 @@ struct IdTokenClaims {
     /// Groups (custom claim)
     #[serde(default)]
     groups: Option<Vec<String>>,
-    /// Google's hosted (Workspace) domain.
-    #[serde(default)]
+    /// Google's hosted (Workspace) domain, raw as `nonce`.
+    #[serde(default, deserialize_with = "nonce::present")]
     hd: Option<serde_json::Value>,
     /// The gateway's own assertion marks an email its sender trusted.
     #[serde(default)]
@@ -340,14 +340,9 @@ fn identity_from_claims(
 
     // Membership reads only the trusted address.
     if !provider.allowed_domains.is_empty() {
-        use super::email_trust::{domain_of, normalize_domain};
+        use super::email_trust::{domain_of, lists_domain};
         let domain = trusted.as_deref().and_then(domain_of);
-        let listed = domain.is_some_and(|got| {
-            provider
-                .allowed_domains
-                .iter()
-                .any(|want| normalize_domain(want).as_deref() == Some(got))
-        });
+        let listed = domain.is_some_and(|got| lists_domain(provider, got));
         if !listed {
             let shown = email_domain(&email).unwrap_or_default().to_string();
             return Err(OidcError::DomainNotAllowed(shown));

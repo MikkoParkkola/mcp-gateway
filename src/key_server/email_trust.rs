@@ -152,13 +152,22 @@ impl GoogleDomains {
                 let trusted = address.trusted(entry);
                 trusted.as_deref().and_then(domain_of).map(str::to_owned)
             };
-            let mut listed = entry.allowed_domains.iter();
-            domain.is_some_and(|got| {
-                listed.any(|want| normalize_domain(want).as_deref() == Some(got.as_str()))
-            })
+            domain.is_some_and(|got| lists_domain(entry, &got))
         };
         !self.restricted() || self.0.iter().any(in_listed)
     }
+}
+
+/// Whether `provider` lists the normalised `domain` in `allowed_domains`.
+pub(super) fn lists_domain(provider: &KeyServerProviderConfig, domain: &str) -> bool {
+    let mut listed = provider.allowed_domains.iter();
+    listed.any(|want| normalize_domain(want).as_deref() == Some(domain))
+}
+
+/// Whether an ID token's `iss` names the pinned `issuer`: exactly, or for
+/// Google in either spelling its documentation allows.
+pub(super) fn names_issuer(iss: &str, issuer: &str) -> bool {
+    iss == issuer || (is_google_issuer(issuer) && is_google_issuer(iss))
 }
 
 /// The one domain normaliser, for addresses, `hd`, rule criteria and

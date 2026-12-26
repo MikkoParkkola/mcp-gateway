@@ -46,7 +46,7 @@ impl IdTokenClaims {
 /// # Errors
 ///
 /// [`OidcError`] for an unreadable key set or header, an unknown key, a bad
-/// signature, expiry, another issuer, any audience but `client_id` alone,
+/// signature, expiry, another issuer (Google's has two spellings), any audience but `client_id` alone,
 /// another `azp`, no subject, or a `nonce` other than `nonce`.
 pub(crate) fn verify_consent_token(
     token: &str,
@@ -60,7 +60,7 @@ pub(crate) fn verify_consent_token(
     let kid = header.kid.clone().ok_or(OidcError::MissingKeyId)?;
     let key = find_key_in_jwks(&keys, &kid).ok_or_else(|| OidcError::UnknownKeyId(kid))?;
     let (claims, _leeway) = signed_unexpired_claims(token, &header, &key)?;
-    if claims.iss != issuer {
+    if !crate::key_server::email_trust::names_issuer(&claims.iss, issuer) {
         return Err(OidcError::IssuerMismatch {
             expected: issuer.to_owned(),
             actual: claims.iss,

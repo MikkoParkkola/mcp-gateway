@@ -21,9 +21,8 @@ use super::{
 use crate::key_server::email_trust::GoogleDomains;
 use crate::oauth::AuthorizationServerMetadata;
 use crate::personal_accounts::config::{
-    AccessType, AccountDescriptor, AuthorizeExtra, DescriptorMode, Prompt,
+    AccessType, AccountDescriptor, AuthorizeExtra, DescriptorMode, Prompt, is_google_grant,
 };
-use crate::personal_accounts::scope::is_google;
 use crate::personal_accounts::service::{ProviderRefreshError, TokenRefresh};
 use crate::personal_accounts::storage::journey::{JourneyError, JourneyRefusal};
 
@@ -222,7 +221,7 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
             .ok_or(ProviderRefreshError::Unavailable)?;
         // Google also names the consenting account: `openid` rides along, and
         // `email` when that account must be in a listed domain.
-        let google = is_google(descriptor);
+        let google = is_google_grant(descriptor);
         for (scope, wanted) in [
             ("openid", google),
             ("email", google && domains.restricted()),
@@ -381,7 +380,7 @@ fn resource_parameter(
 /// [`authorize_extra`].
 pub(super) fn warn_of_a_silent_google_prompt(account_id: &str, descriptor: &AccountDescriptor) {
     let configured = descriptor.authorize_extra.and_then(|extra| extra.prompt);
-    if is_google(descriptor) && configured == Some(Prompt::Silent) {
+    if is_google_grant(descriptor) && configured == Some(Prompt::Silent) {
         tracing::warn!(
             account_id,
             "authorize_extra.prompt: none is not used for Google; the gateway sends \
@@ -404,7 +403,7 @@ fn authorize_extra(descriptor: &AccountDescriptor) -> Vec<(&'static str, &'stati
         AccessType::Offline => ("access_type", "offline"),
         AccessType::Online => ("access_type", "online"),
     });
-    let prompt = match (is_google(descriptor), prompt) {
+    let prompt = match (is_google_grant(descriptor), prompt) {
         (true, Some(Prompt::Consent)) => Some("consent select_account"),
         (true, None | Some(Prompt::SelectAccount | Prompt::Silent))
         | (false, Some(Prompt::SelectAccount)) => Some("select_account"),
