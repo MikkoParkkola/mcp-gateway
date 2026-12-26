@@ -319,8 +319,7 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `kubernetes controller` | `--format json` | one report per reconcile cycle |
 | `kubernetes plan` | `--format json` | the plan |
 | `list` | `--json` | array of backend objects |
-| `provenance public-key` | (none) | jwk, thumbprint; ml_dsa_65_sha256 when the seed has 64 bytes |
-| `provenance public-key` | `--trust <FILE>` | keys: one kid, thumbprint and ml_dsa_65_sha256 (or null) per entry |
+| `provenance public-key` | (none) | jwk, thumbprint, and ml_dsa_65_sha256 when the seed has 64 bytes; with `--trust <FILE>` instead keys, a list of kid, thumbprint and ml_dsa_65_sha256 (or null) |
 | `provenance verify` | `--json` | schema_version, status, accepted, kid, reason, suite |
 | `ranking eval` | `--format json` | the evaluation report |
 | `registry search` | (none) | the gateway's answer, passed through |

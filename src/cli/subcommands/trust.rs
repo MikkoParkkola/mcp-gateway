@@ -373,7 +373,7 @@ pub enum ProvenanceCommand {
         after_help = "Examples:\n  mcp-gateway provenance public-key\n  mcp-gateway provenance public-key --trust ./keys.json\n"
     )]
     PublicKey {
-        /// Print the fingerprints of the keys in this file instead (one JWK or a JWKS); needs no seed.
+        /// Print the fingerprints of the keys in this trust file (one JWK or a JWKS) instead of the gateway's own key; needs no seed.
         #[arg(long)]
         trust: Option<PathBuf>,
     },

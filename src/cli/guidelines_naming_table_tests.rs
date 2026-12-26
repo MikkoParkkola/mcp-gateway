@@ -6,6 +6,8 @@ use super::*;
 
 #[path = "guidelines_naming_cap_remote.rs"]
 mod cap_remote;
+#[path = "guidelines_naming_provenance_tests.rs"]
+mod provenance;
 #[path = "guidelines_naming_rows.rs"]
 mod rows;
 
