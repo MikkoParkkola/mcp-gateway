@@ -225,12 +225,12 @@ fn the_generic_rule_is_where_its_index_says() {
 
 /// The bytes decoded and the bytes given to the rules have a bound each, and
 /// both double at most when the text does. One text is all escaped quotes, the
-/// other a run of backslashes, which halves with every layer.
-#[test]
-fn decoding_and_scanning_stay_linear() {
+/// other a run of backslashes, which halves with every layer. Each stands
+/// between `before` and `after`.
+fn assert_linear(before: &str, after: &str) {
     let depth = 3;
     let work = |unit: &str, bytes: usize| {
-        let text = format!(r#"{{"log":"{}"}}"#, unit.repeat(bytes / unit.len()));
+        let text = format!("{before}{}{after}", unit.repeat(bytes / unit.len()));
         let mut leaf = json!(text);
         let redactor = Redactor::new();
         let done = super::quoted::work::counted(|| {
@@ -247,6 +247,58 @@ fn decoding_and_scanning_stay_linear() {
         // A few bytes of slack for the document around the literal.
         assert!(large.0 <= 2 * small.0 + 64, "{unit}: {small:?} {large:?}");
         assert!(large.1 <= 2 * small.1 + 64, "{unit}: {small:?} {large:?}");
+    }
+}
+
+#[test]
+fn decoding_and_scanning_stay_linear() {
+    assert_linear(r#"{"log":""#, r#""}"#);
+}
+
+#[test]
+fn decoding_and_scanning_plain_text_stay_linear() {
+    assert_linear("log: ", "");
+}
+
+/// A log line that is no JSON document, holding a string printed with its
+/// escapes, and a document cut off before its end.
+#[test]
+fn an_escaped_assignment_in_plain_text_is_redacted() {
+    let cut = |log: &str| format!(r#"{{"log":"{log}","n":"#);
+    let line = |log: &str| format!(r"C:\new\u00zz {log} \q");
+    let forms: [&dyn Fn(&str) -> String; 2] = [&cut, &line];
+    for form in forms {
+        let sent = form(&format!(r#"api_key=\"{}\" end"#, generic()));
+        let want = form(&format!("{REDACTED} end"));
+        assert_delivers(&sent, &want, &[API_KEY_DESCRIPTION], &sent);
+        let label = |value: &str| form(&format!(r#"aws_secret_access_key=\"{value}\" end"#));
+        assert_delivers(&label(&aws()), &label(REDACTED), &[RULE], "the AWS rule");
+        let name = |value: &str| form(&format!(r#"\"api_key\": \"{value}\" end"#));
+        assert_delivers(&name(&generic()), &name(REDACTED), &[QUOTED], "a name");
+    }
+}
+
+/// The same line as an object's key, and as the text the masks cut at spans.
+#[test]
+fn an_escaped_assignment_is_found_on_every_plain_text_route() {
+    let secret = format!(r#"api_key=\"{}\""#, generic());
+    let (found, out) = scan(&json!({ format!("at {secret} end"): 1 }));
+    assert_eq!(out, json!({ format!("at {REDACTED} end"): 1 }));
+    assert_eq!(found.len(), 1, "{found:?}");
+    let spans = Redactor::new().credential_spans(&format!("at {secret} end"));
+    assert_eq!(spans, [(3, 3 + secret.len())]);
+}
+
+#[test]
+fn plain_text_with_backslashes_and_no_secret_is_left_as_sent() {
+    for text in [
+        r"C:\new\table\users api_key",
+        r#"grep \"api_key\" \\host\share"#,
+        r#"api_key=\"${API_KEY}\" \x \u12"#,
+    ] {
+        assert_delivers(text, text, &[], text);
+        let key = json!({ text: 1 });
+        assert_eq!(scan(&key), (Vec::new(), key.clone()));
     }
 }
 
