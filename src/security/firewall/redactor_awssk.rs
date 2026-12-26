@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The AWS secret access key as a named rule: one alias list drives the text
 //! rule and the JSON member classifier. The text rule reads text as text and
-//! handles no escapes; JSON members are matched by decoded name and value.
+//! handles no escapes (`redactor_quoted.rs` hands it text already decoded);
+//! JSON members are matched by decoded name and value.
 
 use regex::Regex;
 
