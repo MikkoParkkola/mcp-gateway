@@ -72,7 +72,7 @@ impl Host {
 /// Which hosts get the OPEN hello, and until when.
 pub(crate) struct Hosts {
     table: Mutex<HashMap<String, Host>>,
-    /// A STRICT hello unanswered for this long has failed.
+    /// A STRICT handshake not finished this long after its hello has failed.
     answer_within: Duration,
     /// A STRICT handshake its caller drops after this long has failed.
     given_up_after: Duration,

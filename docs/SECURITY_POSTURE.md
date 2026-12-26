@@ -63,13 +63,15 @@ the other side supports.
 | Stdio backends such as `npx` and `uvx` servers | Decided by that program for its own connections |
 
 Outgoing connections start with a post-quantum-only offer: X25519MLKEM768, SecP256r1MLKEM768 or
-SecP384r1MLKEM1024. Older servers reject it, hang up, or do not reply within 3 seconds. They then get
-a second connection that allows classical key exchange, and for the next hour the gateway allows it
-from the start. A log line with the server's name reports this. If a caller gives up on a silent
-server after a second or more, the gateway treats that server as old as well.
+SecP384r1MLKEM1024. A server counts as old if it rejects this offer, hangs up, or has not completed the TLS
+handshake 3 seconds after it began, even if it is only slow. It then gets a second connection that
+allows classical key exchange, and for the next hour the gateway allows it from the start. A log
+line with the server's name reports this. A caller that gives up on an unfinished handshake after a
+second or more has the same effect.
 
-Your request travels only over the connection that succeeds, so the server receives it once. If you
-use a proxy, it sees an extra `CONNECT` for every repeated connection.
+Your request travels only over the connection that succeeds, so the server receives it once. With a
+proxy, a repeat means another `CONNECT` if the failed attempt already ran through the proxy's tunnel.
+If the TLS connection to the proxy itself failed, no `CONNECT` had been sent yet.
 
 This protects against recording now and decrypting later. It does not stop someone who can block
 your traffic: by breaking the first attempt they can cause the classical fallback. The server's
