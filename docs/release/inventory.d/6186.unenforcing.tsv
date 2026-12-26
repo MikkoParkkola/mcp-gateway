@@ -1,0 +1,1 @@
+src/gateway/router/helpers.rs	answer_from_client	1	Writes the prompted client's reply as the answer to the request that asked: its result, or its error as an error; the session check is made before it, and the destructive confirmation does not use it.
