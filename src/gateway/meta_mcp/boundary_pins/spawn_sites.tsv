@@ -84,6 +84,7 @@ src/gateway/task_service/store_gate.rs	admitted	spawn-blocking	1	raised-at-join	
 src/gateway/ui/activity/mod.rs	blocking	spawn-blocking	1	no-refusal-inside	web UI activity read from disk
 src/gateway/ui/activity/mod.rs	stream_read	spawn-blocking	1	outside-calls	reads the web UI activity stream from the audit log
 src/gateway/ui/admin_audit.rs	recorded	spawn	1	no-refusal-inside	runs an admin UI handler and writes its admin audit record; no tool call's delivery runs inside
+src/gateway/ui/backends.rs	remove_backend	spawn	1	outside-calls	removes a server from the dashboard and ends its sign-in, also when the browser goes away; no tool call waits on it
 src/gateway/ui/backends/signin_flow.rs	start	spawn	1	outside-calls	runs a web UI backend sign-in; it serves the sign-in page, not a tool call
 src/gateway/ui/backends/slotting.rs	read_expecting	spawn-blocking	1	no-refusal-inside	reads gateway.yaml off the async workers before a backend write stores a secret; a read failure returns as the config refusal
 src/gateway/ui/config_history.rs	history	spawn-blocking	1	no-refusal-inside	reads the config history file off the async workers for the history answer; a read error returns as the fixed 503
