@@ -261,10 +261,18 @@ impl MetaMcp {
         note_dispatch_slot(caller.execution, be, bind);
         // Decided once: the cache read, the send and the store use this value.
         let form = caller.form_approval(session_id, bind);
-        // Here the backend instance and the caller's binding are the dispatched
+        // U12: a web UI call runs only as the call the route checked, and a
+        // tool this slot did not declare read-only only when confirmed. Here
+        // the backend instance and the caller's binding are the dispatched
         // ones, so a replaced backend or a cold per-user slot asks.
         #[cfg(feature = "webui")]
-        gate_ui_call(caller, (server, tool), read_only)?;
+        crate::gateway::ui_call::gate((server, tool), caller.credential_principal, read_only)
+            .inspect_err(|_| {
+                super::nonce_settle::settle_pre_send(
+                    caller,
+                    super::nonce_settle::PreSendExit::AskRefund,
+                );
+            })?;
         let writes = self
             .cache
             .as_ref()
@@ -302,20 +310,6 @@ impl MetaMcp {
             form,
         }))
     }
-}
-
-/// U12: a web UI call runs only as the call the route checked, and a tool its
-/// slot did not declare read-only only when confirmed. A refusal settles the
-/// caller's nonce before it is returned.
-#[cfg(feature = "webui")]
-fn gate_ui_call(
-    caller: &MetaMcpCallerContext<'_>,
-    step: (&str, &str),
-    read_only: bool,
-) -> Result<()> {
-    crate::gateway::ui_call::gate(step, caller.credential_principal, read_only).inspect_err(|_| {
-        super::nonce_settle::settle_pre_send(caller, super::nonce_settle::PreSendExit::AskRefund);
-    })
 }
 
 /// Note on `execution` the slot this dispatch runs under, as the backend
