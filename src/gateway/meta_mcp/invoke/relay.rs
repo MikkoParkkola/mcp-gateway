@@ -257,7 +257,8 @@ impl super::BridgeDispatcher<'_> {
 }
 
 /// One result staged for recording, committed only once it is delivered.
-/// It holds the capped recording text, never the whole result.
+/// It holds the capped recording text, or on a [`holding`] route the answer
+/// itself until then.
 #[cfg_attr(not(feature = "firewall"), allow(dead_code))]
 struct Receipt {
     key: String,
@@ -323,6 +324,14 @@ tokio::task_local! {
 tokio::task_local! {
     /// Whether the HTTP answer being built delivers a result.
     static RELAY_DELIVERS: std::cell::Cell<bool>;
+    /// Set on a route that records before the answer's first byte leaves.
+    static RELAY_HOLDS: ();
+}
+
+#[cfg(all(test, feature = "firewall"))]
+thread_local! {
+    /// Answers copied on this thread because a receipt was rebuilt from them.
+    static RECEIPT_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl MetaMcp {
@@ -520,6 +529,10 @@ fn receipt_with(
         // `MIK-8066.BIG.3` F1: a step past the plan bound reserves its
         // caller's sketch position at staging.
         s.set_caller(who.key);
+        // Held whatever the action is now: the delivery alone reads it.
+        if !in_plan && RELAY_HOLDS.try_with(|()| ()).is_ok() {
+            return fw.held_delivery(server, tool, value);
+        }
         fw.receipt_digest(server, tool, &value, in_plan.then_some(s))
     })?;
     Some(Receipt {
@@ -621,7 +634,7 @@ pub(crate) use staging::{
     plan_step,
 };
 #[cfg(feature = "firewall")]
-pub(crate) use staging::{commit_with, stage_with, take_staged_now};
+pub(crate) use staging::{commit_with, holding, stage_with, take_staged_now};
 
 #[cfg(tp4)]
 #[cfg(all(test, feature = "firewall"))]

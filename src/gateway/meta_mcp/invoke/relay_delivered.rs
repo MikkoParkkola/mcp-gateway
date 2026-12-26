@@ -9,14 +9,6 @@ use serde_json::Value;
 use super::super::gateway_writes::Layer;
 use super::RELAY_RECEIPTS;
 use super::{MetaMcp, RelayKey};
-#[cfg(feature = "firewall")]
-use crate::security::firewall::json_literal::{closing_quote, escape_at};
-
-#[cfg(all(test, feature = "firewall"))]
-thread_local! {
-    /// How many answers this thread copied to rebuild a receipt.
-    pub(super) static RECEIPT_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
 
 impl MetaMcp {
     /// The relay receipt of `value` as delivered to `who` from `server:tool`,
@@ -94,7 +86,9 @@ impl MetaMcp {
         if let Some(after) = result {
             use super::super::gateway_writes::rebind;
             rebind(Layer::Answer, &before, after);
-            if let (Some(b), Some(a)) = (tool_value(&before, shape), tool_value(after, shape)) {
+            let before = tool_value(std::borrow::Cow::Owned(before), shape);
+            let after = tool_value(std::borrow::Cow::Borrowed(after), shape);
+            if let (Some(b), Some(a)) = (before, after) {
                 rebind(Layer::Value, &b, &a);
             }
         }
@@ -125,6 +119,14 @@ impl MetaMcp {
             {
                 *receipts = staged;
                 return;
+            }
+            // The answer changed under the receipt: read before the change is
+            // applied to it, as on every other route.
+            #[cfg(feature = "firewall")]
+            if let Some(fw) = &self.firewall {
+                for receipt in &mut staged {
+                    receipt.digest.read_now(fw);
+                }
             }
             #[cfg(feature = "firewall")]
             if shape == AnswerShape::InvokeWrapped
@@ -207,6 +209,18 @@ impl MetaMcp {
                 // Nothing staged, nothing to rebuild: the answer is not copied.
                 if receipts.is_empty() {
                     return;
+                }
+                // Held: the final answer goes along and is read at delivery.
+                if let [one] = receipts.as_mut_slice()
+                    && one.digest.is_held()
+                    && one
+                        .digest
+                        .read_through(FinalAnswer::of(result, stamps, shape))
+                {
+                    return;
+                }
+                for receipt in receipts.iter_mut() {
+                    receipt.digest.read_now(fw);
                 }
                 // MIK-7998: a wrapper no longer in the gateway's print keeps
                 // its staged receipt, kept to the text delivered.
@@ -368,112 +382,16 @@ fn keep_replayed_receipts(
     });
 }
 
-/// MIK-7998: the single staged receipt kept to a wrapper the gateway's own
-/// final pass rewrote, read as the caller reads it. The staged receipt is the
-/// backend's value, decoded, without the gateway's members; keeping it to the
-/// delivered text removes what the rewrite took out. Dropped and counted when
-/// the text is over the bound plans are kept against.
 #[cfg(feature = "firewall")]
-fn keep_to_rewritten(
-    fw: &crate::security::firewall::Firewall,
-    receipts: &mut Vec<super::Receipt>,
-    text: &str,
-) {
-    let [one] = receipts.as_mut_slice() else {
-        return;
-    };
-    // Field by field when that fits the bound, else the whole text as one
-    // leaf, as before the fields were read (MIK-8043.JOIN.4).
-    let read = rewritten_answer(text);
-    let flat = Value::String(unescape(text));
-    let staged = super::RELAY_STAGED.try_with(|s| fw.delivered_preferring(&read, &flat, Some(s)));
-    match staged.unwrap_or_else(|_| fw.delivered_preferring(&read, &flat, None)) {
-        Some(delivered) => {
-            let digest = std::mem::take(&mut one.digest);
-            one.digest = fw.retain_delivered(digest, &delivered, one.step);
-        }
-        None => receipts.clear(),
-    }
-}
-
-/// `MIK-8043.JOIN.4`: a rewritten wrapper as the caller reads it, member by
-/// member. The pretty print puts every scalar on its own line and a JSON
-/// string never holds a raw newline, so each line's string literals are read
-/// escape-aware and unescaped: a literal whose closing quote is gone runs to
-/// the line's end, and the line is also read from its end, so a damaged key
-/// does not take the value beside it. Values come first, then keys. The
-/// literals together are never longer than the wrapper, so the answer is
-/// bounded as the whole wrapper text was.
+#[path = "relay_held.rs"]
+mod held;
 #[cfg(feature = "firewall")]
-fn rewritten_answer(text: &str) -> Value {
-    let (mut values, mut keys) = (Vec::new(), serde_json::Map::new());
-    for (literal, key) in text.lines().flat_map(line_literals) {
-        if key {
-            keys.insert(literal, Value::Null);
-        } else {
-            values.push(Value::String(literal));
-        }
-    }
-    values.push(Value::Object(keys));
-    Value::Array(values)
-}
-
-/// The string literals on one line of a pretty print, unescaped, each with
-/// whether it is a key (a `:` follows it).
+use held::FinalAnswer;
 #[cfg(feature = "firewall")]
-fn line_literals(line: &str) -> Vec<(String, bool)> {
-    // The value a member line ends with is read first, from its end, so a
-    // damaged key before it cannot take it; the forward scan then reads only
-    // what lies before that value's opening quote. The two never overlap, so
-    // a line's literals never hold more text than the line.
-    let tail = line.trim_end().trim_end_matches(',');
-    let last = tail
-        .strip_suffix('"')
-        .and_then(|body| last_open_quote(body).map(|open| (open, &body[open + 1..])));
-    let scan = last.map_or(line, |(open, _)| &line[..open]);
-    let mut out = Vec::new();
-    let mut at = 0;
-    while let Some(open) = scan[at..].find('"') {
-        let start = at + open + 1;
-        let close = closing_quote(&scan[start..]).map(|c| start + c);
-        let (raw, next) = close.map_or((&scan[start..], scan.len()), |c| (&scan[start..c], c + 1));
-        out.push((unescape(raw), scan[next..].trim_start().starts_with(':')));
-        at = next;
-    }
-    if let Some((_, value)) = last {
-        out.push((unescape(value), false));
-    }
-    out
-}
-
-/// The byte offset of the last `"` in `body` that no backslash escapes.
+#[path = "relay_rewritten.rs"]
+mod rewritten;
 #[cfg(feature = "firewall")]
-fn last_open_quote(body: &str) -> Option<usize> {
-    body.match_indices('"').map(|(i, _)| i).rev().find(|&i| {
-        let slashes = body[..i].bytes().rev().take_while(|&b| b == b'\\').count();
-        slashes % 2 == 0
-    })
-}
-
-/// The text of a JSON print as a caller reads it: each string escape
-/// decoded, a malformed escape or an unpaired surrogate kept as written.
-#[cfg(feature = "firewall")]
-fn unescape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find('\\') {
-        out.push_str(&rest[..at]);
-        let escape = &rest[at..];
-        let (decoded, used) = escape_at(escape);
-        match decoded {
-            Some(c) => out.push(c),
-            None => out.push_str(&escape[..used]),
-        }
-        rest = &escape[used..];
-    }
-    out.push_str(rest);
-    out
-}
+use rewritten::{keep_to_rewritten, kept_to_rewritten};
 
 /// Which members of a delivered result the gateway wrote on its route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -542,7 +460,7 @@ pub(crate) fn strip_gateway_stamps(value: &mut Value, stamps: GatewayStamps) {
 #[cfg(feature = "firewall")]
 fn receipt_copy(result: &Value, stamps: GatewayStamps, shape: AnswerShape) -> Option<Value> {
     #[cfg(test)]
-    RECEIPT_COPIES.set(RECEIPT_COPIES.get() + 1);
+    super::RECEIPT_COPIES.set(super::RECEIPT_COPIES.get() + 1);
     let shape = shape.as_built(result);
     let mut copy = result.clone();
     crate::security::signature_chain::strip_chain(&mut copy);
@@ -553,24 +471,25 @@ fn receipt_copy(result: &Value, stamps: GatewayStamps, shape: AnswerShape) -> Op
     // MIK-7939: what the gateway itself wrote on this call is not backend
     // text, at either layer, and nothing else is removed for its name.
     super::super::gateway_writes::strip(&mut copy, Layer::Answer);
-    let mut value = tool_value(&copy, shape)?;
+    let mut value = tool_value(std::borrow::Cow::Owned(copy), shape)?;
     super::super::gateway_writes::strip(&mut value, Layer::Value);
     Some(value)
 }
 
 /// The tool value an answer of `shape` carries: a wrapper read decoded, a
-/// task envelope's delivered slot, anything else as it stands.
+/// task envelope's delivered slot, anything else as it stands. An owned answer
+/// that stands is moved out, not copied again.
 #[cfg(feature = "firewall")]
-fn tool_value(answer: &Value, shape: AnswerShape) -> Option<Value> {
+fn tool_value(answer: std::borrow::Cow<'_, Value>, shape: AnswerShape) -> Option<Value> {
     // An interim answer (`inputRequests`, `requestState`) is a promoted
     // native result, not a wrapper: its members are delivered as they stand.
     let interim = answer.get("inputRequests").is_some() || answer.get("requestState").is_some();
     match shape {
         AnswerShape::InvokeWrapped if !interim => {
-            Some(super::super::audit::delivered_value(answer).into_owned())
+            Some(super::super::audit::delivered_value(&answer).into_owned())
         }
-        AnswerShape::InvokeWrapped | AnswerShape::Literal => Some(answer.clone()),
-        AnswerShape::TaskEnvelope => task_slot(answer).cloned(),
+        AnswerShape::InvokeWrapped | AnswerShape::Literal => Some(answer.into_owned()),
+        AnswerShape::TaskEnvelope => task_slot(&answer).cloned(),
     }
 }
 
@@ -588,6 +507,7 @@ fn task_slot(envelope: &Value) -> Option<&Value> {
 mod tests {
     use serde_json::json;
 
+    use super::rewritten::{line_literals, rewritten_answer, unescape};
     use super::*;
     use crate::protocol::meta::KEY_SERVER_INFO;
 
