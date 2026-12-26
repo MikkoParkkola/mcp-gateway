@@ -48,8 +48,8 @@ use crate::{Error, Result};
 /// # Security
 ///
 /// TLS 1.3 is enforced as the minimum protocol version (PQC hardening, issue
-/// #116).  TLS 1.2 is unconditionally rejected — the `tls12` rustls feature is
-/// not compiled in and `with_protocol_versions` provides defense-in-depth.
+/// #116). The version list passed to the builder is what refuses TLS 1.2:
+/// other crates turn on rustls's `tls12` feature, so it is compiled in.
 ///
 /// # Errors
 ///
@@ -69,7 +69,7 @@ pub fn build_tls_config(config: &MtlsConfig) -> Result<ServerConfig> {
 
     let client_verifier = build_client_verifier(config, root_store)?;
 
-    // Enforce TLS 1.3 minimum — defense-in-depth on top of the removed tls12 feature.
+    // This list alone keeps TLS 1.2 out: rustls is built with `tls12` through other crates.
     let mut tls_cfg = rustls::ServerConfig::builder_with_protocol_versions(&[&version::TLS13])
         .with_client_cert_verifier(client_verifier)
         .with_single_cert(server_certs, server_key)
