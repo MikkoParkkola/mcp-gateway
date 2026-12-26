@@ -5,8 +5,9 @@
 
 A lane pull request into the release line runs every HEAVY job by its docs-only
 rule (SKIPPED or KEPT in test_docs_only_gating.py), so a Windows, feature or
-release-tooling break fails the pull request that made it. No heavy job keeps a
-train-only clause. The `heavy-gate` job ("Heavy checks (merge train)") still
+release-tooling break fails the pull request that made it. The two Windows shard
+jobs also skip on a lane whose diff cannot matter there (windows_errors). No heavy
+job keeps a train-only clause. The `heavy-gate` job ("Heavy checks (merge train)") still
 fails a train (a `train/` branch in this repository) unless every heavy job
 succeeded there: a train's required checks are its pull requests' own checks plus
 this gate, and a pull request whose CI predates a job, or skipped it, would leave
@@ -33,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_docs_only_gating import (  # noqa: E402
     HEAVY_GATE, HEAVY_JUDGED, POST_MERGE_SKIPPED, RELEASE_PRS, ROOT, SKIPPED, as_train, ctx, runs, with_needs,
 )
+from gating_ctx import LANE, WINDOWS_SHARD_JOBS, with_scope  # noqa: E402
 from test_throwaway_routing import evaluate  # noqa: E402
 
 HEAVY = HEAVY_JUDGED
@@ -51,7 +53,10 @@ LABEL_CLAUSE = (" && (" + CLAUSE[len(" && "):]
                 + " || (github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line'"
                 " && contains(github.event.pull_request.labels.*.name, 'os-sensitive')))")
 LANE_CONTEXTS = {"code PR", "docs-only PR", "scope failed on a PR", "train branch from a fork",
-                 "a branch merely containing train/"}
+                 "a branch merely containing train/", "labelled lane PR", "lane PR from a fork"}
+WINDOWS = {j for j in HEAVY if j.startswith("windows-")}
+# Where a `false` from scope skips the Windows shards: this repository's own lanes, never a fork's.
+SHARD_SKIP_LANES = LANE_CONTEXTS - {"train branch from a fork", "lane PR from a fork"}
 
 
 def contexts() -> dict[str, tuple[dict, bool]]:
@@ -65,7 +70,11 @@ def contexts() -> dict[str, tuple[dict, bool]]:
     train_into_main = as_train(ctx("pull_request", "success", "false"))
     train_into_main["github"]["base_ref"] = "main"
     throwaway = as_train(ctx("pull_request", "success", "false"), head="throwaway/x")
+    labelled = ctx("pull_request", "success", "false")
+    labelled["github"]["event"]["pull_request"]["labels"] = [{"name": "windows-shards"}]
     return {
+        "labelled lane PR": (labelled, True),
+        "lane PR from a fork": (as_train(ctx("pull_request", "success", "false"), head="feature/x", repo="fork/x"), True),
         "code PR": (ctx("pull_request", "success", "false"), True),
         "docs-only PR": (ctx("pull_request", "success", "true"), True),
         "scope failed on a PR": (ctx("pull_request", "failure", None), True),
@@ -118,6 +127,22 @@ def heavy_errors(jobs: dict) -> list[str]:
     return errors
 
 
+def windows_errors(jobs: dict) -> list[str]:
+    """The Windows jobs route as `wanted` says whatever scope did or put in `windows_shards`, but for one case: on a
+    same-repository lane whose scope succeeded with `false`, the two shard jobs skip. An empty output, a failed or a
+    skipped scope runs them, and outside a lane a wrong `false` changes nothing."""
+    errors = []
+    for label, (c, _) in contexts().items():
+        for output in ("true", "false", None):
+            for result in ("success", "failure", "skipped", "cancelled"):
+                spared = label in SHARD_SKIP_LANES and result == "success" and output == "false"
+                for job in sorted(WINDOWS & set(jobs)):
+                    want = wanted(job, label) and not (spared and job in WINDOWS_SHARD_JOBS)
+                    if runs(jobs[job], with_needs(jobs[job], with_scope(c, result, output), "success")) != want:
+                        errors.append(f"{job}: {label}, scope {result} with windows_shards {output} {'skips' if want else 'runs'}")
+    return errors
+
+
 def gate_errors(jobs: dict) -> list[str]:
     gate = jobs.get(GATE)
     if gate is None:
@@ -148,6 +173,7 @@ def gate_errors(jobs: dict) -> list[str]:
     # line but a throwaway one and a same-repo train (merge-train judges that), and on nothing else.
     want = {
         "code PR": True, "docs-only PR": True, "scope failed on a PR": True,
+        "labelled lane PR": True, "lane PR from a fork": True,
         "train branch from a fork": True, "a branch merely containing train/": True,
         "same-repo throwaway PR": False, "code train": False, "docs-only train": False,
         "scope failed on a train": False, "PR into main": False, "train into main": False,
@@ -161,12 +187,12 @@ def gate_errors(jobs: dict) -> list[str]:
     return errors
 
 
-def run_gate_step(gate: dict, c: dict, results: dict[str, str], root: Path = ROOT) -> int:
-    """Run the gate's verdict step as the runner would: each env expression
+def run_gate_step(gate: dict, c: dict, results: dict[str, str], root: Path = ROOT, name: str = STEP) -> int:
+    """Run the gate's verdict step (the step `name` of any roll-up) as the runner would: each env expression
     rendered for context `c`, NEEDS built from `results`; its exit code.
     `root` is the tree its scripts are read from (a self-test passes a copy
     holding a mutated check_needs.py)."""
-    step = next(st for st in gate.get("steps", []) if st.get("name") == STEP)
+    step = next(st for st in gate.get("steps", []) if st.get("name") == name)
     # An expression renders to true/false; a plain value (DOCS_ONLY_SKIPPABLE, ROLLUP_EXPECTS) passes as written.
     env = {k: ("true" if evaluate(str(v), c) else "false") if "${{" in str(v) else str(v)
            for k, v in (step.get("env") or {}).items() if k != "NEEDS"}
@@ -241,7 +267,7 @@ def gate_step_errors(jobs: dict, root: Path = ROOT) -> list[str]:
 
 def main() -> int:
     jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
-    errors = heavy_errors(jobs) + gate_errors(jobs) + gate_step_errors(jobs)
+    errors = heavy_errors(jobs) + windows_errors(jobs) + gate_errors(jobs) + gate_step_errors(jobs)
     # Each mutant is caught by the case named beside it.
     def keeps_clause(job: str, clause: str):
         def mutate(j: dict) -> None:
@@ -277,8 +303,42 @@ def main() -> int:
         for st in j[GATE]["steps"]:
             if "env" in st and "DOCS_ONLY" in st["env"]:
                 st["env"]["DOCS_ONLY"] = "${{ true }}"
+    def shards_edit(old: str, new: str, *only: str):
+        def mutate(j: dict) -> None:
+            for job in only or WINDOWS_SHARD_JOBS:
+                if old not in str(j[job]["if"]):
+                    raise KeyError(old)
+                j[job]["if"] = str(j[job]["if"]).replace(old, new)
+        return mutate
+    def under_shards_rule(job: str):
+        def mutate(j: dict) -> None:
+            j[job].update({"if": j["windows-shards"]["if"], "needs": "scope"})
+        return mutate
+    def shard_allowed_to_skip_train(j: dict) -> None:
+        for st in j[GATE]["steps"]:
+            if st.get("name") == STEP:
+                st["env"]["DOCS_ONLY_SKIPPABLE"] += ",windows-shards"
     fc = "feature-combos-pr"
+    unread = "scope success with windows_shards"
     mutants = {
+        "the shards skip on anything but true": (
+            shards_edit("windows_shards == 'false'", "windows_shards != 'true'"), f"windows-shards: code PR, {unread} None skips"),
+        "the shards lose !cancelled()": (
+            shards_edit("!cancelled() && ", ""), "windows-shards: code PR, scope failure with windows_shards false skips"),
+        "the lib shards alone lose !cancelled()": (
+            shards_edit("!cancelled() && ", "", "windows-lib-shards"),
+            "windows-lib-shards: code PR, scope failure with windows_shards false skips"),
+        "the shards' skip loses its lane condition": (
+            shards_edit(LANE + " && ", ""), f"windows-shards: code train, {unread} false skips"),
+        "the shards' skip loses scope's success": (
+            shards_edit("needs.scope.result == 'success' && ", ""),
+            "windows-shards: code PR, scope failure with windows_shards false skips"),
+        "the exe build goes under the shards' rule": (
+            under_shards_rule("windows-lib-build"), f"windows-lib-build: code PR, {unread} false skips"),
+        "Windows clippy goes under the shards' rule": (
+            under_shards_rule("windows-clippy"), f"windows-clippy: code PR, {unread} false skips"),
+        "a docs-only train may skip a Windows shard": (
+            shard_allowed_to_skip_train, f"{GATE}: --allow-skipped must pass DOCS_ONLY_SKIPPABLE naming exactly {sorted(DOCS_SKIPPED)}"),
         "the gate step judges lanes and passes trains": (train_inverted, f"{GATE} step: train, a heavy job failed passes (exit 0)"),
         "the gate step always allows the docs-only skips": (docs_always, f"{GATE} step: train, a heavy job skipped passes (exit 0)"),
         "a Linux heavy job keeps its train-only clause": (keeps_clause("linux-keychain", CLAUSE), "linux-keychain: code PR skips"),
@@ -299,7 +359,7 @@ def main() -> int:
         except KeyError as missing:
             errors.append(f"self-test: '{label}' could not be applied: no {missing}")
             continue
-        if expected not in heavy_errors(mutated) + gate_errors(mutated) + gate_step_errors(mutated):
+        if expected not in heavy_errors(mutated) + windows_errors(mutated) + gate_errors(mutated) + gate_step_errors(mutated):
             errors.append(f"self-test: '{label}' was not caught by: {expected}")
     # The verdict itself mutated: check_needs.py taking any result of an
     # allowed job as a skip must fail the docs-only failure row.
