@@ -115,6 +115,83 @@ fn a_failed_fetch_closes_its_credential_too() {
     });
 }
 
+/// An `npm install` that leaves a process behind: in a group of its own and
+/// with its environment cleared, so neither the group kill nor the scan finds
+/// it. It asks the proxy for the registry with its fetch's credential, at once
+/// and again when `go` is in the home, and writes the first bytes of each
+/// answer there. The step ends once the first answer is in.
+const LEAVES_AN_ESCAPEE: &str = r#"set -m
+/usr/bin/env -i HOME="$HOME" PROXY="$HTTP_PROXY" /bin/sh -c '
+port=${PROXY##*:}
+auth=${PROXY#http://}
+auth=$(printf %s "${auth%@*}" | /usr/bin/base64)
+ask() {
+  { printf "CONNECT registry.npmjs.org:443 HTTP/1.1\r\nProxy-Authorization: Basic %s\r\n\r\n" "$auth"
+    /bin/sleep 1
+  } | /usr/bin/nc -w 2 127.0.0.1 "$port" | /usr/bin/head -c 12 > "$HOME/$1"
+}
+ask in-its-own
+n=0
+until [ -e "$HOME/go" ] || [ $n -ge 300 ]; do n=$((n+1)); /bin/sleep 0.2; done
+ask in-the-next
+' </dev/null >/dev/null 2>&1 &
+until [ -s "$HOME/in-its-own" ]; do /bin/sleep 0.1; done
+"#;
+
+/// FETCH.2. Kills "two fetches share a credential": a process that outlived
+/// its preview's fetch asks the proxy again while another preview fetches, and
+/// is refused. Every fetch comes through the front's one port, so that request
+/// is all it can send to either preview's proxy. Its first request, during its
+/// own fetch, was let through; the other fetch's credential still is after it.
+#[test]
+fn an_escapee_from_one_fetch_cannot_use_the_proxy_in_the_next() {
+    on_rig(|rig| async move {
+        let install = format!("{LEAVES_AN_ESCAPEE}{LOCKS}");
+        let tree = Tree::new(&rig, "row-escapee", ":", &install, INSTALLS);
+        let registry = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let port = registry.local_addr().expect("its port").port();
+        let started = start(&rig, &tree, port, host_scan).await;
+        let started = started.expect("the fetch and the start");
+        let home = rig
+            .previews()
+            .iter()
+            .filter_map(|preview| std::fs::read_dir(preview).ok())
+            .flatten()
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .find(|path| path.join("in-its-own").exists())
+            .expect("the preview's home");
+        let answer = |name: &str| {
+            let said = std::fs::read_to_string(home.join(name)).ok()?;
+            (said.len() == 12).then_some(said)
+        };
+        assert_eq!(
+            answer("in-its-own").as_deref(),
+            Some("HTTP/1.1 200"),
+            "the control"
+        );
+
+        let other = Tree::new(&rig, "row-next", ":", "/bin/sleep 300", INSTALLS);
+        let mut next = Box::pin(start(&rig, &other, port, host_scan));
+        let refused = tokio::select! {
+            ended = &mut next => panic!("the next fetch ended by itself: {ended:?}"),
+            refused = async {
+                let live = rig.credential().await;
+                std::fs::write(home.join("go"), "").expect("say go");
+                let refused = until("second answer", || answer("in-the-next")).await;
+                let own = rig.status(&live).await;
+                assert_eq!(own, "HTTP/1.1 200", "the next fetch was still on");
+                refused
+            } => refused,
+        };
+        assert_eq!(refused, "HTTP/1.1 407");
+        drop(next);
+        clean(started.preview).await;
+        until("cleared homes", || rig.previews().is_empty().then_some(())).await;
+    });
+}
+
 /// The preview [`leaves_two`] was asked about.
 static SURVIVED: Mutex<Option<String>> = Mutex::new(None);
 
