@@ -24,6 +24,7 @@ use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair,
     KeyUsagePurpose, PKCS_ECDSA_P384_SHA384, date_time_ymd,
 };
+use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, CertificateRevocationListDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
@@ -71,7 +72,9 @@ pub fn build_tls_config(config: &MtlsConfig) -> Result<ServerConfig> {
     let client_verifier = build_client_verifier(config, root_store)?;
 
     // This list alone keeps TLS 1.2 out: rustls is built with `tls12` through other crates.
-    let mut tls_cfg = rustls::ServerConfig::builder_with_protocol_versions(&[&version::TLS13])
+    let mut tls_cfg = ServerConfig::builder_with_provider(Arc::new(default_provider()))
+        .with_protocol_versions(&[&version::TLS13])
+        .map_err(|e| Error::Config(format!("TLS 1.3 is not available: {e}")))?
         .with_client_cert_verifier(client_verifier)
         .with_single_cert(server_certs, server_key)
         .map_err(|e| Error::Config(format!("TLS config error (cert/key mismatch?): {e}")))?;
@@ -348,7 +351,7 @@ fn build_client_verifier(
     root_store: rustls::RootCertStore,
 ) -> Result<Arc<dyn rustls::server::danger::ClientCertVerifier>> {
     let store = Arc::new(root_store);
-    let builder = WebPkiClientVerifier::builder(store);
+    let builder = WebPkiClientVerifier::builder_with_provider(store, Arc::new(default_provider()));
 
     // Load CRL if configured
     let builder = if let Some(ref crl_path) = config.crl_path {
