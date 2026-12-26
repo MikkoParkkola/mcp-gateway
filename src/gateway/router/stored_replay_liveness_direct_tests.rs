@@ -384,26 +384,27 @@ async fn d_req_a_required_direct_retry_is_refused_at_stage_five() {
         r6m_token_exchange::send_direct_as(&router, &alice, direct_call("dreq", None), &[]).await
     };
     assert_served("premise: the minted first call", &direct().await);
-    let endpoint = idp.endpoint();
+    let address = idp.addr().to_string();
     idp.kill();
     let _clock = past_the_token();
     let (status, refused) = direct().await;
     eprintln!("D-req answer ({status}): {refused}");
     assert_eq!(sends.load(Ordering::SeqCst), 1, "D-req: sent again");
-    // The answer captured at the tip before the fix (MIK-8434 stage 1).
-    let required = format!(
-        "Configuration error: identity propagation required for backend 'tx' but credential \
-         minting failed: identity propagation refused (fail-closed): token-exchange request \
-         failed: error sending request for url ({endpoint})"
+    assert_eq!(status.as_u16(), 403, "D-req: {refused}");
+    let error = &refused["error"];
+    assert_eq!(error["code"], json!(-32003), "D-req: {refused}");
+    let message = error["message"].as_str().expect("a message");
+    // The required refusal, for want of a token; the endpoint stays unnamed.
+    for part in ["required for backend 'tx'", "(fail-closed)"] {
+        assert!(message.contains(part), "D-req: no {part}: {message}");
+    }
+    assert!(
+        message.ends_with("error sending request"),
+        "D-req: {message}"
     );
-    assert_eq!(
-        (status, refused.get("error")),
-        (
-            axum::http::StatusCode::FORBIDDEN,
-            Some(&json!({"code": -32003, "message": required}))
-        ),
-        "D-req: not the stage-5 required refusal: {refused}"
-    );
+    for part in [address.as_str(), "/auth/token"] {
+        assert!(!message.contains(part), "D-req: names {part}: {message}");
+    }
 }
 
 /// The passthrough header the direct route forwards as `Authorization`.
