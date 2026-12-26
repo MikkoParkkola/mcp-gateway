@@ -80,12 +80,15 @@ impl Client {
         );
         std::fs::create_dir(home.path().join("playbooks")).expect("playbook directory");
         std::fs::write(home.path().join("playbooks/ask.yaml"), playbook).expect("playbook");
+        // As JSON strings: a Windows path has backslashes, which quoted YAML
+        // reads as escapes.
         let config = format!(
             "backends:\n  {BACKEND}:\n    http_url: \"{}\"\n    streamable_http: true\n\
-             tasks:\n  store_dir: \"{home}/tasks\"\n\
-             playbooks:\n  enabled: true\n  directories: [\"{home}/playbooks\"]\n{extra}",
+             tasks:\n  store_dir: {}\n\
+             playbooks:\n  enabled: true\n  directories: [{}]\n{extra}",
             fake.url,
-            home = home.path().display(),
+            json!(home.path().join("tasks")),
+            json!(home.path().join("playbooks")),
         );
         mcp_gateway::gateway::test_helpers::write_owner_only(
             home.path().join("gateway.yaml"),
