@@ -54,6 +54,18 @@ const NPMRC: &str = r#"(deny file-read* file-write* (regex #"/node_modules/npm/n
 const KEG_NPMRC: &str =
     r#"(deny file-read* file-write* (regex #"^/opt/homebrew/Cellar/[^/]+/[^/]+/etc/npmrc$"))"#;
 
+/// The deny of the file that `package`'s `npmrc` really is, on a machine
+/// where a link leads there (a CI runner whose npm is a versioned keg's).
+fn linked_npmrc(package: &str) -> Option<String> {
+    let named = Path::new(package).join("npmrc");
+    let real = std::fs::canonicalize(&named).ok()?;
+    let rule = format!(
+        r#"(deny file-read* file-write* (subpath "{}"))"#,
+        real.display()
+    );
+    (real != named).then_some(rule)
+}
+
 /// Kills m-store-etc (the etc/var deny dropped, or placed before the store
 /// allow), "a keg's own npmrc stays readable", m-npm-wide (all of
 /// `node_modules`), m-regex-wide (a pattern over etc, or the regex before the
@@ -61,7 +73,7 @@ const KEG_NPMRC: &str =
 #[test]
 fn homebrew_gets_the_store_npm_and_one_openssl_file() {
     let profile = with_node("/opt/homebrew/Cellar/node/9.8.7/bin/node", "/h");
-    let want = vec![
+    let mut want = vec![
         r#"(allow file-read* (subpath "/opt/homebrew/Cellar"))"#.to_owned(),
         meta("/opt"),
         meta("/opt/homebrew"),
@@ -71,10 +83,9 @@ fn homebrew_gets_the_store_npm_and_one_openssl_file() {
         meta("/opt/homebrew/lib/node_modules"),
         r#"(deny file-read* file-write* (subpath "/opt/homebrew/etc"))"#.to_owned(),
         r#"(deny file-read* file-write* (subpath "/opt/homebrew/var"))"#.to_owned(),
-        NPMRC.to_owned(),
-        KEG_NPMRC.to_owned(),
-        OPENSSL.to_owned(),
     ];
+    want.extend(linked_npmrc("/opt/homebrew/lib/node_modules/npm"));
+    want.extend([NPMRC, KEG_NPMRC, OPENSSL].map(ToOwned::to_owned));
     assert_eq!(between(&profile.text), want);
     assert_eq!(
         profile.stat_only,
@@ -142,15 +153,16 @@ fn nvm_gets_nodes_file_and_npm_only() {
 #[test]
 fn the_installer_gets_nodes_file_and_npm_only() {
     let profile = with_node("/usr/local/bin/node", "/h");
-    let want = vec![
+    let mut want = vec![
         r#"(allow file-read* (subpath "/usr/local/lib/node_modules/npm"))"#.to_owned(),
         meta("/usr/local"),
         meta("/usr/local/lib"),
         meta("/usr/local/lib/node_modules"),
         r#"(allow file-read* (literal "/usr/local/bin/node"))"#.to_owned(),
         meta("/usr/local/bin"),
-        NPMRC.to_owned(),
     ];
+    want.extend(linked_npmrc("/usr/local/lib/node_modules/npm"));
+    want.push(NPMRC.to_owned());
     assert_eq!(between(&profile.text), want);
 }
 
