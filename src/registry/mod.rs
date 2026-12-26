@@ -156,17 +156,17 @@ async fn fetch_capability(client: &reqwest::Client, url: &str) -> crate::Result<
             if let Some(refused) = crate::security::http_diagnostics::ssrf_refusal(&e) {
                 return Err(refused);
             }
-            return Err(Error::Http(e));
+            return Err(Error::Http(e.without_url()));
         }
         Ok(response) => response,
     };
     if !response.status().is_success() {
         return Ok(None);
     }
-    let body = response
-        .text()
-        .await
-        .map_err(|e| Error::Transport(format!("Failed to read capability content: {e}")))?;
+    let body = response.text().await.map_err(|e| {
+        let e = e.without_url();
+        Error::Transport(format!("Failed to read capability content: {e}"))
+    })?;
     Ok(Some(body))
 }
 
@@ -720,6 +720,55 @@ mod tests {
         assert!(
             err.to_string().contains("SSRF blocked"),
             "expected an SSRF refusal, got: {err}"
+        );
+    }
+
+    /// The error text of a fetch from `port`, by an address that carries a
+    /// user name and a query. Neither may be in it.
+    async fn failed_fetch_text(port: u16) -> String {
+        let client = super::registry_client().expect("registry client builds");
+        let url = format!("http://visitor7@127.0.0.1:{port}/x.yaml?note=marker-word");
+        let outcome = tokio::time::timeout(
+            crate::test_wait::HANG_BOUND,
+            super::fetch_capability(&client, &url),
+        )
+        .await
+        .expect("bounded");
+        let text = outcome.expect_err("the fetch must fail").to_string();
+        for hidden in ["visitor7", "marker-word"] {
+            assert!(!text.contains(hidden), "{hidden} is shown: {text}");
+        }
+        text
+    }
+
+    #[tokio::test]
+    async fn a_refused_capability_fetch_leaves_out_the_address() {
+        let text = failed_fetch_text(closed_port()).await;
+        assert!(text.contains("HTTP error"), "premise: {text}");
+    }
+
+    #[tokio::test]
+    async fn a_cut_off_capability_body_leaves_out_the_address() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let mut request = [0_u8; 2048];
+            let read = stream.read(&mut request).await.expect("request");
+            assert!(read > 0, "premise: a request came");
+            // Promises 64 bytes, sends 3, and hangs up.
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 64\r\n\r\ncut")
+                .await
+                .expect("answer");
+        });
+        let text = failed_fetch_text(port).await;
+        assert!(
+            text.contains("Failed to read capability content"),
+            "premise: {text}"
         );
     }
 }

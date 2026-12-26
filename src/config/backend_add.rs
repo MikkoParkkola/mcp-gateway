@@ -30,7 +30,8 @@ impl Default for OAuthConfig {
 // `webui` feature gates); without it nothing would call the method.
 #[cfg(feature = "webui")]
 impl BackendConfig {
-    /// Every `${VAR}` in this backend's `headers` and `env` that the loader
+    /// Every `${VAR}` in this backend's `headers`, `env` and enabled `oauth`
+    /// client id and secret that the loader
     /// would refuse (C4), by the loader's own rule (`expand_field`: unset or
     /// empty counts as unresolved), one message each.
     ///
@@ -38,20 +39,13 @@ impl BackendConfig {
     /// that only the running gateway's environment resolves must not block
     /// adding or enabling this one.
     pub(crate) fn unresolved_references(&self, name: &str, overlay: &EnvOverlay) -> Vec<String> {
-        let headers = self
-            .headers
-            .iter()
-            .map(|(key, value)| (format!("backends.{name}.headers.{key}"), value));
-        let env = self
-            .env
-            .iter()
-            .map(|(key, value)| (format!("backends.{name}.env.{key}"), value));
         // A whole-value secret reference is not a template: its own check is
         // `check_secret_references` (a `file:` path may hold `${` literally).
-        let mut unresolved: Vec<String> = headers
-            .chain(env)
+        let mut unresolved: Vec<String> = self
+            .written_settings(name)
+            .into_iter()
             .filter(|(_, value)| !secret_ref::is_reference(value))
-            .filter_map(|(field, value)| secret_ref::expand_field(&field, value, overlay).err())
+            .filter_map(|(field, value)| secret_ref::expand_field(&field, &value, overlay).err())
             .collect();
         unresolved.sort();
         unresolved
@@ -59,8 +53,17 @@ impl BackendConfig {
 }
 
 impl BackendConfig {
+    /// Field path and written value of each setting the load would fill in.
+    /// Taken from a copy: the shared list hands out values to overwrite.
+    fn written_settings(&self, name: &str) -> Vec<(String, String)> {
+        secret_ref::reference_slots_mut(&mut self.clone())
+            .map(|(_, kind, key, value)| (format!("backends.{name}.{kind}.{key}"), value.clone()))
+            .collect()
+    }
+
     /// The pre-write check every writer of a backend runs: each whole-value
-    /// `env:`, `file:` or `keychain:` in its `headers` and `env` is resolved,
+    /// `env:`, `file:` or `keychain:` in its `headers`, `env` and enabled
+    /// `oauth` client id and secret is resolved,
     /// read and dropped, through the load's own evaluator, enabled or not, so
     /// a reference that does not resolve never reaches gateway.yaml or the
     /// next start. `${VAR}` templates are not checked here: an unset one keeps
@@ -78,19 +81,12 @@ impl BackendConfig {
         name: &str,
         overlay: &EnvOverlay,
     ) -> Result<(), Vec<String>> {
-        let headers = self
-            .headers
-            .iter()
-            .map(|(key, value)| (format!("backends.{name}.headers.{key}"), value));
-        let env = self
-            .env
-            .iter()
-            .map(|(key, value)| (format!("backends.{name}.env.{key}"), value));
-        let mut refused: Vec<String> = headers
-            .chain(env)
+        let mut refused: Vec<String> = self
+            .written_settings(name)
+            .into_iter()
             .filter(|(_, value)| secret_ref::is_reference(value))
             .filter_map(|(field, value)| {
-                secret_ref::evaluate_backend_value(&field, value, overlay).err()
+                secret_ref::evaluate_backend_value(&field, &value, overlay).err()
             })
             .collect();
         refused.sort();

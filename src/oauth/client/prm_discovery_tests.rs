@@ -244,6 +244,24 @@ async fn a_path_document_naming_another_resource_is_refused_naming_both() {
     );
 }
 
+/// The other server writes this text, so it may be anything. The fixture
+/// sends it as it stands because it starts with `http`.
+#[tokio::test]
+async fn a_named_resource_that_is_no_address_is_not_repeated() {
+    let (served, result, _client) = initialize(backend(
+        Probe::Plain401,
+        Doc::Absent,
+        Doc::Names("http-marker-word"),
+        Doc::Absent,
+    ))
+    .await;
+    let err = result
+        .expect_err("a document naming no address must not be used")
+        .to_string();
+    assert!(err.contains(&format!("{}/mcp", served.base)), "{err}");
+    assert!(!err.contains("marker-word"), "the text is shown: {err}");
+}
+
 #[tokio::test]
 async fn a_path_document_naming_this_resource_is_used() {
     let (served, result, client) = initialize(backend(
