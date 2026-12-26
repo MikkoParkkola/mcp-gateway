@@ -113,6 +113,7 @@ pub mod key_server;
 pub(crate) mod kill_switch;
 #[doc(hidden)]
 pub mod kubernetes;
+mod leaked_authorities;
 pub(crate) mod local_day;
 mod log_escape;
 mod log_writer;
