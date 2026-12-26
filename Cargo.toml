@@ -254,6 +254,9 @@ process-wrap = { version = "10.0.1", default-features = false, features = ["toki
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs"] }
 # The operating system's certificate check, as reqwest uses it (src/outgoing_tls.rs).
 rustls-platform-verifier = "0.7"
+# A floor, not a use: the first version that refuses the leaked eMudhra keys itself. rustls alone would allow an
+# older one, and Linux and the caller-given roots rely on it (src/leaked_authorities.rs).
+rustls-webpki = { version = "0.103.16", default-features = false }
 rcgen = { version = "0.14", features = ["pem", "x509-parser"] }
 time = { version = "0.3.47", default-features = false }
 x509-parser = "0.18"
@@ -324,6 +327,8 @@ libc = "0.2"
 nix = { version = "0.31", default-features = false, features = ["signal"] }
 
 [target.'cfg(windows)'.dependencies]
+# Reads the Windows certificate stores through safe functions (src/leaked_authorities.rs); already in the lock file.
+schannel = "0.1.29"
 windows-sys = { version = "0.61", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
