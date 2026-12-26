@@ -362,7 +362,8 @@ fn listed(
         .filter(|(der, _)| wanted(der))
         .map(|(der, certificate)| {
             // `None`: no settings at all, which macOS takes as "always trust".
-            // It also stands for settings that are not about servers.
+            // Known limit: a root limited to mail or to another host still counts
+            // here, as the library does not tell those apart.
             let root = matches!(
                 settings.tls_trust_settings_for_certificate(&certificate),
                 Ok(None
