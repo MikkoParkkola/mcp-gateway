@@ -34,7 +34,7 @@ MAP_MSG = f"only {MAP_WORKFLOW} saves the {MAP_KEY_PREFIX} key, on a release-lin
 PINS = {
     "aquasecurity/trivy-action": "ed142fd0673e97e23eac54620cfb913e5ce36c25",
     "docker/setup-buildx-action": "f87e5991a6d7451dcb8d9637bfbc97413f497069",
-    "actions/setup-node": "949feb2413d6458794dcd2491c4babbbce0c15c1",
+    "actions/setup-node": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
     "docker/build-push-action": "c3c9e263c25d99ce0380d002d59b67737d91b0dc",
 }
 
