@@ -43,13 +43,16 @@ pass() {
   fi
 }
 
-KINDS=("v351 stat" "thin rec" "v351 rec" "thin stat")
+read -ra ARMS <<< "${NAME_ARMS:-v351 thin}"
+KINDS=()
+for arm in "${ARMS[@]}"; do KINDS+=("$arm stat"); done
+for arm in "${ARMS[@]}"; do KINDS+=("$arm rec"); done
 for ((i = 1; i <= ROUNDS; i++)); do
   for ((k = 0; k < ${#KINDS[@]}; k++)); do
     read -r arm kind <<< "${KINDS[(i + k) % ${#KINDS[@]}]}"
     pass "$arm" "$kind" "$i"
   done
-  if ((i <= 7)); then for arm in v351 thin; do pass "$arm" idle "$i"; done; fi
+  if ((i <= 7)); then for arm in "${ARMS[@]}"; do pass "$arm" idle "$i"; done; fi
 done
 sudo chmod -R a+r "$OUT"
-python3 "$HERE/lto_read.py" names "$OUT"
+python3 "${NAME_READ:-$HERE/lto_read.py}" names "$OUT"

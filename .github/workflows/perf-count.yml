@@ -1,7 +1,7 @@
 name: Profile-guided build (diagnostic)
 
-# Throwaway branch only, never merged. The line tip built from a profile against
-# the plain line tip and v3.5.0. The expected result is in the commit message.
+# Throwaway branch only, never merged. The arms are listed in arms.sh, the rule
+# fixed before the run in arms_read.py.
 on:
   push:
     branches: ["throwaway/perf-handover-pgo-*"]
@@ -14,11 +14,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  lto:
-    name: Profiled build, thin against full link-time optimisation (grades nothing)
+  arms:
+    name: Cheaper call path and inline atomics, profiled (grades nothing)
     runs-on: ubuntu-24.04-arm
-    # Four builds, about an hour, and about 70 minutes of calls.
-    timeout-minutes: 240
+    # Seven builds and four arms of calls. GitHub's own limit is 360.
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,31 +28,33 @@ jobs:
         with:
           toolchain: 1.99.1 # as release.yml
           components: llvm-tools
-      - name: Builds and first half
-        id: first
-        run: bash benchmarks/workload-trial/lto.sh first "$RUNNER_TEMP/lto"
+      - name: Builds
+        id: builds
+        run: bash benchmarks/workload-trial/arms.sh builds "$RUNNER_TEMP/arms"
+      - name: First half
+        run: bash benchmarks/workload-trial/arms.sh first "$RUNNER_TEMP/arms"
       - name: Keep the first half, in case the runner is lost
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: lto-first-half
+          name: arms-first-half
           path: |
-            ${{ runner.temp }}/lto/*.json
-            ${{ runner.temp }}/lto/tip.profdata
+            ${{ runner.temp }}/arms/*.json
+            ${{ runner.temp }}/arms/*.profdata
           retention-days: 30
-      - name: Second half and verdict
-        run: bash benchmarks/workload-trial/lto.sh rest "$RUNNER_TEMP/lto"
-      - name: Cycles and instructions by function
-        # Also when full link-time optimisation did not build or the times failed.
-        if: ${{ !cancelled() }}
-        run: bash benchmarks/workload-trial/lto.sh names "$RUNNER_TEMP/names"
+      - name: Second half and verdicts
+        run: bash benchmarks/workload-trial/arms.sh rest "$RUNNER_TEMP/arms"
+      - name: Cycles by function
+        # Also when the times failed.
+        if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
+        run: bash benchmarks/workload-trial/arms.sh names "$RUNNER_TEMP/names"
       - name: Keep the times, the samples and the profile
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: lto
+          name: arms
           path: |
-            ${{ runner.temp }}/lto/*.json
-            ${{ runner.temp }}/lto/tip.profdata
+            ${{ runner.temp }}/arms/*.json
+            ${{ runner.temp }}/arms/*.profdata
             ${{ runner.temp }}/names/*.txt
             ${{ runner.temp }}/names/*.json
           retention-days: 30
