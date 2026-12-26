@@ -261,23 +261,10 @@ jobs:
       - name: With the test door
         if: ${{ !cancelled() && steps.control.outcome == 'success' }}
         run: cargo check --keep-going --lib --bins --examples --features sandbox-fixtures
-      # Built, not run. Seven items in src/transport are used by Linux-only
-      # rows, so a Mac warns about them; any other warning is red.
-      - name: The library's tests, all parts
+      # Built and listed, not run, by the real macOS job's own command.
+      - name: The library's tests, part 5
         if: ${{ !cancelled() && steps.control.outcome == 'success' }}
-        shell: bash
-        env:
-          RUSTFLAGS: ""
-        run: |
-          cargo test --all-features --lib --no-run 2>&1 | tee "$RUNNER_TEMP/tests.txt"
-          if grep -E '^ *--> ' "$RUNNER_TEMP/tests.txt" | grep -v -- '--> src/transport/'; then
-            echo "::error::a warning outside src/transport"
-            exit 1
-          fi
-          grep -F '(lib test) generated 7 warnings' "$RUNNER_TEMP/tests.txt"
-          for item in Member NESTED_TERM_MARGIN_FOR_TEST kill_sent_at Only waiting_for_exit; do
-            grep -E "^warning: .*\`([a-z:]*::)?${item}\`" "$RUNNER_TEMP/tests.txt"
-          done
+        run: bash scripts/ci/lib-parts.sh export 5 "$RUNNER_TEMP/parts"
       # A denied warning in the library stops the binaries and examples from
       # being checked at all; listed only, every target shows its own.
       - name: Every finding, when one was denied
