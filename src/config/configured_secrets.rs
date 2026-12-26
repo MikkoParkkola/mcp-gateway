@@ -24,7 +24,7 @@ pub(crate) enum SecretOrigin {
 /// One configured credential: the field it was written in and its value.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ConfiguredSecret {
-    /// `headers.<key>` or `env.<key>`, for warnings.
+    /// `headers.<key>`, `env.<key>` or `oauth.client_secret`, for warnings.
     pub(crate) field: String,
     pub(crate) value: String,
     pub(crate) origin: SecretOrigin,
@@ -77,6 +77,8 @@ pub(crate) const MAX_CONFIGURED: usize = 64;
 pub(super) enum Slot {
     Header,
     Env,
+    /// A setting of the backend's `oauth:` block.
+    OAuth,
 }
 
 /// Records the credentials in one `headers:` or `env:` value, from the text
@@ -93,6 +95,7 @@ pub(super) fn record(
     let field = match slot {
         Slot::Header => format!("headers.{key}"),
         Slot::Env => format!("env.{key}"),
+        Slot::OAuth => format!("oauth.{key}"),
     };
     let mut push = |value: String, origin| {
         if !value.is_empty() {
@@ -108,7 +111,7 @@ pub(super) fn record(
         return;
     }
     let origin = match slot {
-        Slot::Header => SecretOrigin::Explicit,
+        Slot::Header | Slot::OAuth => SecretOrigin::Explicit,
         // A mixed template such as `${HOME}/bin` is a path, not a credential.
         Slot::Env if literal_outside_templates(written).is_empty() => SecretOrigin::Inferred,
         Slot::Env => return,

@@ -196,8 +196,9 @@ fn resolve_resource_origin(config: &Config, bind_origin: Option<&str>) -> Option
         if let Some(origin) = sanitize_public_url(raw) {
             return Some(origin);
         }
+        let shown = crate::security::sanitize::redact_url_keep_path(raw);
         tracing::warn!(
-            public_url = %raw,
+            public_url = %shown,
             "server.public_url is not a valid http(s) origin (scheme://host[:port], no path/query/fragment/userinfo); \
              not published as the protected-resource identifier"
         );
