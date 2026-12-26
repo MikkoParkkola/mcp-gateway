@@ -259,7 +259,9 @@ impl Guard {
                 ended.left = left.difference(&killed).copied().collect();
                 ended.killed = killed.into_iter().collect();
             }
-            clean &= reap(leader);
+            let reaped = reap(leader);
+            eprintln!("DIAG end: scan clean={clean} reaped={reaped}");
+            clean &= reaped;
         }
         ended.unsettled = !clean;
         ended.home_unconfirmed = self.image.is_some();

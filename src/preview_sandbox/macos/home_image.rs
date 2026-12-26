@@ -243,12 +243,12 @@ fn listing(tool: &Hdiutil, until: Instant) -> Option<Vec<u8>> {
 /// too) with every disk name taken out, since a disk number can be reused
 /// and the words reach the user. Each caller authorizes the detach first.
 fn plain_detach(tool: &Hdiutil, disk: &ImageDisk, until: Instant) -> (Ran, String) {
-    let args: [&std::ffi::OsStr; 3] = [
-        "detach".as_ref(),
-        "-quiet".as_ref(),
-        disk.path().as_os_str(),
-    ];
+    let args: [&std::ffi::OsStr; 2] = ["detach".as_ref(), disk.path().as_os_str()];
     let (ran, errors) = tool.run_program(&tool.program, &args, until, Output::Errors);
+    eprintln!(
+        "DIAG plain detach: {ran:?} {:?}",
+        String::from_utf8_lossy(&errors.bytes)
+    );
     (
         ran,
         without_disk_names(&String::from_utf8_lossy(&errors.bytes)),
@@ -492,9 +492,11 @@ impl Image {
             }
             Mount::None | Mount::Unreadable => (Detached::NotMounted, None),
         };
+        eprintln!("DIAG detach: {detached:?} said={said:?}");
         let evidence = match gone(tool, &self.dir, image, Instant::now() + tool.info) {
             Ok(evidence) => evidence,
             Err(held) => {
+                eprintln!("DIAG detach not proven: {held}");
                 // No disk number: one can be reused.
                 tracing::warn!(dir = %self.dir.path().display(), image = %self.dir.image_path().display(), held, hdiutil = %said.as_deref().unwrap_or(""), "a preview image may still be attached; find its current disk with hdiutil info before removing its folder");
                 return Detached::Failed;
