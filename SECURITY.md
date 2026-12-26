@@ -123,6 +123,20 @@ named in a warning. Two kinds of folder are skipped without a warning: one whose
 running gateway, or a detach still under way, holds, and one with no lock file beside it, which
 cannot be told from a folder that is not the gateway's.
 
+Two rare limits on a Mac:
+
+- **macOS can keep the disk image busy.** The gateway tries again for a while, then gives up. If
+  the image could not be set up, the preview is refused with the step that failed. If it could not
+  be put away afterwards, the preview answers with an error saying "the cleanup of its home image
+  was not confirmed", and shows no tools. The image can then stay attached until you
+  restart the gateway and start a preview, which clears it as described above. Until then it
+  takes up some disk space, at most about 1 GiB. The server can still be added without a preview.
+- **A preview can take up to about a minute to end.** Usually it takes a few seconds. When a preview
+  has to be killed, or macOS is slow to let go of its disk image, the answer can come up to 53 seconds
+  after the preview is told to end. After that you get an error saying that it did not finish in time,
+  and the gateway goes on ending it. Until it has ended, a new preview is refused with "a preview is
+  already running".
+
 That disk image is made in the gateway's temporary folder (`TMPDIR`). If this folder lies in a
 place closed to previews, such as anywhere under `/Users`, or in one that every preview may read,
 each command preview is refused with a reason that says so. Start the gateway with `TMPDIR` set to a folder elsewhere to get
