@@ -5,7 +5,6 @@
 //! that goes away ends it, no argument list shows the credential, and the
 //! gateway follows no link npm left.
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -47,9 +46,7 @@ impl Tree {
             "#!/bin/sh\nif [ \"$1\" = --version ]; then {version}; exit 0; fi\nshift\n\
              case \"$1\" in\ninstall) {install} ;;\nci) {ci} ;;\n*) echo ran; exec /bin/cat ;;\nesac\n"
         );
-        std::fs::write(&node, script).expect("node");
-        let runs = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(&node, runs).expect("executable");
+        crate::test_stub::write_executable(&node, &script);
         std::fs::write(root.join("bin/npx"), "").expect("npx");
         Self(root)
     }

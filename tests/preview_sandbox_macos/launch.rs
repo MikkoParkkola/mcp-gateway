@@ -241,8 +241,7 @@ async fn a_program_outside_the_table_is_refused_before_anything_runs() {
     require_private_home!();
     let dir = tempfile::tempdir().unwrap();
     let tool = dir.path().join("tool");
-    std::fs::write(&tool, "#!/bin/sh\n").unwrap();
-    std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    crate::test_stub::write_executable(&tool, "#!/bin/sh\n");
     let refused = launched(tool.to_str().unwrap(), &[], &[])
         .await
         .expect_err("refused");
@@ -345,7 +344,6 @@ async fn a_preview_reads_no_canary_in_the_gateways_folders_or_the_home() {
 /// A fake node under the private home's nvm tree: `--version` answers, any
 /// other call reads one line on stdin and answers an `initialize` request.
 fn fake_nvm_node(home: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
     let bin = home.join(".nvm/versions/node/v1.0.0/bin");
     std::fs::create_dir_all(&bin).expect("the nvm tree");
     let node = bin.join("node");
@@ -358,8 +356,7 @@ case "$line" in
     *) exit 3 ;;
 esac
 "#;
-    std::fs::write(&node, script).expect("the fake node");
-    std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    crate::test_stub::write_executable(&node, script);
     node
 }
 
