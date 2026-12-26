@@ -44,6 +44,7 @@ jobs:
         run: |
           export PREVIEW_SANDBOX_GATEWAY_BIN="$RUNNER_TEMP/gateway-bin/mcp-gateway"
           pins=gateway::meta_mcp::boundary_pins
+          echo "::notice::Not run here: allow_pins::t1f_the_ban_config_and_its_wiring_are_pinned, ci_wiring::drift1_the_fixture_steps_equal_the_checked_in_blocks, heartbeat_wiring_scans::docker_build_marks_only_tag_pushes, heartbeat_wiring_scans::only_the_two_release_workflows_name_the_marker. They read the full CI file, which this throwaway branch cuts down, so only a branch with the full file can prove them."
           red=""
           for n in 1 2 3 4 5; do
             echo "=== part $n"
@@ -58,6 +59,11 @@ jobs:
               || red="$red $n"
           done
           [ -z "$red" ] || { echo "::error::red parts:$red"; exit 1; }
+      - name: The confirmation rows of the command line
+        if: ${{ !cancelled() }}
+        env:
+          RUST_TEST_THREADS: "2"
+        run: cargo test --locked --all-features --test cli_confirm
   compile:
     name: Rows and lint (${{ matrix.os }})
     strategy:
