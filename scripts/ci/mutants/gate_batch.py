@@ -6,7 +6,8 @@
 A push to `throwaway/mutants-gate-<digits>` is one batch commit (run_mutants.py's own format)
 whose manifest is the obligation resolver's at the frozen parent, every row of it:
   plan   refuses a manifest that is not exactly the resolver's, and deals the rows into jobs;
-  run    judges one job's rows with run_mutants.py, unchanged;
+  run    judges one job's rows with run_mutants.py's rules, building only the test program of each
+         row's own killer;
   judge  the one verdict. Exit 0 only when every row the resolver lists has exactly one finished
          result over all jobs and attempts, from this commit and this run, RED, with the
          killer's own thread panicking at the row's declared file:line.
@@ -59,9 +60,85 @@ def is_trial(ref: str) -> bool:
 
 
 def deal(rows: list) -> list[list]:
-    """The rows cut round robin into as few jobs of at most SHARD_ROWS as hold them."""
+    """The rows cut, in order, into as few jobs of at most SHARD_ROWS as hold them, sizes at most one apart."""
     jobs = -(-len(rows) // SHARD_ROWS)
-    return [rows[k::jobs] for k in range(jobs)]
+    return [rows[k * len(rows) // jobs:(k + 1) * len(rows) // jobs] for k in range(jobs)]
+
+
+def killer(row: rm.Row) -> tuple[str, str] | None:
+    """(target, test filter) of a row, target "" for the library; None when its arguments are of any other shape."""
+    match row.args:
+        case ["--lib", test] if not test.startswith("-"):
+            return "", test
+        case ["--test", target, test] if not (target.startswith("-") or test.startswith("-")):
+            return target, test
+    return None
+
+
+def by_build(rows: list[rm.Row]) -> list[rm.Row]:
+    """The rows with those that build the same program next to each other: a job then compiles fewer clean ones."""
+    table = rm.part_table()[0]
+    build = {r.id: (k[0], 0 if k[0] else rm.guess_part(k[1], table) or 0) if (k := killer(r)) else ("", 0) for r in rows}
+    return sorted(rows, key=lambda r: build[r.id])
+
+
+def program(target: str, part: int | None, log: Path) -> tuple[rm.Outcome, list[dict]]:
+    """Builds one test program, the library's `part` or an integration target, and nothing else."""
+    env = {k: v for k, v in os.environ.items() if k != rm.PART_ENV}
+    if part is not None:
+        env[rm.PART_ENV] = str(part)
+    built = rm.run_cmd(["cargo", "test", *(["--test", target] if target else ["--lib"]), "--all-features", "--no-run",
+                        "--message-format=json-render-diagnostics"], rm.COMPILE_LIMIT, log, env)
+    if built.timed_out or built.exit != 0:
+        return built, []
+    name = target or rm.LIB_TARGET
+    made = [a for a in rm.test_programs(built.output) if a["target"]["name"] == name]
+    if len(made) != 1:
+        raise rm.Abort(f"the build made {len(made)} test programs named {name}; see logs/{log.name}")
+    return built, made
+
+
+def killer_only(rows: list[rm.Row], logs: Path):
+    """How a gate job builds (rm.every_target has the contract): each row's own test program and no other. All
+    baselines run here, on the clean head. A killer that is not exactly one test of what was built is VOID."""
+    clean: dict[tuple[str, ...], rm.Verdict | None] = {}
+    want = {tuple(r.args): k for r in rows if (k := killer(r))}
+
+    def clean_part(k: int) -> list[dict]:
+        built, made = program("", k, logs / f"baseline-p{k}-compile.log")
+        if not made:
+            raise rm.Abort(f"part {k} of the clean head does not compile (exit {built.exit}); nothing can be classified")
+        return made
+
+    def baseline(args: tuple[str, ...], places: int, exe: str) -> None:
+        clean[args] = (rm.Verdict("VOID", f"killer-in-{places}-places") if places != 1 else rm.classify_baseline(
+            rm.run_cmd([exe, want[args][1]], rm.TEST_LIMIT, logs / f"baseline-run-{len(clean)}.log")))
+
+    def hits(test: str, listed: set[str]) -> list[str]:
+        return [name for name in listed if test in name]  # as the test program itself filters
+
+    in_lib = {args: test for args, (target, test) in want.items() if not target}
+    part: dict[str, list[int]] = {}
+    with tempfile.TemporaryDirectory() as scratch:
+        if in_lib:
+            copies, part = rm.place_in_parts(sorted(set(in_lib.values())), clean_part, Path(scratch), logs, hits)
+            for args, test in in_lib.items():
+                baseline(args, len(part[test]), rm.checked(copies[part[test][0]]) if part[test] else "")
+    for args, (target, test) in want.items():
+        if target:
+            _, made = program(target, None, logs / f"baseline-{target}-compile.log")
+            if made:
+                exe = made[0]["executable"]
+                baseline(args, len(hits(test, rm.listed_tests(exe, logs / f"list-{target}.log"))), exe)
+            else:
+                clean[args] = rm.Verdict("VOID", "baseline-compile")
+
+    def build(row: rm.Row, log: Path) -> tuple[rm.Outcome, list[str]]:
+        target, test = want[tuple(row.args)]
+        built, made = program(target, None if target else part[test][0], log)
+        return built, [made[0]["executable"], test] if made else []
+
+    return lambda row, log: clean.get(tuple(row.args), rm.Verdict("VOID", "killer-args")), build
 
 
 def resolver(root: Path):
@@ -245,7 +322,7 @@ def main() -> int:
         if a.mode == "run":
             if a.shard is None:
                 ap.error("run needs --shard")
-            return rm.run("linux", a.out, lambda rows: deal(rows)[a.shard])
+            return rm.run("linux", a.out, lambda rows: deal(by_build(rows))[a.shard], killer_only)
         if a.mode == "judge":
             rows = checked_rows(ref, root)
             env = {**os.environ, **(host_ended(a.exits, len(deal(rows))) if a.exits else {})}

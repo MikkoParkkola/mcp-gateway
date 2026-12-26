@@ -486,37 +486,45 @@ def revert() -> None:
     git("clean", "-fdxq", "-e", "target", "-e", "mutants-out")
 
 
-def judge(row: Row, cargo: list[str], logs: Path) -> Verdict:
+def judge(row: Row, build, logs: Path) -> Verdict:
     applied = subprocess.run(["git", "apply", str(Path(MUTANTS_DIR, row.patch))], capture_output=True, text=True)
     if applied.returncode != 0:
         return Verdict("VOID", "apply")
-    build = run_cmd([*cargo, "--no-run"], COMPILE_LIMIT, logs / f"{row.id}-compile.log")
-    if build.timed_out:
+    built, test = build(row, logs / f"{row.id}-compile.log")
+    if built.timed_out:
         return Verdict("VOID", "compile-timeout")
-    if build.exit != 0:
+    if built.exit != 0:
         return Verdict("VOID", "compile")
-    return classify_test(run_cmd([*cargo, *row.args], TEST_LIMIT, logs / f"{row.id}.log"))
+    return classify_test(run_cmd(test, TEST_LIMIT, logs / f"{row.id}.log"))
 
 
-def run(platform: str, out: Path, keep=lambda rows: rows) -> int:
-    rows = [r for r in keep(plan()) if r.platform == platform]
-    meta = header(rows)
-    logs = out / "logs"
+def every_target(rows: list[Row], logs: Path):
+    """How a lane's batch builds: every target, for any cargo arguments. Compiles the clean head, then returns
+    (baseline, build): `baseline(row, log)` is the VOID of a row the clean head cannot judge, else None;
+    `build(row, log)` compiles the patched tree and returns the build's outcome and the row's test command."""
     cargo = ["cargo", "test", "--all-features"]
     base = run_cmd([*cargo, "--no-run"], COMPILE_LIMIT, logs / "baseline-compile.log")
     if base.timed_out or base.exit != 0:
         raise Abort("the clean head does not compile; nothing can be classified")
+    return (lambda row, log: classify_baseline(run_cmd([*cargo, *row.args], TEST_LIMIT, log)),
+            lambda row, log: (run_cmd([*cargo, "--no-run"], COMPILE_LIMIT, log), [*cargo, *row.args]))
+
+
+def run(platform: str, out: Path, keep=lambda rows: rows, bench=every_target) -> int:
+    rows = [r for r in keep(plan()) if r.platform == platform]
+    meta = header(rows)
+    logs = out / "logs"
+    baseline, build = bench(rows, logs)
     baselines: dict[tuple[str, ...], Verdict | None] = {}
     results = []
     for row in rows:
         key = tuple(row.args)
         if key not in baselines:
             n = len(baselines)
-            baselines[key] = reverting(lambda: classify_baseline(
-                run_cmd([*cargo, *row.args], TEST_LIMIT, logs / f"baseline-{n}.log")))
+            baselines[key] = reverting(lambda: baseline(row, logs / f"baseline-{n}.log"))
         verdict = baselines[key]
         if verdict is None:
-            verdict = reverting(lambda: judge(row, cargo, logs))
+            verdict = reverting(lambda: judge(row, build, logs))
         results.append({"id": row.id, "platform": platform, "args": " ".join(row.args), **verdict.__dict__})
         print("\n".join(f"{row.id}: {said}" for said in (f"{verdict.result} ({verdict.detail})", *verdict.panics)), flush=True)
     write_outputs(out, platform, meta, results)
@@ -873,7 +881,12 @@ def cargo_build(args: list[str], env: dict, logs: Path, tag: str) -> list[dict]:
     built = run_cmd(cmd, COMPILE_LIMIT, logs / f"{tag}.log", env)
     if built.timed_out or built.exit != 0:
         raise BaselineRefused(build_refusal(built))
-    msgs = [json.loads(line) for line in built.output.splitlines() if line.startswith("{")]
+    return test_programs(built.output)
+
+
+def test_programs(output: str) -> list[dict]:
+    """The artifact messages of the test executables a `--message-format=json` build made."""
+    msgs = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
     return [m for m in msgs if m.get("reason") == "compiler-artifact" and m.get("executable") and m["profile"].get("test")]
 
 
@@ -920,37 +933,50 @@ def build_lib_parts(names: list[str], features: str | None, exe_dir: Path, logs:
     """Build the lib test crate one part at a time until every required name is placed (MUT.5 steps 1-3).
     Returns (part -> copy entry, name -> part). A name in no part, or in two built parts, refuses the run."""
     env, feats = mutants_env(features)
+    built, found = place_in_parts(
+        names, lambda k: cargo_build(["--lib", *feats], {**env, PART_ENV: str(k)}, logs, f"build-p{k}"), exe_dir, logs)
+    for name, parts in found.items():
+        if len(parts) > 1:
+            raise Abort(f"{name} is listed in two built parts ({parts[0]} and {parts[1]}): the split is broken")
+    missing = [name for name in names if not found[name]]
+    if missing:
+        raise Abort(f"no built part lists {', '.join(missing)} (parts built: {sorted(built)} of 1..={part_table()[1]})")
+    return built, {name: parts[0] for name, parts in found.items()}
+
+
+def place_in_parts(names: list[str], build, exe_dir: Path, logs: Path,
+                   hits=lambda name, listed: [name] if name in listed else []) -> tuple[dict, dict[str, list[int]]]:
+    """Build parts (`build(k)` gives part k's artifacts), the guessed ones first, until every name is found.
+    Returns (part -> copy entry, name -> the built part of each test it `hits`); the caller judges the counts."""
     table, n_parts = part_table()
     built: dict[int, dict] = {}
-    where: dict[str, int] = {}
+    found: dict[str, list[int]] = {name: [] for name in names}
 
-    def build(k: int) -> None:
-        artifacts = cargo_build(["--lib", *feats], {**env, PART_ENV: str(k)}, logs, f"build-p{k}")
+    def add(k: int) -> None:
         lib = library_executable({a["target"]["name"]: {"path": a["executable"], "kinds": a["target"]["kind"]}
-                                  for a in artifacts})
+                                  for a in build(k)})
         entry = keep_copy(lib["path"], exe_dir / "lib" / f"{LIB_TARGET}-p{k}")
-        listed = run_cmd([checked(entry), "--list", "--format", "terse"], TEST_LIMIT, logs / f"list-p{k}.log")
-        if listed.timed_out or listed.exit != 0:
-            raise Abort(f"part {k}'s test listing failed (exit {listed.exit}); see logs/list-p{k}.log")
-        entry["names"] = {line[:-len(": test")] for line in listed.output.splitlines() if line.endswith(": test")}
+        entry["names"] = listed_tests(checked(entry), logs / f"list-p{k}.log")
         built[k] = entry
         for name in names:
-            if name in entry["names"]:
-                if name in where:
-                    raise Abort(f"{name} is listed in two built parts ({where[name]} and {k}): the split is broken")
-                where[name] = k
+            found[name] += [k] * len(hits(name, entry["names"]))
 
     for k in sorted({g for name in names if (g := guess_part(name, table)) is not None}):
-        build(k)
+        add(k)
     for k in range(1, n_parts + 1):
-        if all(name in where for name in names):
+        if all(found.values()):
             break
         if k not in built:
-            build(k)
-    missing = [name for name in names if name not in where]
-    if missing:
-        raise Abort(f"no built part lists {', '.join(missing)} (parts built: {sorted(built)} of 1..={n_parts})")
-    return built, where
+            add(k)
+    return built, found
+
+
+def listed_tests(program: str, log: Path) -> set[str]:
+    """The names of the tests a test executable holds."""
+    listed = run_cmd([program, "--list", "--format", "terse"], TEST_LIMIT, log)
+    if listed.timed_out or listed.exit != 0:
+        raise Abort(f"the test listing failed (exit {listed.exit}); see logs/{log.name}")
+    return {line[:-len(": test")] for line in listed.output.splitlines() if line.endswith(": test")}
 
 
 TARGET_FLAGS = {"test": "--test", "bin": "--bin", "example": "--example"}
