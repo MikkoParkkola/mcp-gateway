@@ -116,6 +116,9 @@ async fn an_oversized_refresh_answer_is_uncertain_and_keeps_the_client() {
             .expect_err("over the limit");
         assert_limit(&error, status);
         assert_still_registered(&client);
+        let stored = client.storage.load(&key, RESOURCE).expect("a stored token");
+        assert_eq!(stored.access_token, "old");
+        assert_eq!(stored.refresh_token.as_deref(), Some("refresh-1"));
     }
 }
 

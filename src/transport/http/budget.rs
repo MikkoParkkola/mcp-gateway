@@ -333,6 +333,34 @@ mod tests {
         assert!(!format!("{error} {error:?}").contains("marker"), "{error}");
     }
 
+    /// Bytes count as unpacked: under the limit on the wire, over it decoded.
+    #[tokio::test]
+    async fn a_small_gzip_body_over_the_limit_once_decoded_is_refused() {
+        use std::io::Write as _;
+        let unpacked = 64 * 1024;
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        gzip.write_all(&vec![b'A'; unpacked]).unwrap();
+        let packed = gzip.finish().unwrap();
+        assert!(packed.len() < 1024, "premise: {} bytes sent", packed.len());
+        let app = axum::Router::new().fallback(move || {
+            let packed = packed.clone();
+            async move { ([(axum::http::header::CONTENT_ENCODING, "gzip")], packed) }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let over = client.get(&url).send().await.unwrap();
+        let refused = read_within(over, unpacked - 1).await.map(|_| ());
+        assert!(
+            matches!(refused, Err(ReadFailure::TooLarge(limit)) if limit == unpacked - 1),
+            "{refused:?}"
+        );
+        let whole = client.get(&url).send().await.unwrap();
+        let read = read_within(whole, unpacked).await.expect("at the limit");
+        assert_eq!(read.bytes().await.unwrap().len(), unpacked);
+    }
+
     #[test]
     fn responses_past_the_total_name_the_preview_budget() {
         let budget = ByteBudget::new(4 * 1024 * 1024, 8 * 1024 * 1024);
