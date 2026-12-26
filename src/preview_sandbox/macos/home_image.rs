@@ -364,8 +364,8 @@ impl Image {
         let mount = dir.mount_path();
         free_space(tool, dir).map_err(plain)?;
         ours()?;
-        if create(tool, &image) != Ran::Ok {
-            let refusal = Refusal::Step("creating the preview home image".to_owned());
+        if let Err(why) = create(tool, &image) {
+            let refusal = Refusal::Step(format!("creating the preview home image{why}"));
             return Err((refusal, Settle::Created));
         }
         dir.restrict_image().map_err(plain)?;
@@ -509,25 +509,18 @@ impl Image {
     }
 }
 
-/// Create the 1 GiB sparse APFS image file at `image`.
-fn create(tool: &Hdiutil, image: &std::path::Path) -> Ran {
-    let size: [&std::ffi::OsStr; 4] = [
-        "-size".as_ref(),
-        "1g".as_ref(),
-        "-type".as_ref(),
-        "SPARSE".as_ref(),
-    ];
-    let fs: [&std::ffi::OsStr; 4] = [
-        "-fs".as_ref(),
-        "APFS".as_ref(),
-        "-volname".as_ref(),
-        "mcp-preview".as_ref(),
-    ];
-    let mut args: Vec<&std::ffi::OsStr> = vec!["create".as_ref(), "-quiet".as_ref()];
-    args.extend(size);
-    args.extend(fs);
+/// Create the 1 GiB sparse APFS image file at `image`; the tool's reason, as
+/// [`Printed::reason`] gives it, when that fails. Never with `-quiet`, which
+/// keeps the reason back.
+fn create(tool: &Hdiutil, image: &std::path::Path) -> Result<(), String> {
+    let kind = "create -size 1g -type SPARSE -fs APFS -volname mcp-preview";
+    let mut args: Vec<&std::ffi::OsStr> = kind.split(' ').map(std::ffi::OsStr::new).collect();
     args.push(image.as_os_str());
-    tool.run(&args, tool.create)
+    let end = Instant::now() + tool.create;
+    match tool.run_program(&tool.program, &args, end, Output::Errors) {
+        (Ran::Ok, _) => Ok(()),
+        (_, errors) => Err(errors.reason()),
+    }
 }
 
 /// How often a failed make's cleanup tries its plain detach, and the pause

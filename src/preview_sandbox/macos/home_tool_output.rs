@@ -71,6 +71,16 @@ impl Printed {
         }
         false
     }
+
+    /// The tool's last line, disk names taken out, as a refusal adds it to
+    /// its step: ` (<words>)`, or nothing when it printed none. The last one
+    /// alone, because newer systems print a warning first.
+    pub(crate) fn reason(&self) -> String {
+        let text = String::from_utf8_lossy(&self.bytes);
+        let last = text.lines().map(without_disk_names);
+        let last = last.filter(|line| !line.is_empty()).next_back();
+        last.map(|line| format!(" ({line})")).unwrap_or_default()
+    }
 }
 
 /// `text` with every word that names a disk (`/dev/disk4s1`, `/dev/rdisk4`,
