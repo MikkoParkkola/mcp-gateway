@@ -116,6 +116,9 @@ async fn an_oversized_refresh_answer_is_uncertain_and_keeps_the_client() {
             .expect_err("over the limit");
         assert_limit(&error, status);
         assert_still_registered(&client);
+        let stored = client.storage.load(&key, RESOURCE).expect("a stored token");
+        assert_eq!(stored.access_token, "old");
+        assert_eq!(stored.refresh_token.as_deref(), Some("refresh-1"));
     }
 }
 
@@ -130,6 +133,21 @@ async fn an_oversized_registration_answer_is_refused() {
             .expect_err("over the limit");
         assert_limit(&error, status);
     }
+}
+
+/// An error, not "no document here": that would pass over what it names.
+#[tokio::test]
+async fn an_oversized_resource_document_is_refused_not_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = serve(200, OVER, |base| format!(r#"{{"resource":"{base}"}}"#)).await;
+    let mut client = client(dir.path(), &base);
+    client.resource_url = base;
+    let error = client
+        .discover_resource_metadata()
+        .await
+        .err()
+        .expect("over the limit");
+    assert_limit(&error, 200);
 }
 
 #[tokio::test]
