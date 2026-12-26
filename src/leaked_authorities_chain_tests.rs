@@ -80,10 +80,7 @@ fn path(server: &Der, sent: &[Der], helpers: Vec<Der>) -> Result<(), Refusal> {
 /// Refused for the key itself. A missing root or an expired certificate would
 /// also refuse a chain, and prove nothing.
 fn assert_distrusted(answer: Result<(), Refusal>, case: &str) {
-    match answer {
-        Err(Refusal::OwnCheck(ref why)) if why.to_lowercase().contains("distrusted") => {}
-        other => panic!("{case}: {other:?}"),
-    }
+    assert_eq!(answer, Err(Refusal::LeakedAuthority), "{case}");
 }
 
 #[test]
@@ -153,6 +150,31 @@ fn the_path_check_refuses_a_rollover_with_certificates_left_out() {
             "without either"
         );
     }
+}
+
+/// An installed root is accepted when a server shows that very certificate.
+/// Not so for a leaked authority, even if someone installed it.
+#[test]
+fn an_installed_leaked_authority_is_refused_as_a_server() {
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let direct = chains()
+        .into_iter()
+        .filter(|(host, _)| !host.contains("rollover"));
+    let mut tried = 0;
+    for (host, chain) in direct {
+        let leaked = &chain[1];
+        let stores = Stores {
+            roots: vec![StoreRoot {
+                der: leaked.clone(),
+                purposes: None,
+            }],
+            helpers: Vec::new(),
+        };
+        let signatures = &provider.signature_verification_algorithms;
+        assert_distrusted(by_path(leaked, &[], &stores, NOW, signatures), &host);
+        tried += 1;
+    }
+    assert_eq!(tried, 14, "chains without a rollover");
 }
 
 /// The list against the published authorities the chains hold: six of the
