@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::super::home::{ImageDisk, PreviewDir, Root, Unheld, private_dir};
-use super::{Hdiutil, bound_within, gone, plain_tries};
+use super::{Hdiutil, gone, listed_by, plain_tries};
 use crate::preview_sandbox::Refusal;
 
 /// Fresh names tried before the gateway gives up on its folder; a cleaner
@@ -191,6 +191,8 @@ fn clear_with(
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "lock") && *path != own_lock)
+        // `..lock` and `...lock` would name the root itself and its parent.
+        .filter(|path| path.file_stem().is_some_and(|s| s != "." && s != ".."))
         .collect();
     for lock_path in locks {
         let folder = lock_path.with_extension("");
@@ -229,14 +231,15 @@ fn clear_with(
         // step ends, so no other cleaner acts beside it.
         let mut held = tool.clone();
         held.hold = Some(std::sync::Arc::new(file));
-        let before = report.left;
+        let settled = Instant::now() + tool.info;
+        let before = (report.left, out_of_time);
         for name in previews(&folder) {
             // Cut short: this gateway folder was not looked at in full.
             if Instant::now() >= end {
                 out_of_time += 1;
                 break;
             }
-            match clear_one(&held, root, &folder, &name, end) {
+            match clear_one(&held, root, &folder, &name, settled, end) {
                 Ok(()) => report.cleared += 1,
                 Err(why) => {
                     report.left += 1;
@@ -244,8 +247,16 @@ fn clear_with(
                 }
             }
         }
-        if report.left == before && std::fs::remove_dir(&folder).is_ok() {
-            let _ = std::fs::remove_file(&lock_path);
+        if (report.left, out_of_time) == before {
+            match std::fs::remove_dir(&folder) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&lock_path);
+                }
+                Err(why) => {
+                    report.left += 1;
+                    tracing::warn!(dir = %folder.display(), why = %why, "a dead gateway run's folder could not be removed; it is left in place");
+                }
+            }
         }
         // The lock goes with `held`, after the folder and lock file.
     }
@@ -282,10 +293,11 @@ fn clear_one(
     root: &Root,
     folder: &Path,
     name: &str,
+    settled: Instant,
     end: Instant,
 ) -> Result<(), String> {
     let dir = PreviewDir::reopen(root, folder, name).map_err(|why| why.to_string())?;
-    let listed = bound_within(tool, &dir.image_path(), end);
+    let listed = listed_by(tool, &dir.image_path(), settled, end);
     let evidence = match listed.ours_here_or_unmounted(&dir.mount_path()) {
         Some(entry) => {
             let disk = ImageDisk::from_binding(entry);
@@ -295,7 +307,7 @@ fn clear_one(
                 None => held.to_owned(),
             })
         }
-        // Nothing mounted, and the image listed nowhere or already gone.
+        // Nothing mounted, and the image listed nowhere.
         None => Unheld::nothing_held(&dir, &listed).ok_or_else(|| {
             "no proof that nothing holds its image (busy, several entries, or mounted elsewhere)"
                 .to_owned()

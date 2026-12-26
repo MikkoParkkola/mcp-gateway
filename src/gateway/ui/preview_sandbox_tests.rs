@@ -128,6 +128,8 @@ fn isolation() -> Isolation {
     Isolation {
         os: "linux",
         readable: vec!["/usr".to_owned(), "/etc/ssl".to_owned()],
+        listed_only: Vec::new(),
+        stat_only: Vec::new(),
         hidden: vec!["/etc/shadow".to_owned()],
         writable: vec!["/home/preview".to_owned()],
         network: Network {
@@ -759,6 +761,11 @@ fn r5m_failure_texts_and_statuses() {
         ),
         (PreviewFailure::TeardownOverdue, 500, TEARDOWN_TEXT),
         (
+            PreviewFailure::Killed("its memory could not be measured"),
+            502,
+            "the preview was killed: its memory could not be measured",
+        ),
+        (
             PreviewFailure::Malformed,
             502,
             "the server's tools/list result is malformed",
@@ -789,3 +796,6 @@ fn r5m_failure_texts_and_statuses() {
 // live in their own file, which uses this one's fixtures.
 #[path = "preview_sandbox_clock_tests.rs"]
 mod clock;
+
+#[path = "preview_sandbox_end_tests.rs"]
+mod end;

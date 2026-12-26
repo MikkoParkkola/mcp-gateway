@@ -27,7 +27,8 @@ pub(crate) fn target() -> Target {
 /// the production fetch step: the started preview, or `None` where this host
 /// cannot run the rows and they are not required.
 pub(crate) async fn start(script: &[u8]) -> Option<(Cold, Started)> {
-    use super::fetch_rows::{gateway_bin, host_npx, sandbox_runs, script_package, started_npx};
+    use super::fetch_registry::script_package;
+    use super::fetch_rows::{gateway_bin, host_npx, sandbox_runs, started_npx};
     let gateway = gateway_bin()?;
     host_npx()?;
     if !sandbox_runs(&gateway).await {

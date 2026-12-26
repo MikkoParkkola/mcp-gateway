@@ -407,6 +407,44 @@ fn a_link_in_place_of_a_dead_runs_folder_is_left_and_named() {
     assert!(calls(&log).is_empty(), "no tool ran: {:?}", calls(&log));
 }
 
+/// Kills "any lock file names a gateway folder": without their ending, these
+/// two names are the root itself and the folder above it.
+#[test]
+fn a_lock_file_naming_the_root_or_its_parent_is_skipped() {
+    let (temp, root) = root();
+    let own = GatewayFolder::make(&root).expect("our own folder");
+    let (live, folder) = dead_gateway(&root, "live");
+    let _holder = held(&live);
+    for name in ["..lock", "...lock"] {
+        std::fs::write(root.path().join(name), b"").expect("a lock file");
+    }
+    let (tool, log) = fake(temp.path());
+    let (report, warnings) = crate::test_log_capture::capture_warnings(|| {
+        clear_leftovers(&tool, &root, &own, Duration::from_secs(20))
+    });
+    assert_eq!((report.cleared, report.left), (0, 0), "{warnings}");
+    assert!(folder.join("p/home.sparseimage").is_file(), "untouched");
+    assert!(calls(&log).is_empty(), "no tool ran: {:?}", calls(&log));
+}
+
+/// Kills "a folder that cannot be removed goes unsaid": its previews are
+/// cleared, but a file nobody expected keeps the folder.
+#[test]
+fn a_dead_runs_folder_that_cannot_be_removed_is_counted_and_named() {
+    let (temp, root) = root();
+    let own = GatewayFolder::make(&root).expect("our own folder");
+    let (lock, folder) = dead_gateway(&root, "other");
+    std::fs::write(folder.join("stray"), b"").expect("a stray file");
+    let (tool, _log) = fake(temp.path());
+    let (report, warnings) = crate::test_log_capture::capture_warnings(|| {
+        clear_leftovers(&tool, &root, &own, Duration::from_secs(20))
+    });
+    assert_eq!((report.cleared, report.left), (1, 1), "{warnings}");
+    assert!(lock.is_file(), "its lock file stays for the next run");
+    let named = folder.display().to_string();
+    assert!(warnings.contains(&named), "named: {warnings}");
+}
+
 /// A fake tool logging each call's arguments to `<base>/calls`: `info`
 /// prints `printed` (fails when None), every other step runs `rest`.
 fn scripted(base: &Path, printed: Option<&str>, rest: &str) -> (Hdiutil, PathBuf) {
@@ -430,6 +468,72 @@ fn scripted(base: &Path, printed: Option<&str>, rest: &str) -> (Hdiutil, PathBuf
     .expect("write the fake tool");
     tool.lead = vec![file.into_os_string()];
     (tool, log)
+}
+
+/// Kills "no image file, so nothing is attached": a failed create removes its
+/// file and can leave the disk attached (macOS 26.7.3). The next run finds
+/// that disk by our path and detaches it before the folder goes.
+#[test]
+fn a_disk_whose_image_file_is_gone_is_detached_before_its_folder_goes() {
+    let (temp, root) = root();
+    let own = GatewayFolder::make(&root).expect("our own folder");
+    let (lock, folder) = dead_gateway(&root, "other");
+    let image = folder.join("p/home.sparseimage");
+    std::fs::remove_file(&image).expect("the failed create left no file");
+    let attached = listing(&[(&image, "/dev/disk987654", None)]);
+    let empty = temp.path().join("none.plist");
+    std::fs::write(&empty, listing(&[])).expect("write");
+    let detach = format!(
+        "[ \"$1\" = detach ] && cp '{}' '{}'",
+        empty.display(),
+        temp.path().join("listing.plist").display()
+    );
+    let (tool, log) = scripted(temp.path(), Some(&attached), &detach);
+    let report = clear_leftovers(&tool, &root, &own, Duration::from_secs(20));
+    let detaches: Vec<String> = calls(&log)
+        .into_iter()
+        .filter(|c| c.starts_with("detach"))
+        .collect();
+    assert_eq!(detaches, ["detach -quiet /dev/disk987654"]);
+    assert_eq!(report.cleared, 1, "{report:?}");
+    assert!(!folder.exists() && !lock.exists(), "then the folders go");
+}
+
+/// Kills "one listing without our image is proof": an attach that outlived
+/// its killed tool shows up a moment later, and its disk is detached first.
+#[test]
+fn an_image_listed_only_on_a_later_read_is_detached_before_its_folder_goes() {
+    let (temp, root) = root();
+    let own = GatewayFolder::make(&root).expect("our own folder");
+    let (lock, folder) = dead_gateway(&root, "other");
+    let image = folder.join("p/home.sparseimage");
+    let ours = temp.path().join("ours.plist");
+    std::fs::write(&ours, listing(&[(&image, "/dev/disk987654", None)])).expect("write");
+    let (mut tool, log) = fake(temp.path());
+    let file = temp.path().join("late.sh");
+    std::fs::write(
+        &file,
+        format!(
+            "echo \"$*\" >> '{log}'\n\
+             if [ \"$1\" = detach ]; then : > '{gone}'; exit 0; fi\n\
+             if [ -f '{gone}' ] || [ $(grep -c info '{log}') -eq 1 ]; then exec cat '{empty}'; fi\n\
+             exec cat '{ours}'\n",
+            log = log.display(),
+            gone = temp.path().join("gone").display(),
+            empty = temp.path().join("empty.plist").display(),
+            ours = ours.display(),
+        ),
+    )
+    .expect("write the fake tool");
+    tool.lead = vec![file.into_os_string()];
+    let report = clear_leftovers(&tool, &root, &own, Duration::from_secs(20));
+    let detaches: Vec<String> = calls(&log)
+        .into_iter()
+        .filter(|c| c.starts_with("detach"))
+        .collect();
+    assert_eq!(detaches, ["detach -quiet /dev/disk987654"]);
+    assert_eq!(report.cleared, 1, "{report:?}");
+    assert!(!folder.exists() && !lock.exists(), "then the folders go");
 }
 
 #[test]
@@ -614,10 +718,16 @@ fn a_prepared_folder_whose_lock_file_is_gone_is_left_for_a_new_one() {
     let tool = clean_root_tool(temp.path());
     let first = super::super::root_acl::prepare_with(&tool, temp.path()).expect("prepared");
     let old = first.folder().path().to_path_buf();
+    let preview = old.join("p");
+    std::fs::create_dir(&preview).expect("a preview in it");
+    std::fs::write(preview.join("marker"), b"x").expect("a file in the preview");
     std::fs::remove_file(old.with_extension("lock")).expect("the lock file is taken away");
     let second = super::super::root_acl::prepare_with(&tool, temp.path()).expect("prepared again");
     let new = second.folder().path();
     assert!(new.is_dir() && new != old, "a new folder: {new:?}");
     assert!(new.with_extension("lock").is_file(), "with its lock file");
-    assert!(old.is_dir(), "the folder still in use is not touched");
+    assert!(
+        preview.join("marker").is_file(),
+        "the preview still in the old folder is not touched"
+    );
 }

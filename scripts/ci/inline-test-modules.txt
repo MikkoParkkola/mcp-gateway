@@ -308,7 +308,6 @@ src/personal_accounts/provider/http.rs:embedded_userinfo_guard_tests
 src/preview_sandbox/linux/mod.rs:elf_fixture
 src/preview_sandbox/linux/mod.rs:fd_scan
 src/preview_sandbox/linux/mod.rs:fetch_pypi
-src/preview_sandbox/linux/mod.rs:fetch_registry
 src/preview_sandbox/linux/mod.rs:fetch_rows
 src/preview_sandbox/linux/mod.rs:fetch_shim_rows
 src/preview_sandbox/linux/mod.rs:fetch_uv_real_fixture

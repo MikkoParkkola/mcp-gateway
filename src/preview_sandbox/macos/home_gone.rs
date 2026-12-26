@@ -5,7 +5,31 @@
 use std::time::Instant;
 
 use super::super::home::{ImageDisk, Mount, PreviewDir, Unheld};
-use super::{Binding, Hdiutil, POLL, bound_within};
+use super::{Binding, Hdiutil, PLAIN_PAUSE, POLL, bound_within};
+
+/// What the system lists for `image`. An attach whose tool was killed can
+/// still finish, and the listing can lack a new image for a moment, so "not
+/// listed" counts only once a read after `settled` says it too. The first
+/// read with an entry is the answer; past `end` nothing is known.
+pub(super) fn listed_by(
+    tool: &Hdiutil,
+    image: &std::path::Path,
+    settled: Instant,
+    end: Instant,
+) -> Binding {
+    loop {
+        let last = Instant::now() >= settled;
+        let listed = bound_within(tool, image, end);
+        let entry = !listed.none() && listed != Binding::Unknown;
+        if entry || last {
+            return listed;
+        }
+        if Instant::now() >= end {
+            return Binding::Unknown;
+        }
+        std::thread::sleep(PLAIN_PAUSE);
+    }
+}
 
 /// Evidence that nothing holds the image of `dir` whose disk is `disk`, or
 /// what still does: nothing mounted at the mount point, a fresh binding that

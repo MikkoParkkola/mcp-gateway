@@ -311,7 +311,7 @@ impl MacTable {
 /// pid was taken by a later process is never killed as the preview's.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
-    not(test),
+    not(any(test, feature = "sandbox-fixtures")),
     expect(
         dead_code,
         reason = "the macOS preview's memory watchdog reads it once the preview is wired"
@@ -477,7 +477,7 @@ struct BsdInfoWithUniqId {
 /// Read under contracts 1, 3 and 10.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
-    not(test),
+    not(any(test, feature = "sandbox-fixtures")),
     expect(dead_code, reason = "the escapee scan reads identities once wired")
 )]
 pub(crate) fn identity(pid: u32) -> crate::transport::procargs::Ident {
@@ -577,7 +577,7 @@ fn signal_with_token() -> Option<SignalWithToken> {
 /// are refused, never killed by pid.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
-    not(test),
+    not(any(test, feature = "sandbox-fixtures")),
     expect(dead_code, reason = "the macOS launch path asks it once wired")
 )]
 pub(crate) fn kill_available() -> bool {

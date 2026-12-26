@@ -34,6 +34,7 @@ mod own_paths;
 // run on Linux CI as well as on macOS.
 #[cfg(any(target_os = "macos", all(test, unix)))]
 mod macos;
+pub(crate) mod preview;
 #[cfg(unix)]
 mod proxy;
 #[cfg(target_os = "linux")]
@@ -42,6 +43,10 @@ use linux as os;
 /// no release item).
 #[cfg(all(test, target_os = "linux", feature = "webui"))]
 pub(crate) use linux::route_seam_tests as cold_npx;
+/// The web UI route rows' macOS preview whose watchdog reports `Survived`
+/// (test builds with the web UI only; no release item).
+#[cfg(all(test, target_os = "macos", feature = "webui"))]
+pub(crate) use macos::launch::fixture as macos_launch;
 
 /// Every other OS: no sandbox in this release, so every command preview is
 /// refused. macOS has the helper subcommand already, dark: nothing starts it
@@ -78,6 +83,8 @@ mod os {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod ca_bundle;
 mod install;
 // Descriptor-relative reads; previews run on Linux and macOS only.
 #[cfg(unix)]
@@ -88,6 +95,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+pub use preview::Preview;
 use serde::Serialize;
 
 /// The command to preview: a program and its arguments, as typed.
@@ -141,70 +149,6 @@ impl Started {
     }
 }
 
-/// The running sandbox of one preview, by its end of life. On Linux the
-/// process is `unshare`, whose kill takes the namespace's PID 1 and
-/// everything in it; dropping a `Preview` kills it too (`kill_on_drop`).
-#[derive(Debug)]
-pub struct Preview {
-    child: tokio::process::Child,
-}
-
-impl Preview {
-    #[cfg_attr(
-        not(target_os = "linux"),
-        allow(
-            dead_code,
-            reason = "only the Linux launch and the route's rows make one until the macOS launch"
-        )
-    )]
-    pub(crate) fn new(child: tokio::process::Child) -> Self {
-        Self { child }
-    }
-
-    /// Waits for the preview's natural end and gives its exit status.
-    ///
-    /// # Errors
-    ///
-    /// The wait's own error.
-    pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
-        self.child.wait().await
-    }
-
-    /// The exit status if the preview has ended, without waiting.
-    ///
-    /// # Errors
-    ///
-    /// The check's own error.
-    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
-        self.child.try_wait()
-    }
-
-    /// The preview's own process id while it runs (Linux: `unshare`'s).
-    #[must_use]
-    pub fn id(&self) -> Option<u32> {
-        self.child.id()
-    }
-
-    /// Sends the kill now, without waiting: the teardown starts before any
-    /// task that reaps the preview has run.
-    ///
-    /// # Errors
-    ///
-    /// The kill's own error, for one that has already been reaped.
-    pub fn kill(&mut self) -> std::io::Result<()> {
-        self.child.start_kill()
-    }
-
-    /// Ends the preview: kills it (again, if [`Preview::kill`] already did:
-    /// harmless before the reap, the pid is not yet free) and waits for it
-    /// to be reaped, so the kill cannot reach a reused pid. Whether the reap
-    /// was confirmed.
-    pub async fn end(mut self) -> bool {
-        let _ = self.child.start_kill();
-        self.child.wait().await.is_ok()
-    }
-}
-
 /// What the sandbox enforced, built from the same table that drove the binds,
 /// so the UI cannot describe isolation the host did not provide (SBX.6).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -213,6 +157,14 @@ pub struct Isolation {
     /// Read-only paths. Anything under `hidden` is empty inside even where
     /// it lies below one of these.
     pub readable: Vec<String>,
+    /// Folders whose entries' names can be listed, which opens nothing in
+    /// them (macOS: the root). Empty on Linux, and then left out of the answer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) listed_only: Vec<String>,
+    /// Folders of which only the metadata can be read, no listing and no
+    /// contents (macOS). Empty on Linux, and then left out of the answer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) stat_only: Vec<String>,
     /// Paths covered by an empty read-only mount: system secrets and the
     /// gateway's own state, config and data.
     pub hidden: Vec<String>,
@@ -246,6 +198,8 @@ impl Isolation {
                 .chain(&plan.bound_back)
                 .cloned()
                 .collect(),
+            listed_only: Vec::new(),
+            stat_only: Vec::new(),
             hidden: plan.masked.iter().chain(&plan.hidden).cloned().collect(),
             // The fresh home and /tmp, the two writable devices and the PID
             // namespace's own /proc: the mounts the helper leaves writable.
@@ -353,8 +307,14 @@ pub(crate) const REFUSED_AT: &str = "preview-sandbox: refused at ";
 /// before it hands the process back unreaped.
 #[cfg(unix)]
 #[cfg_attr(
-    not(target_os = "linux"),
-    expect(dead_code, reason = "the macOS flip uses it")
+    not(any(
+        target_os = "linux",
+        all(target_os = "macos", any(test, feature = "sandbox-fixtures"))
+    )),
+    expect(
+        dead_code,
+        reason = "the macOS flip uses it; until then only the dark launch"
+    )
 )]
 pub(crate) const TEARDOWN_CAP: Duration = Duration::from_secs(5);
 
@@ -555,6 +515,29 @@ pub async fn probe_macos_with_helper(
     macos::probe_run::probe_with(gateway, launcher, place, extra).await
 }
 
+/// The macOS launch with the gateway binary named, for the macOS
+/// integration rows: the command check, then the launch, which nothing else
+/// starts until the macOS flip. Test builds only.
+///
+/// # Errors
+///
+/// The [`Refusal`] the launch answers.
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[doc(hidden)]
+pub async fn start_macos_with_helper(
+    gateway: &std::path::Path,
+    target: &Target,
+    extra: &[PathBuf],
+    deadline: tokio::time::Instant,
+    ca_bundle: Option<OsString>,
+) -> Result<Started, Refusal> {
+    check(target)?;
+    let order = macos::fetch::Order::new(deadline, ca_bundle);
+    macos::launch::start(gateway.to_owned(), target.clone(), extra.to_vec(), order)
+        .await
+        .map_err(|failed| failed.refusal)
+}
+
 /// The macOS probe's seams: where its canary lies, and whether it finds the
 /// launcher.
 #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
@@ -675,6 +658,10 @@ mod availability_rows;
 #[cfg(test)]
 mod check_tests;
 mod fetch_output;
+// The fake npm registry of both systems' fetch rows.
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[path = "fetch_registry_tests.rs"]
+mod fetch_registry;
 #[cfg(tp1)]
 #[cfg(test)]
 mod seam_tests;

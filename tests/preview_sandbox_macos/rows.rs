@@ -64,7 +64,10 @@ fn m2_protected_places_cannot_be_read_inside() {
     let data = format!("/System/Volumes/Data{}", canary.display());
     let data = std::path::Path::new(&data);
     // A verified alias: the same file by device and inode, so a refusal
-    // there is the data-volume deny, never a path that does not exist.
+    // there is the profile's, never a path that does not exist. The home's
+    // own deny of `/Users` covers this spelling too (measured with every
+    // other read open and the data-volume deny out); that deny is a second
+    // layer, which this row does not prove.
     let (here, there) = (fs::metadata(&canary).unwrap(), fs::metadata(data).unwrap());
     assert_eq!(
         (here.dev(), here.ino()),
@@ -72,6 +75,25 @@ fn m2_protected_places_cannot_be_read_inside() {
         "not an alias"
     );
     denied_inside(&rig, data, b"home");
+}
+
+/// The report's `listed_only` and `stat_only`, as the system holds them: the
+/// root's names can be listed inside; `/private`, above the home, can be
+/// stat'ed and not listed.
+#[test]
+fn the_root_can_be_listed_and_a_folder_above_the_home_only_statted() {
+    let rig = rig();
+    assert!(rig.home.starts_with("/private"), "premise");
+    let root = inside(&rig, &["/bin/ls", "/"]);
+    assert!(root.status.success(), "{}", err(&root));
+    assert!(lines(&root).iter().any(|name| name == "private"));
+    let above = inside(&rig, &["/bin/ls", "-d", "/private"]);
+    assert!(above.status.success(), "{}", err(&above));
+    let listed = inside(&rig, &["/bin/ls", "/private"]);
+    assert!(!listed.status.success(), "/private was listed inside");
+    assert!(listed.stdout.is_empty());
+    let stderr = err(&listed);
+    assert!(stderr.contains("Operation not permitted"), "{stderr}");
 }
 
 /// M5: a program that does not exist is refused by name; "not found" never

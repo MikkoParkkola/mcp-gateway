@@ -6,12 +6,14 @@
 Each part leg uploads `linux-lib-tests-pK/pK/list.txt`, its binary's unfiltered `--list` (a macOS leg uploads all its
 parts' `pK/list.txt` as one artifact). `test_parts.py expect` writes `pK.txt`, the names that part must list. This fails
 unless the parts present are exactly 1..N (N from the build script), each part has one list, each list equals its
-expected set name for name, no part is empty, and no name sits in two parts.
+expected set name for name, no part is empty, and no name sits in two parts. shard_tests.py reads its part binaries'
+libtest logfiles with the readers here.
 
 Usage: lib_union.py LISTS_DIR EXPECTED_DIR [BUILD_SCRIPT]"""
 
 from __future__ import annotations
 
+import collections
 import re
 import sys
 from pathlib import Path
@@ -61,6 +63,42 @@ def problems(lists_dir: Path, expected_dir: Path, build: Path = BUILD_SCRIPT) ->
                 out.append(f"{name} is in two parts: {owner[name]} and {k}")
             owner.setdefault(name, k)
     return out
+
+
+def logfile_results(path: str) -> dict[str, str]:
+    """Test name -> result (logfile_records as a mapping; a name reported twice keeps its last result, so the
+    exactly-once checks read logfile_twice too)."""
+    return dict(logfile_records(path))
+
+
+def logfile_twice(path: str) -> list[str]:
+    """The names libtest's logfile reports more than once: each test runs exactly once, so any is a failure."""
+    counts = collections.Counter(name for name, _ in logfile_records(path))
+    return sorted(name for name, n in counts.items() if n > 1)
+
+
+def logfile_records(path: str) -> list[tuple[str, str]]:
+    """(test name, result) per record, in order, from libtest's --logfile: one `<result> <name>` line per test (`ok`,
+    `failed`, `ignored`, or `ignored: <reason>`; the name is the last word). The part guard counts from this file, not
+    from the test binary's output, because a test that writes to the terminal directly can split libtest's `test <name>
+    ... ok` line there (`test b ... <stray>`, then `ok` alone), and a passing test then reads as never run. A file that
+    is missing or unreadable (the binary died before writing it) reports nothing, so the count check fails the part."""
+    try:
+        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+    except OSError:
+        return []
+    # A record opens with a libtest result word; a multi-line `#[ignore = "..."]` reason continues on lines of its
+    # own, which join the record they follow, and the name ends the record. Every logfile line lands in some record,
+    # so no name is ever hidden. A reason line that itself opens with a result word splits its record and yields a
+    # name the part does not list: the count check then fails the part, never passes it.
+    records: list[list[str]] = []
+    for line in lines:
+        words = line.split()
+        if words and words[0].rstrip(":") in ("ok", "failed", "ignored"):
+            records.append(words)
+        elif records:
+            records[-1] += words
+    return [(w[-1], w[0].rstrip(":")) for w in records if len(w) >= 2]
 
 
 def main(argv: list[str]) -> int:
