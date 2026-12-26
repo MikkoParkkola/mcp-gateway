@@ -200,12 +200,12 @@ async fn s9_network_posture() {
     }
 }
 
-/// A hardened gateway.yaml whose SSRF line says `ssrf`.
+/// A gateway.yaml under `posture` whose SSRF line says `ssrf`.
 #[cfg(feature = "firewall")]
-fn hardened(ssrf: bool) -> String {
+fn under(posture: &str, ssrf: bool) -> String {
     format!(
         "environment: \"dev\"\nsecrets:\n  store: files\nbackends: {{}}\nsecurity:\n  \
-         posture: hardened\n  \
+         posture: {posture}\n  \
          ssrf_protection: {ssrf}\n  message_signing:\n    \
          shared_secret: hardened-signing-secret-0123456789abcdef\n"
     )
@@ -216,7 +216,7 @@ fn hardened(ssrf: bool) -> String {
 #[cfg(feature = "firewall")]
 #[tokio::test]
 async fn s9d_ssrf_off_is_refused_while_hardened() {
-    let text = hardened(true);
+    let text = under("hardened", true);
     let mut route = Route::new(&text).await;
     let log = route.audit();
     for save in [false, true] {
@@ -243,7 +243,7 @@ async fn s9d_ssrf_off_is_refused_while_hardened() {
 #[cfg(feature = "firewall")]
 #[tokio::test]
 async fn s9e_a_hardened_file_with_ssrf_off_still_saves() {
-    let text = hardened(false);
+    let text = under("hardened", false);
     for (field, value, from, to) in [
         ("environment", json!("prod"), "\"dev\"", "\"prod\""),
         (
@@ -258,6 +258,17 @@ async fn s9e_a_hardened_file_with_ssrf_off_still_saves() {
         assert_eq!(status, StatusCode::OK, "{field}: {body}");
         assert_eq!(route.text(), text.replace(from, to));
     }
+}
+
+/// S9f: guard: under the standard posture the save S9d refuses goes through.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn s9f_ssrf_off_saves_under_the_standard_posture() {
+    let route = Route::new(&under("standard", true)).await;
+    let fields = json!([set("security.ssrf_protection", &json!(false))]);
+    let (status, body) = route.save(fields).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(route.text(), under("standard", false));
 }
 
 /// S9b: red oracle is invalid for malformed config, separately from post-write Internal (S5).
