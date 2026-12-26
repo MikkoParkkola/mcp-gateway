@@ -868,3 +868,8 @@ mod awssk_list_tests;
 #[cfg(test)]
 #[path = "redactor_exempt_span_tests.rs"]
 mod exempt_span_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "redactor_quoted_tests.rs"]
+mod quoted_tests;
