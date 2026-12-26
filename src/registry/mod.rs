@@ -156,17 +156,17 @@ async fn fetch_capability(client: &reqwest::Client, url: &str) -> crate::Result<
             if let Some(refused) = crate::security::http_diagnostics::ssrf_refusal(&e) {
                 return Err(refused);
             }
-            return Err(Error::Http(e));
+            return Err(Error::Http(e.without_url()));
         }
         Ok(response) => response,
     };
     if !response.status().is_success() {
         return Ok(None);
     }
-    let body = response
-        .text()
-        .await
-        .map_err(|e| Error::Transport(format!("Failed to read capability content: {e}")))?;
+    let body = response.text().await.map_err(|e| {
+        let e = e.without_url();
+        Error::Transport(format!("Failed to read capability content: {e}"))
+    })?;
     Ok(Some(body))
 }
 

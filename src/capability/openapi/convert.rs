@@ -12,7 +12,8 @@ use std::fs;
 use serde_json::Value;
 use tracing::{debug, info, warn};
 
-use crate::security::validate_url_not_ssrf;
+use crate::security::sanitize::redact_url_for_diagnostics;
+use crate::security::{safe_reqwest_message, validate_url_not_ssrf};
 use crate::{Error, Result};
 
 use super::auth::ResolvedAuth;
@@ -41,7 +42,7 @@ pub struct OpenApiConverter {
 /// Message for a failed `OpenAPI` spec fetch. (MIK-8660 seam)
 fn fetch_error_message(e: &reqwest::Error) -> String {
     crate::security::http_diagnostics::ssrf_refusal(e).map_or_else(
-        || format!("Failed to fetch OpenAPI spec: {e}"),
+        || safe_reqwest_message("Failed to fetch OpenAPI spec", e),
         |refused| format!("Failed to fetch OpenAPI spec: {refused}"),
     )
 }
@@ -133,9 +134,10 @@ impl OpenApiConverter {
     /// Returns an error if the URL cannot be fetched, the response is not a
     /// success status, or the spec cannot be parsed.
     pub async fn convert_url(&mut self, url: &str) -> Result<Vec<GeneratedCapability>> {
-        info!(url = %url, "Fetching OpenAPI spec");
         let parsed = url::Url::parse(url)
-            .map_err(|e| Error::Config(format!("Invalid OpenAPI spec URL '{url}': {e}")))?;
+            .map_err(|e| Error::Config(format!("Invalid OpenAPI spec URL: {e}")))?;
+        let host = redact_url_for_diagnostics(url);
+        info!(url = %host, "Fetching OpenAPI spec");
 
         // SSRF guard: reject private/reserved/loopback targets before any
         // outbound fetch, matching every other capability fetch path
@@ -176,10 +178,9 @@ impl OpenApiConverter {
             )));
         }
 
-        let body = response
-            .text()
-            .await
-            .map_err(|e| Error::Config(format!("Failed to read OpenAPI spec body: {e}")))?;
+        let body = response.text().await.map_err(|e| {
+            Error::Config(safe_reqwest_message("Failed to read OpenAPI spec body", &e))
+        })?;
 
         self.convert_string(&body)
     }

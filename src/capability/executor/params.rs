@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::{Error, Result};
 
+use super::client::redact_url;
 use super::xml::xml_to_json;
 use super::{super::RestConfig, CapabilityExecutor};
 
@@ -133,6 +134,11 @@ impl CapabilityExecutor {
             return Err(status_error(response, "API").await);
         }
 
+        // The address may hold the capability's key, and this text goes back to
+        // the caller: the reason stays, the address does not.
+        let unusable =
+            |what: &str, e| Error::Protocol(format!("Failed to {what}: {}", redact_url(e)));
+
         let response_format = config.response_format.to_ascii_lowercase();
         if response_format == "text" {
             // Plain-text responses (e.g. Wolfram|Alpha LLM API) aren't JSON.
@@ -140,7 +146,7 @@ impl CapabilityExecutor {
             let text = response
                 .text()
                 .await
-                .map_err(|e| Error::Protocol(format!("Failed to read text response: {e}")))?;
+                .map_err(|e| unusable("read text response", e))?;
             return Ok(serde_json::json!({ "answer": text, "confidence": "high" }));
         }
         if response_format == "binary" {
@@ -153,7 +159,7 @@ impl CapabilityExecutor {
             let bytes = response
                 .bytes()
                 .await
-                .map_err(|e| Error::Protocol(format!("Failed to read binary response: {e}")))?;
+                .map_err(|e| unusable("read binary response", e))?;
             return Ok(serde_json::json!({
                 "data": STANDARD.encode(&bytes),
                 "mime_type": mime_type,
@@ -167,14 +173,14 @@ impl CapabilityExecutor {
             let text = response
                 .text()
                 .await
-                .map_err(|e| Error::Protocol(format!("Failed to read XML response: {e}")))?;
+                .map_err(|e| unusable("read XML response", e))?;
             xml_to_json(&text)
                 .map_err(|e| Error::Protocol(format!("Failed to parse XML response: {e}")))?
         } else {
             response
                 .json()
                 .await
-                .map_err(|e| Error::Protocol(format!("Failed to parse response: {e}")))?
+                .map_err(|e| unusable("parse response", e))?
         };
 
         if let Some(ref path) = config.response_path {

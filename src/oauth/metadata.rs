@@ -12,6 +12,7 @@ use tracing::info;
 use url::Url;
 
 use crate::security::safe_reqwest_message;
+use crate::security::sanitize::{redact_url_for_diagnostics, redact_url_or_hide};
 use crate::{Error, Result};
 
 /// OAuth Authorization Server Metadata (RFC 8414)
@@ -132,7 +133,8 @@ impl AuthorizationServerMetadata {
     /// Returns an error if the metadata endpoint is unreachable or returns invalid data.
     pub async fn discover(client: &Client, base_url: &str, source: IssuerSource) -> Result<Self> {
         let url = well_known_url(base_url, "oauth-authorization-server")?;
-        info!(url = %url, "Discovering OAuth authorization server metadata");
+        let host = redact_url_for_diagnostics(&url);
+        info!(url = %host, "Discovering OAuth authorization server metadata");
 
         let response = client.get(&url).send().await.map_err(|e| {
             crate::security::http_diagnostics::oauth_request_error(
@@ -185,13 +187,15 @@ impl AuthorizationServerMetadata {
             IssuerSource::Origin => metadata.issuer.trim_end_matches('/') == base_url,
         };
         if !issuer_matches {
+            // The paths stay: they can be all that differs.
+            let expected = redact_url_or_hide(base_url);
+            let claimed = redact_url_or_hide(&metadata.issuer);
             return Err(Error::OAuth(format!(
-                "OAuth metadata issuer mismatch: discovered at {base_url}, metadata claims {}",
-                metadata.issuer
+                "OAuth metadata issuer mismatch: discovered at {expected}, metadata claims {claimed}"
             )));
         }
 
-        let issuer = &metadata.issuer;
+        let issuer = redact_url_for_diagnostics(&metadata.issuer);
         info!(issuer = %issuer, "Discovered authorization server");
         Ok(metadata)
     }
@@ -220,40 +224,6 @@ impl AuthorizationServerMetadata {
 }
 
 impl ProtectedResourceMetadata {
-    /// Discover protected resource metadata from a base URL
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the metadata endpoint is unreachable or returns invalid data.
-    pub async fn discover(client: &Client, base_url: &str) -> Result<Self> {
-        let url = well_known_url(base_url, "oauth-protected-resource")?;
-        info!(url = %url, "Discovering OAuth protected resource metadata");
-
-        let response = client.get(&url).send().await.map_err(|e| {
-            crate::security::http_diagnostics::oauth_request_error(
-                "Failed to fetch protected resource metadata",
-                &e,
-            )
-        })?;
-
-        if !response.status().is_success() {
-            return Err(Error::OAuth(format!(
-                "Protected resource metadata discovery failed: HTTP {}",
-                response.status()
-            )));
-        }
-
-        let metadata: Self = response.json().await.map_err(|e| {
-            Error::OAuth(safe_reqwest_message(
-                "Failed to parse protected resource metadata",
-                &e,
-            ))
-        })?;
-
-        info!(resource = %metadata.resource, "Discovered protected resource");
-        Ok(metadata)
-    }
-
     /// Get the first authorization server URL
     pub fn authorization_server(&self) -> Option<&str> {
         self.authorization_servers
@@ -411,23 +381,18 @@ mod tests {
         closed.bind("127.0.0.1:0".parse().unwrap()).unwrap();
         let base = format!("http://{}", closed.local_addr().unwrap());
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let server = AuthorizationServerMetadata::discover(&client, &base, IssuerSource::Origin)
+        let text = AuthorizationServerMetadata::discover(&client, &base, IssuerSource::Origin)
             .await
-            .expect_err("nothing listens");
-        let resource = ProtectedResourceMetadata::discover(&client, &base)
-            .await
-            .expect_err("nothing listens");
+            .expect_err("nothing listens")
+            .to_string();
         let authority = base.trim_start_matches("http://");
-        for error in [server, resource] {
-            let text = error.to_string();
-            assert!(!text.contains(authority), "the URL is echoed: {text}");
-            let category = if cfg!(target_os = "macos") {
-                ": timeout"
-            } else {
-                ": connection failed"
-            };
-            assert!(text.ends_with(category), "{text}");
-        }
+        assert!(!text.contains(authority), "the URL is echoed: {text}");
+        let category = if cfg!(target_os = "macos") {
+            ": timeout"
+        } else {
+            ": connection failed"
+        };
+        assert!(text.ends_with(category), "{text}");
     }
 
     /// A discovery document that is not JSON names the category too: reqwest
@@ -441,17 +406,12 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let base = format!("http://{authority}");
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let server = AuthorizationServerMetadata::discover(&client, &base, IssuerSource::Origin)
+        let text = AuthorizationServerMetadata::discover(&client, &base, IssuerSource::Origin)
             .await
-            .expect_err("the body is not JSON");
-        let resource = ProtectedResourceMetadata::discover(&client, &base)
-            .await
-            .expect_err("the body is not JSON");
-        for error in [server, resource] {
-            let text = error.to_string();
-            assert!(!text.contains(&authority), "the URL is echoed: {text}");
-            assert!(text.ends_with(": response parse failed"), "{text}");
-        }
+            .expect_err("the body is not JSON")
+            .to_string();
+        assert!(!text.contains(&authority), "the URL is echoed: {text}");
+        assert!(text.ends_with(": response parse failed"), "{text}");
     }
 
     #[tokio::test]
@@ -789,61 +749,5 @@ mod tests {
         assert!(error.to_string().contains("HTTP 500"), "{error}");
     }
 
-    /// What `issuer_with_login` hides in an address: neither may be printed.
-    const LOGIN: &str = "pw-41c7e0";
-    const QUERY_KEY: &str = "qk-9d25fa";
-
-    /// `authority` spelled as an issuer that carries a login and a query.
-    fn issuer_with_login(authority: &str) -> String {
-        format!("http://op:{LOGIN}@{authority}/?key={QUERY_KEY}")
-    }
-
-    // Current-thread: the capture only sees this thread.
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_discovered_issuer_is_logged_without_its_login_or_query() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let authority = listener.local_addr().unwrap().to_string();
-        let issuer = issuer_with_login(&authority);
-        serve_metadata_at(listener, &issuer).await;
-        let client = Client::builder().no_proxy().build().unwrap();
-
-        let (guard, buffer) = crate::oauth::callback::tests::capture();
-        let found =
-            AuthorizationServerMetadata::discover(&client, &issuer, IssuerSource::Advertised).await;
-        drop(guard);
-
-        assert_eq!(found.expect("the issuer matches").issuer, issuer);
-        let log = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
-        let line = log
-            .lines()
-            .find(|line| line.contains("Discovered authorization server"))
-            .unwrap_or_else(|| panic!("premise: the discovery is logged:\n{log}"));
-        assert!(line.contains(&authority), "the host stays: {line}");
-        assert!(!log.contains(LOGIN), "the login is logged: {log}");
-        assert!(!log.contains(QUERY_KEY), "the query is logged: {log}");
-    }
-
-    #[tokio::test]
-    async fn an_issuer_mismatch_names_both_sides_without_login_or_query() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let authority = listener.local_addr().unwrap().to_string();
-        serve_metadata_at(listener, &issuer_with_login("claimed.invalid")).await;
-        let client = Client::builder().no_proxy().build().unwrap();
-
-        let text = AuthorizationServerMetadata::discover(
-            &client,
-            &issuer_with_login(&authority),
-            IssuerSource::Advertised,
-        )
-        .await
-        .expect_err("another issuer is refused")
-        .to_string();
-
-        assert!(text.contains("issuer mismatch"), "premise: {text}");
-        for host in [authority.as_str(), "claimed.invalid"] {
-            assert!(text.contains(host), "{host} is not named: {text}");
-        }
-        assert!(!text.contains(LOGIN), "the login is shown: {text}");
-        assert!(!text.contains(QUERY_KEY), "the query is shown: {text}");
-    }
+    mod hidden_login_tests;
 }
