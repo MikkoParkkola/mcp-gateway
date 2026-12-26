@@ -226,7 +226,8 @@ whole entry:
 | `google-people` | read-only |
 
 To let a server only read, delete the scopes in its entry that do not end in `.readonly`, before you
-sign in. Never leave `scopes` empty: the gateway then asks for everything the server offers.
+sign in. Keep `calendar.events.freebusy` and `userinfo.profile`: those two only read as well. Never
+leave `scopes` empty: the gateway then asks for everything the server offers.
 
 ### Set it up once
 

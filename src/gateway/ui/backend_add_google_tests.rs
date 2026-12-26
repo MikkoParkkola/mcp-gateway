@@ -5,6 +5,8 @@
 
 use std::collections::HashMap;
 
+use sha2::Digest as _;
+
 use super::*;
 use crate::config::{Config, TransportConfig};
 
@@ -12,18 +14,27 @@ const ID: &str = "GOOGLE_MCP_CLIENT_ID";
 const SECRET: &str = "GOOGLE_MCP_CLIENT_SECRET";
 const SCOPE: &str = "https://www.googleapis.com/auth/";
 
-/// Every entry: name, host, whether it writes, and how many scopes it asks for.
-const ENTRIES: [(&str, &str, bool, usize); 9] = [
-    ("google-calendar", "calendarmcp", true, 4),
-    ("google-chat", "chatmcp", false, 3),
-    ("google-docs", "docsmcp", true, 4),
-    ("google-drive", "drivemcp", true, 2),
-    ("google-gmail", "gmailmcp", true, 3),
-    ("google-people", "people", false, 2),
-    ("google-sheets", "sheetsmcp", true, 4),
-    ("google-slides", "slidesmcp", true, 4),
-    ("google-tasks", "tasksmcp", true, 2),
+/// Every entry: name, host, whether it writes, and the checksum of its scopes
+/// (see [`checksum`]). A changed checksum is a changed permission: compare the
+/// scopes the failure prints with Google's page for that server first.
+const ENTRIES: [(&str, &str, bool, &str); 9] = [
+    ("google-calendar", "calendarmcp", true, "92e3bc6dc3186c73"),
+    ("google-chat", "chatmcp", false, "80cbbca7b0268840"),
+    ("google-docs", "docsmcp", true, "d057e43077e51853"),
+    ("google-drive", "drivemcp", true, "566f11da6497f152"),
+    ("google-gmail", "gmailmcp", true, "d613ead930b1c1de"),
+    ("google-people", "people", false, "cdc95a648903daac"),
+    ("google-sheets", "sheetsmcp", true, "73a4092695e839c7"),
+    ("google-slides", "slidesmcp", true, "802b96b156662988"),
+    ("google-tasks", "tasksmcp", true, "027691e8f1eb62f1"),
 ];
+
+/// The first 16 hex digits of the SHA-256 of the sorted scopes, one per line.
+fn checksum(scopes: &[String]) -> String {
+    let mut sorted = scopes.to_vec();
+    sorted.sort_unstable();
+    hex::encode(&sha2::Sha256::digest(sorted.join("\n").as_bytes())[..8])
+}
 
 /// A config whose env file sets `vars`, kept alive by the returned dir.
 fn config_with_env_file(vars: &str) -> (tempfile::TempDir, Config) {
@@ -147,8 +158,14 @@ fn the_registry_holds_exactly_the_nine_google_servers() {
             other => panic!("{name}: expected http, got {other:?}"),
         }
         let notes = notes.join("\n");
-        assert!(!notes.contains("shared_account"), "{name}: {notes}");
-        for told in ["Desktop app", "Personal", "AI-powered agent", "env_files"] {
+        for told in [
+            "Desktop app",
+            "Personal",
+            "AI-powered agent",
+            "env_files",
+            "`account:`",
+            "`oauth.shared_account: true`",
+        ] {
             assert!(notes.contains(told), "{name}: no '{told}' in: {notes}");
         }
     }
@@ -158,9 +175,9 @@ fn the_registry_holds_exactly_the_nine_google_servers() {
 /// server advertises, which for Calendar is full access. Each entry names its own.
 #[test]
 fn every_google_entry_names_the_scopes_it_asks_for() {
-    for (name, _, _, count) in ENTRIES {
+    for (name, _, _, expected) in ENTRIES {
         let scopes = google(name).backend.oauth.expect("an oauth stanza").scopes;
-        assert_eq!(scopes.len(), count, "{name} asks for {scopes:?}");
+        assert_eq!(checksum(&scopes), expected, "{name} asks for {scopes:?}");
         assert!(
             scopes.iter().all(|scope| scope.starts_with(SCOPE)),
             "{name} asks for {scopes:?}"

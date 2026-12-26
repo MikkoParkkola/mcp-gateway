@@ -4,6 +4,10 @@
 //! README said 48 while the registry held 46, and 30 of those did not exist;
 //! a count nobody recomputes reads as evidence while being a memory.
 
+#[cfg(feature = "webui")]
+#[path = "common/yaml.rs"]
+mod yaml;
+
 use mcp_gateway::registry::server_registry;
 
 const README: &str = include_str!("../README.md");
@@ -56,8 +60,16 @@ fn documented_server_counts_match_the_registry() {
 }
 
 /// The Google examples show the Tasks entry as `add google-tasks` writes it. They named `mcp.googleapis.com/mcp`, which is no Google endpoint.
+#[cfg(feature = "webui")]
 #[test]
 fn the_google_examples_show_the_entry_add_writes() {
+    use mcp_gateway::config::BackendConfig;
+    use mcp_gateway::gateway::ui::backend_ops::resolve_backend;
+
+    let no_env = std::collections::HashMap::<String, String>::new();
+    let added = resolve_backend("google-tasks", None, None, None, no_env)
+        .expect("a registry entry")
+        .backend;
     for (doc, text) in [
         (
             "docs/REMOTE_BACKENDS.md",
@@ -69,14 +81,20 @@ fn the_google_examples_show_the_entry_add_writes() {
         ),
     ] {
         assert!(!text.contains("//mcp.googleapis.com/mcp"), "{doc}");
-        for line in [
-            "google-tasks:",
-            "http_url: \"https://tasksmcp.googleapis.com/mcp/v1\"",
-            "client_id: \"${GOOGLE_MCP_CLIENT_ID}\"",
-            "client_secret: \"${GOOGLE_MCP_CLIENT_SECRET}\"",
-        ] {
-            assert!(text.contains(line), "{doc} lacks: {line}");
-        }
+        // The entry's own lines, one level in, commented out or not.
+        let entry: Vec<_> = text
+            .lines()
+            .map(|line| line.strip_prefix("  # ").or(line.strip_prefix("  ")))
+            .map(Option::unwrap_or_default)
+            .skip_while(|line| *line != "google-tasks:")
+            .skip(1)
+            .take_while(|line| line.starts_with("  "))
+            .collect();
+        let shown: BackendConfig = yaml::from_str(&entry.join("\n")).expect(doc);
+        let parts = |backend: &BackendConfig| {
+            serde_json::to_value((&backend.transport, &backend.oauth)).expect("it serializes")
+        };
+        assert_eq!(parts(&shown), parts(&added), "{doc}");
     }
 }
 
