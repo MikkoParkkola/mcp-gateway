@@ -1,7 +1,8 @@
 # Only on this branch: does the systemd section of the deployment guide work as written?
 name: CI
 on:
-  pull_request:
+  push:
+    branches: [throwaway/systemd-guide]
 
 permissions:
   contents: read
