@@ -382,8 +382,8 @@ at worst detach an idle image cleanly, never a busy one. **Three prerequisites k
 until all had landed:** the run profile's deny of mode and flag changes on the home; teardown evidence and the
 volume binding coming from `hdiutil info` (at attach and in the sweep); and the root, gateway folder, preview
 folder and mount point carrying no extended ACL, checked and refused (an inherited ACL could make the bare
-mode-0000 mount point writable after an unmount, which would let a preview write past the 1 GiB bound). Until
-then the one residual of the disk binding is a disk number reused after an outside detach. Teardown,
+mode-0000 mount point writable after an unmount, which would let a preview write past the 1 GiB bound). Before
+that, the disk binding had one gap: a disk number reused after an outside detach. Teardown,
 once the detach is confirmed: rmdir the
 mount point, then unlink the image (only a regular file), then rmdir the preview directory (only while its
 name still resolves to the directory made), all through the held descriptors. rmdir refuses a non-empty or
