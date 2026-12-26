@@ -272,9 +272,14 @@ impl Guard {
         ended
     }
 
-    /// The end of a dropped preview, which has no caller left to report to.
+    /// The end of a dropped preview, which has no caller left to report to:
+    /// one that was not clean is logged.
     fn finish_dropped(&mut self) {
-        self.finish();
+        let ended = self.finish();
+        if !ended.clean {
+            let said = said_of(&ended).join("; ");
+            tracing::warn!("a dropped command preview's end was not clean: {said}");
+        }
     }
 
     /// The escapee scan after the group kill; clean only when it settled.
@@ -474,11 +479,7 @@ fn launch(
 /// step whose own end was not clean has said so in its refusal and let go of
 /// the home, so nothing is said twice.
 fn torn_down(guard: &mut Guard, refusal: Refusal) -> Refusal {
-    let ended = guard.finish();
-    let mut said: Vec<String> = ended.cause.map(ToOwned::to_owned).into_iter().collect();
-    if !ended.clean {
-        said.extend(ended.unconfirmed());
-    }
+    let said = said_of(&guard.finish());
     if said.is_empty() {
         return refusal;
     }
@@ -489,6 +490,16 @@ fn torn_down(guard: &mut Guard, refusal: Refusal) -> Refusal {
         // The host's own refusals all come before a home exists.
         other => Refusal::Step(format!("{other}; {said}")),
     }
+}
+
+/// Why the watchdog ended a preview, if it did, and what an end that was not
+/// clean left open.
+fn said_of(ended: &Ended) -> Vec<String> {
+    let mut said: Vec<String> = ended.cause.map(ToOwned::to_owned).into_iter().collect();
+    if !ended.clean {
+        said.extend(ended.unconfirmed());
+    }
+    said
 }
 
 /// The helper's three pipes, once it runs leading its own group under the
