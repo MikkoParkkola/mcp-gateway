@@ -278,6 +278,21 @@ fn an_escaped_assignment_in_plain_text_is_redacted() {
     }
 }
 
+/// The second secret is found twice, as it is and decoded, and the first only
+/// decoded: the spans overlap and come out of text order.
+#[test]
+fn a_secret_found_raw_and_decoded_in_plain_text_is_replaced_once() {
+    let value = generic();
+    let sent = format!(r#"api_key=\"{value}\" then api_key='{value}' end"#);
+    let want = format!("{REDACTED} then {REDACTED} end");
+    assert_delivers(&sent, &want, &[API_KEY_DESCRIPTION], "both");
+    let second = sent.rfind("api_key").expect("just written");
+    let end = sent.len() - " end".len();
+    let first = sent.find(" then").expect("just written");
+    let spans = Redactor::new().credential_spans(&sent);
+    assert_eq!(spans, [(0, first), (second, end)]);
+}
+
 /// The same line as an object's key, and as the text the masks cut at spans.
 #[test]
 fn an_escaped_assignment_is_found_on_every_plain_text_route() {
