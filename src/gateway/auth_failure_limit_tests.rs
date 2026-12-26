@@ -78,11 +78,15 @@ async fn with_agents(key_server: Option<Arc<KeyServer>>) -> Gateway {
 
 /// A key server that takes company tokens as bearers.
 async fn company() -> Harness {
+    Harness::start(&company_yaml()).await
+}
+
+fn company_yaml() -> String {
     let extra = format!(
         "delegated_bearer: true\npolicies:\n  - match: {{ issuer: \"{ISS_A}\" }}\n    \
          scopes: {{ backends: [\"*\"], tools: [\"*\"], rate_limit: 0 }}\n"
     );
-    Harness::start(&config_yaml("[]", &extra)).await
+    config_yaml("[]", &extra)
 }
 
 fn now() -> i64 {
@@ -582,3 +586,7 @@ async fn a_removed_key_is_refused_although_remembered() {
     assert_eq!(login(&state, PEER, KEY).await, REFUSED);
     assert_eq!(login(&state, PEER, NEW_KEY).await, StatusCode::OK);
 }
+
+/// A bearer that is both an agent token and a company token.
+#[path = "auth_failure_limit_company_tests.rs"]
+mod company_token;
