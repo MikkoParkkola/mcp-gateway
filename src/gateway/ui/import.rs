@@ -25,9 +25,10 @@ use super::super::router::AppState;
 use super::capabilities::find_capability_file;
 use super::errors::{CAPABILITIES_OFF, DIGEST_REQUIRED, DOCUMENT_CHANGED, flat_error};
 use super::guard::Guard;
-use crate::capability::{GeneratedCapability, OpenApiConverter};
+use crate::capability::{GeneratedCapability, OpenApiConverter, SPEC_LIMIT};
 use crate::security::sanitize::redact_url_for_diagnostics;
 use crate::security::{safe_reqwest_message, validate_url_not_ssrf};
+use crate::transport::{ReadFailure, read_within};
 
 // ── Request / response types ────────────────────────────────────────
 
@@ -397,34 +398,21 @@ async fn fetch_spec(url: &str, ssrf_protection: bool) -> Result<String, (StatusC
     read_spec_body(resp).await
 }
 
-/// The most a fetched spec may carry, counted while it is read.
-/// Sized for large public API specs, not for MCP listings; an inline `spec`
-/// is not counted here.
-const SPEC_BUDGET: usize = 32 * 1024 * 1024;
-
 /// `resp`'s body as text, refused with a 502 the moment it passes
-/// [`SPEC_BUDGET`], so an over-budget spec is never held whole.
-async fn read_spec_body(mut resp: reqwest::Response) -> Result<String, (StatusCode, String)> {
-    let unreadable = |e: reqwest::Error| {
-        (
-            StatusCode::BAD_GATEWAY,
-            safe_reqwest_message("Failed to read response body", &e),
-        )
-    };
-    let mut body = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(unreadable)? {
-        if body.len() + chunk.len() > SPEC_BUDGET {
-            return Err((
-                StatusCode::BAD_GATEWAY,
-                format!(
-                    "the spec is over its {} MiB budget",
-                    SPEC_BUDGET / (1024 * 1024)
-                ),
-            ));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(String::from_utf8_lossy(&body).into_owned())
+/// [`SPEC_LIMIT`], so an over-budget spec is never held whole. An inline
+/// `spec` is not counted here.
+async fn read_spec_body(resp: reqwest::Response) -> Result<String, (StatusCode, String)> {
+    let unread = "Failed to read response body";
+    let refused = |why| (StatusCode::BAD_GATEWAY, why);
+    let whole = read_within(resp, SPEC_LIMIT).await.map_err(|e| match e {
+        ReadFailure::TooLarge(limit) => refused(format!(
+            "the spec is over its {} MiB budget",
+            limit / (1024 * 1024)
+        )),
+        ReadFailure::Broken(_) => refused(e.message(unread)),
+    })?;
+    let body = whole.text().await;
+    body.map_err(|e| refused(safe_reqwest_message(unread, &e)))
 }
 
 /// Parse a spec string into generated capabilities.

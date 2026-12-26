@@ -164,9 +164,13 @@ async fn fetch_capability(client: &reqwest::Client, url: &str) -> crate::Result<
     if !response.status().is_success() {
         return Ok(None);
     }
-    let body = response.text().await.map_err(|e| {
+    let unread = "Failed to read capability content";
+    let whole = crate::transport::read_within(response, crate::transport::FILE_LIMIT)
+        .await
+        .map_err(|e| Error::Transport(e.message(unread)))?;
+    let body = whole.text().await.map_err(|e| {
         let e = e.without_url();
-        Error::Transport(format!("Failed to read capability content: {e}"))
+        Error::Transport(format!("{unread}: {e}"))
     })?;
     Ok(Some(body))
 }
@@ -740,6 +744,15 @@ mod tests {
             assert!(!text.contains(hidden), "{hidden} is shown: {text}");
         }
         text
+    }
+
+    #[tokio::test]
+    async fn a_capability_file_over_16_mib_is_refused() {
+        let over = 16 * 1024 * 1024 + 1;
+        let base = crate::test_big_answer::serve(200, over, |_| "name: x\n".to_string()).await;
+        let (_, port) = base.rsplit_once(':').expect("a port");
+        let text = failed_fetch_text(port.parse().expect("port")).await;
+        assert!(text.contains("16 MiB"), "{text}");
     }
 
     #[tokio::test]

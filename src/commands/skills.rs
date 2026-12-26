@@ -417,12 +417,14 @@ async fn fetch_skill_from_url(
             response.status()
         ));
     }
-    let content = response.text().await.map_err(|e| {
-        mcp_gateway::security::http_diagnostics::safe_reqwest_message(
-            &format!("Failed to read body from '{shown_url}'"),
-            &e,
-        )
-    })?;
+    let unread = format!("Failed to read body from '{shown_url}'");
+    let whole = crate::transport::read_within(response, crate::transport::FILE_LIMIT)
+        .await
+        .map_err(|e| e.message(&unread))?;
+    let content = whole
+        .text()
+        .await
+        .map_err(|e| mcp_gateway::security::http_diagnostics::safe_reqwest_message(&unread, &e))?;
     mcp_gateway::skills::parse_skill_md(&content).map_err(|e| e.to_string())
 }
 
@@ -501,6 +503,18 @@ mod redirect_tests {
         }))
         .await;
         (base, hits)
+    }
+
+    #[tokio::test]
+    async fn a_skill_file_over_16_mib_is_refused() {
+        let skill = "---\nname: big\ndescription: big\n---\nbody\n";
+        let over = 16 * 1024 * 1024 + 1;
+        let base = crate::test_big_answer::serve(200, over, |_| skill.to_string()).await;
+        let client = skill_fetch_client().expect("client");
+        let refused = fetch_skill_from_url(&client, &format!("{base}/SKILL.md"))
+            .await
+            .expect_err("over the limit");
+        assert!(refused.contains("16 MiB"), "{refused}");
     }
 
     /// T16 (RED): a 302 on the skill URL is reported, not followed.

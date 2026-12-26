@@ -704,6 +704,7 @@ mod client;
 pub(crate) use budget::ByteBudget;
 #[cfg(any(test, feature = "webui"))]
 pub(crate) use budget::is_budget_refusal;
+pub(crate) use budget::{ByteBudget, FILE_LIMIT, ReadFailure, read_within};
 /// The guarded client, for the A2A transport (MIK-8063): the same redirect
 /// policy and pinned resolution as every HTTP backend.
 #[cfg(feature = "a2a")]

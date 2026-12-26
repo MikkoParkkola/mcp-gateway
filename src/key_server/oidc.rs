@@ -120,6 +120,10 @@ pub enum OidcError {
     #[error("OIDC HTTP client is unavailable; see the startup log")]
     ClientUnavailable,
 
+    /// A discovery document or key set over the limit; reading it stopped.
+    #[error("OIDC provider's answer is over the 1 MiB limit")]
+    AnswerTooLarge,
+
     /// The token's `nonce` is absent or is not the one this sign-in sent.
     #[error("OIDC token nonce does not match this sign-in")]
     NonceMismatch,
@@ -161,6 +165,7 @@ impl OidcError {
             Self::InsecureFetch => "insecure_fetch",
             Self::DiscoveryStatus(_) => "discovery_status",
             Self::ClientUnavailable => "client_unavailable",
+            Self::AnswerTooLarge => "answer_too_large",
             Self::NonceMismatch => "nonce_mismatch",
             Self::MergedAssertionSource => "merged_assertion_source",
         }

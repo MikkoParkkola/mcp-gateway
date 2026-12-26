@@ -26,6 +26,7 @@
               accessor surface, which the gateway does not use in full"
 )]
 
+mod budget;
 mod de;
 mod emit;
 mod error;
@@ -41,6 +42,7 @@ mod tagged;
 mod value;
 mod value_de;
 
+pub(crate) use budget::{Meter, NeitherError, from_json, from_json_or_yaml};
 /// Any string as one valid double-quoted YAML scalar.
 pub(crate) use emit::quote_double as double_quoted;
 pub(crate) use error::{Error, Limit, Location, redact_message};
@@ -133,13 +135,18 @@ const MORE_THAN_ONE: &str =
 /// `T` from the only document in `text`. The first document is read before
 /// a second one is refused, so its own error wins, as before.
 pub(crate) fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, Error> {
-    guard(text)?;
+    from_str_metered(text).map(|(value, _)| value)
+}
+
+/// [`from_str`], with what parsing `text` cost.
+fn from_str_metered<T: DeserializeOwned>(text: &str) -> Result<(T, Meter), Error> {
+    let cost = guard(text)?;
     let documents = rep::parse(text)?;
     let value = de::from_document(&documents[0])?;
     if documents.len() > 1 {
         return Err(Error::message(MORE_THAN_ONE));
     }
-    Ok(value)
+    Ok((value, cost))
 }
 
 /// figment's `Dict` from `text`: a repeated key keeps its last value, at
@@ -176,7 +183,7 @@ pub(crate) fn from_value<T: DeserializeOwned>(value: Value) -> Result<T, Error> 
 /// Every document in `text` as a tree, an empty one as null, ending at the
 /// first refusal (D19). The guard refuses the stream as a whole.
 pub(crate) fn documents(text: &str) -> impl Iterator<Item = Result<Value, Error>> + '_ {
-    let parsed = guard(text).and_then(|()| rep::parse(text));
+    let parsed = guard(text).and_then(|_| rep::parse(text));
     let readings: Vec<Result<Value, Error>> = match parsed {
         Err(error) => vec![Err(error)],
         Ok(documents) => {

@@ -366,6 +366,10 @@ impl TokenExchangeStrategy {
             )));
         }
 
+        let context = format!("token-exchange endpoint returned HTTP {}", resp.status());
+        let resp = crate::transport::read_within(resp, crate::oauth::answer::LIMIT)
+            .await
+            .map_err(|e| PropagationError::Refuse(e.message(&context)))?;
         let body: TokenExchangeResponseBody = resp.json().await.map_err(|e| {
             PropagationError::Refuse(safe_reqwest_message(
                 "token-exchange response unparsable",

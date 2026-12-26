@@ -9,6 +9,8 @@ mod http;
 pub(crate) use http::ByteBudget;
 #[cfg(test)]
 pub(crate) use http::start_hook;
+/// The byte count of one answer, for sends made outside a transport.
+pub(crate) use http::{ByteBudget, FILE_LIMIT, ReadFailure, read_within};
 mod lender;
 pub(crate) mod notification_sink;
 pub(crate) mod notify_ingress;

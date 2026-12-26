@@ -365,16 +365,20 @@ fn parse_document<T: DeserializeOwned>(
     file: &Path,
     content: &str,
 ) -> Result<T, String> {
-    serde_json::from_str(content).or_else(|json_err| {
-        // The YAML seam guards every caller (MIK-8639): size, depth, aliases,
-        // directives, expansion, names and syntax are refused before parsing.
-        crate::yaml::from_str(content).map_err(|yaml_err| {
-            format!(
-                "failed to parse {label} {} as JSON or YAML: {json_err}; {yaml_err}",
-                file.display()
-            )
-        })
-    })
+    // The YAML seam guards every caller (MIK-8639): size, depth, aliases,
+    // directives, expansion, names, syntax and the memory either format would
+    // take are refused before parsing.
+    match crate::yaml::from_json_or_yaml(content) {
+        Ok((document, _)) => Ok(document),
+        Err(e) => Err(match e.json {
+            Some(json_err) => format!(
+                "failed to parse {label} {} as JSON or YAML: {json_err}; {}",
+                file.display(),
+                e.yaml
+            ),
+            None => format!("failed to parse {label} {}: {}", file.display(), e.yaml),
+        }),
+    }
 }
 
 fn default_source_name(file: &Path) -> String {

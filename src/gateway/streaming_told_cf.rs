@@ -46,6 +46,7 @@ pub(in crate::gateway::streaming) fn cf_verdict(
         Err(
             crate::key_server::oidc::OidcError::HttpError(_)
             | crate::key_server::oidc::OidcError::DiscoveryStatus(_)
+            | crate::key_server::oidc::OidcError::AnswerTooLarge
             | crate::key_server::oidc::OidcError::ClientUnavailable,
         ) => CfVerdict::Transient,
         Err(_) => CfVerdict::Dead,
