@@ -1,0 +1,89 @@
+name: Check of the cheaper call path
+
+# Throwaway branch only, never merged. Every job checks out the exact commit
+# the measuring run will build, not this branch's own head.
+on:
+  push:
+    branches: ["throwaway/check-cheaper-call-path"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-cheaper-call-path
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  RUSTFLAGS: -Dwarnings
+  COMMIT: 554bc101543e22d6c56b089efdcb8e3f78f2cb85
+
+jobs:
+  lint:
+    name: Format and clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy, rustfmt
+      - run: cargo fmt --all -- --check
+      - name: Clippy without the firewall
+        if: ${{ !cancelled() }}
+        run: |
+          cargo clippy --lib --bins --no-default-features -- -D warnings
+          cargo clippy --lib --bins --no-default-features --features a2a,webui,config-export,cost-governance,discovery,semantic-search,tool-profiles,metrics -- -D warnings
+      - name: Clippy, all features and targets
+        if: ${{ !cancelled() }}
+        run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
+
+  # Part 4 holds every touched module; the tests that keep lists of source
+  # files are spread over all five.
+  lib:
+    name: Library tests, part ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: Build
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/ci/lib-parts.sh export "$PART" "$RUNNER_TEMP/lib"
+      - name: Test
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          export CARGO_MANIFEST_DIR="$GITHUB_WORKSPACE"
+          python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/lib/p$PART/lib-tests-p$PART" --skip a_real_sdk_job_outlives_the_gateway_and_its_owner_reads_the_result --skip mik_7479_full_burst
+
+  lists:
+    name: Integration tests that read the source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - run: python3 scripts/ci/shard_tests.py with-home -- cargo test --all-features --no-fail-fast --test mik_8398_seal_sites --test signature_chain_sites --test windows_portability
