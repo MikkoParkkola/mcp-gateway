@@ -10,6 +10,7 @@ use reqwest::Client;
 use url::Url;
 
 use super::evaluate_redirect_for;
+use crate::outgoing_tls::{OutgoingTls, client_builder};
 use crate::security::ssrf::{DestinationPolicy, RedirectDecision};
 use crate::{Error, Result};
 
@@ -31,12 +32,16 @@ pub(crate) fn build(
     let loopback_cleartext = base_origin.scheme() == "http"
         && crate::gateway::is_loopback_host(base_origin.host_str().unwrap_or_default());
     let builder = match destination {
-        DestinationPolicy::Configured if loopback_cleartext => Client::builder().no_proxy(),
-        DestinationPolicy::Configured => Client::builder(),
+        DestinationPolicy::Configured => client_builder(OutgoingTls::system()),
         policy @ (DestinationPolicy::Public | DestinationPolicy::Private) => {
             crate::security::ssrf::pinned_client_builder_for(policy)
         }
     };
+    let mut builder = builder.map_err(|e| Error::Transport(e.to_string()))?;
+    if loopback_cleartext {
+        // The pinned builders already ignore the environment's proxy.
+        builder = builder.no_proxy();
+    }
     builder
         .timeout(timeout)
         .pool_max_idle_per_host(10)

@@ -368,7 +368,8 @@ fn print_skill_summary(skill: &ImportedSkill) {
 
 /// Plain HTTP client for skill URL fetches.
 fn skill_fetch_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    crate::outgoing_tls::client_builder(crate::outgoing_tls::OutgoingTls::system())
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))?
         .timeout(std::time::Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .build()

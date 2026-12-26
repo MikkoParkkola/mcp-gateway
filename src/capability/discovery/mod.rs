@@ -165,7 +165,8 @@ impl DiscoveryEngine {
         // every name this client connects to, probes and redirect targets
         // alike; the base-URL check sees IP literals only (#2027).
         let client = discovery_client(
-            crate::security::ssrf::pinned_client_builder(),
+            // invariant: no certificate or identity input, so only TLS backend initialisation can fail this
+            crate::security::ssrf::pinned_client_builder().expect("Failed to set up TLS"),
             options.timeout,
         );
         Self { client, options }

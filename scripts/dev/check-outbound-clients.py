@@ -11,7 +11,8 @@ counts, per source file and per constructor kind, the lines of product code
 that build one, and compares the counts with scripts/dev/outbound-sites.tsv.
 A count that grows or shrinks, one kind replacing another, or a new file
 fails until the list and PRIVACY.md are updated; every listed file must be
-named in PRIVACY.md.
+named in PRIVACY.md. Product code that starts an HTTP client anywhere but in
+src/outgoing_tls.rs fails too, listed or not.
 
 What it does not see: a new caller of a client an existing site builds, a
 DNS lookup, a child process's traffic, or a request the browser makes. Those
@@ -46,9 +47,7 @@ PRIVACY = "docs/PRIVACY.md"
 # connection. Each must start at an identifier boundary: `HttpClient::builder(`
 # is not reqwest's `Client::builder(`.
 NEEDLES = (
-    "reqwest::Client::new(",
-    "reqwest::get(",
-    "ClientBuilder::new(",
+    "client_builder(",
     "Client::builder(",
     "TcpStream::connect",
     "UdpSocket::bind",
@@ -58,25 +57,54 @@ NEEDLES = (
     "ureq::",
 )
 
+# The one file that may start a reqwest client; the others call its
+# `client_builder(`. Elsewhere in product code these are refused, listed or
+# not: they start a client without the shared TLS settings, replace those, or
+# hide the type's name from this check (a rename, an alias, a glob import).
+# clippy.toml bans the other TLS setters, in tests too; it cannot name one this
+# build does not compile. The constructors are refused here and not there,
+# since over a hundred test files start clients of their own.
+BUILDER = "src/outgoing_tls.rs"
+REFUSED = (
+    "Client::builder",
+    "Client::new",
+    "Client::default",
+    "ClientBuilder::new",
+    "ClientBuilder::default",
+    "reqwest::get",
+    "reqwest::blocking",
+    "Client as ",
+    "ClientBuilder as ",
+    "reqwest as ",
+    "= reqwest::Client",
+    "reqwest::*",
+    "reqwest::{*",
+    "tls_backend_",
+    "tls_built_in_",
+    "use_native_tls",
+    "http2_prior_knowledge",
+)
+
 
 def _starts_at_boundary(line: str, at: int) -> bool:
     return at == 0 or not (line[at - 1].isalnum() or line[at - 1] == "_")
 
 
-def site_kind(line: str) -> str | None:
-    """The first constructor on `line`, without its `(`, or None."""
-    for needle in NEEDLES:
+def first_match(line: str, needles: tuple[str, ...]) -> str | None:
+    """The first of `needles` on `line`, without its `(`, or None. A function's
+    own definition is not a use."""
+    for needle in needles:
         at = line.find(needle)
         while at != -1:
-            if _starts_at_boundary(line, at):
-                return needle.rstrip("(")
+            if _starts_at_boundary(line, at) and not line[:at].endswith("fn "):
+                return needle.rstrip("( ")
             at = line.find(needle, at + 1)
     return None
 
 
-def site_counts() -> dict[str, collections.Counter]:
-    """Product-code lines building an outbound client, per file under src/ and
-    per constructor kind: one kind replacing another in a file changes it."""
+def site_counts(needles: tuple[str, ...]) -> dict[str, collections.Counter]:
+    """Product-code lines with one of `needles`, per file under src/ and per
+    needle: one kind replacing another in a file changes it."""
     test_only = {path.resolve() for path in guard.test_only_files()}
     counts: dict[str, int] = {}
     for path in guard.src_sources():
@@ -84,7 +112,7 @@ def site_counts() -> dict[str, collections.Counter]:
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         code, _ = guard.blank(text)
-        lines = {n: k for n, line in enumerate(code.split("\n"), 1) if (k := site_kind(line))}
+        lines = {n: k for n, line in enumerate(code.split("\n"), 1) if (k := first_match(line, needles))}
         if not lines:
             continue
         rel = str(path.relative_to(guard.ROOT))
@@ -110,13 +138,18 @@ def listed() -> dict[str, collections.Counter]:
 
 
 def problems() -> list[str]:
-    found, wanted = site_counts(), listed()
+    found, wanted = site_counts(NEEDLES), listed()
     none = collections.Counter()
     out = [
         f"{f}: {found.get(f, none).total()} sites, listed {wanted.get(f, none).total()}; "
         f"found {shown(found.get(f, none))}, listed {shown(wanted.get(f, none))}"
         for f in sorted(set(found) | set(wanted))
         if found.get(f, none) != wanted.get(f, none)
+    ]
+    out += [
+        f"{f}: {shown(refused)}: start the client with crate::outgoing_tls::client_builder"
+        for f, refused in sorted(site_counts(REFUSED).items())
+        if f != BUILDER
     ]
     privacy = (ROOT / PRIVACY).read_text(encoding="utf-8")
     out += [f"{PRIVACY} does not name {f}" for f in sorted(wanted) if f"`{f}`" not in privacy]

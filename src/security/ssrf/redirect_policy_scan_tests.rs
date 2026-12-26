@@ -132,6 +132,30 @@ impl<'f> FnVisitor<'f> {
             vars,
         }
     }
+
+    /// A fallible factory's builder can be unwrapped by a closure or a pattern,
+    /// under a name the chain walk does not follow. So `body`, which receives
+    /// what `source` holds, must set the policy itself if it builds.
+    fn check_unwrapped_in(&mut self, source: &syn::Expr, body: &syn::Expr) {
+        let (is_builder, has_redirect) = analyze_builder_expr(source, &self.vars, self.factories);
+        if !self.is_factory
+            && is_builder
+            && !has_redirect
+            && expr_contains_build(body)
+            && !expr_contains_redirect_outside_if(body)
+        {
+            self.hits.implicit = true;
+        }
+    }
+}
+
+/// The name `pat` binds, alone or inside a one-field variant such as `Ok(b)`.
+fn bound_name(pat: &syn::Pat) -> Option<&syn::Ident> {
+    match pat {
+        syn::Pat::Ident(p) => Some(&p.ident),
+        syn::Pat::TupleStruct(p) if p.elems.len() == 1 => bound_name(&p.elems[0]),
+        _ => None,
+    }
 }
 
 impl<'ast> Visit<'ast> for FnVisitor<'_> {
@@ -139,6 +163,14 @@ impl<'ast> Visit<'ast> for FnVisitor<'_> {
     fn visit_impl_item_fn(&mut self, _: &'ast syn::ImplItemFn) {}
 
     fn visit_expr_if(&mut self, node: &'ast syn::ExprIf) {
+        if let syn::Expr::Let(cond) = &*node.cond {
+            let body = syn::Expr::Block(syn::ExprBlock {
+                attrs: Vec::new(),
+                label: None,
+                block: node.then_branch.clone(),
+            });
+            self.check_unwrapped_in(&cond.expr, &body);
+        }
         self.visit_expr(&node.cond);
         self.in_conditional = self.in_conditional.saturating_add(1);
         self.visit_block(&node.then_branch);
@@ -155,6 +187,7 @@ impl<'ast> Visit<'ast> for FnVisitor<'_> {
             if let Some((_, guard)) = &arm.guard {
                 self.visit_expr(guard);
             }
+            self.check_unwrapped_in(&node.expr, &arm.body);
             self.visit_expr(&arm.body);
         }
         self.in_conditional = self.in_conditional.saturating_sub(1);
@@ -171,12 +204,11 @@ impl<'ast> Visit<'ast> for FnVisitor<'_> {
         if self.in_conditional != 0 || self.in_closure != 0 {
             return;
         }
-        if let syn::Pat::Ident(pat) = &node.pat
-            && pat.ident != "_"
+        if let Some(name) = bound_name(&node.pat)
             && let Some(init) = &node.init
         {
             let state = analyze_builder_expr(&init.expr, &self.vars, self.factories);
-            self.vars.insert(pat.ident.to_string(), state);
+            self.vars.insert(name.to_string(), state);
         }
     }
 
@@ -218,6 +250,11 @@ impl<'ast> Visit<'ast> for FnVisitor<'_> {
                 analyze_builder_expr(&node.receiver, &self.vars, self.factories);
             if is_builder && !has_redirect {
                 self.hits.implicit = true;
+            }
+        }
+        for arg in &node.args {
+            if let syn::Expr::Closure(closure) = arg {
+                self.check_unwrapped_in(&node.receiver, &closure.body);
             }
         }
         syn::visit::visit_expr_method_call(self, node);
