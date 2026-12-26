@@ -55,6 +55,7 @@ static BASE64_RUN: LazyLock<Regex> =
 /// join a URL-safe key. Without padding a digit stays required, since a long
 /// class name looks the same.
 static PADDED_RUN: LazyLock<Regex> = LazyLock::new(|| {
+    // invariant: a constant pattern of plain character classes always compiles.
     Regex::new(r"[A-Za-z0-9+/]{38,}={1,2}|[A-Za-z0-9_-]{38,}={1,2}").expect("valid")
 });
 #[cfg(feature = "firewall")]
