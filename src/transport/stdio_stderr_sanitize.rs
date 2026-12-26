@@ -294,6 +294,82 @@ mod tests {
         }
     }
 
+    /// An encoded key can come out without a digit; its padding and its mixed
+    /// case still give it away under a name no list holds.
+    #[test]
+    fn a_padded_key_without_a_digit_is_masked() {
+        for key in [
+            "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+            "Bw-HBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw_=",
+        ] {
+            assert_eq!(
+                one(&format!("UNLISTED_NAME={key}")),
+                "UNLISTED_NAME=[masked]"
+            );
+        }
+    }
+
+    #[test]
+    fn a_padded_key_in_a_url_or_before_a_closing_mark_is_masked() {
+        for key in [
+            "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+            "Bw-HBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw_=",
+        ] {
+            for line in [
+                "post https://example.invalid/hooks/KEY failed",
+                "post https://example.invalid/hooks/KEY",
+                r#"{"unlisted": "KEY", "port": 3}"#,
+                "got 'KEY'.",
+                "bad value KEY: refused",
+            ] {
+                assert_eq!(one(&line.replace("KEY", key)), line.replace("KEY", MASK));
+            }
+        }
+    }
+
+    /// The `=` after a long name is not padding, even where the name is as
+    /// long as a key; a name whose value was masked stays too.
+    #[test]
+    fn a_long_name_before_its_value_stays_readable() {
+        for line in [
+            "Some_Long_Variable_Name_For_The_Listeners_A=on",
+            "Some_Long_Variable_Name_For_The_Listeners_A=\"on\"",
+            "Some_Long_Variable_Name_For_The_Listeners_A==",
+            "Some_Long_Variable_Names_For_The_Listeners==on",
+        ] {
+            assert_eq!(one(line), line);
+        }
+        assert_eq!(
+            one("Some_Long_Variable_Database_Password_Name_A=pinch"),
+            "Some_Long_Variable_Database_Password_Name_A=[masked]"
+        );
+    }
+
+    #[test]
+    fn salt_named_values_are_masked() {
+        for (line, expected) in [
+            ("SALT=pinch", "SALT=[masked]"),
+            ("password_salt: pinch", "password_salt: [masked]"),
+            ("HASH_SALT=pinch", "HASH_SALT=[masked]"),
+        ] {
+            assert_eq!(one(line), expected);
+        }
+    }
+
+    #[test]
+    fn lines_that_only_look_like_secrets_stay_readable() {
+        for line in [
+            "certificate: unable to get local issuer",
+            "private: true",
+            "Error: connect ECONNREFUSED 127.0.0.1:5432",
+            "SOME_LONG_VARIABLE_NAME_FOR_THE_LISTENERS_A=on",
+            "/Users/Example/Projects/SomeServer/build/output/main",
+            "at web.AbstractAnnotationConfigDispatcherServletInitializer.onStartup(Main.java:142)",
+        ] {
+            assert_eq!(one(line), line);
+        }
+    }
+
     #[test]
     fn the_capture_masks_a_block_body_whatever_its_shape() {
         let lines: [&[u8]; 6] = [
