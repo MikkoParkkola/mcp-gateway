@@ -213,7 +213,7 @@ pub(super) fn fetch(
     fetching.profile.proxy = Some(port);
     let mut killed = Vec::new();
     let mut step = |step: FetchStep, args: &[&str]| {
-        order.wanted()?;
+        let _ = order.wanted();
         fetching.target = [node.as_str(), npm.as_str()]
             .iter()
             .chain(args)

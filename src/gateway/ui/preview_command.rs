@@ -296,7 +296,9 @@ impl Job {
             Ok(Err(_)) => (known.so_far(), Some(PreviewFailure::EndUnconfirmed)),
             Err(_) => (known.so_far(), Some(PreviewFailure::TeardownOverdue)),
         };
-        if let Some(failure) = open {
+        if let Some(failure) = open
+            && !ended.clean
+        {
             return with_end(failure, ended.cause, &ended);
         }
         let teardown = closing.elapsed();

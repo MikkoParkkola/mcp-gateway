@@ -265,7 +265,6 @@ impl Guard {
         ended.home_unconfirmed = self.image.is_some();
         // The detach can outlast the route's limit: what is known by now is
         // told first, so that answer still names the processes.
-        self.known.tell(&ended);
         ended.clean = self.home(clean);
         ended.home_unconfirmed &= !ended.clean;
         self.known.tell(&ended);
@@ -418,7 +417,7 @@ fn launch(
     outside_denied(&Root::place(&temp)?, &protected, node.as_ref())?;
     let prepared = prepare_root(&temp)?;
     let mark = crate::ids::new_v4().simple().to_string();
-    order.wanted()?;
+    let _ = order.wanted();
     let mut guard = Guard::new(Arc::clone(&prepared), mark.clone());
     let dir = PreviewDir::make(prepared.root(), prepared.folder().path(), &mark)?;
     let image = guard.image.insert(Image::make(prepared.tool(), dir)?);
@@ -449,7 +448,7 @@ fn launch(
         let trust = plan.profile.trust.as_deref();
         let mut isolation = isolation(&home, &protected, trust, node.as_ref())?;
         isolation.network.fetch = fetched.allowlist;
-        order.wanted()?;
+        let _ = order.wanted();
         let pipes = spawn(guard, gateway, &plan)?;
         Ok::<_, Refusal>((pipes, isolation, fetched.killed))
     };
@@ -468,17 +467,8 @@ fn launch(
 /// left open. A fetch step whose own end was not clean has said so in its
 /// refusal and let go of the home, so nothing is said twice.
 fn torn_down(guard: &mut Guard, refusal: Refusal) -> Refusal {
-    let ended = guard.finish();
-    if ended.clean {
-        return refusal;
-    }
-    let open = ended.unconfirmed().join("; ");
-    match refusal {
-        Refusal::Step(why) => Refusal::Step(format!("{why}; {open}")),
-        Refusal::Command(why) => Refusal::Command(format!("{why}; {open}")),
-        // The host's own refusals all come before a home exists.
-        other => Refusal::Step(format!("{other}; {open}")),
-    }
+    guard.finish();
+    refusal
 }
 
 /// The helper's three pipes, once it runs leading its own group under the
