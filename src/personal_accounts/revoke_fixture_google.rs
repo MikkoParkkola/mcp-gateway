@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! The Google flavour of the consent fixture: descriptors with provider
-//! `google` and an `https://` scope, metadata naming a JWKS that only the
+//! The Google flavour of the consent fixture: descriptors with Google's
+//! issuer and an `https://` scope, metadata naming a JWKS that only the
 //! fake provider transport serves, and grant answers carrying an ID token
 //! that key signed.
 
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{AuthorizeExtra, Flavour, ISSUER, RevocationEndpoint, RevokeFixture, offline};
 use crate::gateway::oauth::GatewayKeyPair;
-use crate::personal_accounts::config::Prompt;
+use crate::personal_accounts::config::{GOOGLE_ISSUER, Prompt};
 
 pub(crate) const GOOGLE_CLIENT: &str = "fixture-google-client";
 pub(crate) const GOOGLE_SCOPE: &str = "https://www.googleapis.com/auth/drive.readonly";
@@ -35,66 +35,49 @@ fn sign(key: &GatewayKeyPair, issuer: &str, extra: &Value) -> String {
 }
 
 impl RevokeFixture {
-    /// [`Self::start_journeys`] for Google descriptors, with the ID-token key
-    /// published at the JWKS the discovery document names.
+    /// [`Self::start_journeys`] for descriptors that name Google's own issuer,
+    /// with the ID-token key published at the JWKS the discovery document
+    /// names.
     pub(crate) async fn start_google_journeys(account_ids: &[&str], resource: &str) -> Self {
-        let key = Arc::new(GatewayKeyPair::generate().expect("keypair"));
-        let flavour = Flavour::Google {
-            key,
-            issuer: ISSUER,
-        };
-        let endpoint = RevocationEndpoint::Configured;
-        Self::build(
-            account_ids,
-            resource,
-            &[],
-            endpoint,
-            Some(offline()),
-            flavour,
-        )
-        .await
+        let google = ("google", GOOGLE_ISSUER);
+        Self::start_labelled(account_ids, resource, google, offline()).await
     }
 
-    /// [`Self::start_google_journeys`] for descriptors that name Google's own
-    /// issuer, the shape a shipped Google configuration has.
-    pub(crate) async fn start_google_issuer_journeys(account_ids: &[&str], resource: &str) -> Self {
-        let key = Arc::new(GatewayKeyPair::generate().expect("keypair"));
-        let issuer = crate::personal_accounts::config::GOOGLE_ISSUER;
-        let flavour = Flavour::Google { key, issuer };
-        let endpoint = RevocationEndpoint::Configured;
-        Self::build(
-            account_ids,
-            resource,
-            &[],
-            endpoint,
-            Some(offline()),
-            flavour,
-        )
-        .await
-    }
-
-    /// [`Self::start_google_issuer_journeys`] for one descriptor whose
+    /// [`Self::start_google_journeys`] for one descriptor whose
     /// `authorize_extra.prompt` is `prompt`.
     pub(crate) async fn start_google_prompt(
         account_id: &str,
         resource: &str,
         prompt: Option<Prompt>,
     ) -> Self {
-        let key = Arc::new(GatewayKeyPair::generate().expect("keypair"));
-        let issuer = crate::personal_accounts::config::GOOGLE_ISSUER;
         let extra = AuthorizeExtra {
             prompt,
             ..offline()
         };
-        Self::build(
-            &[account_id],
-            resource,
-            &[],
-            RevocationEndpoint::Configured,
-            Some(extra),
-            Flavour::Google { key, issuer },
-        )
-        .await
+        Self::start_labelled(&[account_id], resource, ("google", GOOGLE_ISSUER), extra).await
+    }
+
+    /// [`Self::start_google_journeys`] for one descriptor whose free-text
+    /// `provider` is `label` and whose issuer is `issuer`.
+    pub(crate) async fn start_google_label(
+        account_id: &str,
+        resource: &str,
+        label: &'static str,
+        issuer: &'static str,
+    ) -> Self {
+        Self::start_labelled(&[account_id], resource, (label, issuer), offline()).await
+    }
+
+    async fn start_labelled(
+        account_ids: &[&str],
+        resource: &str,
+        (label, issuer): (&'static str, &'static str),
+        extra: AuthorizeExtra,
+    ) -> Self {
+        let key = Arc::new(GatewayKeyPair::generate().expect("keypair"));
+        let flavour = Flavour::Google { key, issuer, label };
+        let endpoint = RevocationEndpoint::Configured;
+        Self::build(account_ids, resource, &[], endpoint, Some(extra), flavour).await
     }
 
     /// [`Self::start`] for one Google descriptor, seeded like any other
@@ -109,6 +92,7 @@ impl RevokeFixture {
         let flavour = Flavour::Google {
             key,
             issuer: ISSUER,
+            label: "google",
         };
         Self::build(&[account_id], resource, seeds, endpoint, None, flavour).await
     }
@@ -127,7 +111,7 @@ impl RevokeFixture {
     pub(crate) fn forged_google_grant(n: u32, claims: &Value) -> Value {
         let stranger = GatewayKeyPair::generate().expect("keypair");
         let mut grant = Self::google_tokens(n);
-        grant["id_token"] = json!(sign(&stranger, ISSUER, claims));
+        grant["id_token"] = json!(sign(&stranger, GOOGLE_ISSUER, claims));
         grant
     }
 

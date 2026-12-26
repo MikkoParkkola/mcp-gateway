@@ -64,6 +64,16 @@ fn another_issuer_is_refused() {
     );
 }
 
+/// Google's second issuer spelling is Google's alone.
+#[test]
+fn googles_other_issuer_spelling_is_refused_for_another_provider() {
+    let refused = verify(&json!({"iss": "accounts.google.com"}));
+    assert!(
+        matches!(refused, Err(OidcError::IssuerMismatch { .. })),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn an_expired_token_is_refused() {
     let past = now() - 3_600;

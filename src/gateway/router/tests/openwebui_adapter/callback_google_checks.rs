@@ -226,6 +226,21 @@ async fn google_consent_with_an_unverified_gmail_address_is_refused() {
     refuses(&gw, 1, &claims, WRONG_DOMAIN).await;
 }
 
+/// A present `hd` must name a listed domain, even when it is JSON null.
+#[tokio::test(flavor = "multi_thread")]
+async fn google_consent_with_a_null_hd_is_refused() {
+    let (_owui, gw) = allowing(&["gmail.com"]).await;
+    let claims = json!({"hd": null, "email": "alice@gmail.com", "email_verified": true});
+    refuses(&gw, 1, &claims, WRONG_DOMAIN).await;
+}
+
+/// Google documents two spellings of its issuer in an ID token.
+#[tokio::test(flavor = "multi_thread")]
+async fn google_consent_naming_googles_other_issuer_spelling_connects() {
+    let (_owui, gw) = prompting(None).await;
+    connects(&gw, 1, &json!({"iss": "accounts.google.com"})).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_verified_gmail_address_is_refused_when_gmail_is_not_listed() {
     let (_owui, gw) = allowing(&[COMPANY]).await;
@@ -323,6 +338,85 @@ async fn a_wrong_google_account_page_says_where_to_end_the_access() {
     connects(&gw, 1, &json!({})).await;
     let page = refuses(&gw, 2, &json!({"sub": OTHER_GOOGLE}), "account_mismatch").await;
     assert!(page.contains(CONNECTIONS), "{page}");
+}
+
+/// Guard: a server here may use the same grant, so Google is not asked to end
+/// a refused consent's access, and the page says where to.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_consent_is_withheld_while_a_google_server_is_configured() {
+    let (_owui, gw) = prompting(None).await;
+    let config = json!({
+        "http_url": "https://mail.fixture.test/mcp",
+        "oauth": {"enabled": true},
+    });
+    let server = crate::backend::Backend::new(
+        "google-server",
+        serde_json::from_value(config).expect("a server config"),
+        &crate::config::FailsafeConfig::default(),
+        std::time::Duration::from_secs(60),
+    );
+    assert!(gw.state.backends.register(Arc::new(server)));
+    let page = refuses(&gw, 1, &old_login(), NOT_FRESH).await;
+    assert!(sent(&gw).is_empty(), "{:?}", sent(&gw));
+    assert!(page.contains(CONNECTIONS), "{page}");
+}
+
+// ── The issuer decides, not the descriptor's label ──────────────────────────
+
+/// A gateway with one account whose free-text `provider` is `label`.
+async fn labelled(label: &'static str, issuer: &'static str) -> (FakeOwui, Gateway) {
+    let owui = FakeOwui::start(users(), Answer::Session).await;
+    let fixture = RevokeFixture::start_google_label(WORK, RESOURCE, label, issuer).await;
+    let gw = gateway_on(&owui, 20, fixture).await;
+    (owui, gw)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn google_under_another_label_is_asked_like_google() {
+    let (_owui, gw) = labelled("work", GOOGLE_ISSUER).await;
+    let (_, query) = begin_at(&gw, WORK).await;
+    assert_eq!(param(&query, "prompt"), "select_account", "{query:?}");
+    assert!(!param(&query, "nonce").is_empty(), "{query:?}");
+    assert!(param(&query, "claims").contains("auth_time"), "{query:?}");
+    let scope = param(&query, "scope");
+    assert!(scope.split(' ').any(|one| one == "openid"), "{scope}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_login_at_google_under_another_label_is_refused() {
+    let (_owui, gw) = labelled("work", GOOGLE_ISSUER).await;
+    refuses(&gw, 1, &old_login(), NOT_FRESH).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreign_domain_at_google_under_another_label_is_refused() {
+    let (_owui, gw) = labelled("work", GOOGLE_ISSUER).await;
+    gw.state.live_config.edit(|config| {
+        config.key_server.enabled = true;
+        config.key_server.oidc = vec![provider(GOOGLE_ISSUER, &[COMPANY])];
+    });
+    refuses(&gw, 1, &json!({"hd": BRANCH}), WRONG_DOMAIN).await;
+}
+
+/// Guard: `openid`, which the gateway added, is no unwanted scope.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fresh_login_at_google_under_another_label_connects() {
+    let (_owui, gw) = labelled("work", GOOGLE_ISSUER).await;
+    connects(&gw, 1, &json!({"auth_time": unix_now()})).await;
+}
+
+/// Another provider is asked for no identity, whatever its label says, and a
+/// sign-in that proves none is neither refused nor ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_google_label_on_another_issuer_asks_for_no_identity() {
+    let issuer = crate::personal_accounts::revoke_fixture::ISSUER;
+    let (_owui, gw) = labelled("google", issuer).await;
+    let (outcome, _) = consent(&gw, |_| RevokeFixture::google_tokens(1)).await;
+    assert_outcome(&outcome, "connected");
+    assert!(sent(&gw).is_empty(), "{:?}", sent(&gw));
+    let (_, query) = begin_at(&gw, WORK).await;
+    let asked = |name: &str| query.iter().any(|(key, _)| key == name);
+    assert!(!asked("nonce") && !asked("claims"), "{query:?}");
 }
 
 /// The tokens of grant 1, in the order a revoke sends them.
