@@ -45,17 +45,19 @@ fn is_wildcard_bind(host: &str) -> bool {
 ///
 /// stats talks only to this gateway's own /mcp, so no redirect is legitimate and none is followed; no environment proxy either.
 fn stats_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    let failed = |e: &dyn std::fmt::Display| {
+        failure(
+            format_args!("Failed to build HTTP client: {e}"),
+            "Rerun 'mcp-gateway stats'; if it fails again, run 'mcp-gateway doctor'.",
+        )
+    };
+    crate::outgoing_tls::client_builder(crate::outgoing_tls::OutgoingTls::system())
+        .map_err(|e| failed(&e))?
         .no_proxy()
         .timeout(std::time::Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|e| {
-            failure(
-                format_args!("Failed to build HTTP client: {e}"),
-                "Rerun 'mcp-gateway stats'; if it fails again, run 'mcp-gateway doctor'.",
-            )
-        })
+        .map_err(|e| failed(&e))
 }
 
 /// Doctor checks a gateway that answered badly.

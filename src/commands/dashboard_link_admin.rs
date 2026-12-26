@@ -6,12 +6,16 @@
 
 use std::path::Path;
 
+use rustls::pki_types::pem::PemObject as _;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+
 use super::super::cli_exit::{
     CliError, CliExit, CredentialSource, PROTOCOL_MESSAGE, PROTOCOL_REMEDY, Request,
     UNCERTAIN_MESSAGE, UNCERTAIN_REMEDY, UNSAFE_BODY_MESSAGE, UNSAFE_BODY_REMEDY, status_kind,
     token_remedy, transport_failure,
 };
 use super::{LinkTls, check_target};
+use crate::outgoing_tls::{ClientIdentity, OutgoingTls, Roots, client_builder};
 
 /// The remedy for a 404 to a command whose route the gateway may lack (design D4).
 pub(crate) const UNSUPPORTED_REMEDY: &str =
@@ -511,26 +515,20 @@ async fn send_admin_request(
     // credential off this machine even to a loopback URL. No redirects either:
     // `check_target` vetted only this URL, and a same-host, same-port hop
     // (https to http) would keep the bearer.
-    let mut builder = reqwest::Client::builder()
-        .connect_timeout(options.connect_timeout)
-        .no_proxy()
-        .retry(reqwest::retry::never())
-        .redirect(reqwest::redirect::Policy::none());
-    // A named CA is the only root (#1832); the test roots join only the
-    // default roots, so a named CA replaces them too.
-    builder = match &tls.ca {
-        Some(ca) => builder.tls_certs_only(read_roots(ca)?),
-        None => crate::debug_trust_roots::extra_roots(builder),
-    };
-    if let Some((cert, key)) = &tls.identity {
-        builder = builder.identity(read_identity(cert, key)?);
-    }
-    let client = builder.build().map_err(|error| {
+    let not_built = |error: &dyn std::fmt::Display| {
         AdminCallError::new(
             AdminFailureKind::Settings,
             format!("could not build the HTTP client: {error}"),
         )
-    })?;
+    };
+    let client = client_builder(outgoing_tls(tls)?)
+        .map_err(|error| not_built(&error))?
+        .connect_timeout(options.connect_timeout)
+        .no_proxy()
+        .retry(reqwest::retry::never())
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|error| not_built(&error))?;
     let mut request = client.request(method, endpoint).bearer_auth(token);
     if let Some(total) = options.total {
         request = request.timeout(total);
@@ -606,14 +604,38 @@ fn read_file(path: &Path) -> Result<Vec<u8>, AdminCallError> {
     })
 }
 
+/// The TLS choices the command line named.
+fn outgoing_tls(tls: &LinkTls) -> Result<OutgoingTls, AdminCallError> {
+    // A named CA is the only root (#1832); the test roots join only the
+    // default roots, so a named CA replaces them too.
+    let roots = match &tls.ca {
+        Some(ca) => Roots::Only(read_roots(ca)?),
+        None => Roots::SystemPlus(crate::debug_trust_roots::extra_roots()),
+    };
+    let client_identity = match &tls.identity {
+        Some((cert, key)) => Some(read_identity(cert, key)?),
+        None => None,
+    };
+    Ok(OutgoingTls {
+        roots,
+        client_identity,
+    })
+}
+
 /// The CA bundle at `path`, which must hold at least one certificate.
-fn read_roots(path: &Path) -> Result<Vec<reqwest::Certificate>, AdminCallError> {
-    let roots = reqwest::Certificate::from_pem_bundle(&read_file(path)?).map_err(|error| {
+fn read_roots(path: &Path) -> Result<rustls::RootCertStore, AdminCallError> {
+    let not_a_bundle = |error: &dyn std::fmt::Display| {
         AdminCallError::new(
             AdminFailureKind::Settings,
             format!("{}: not a PEM certificate bundle ({error})", path.display()),
         )
-    })?;
+    };
+    let mut roots = rustls::RootCertStore::empty();
+    for root in CertificateDer::pem_slice_iter(&read_file(path)?) {
+        roots
+            .add(root.map_err(|error| not_a_bundle(&error))?)
+            .map_err(|error| not_a_bundle(&error))?;
+    }
     if roots.is_empty() {
         return Err(AdminCallError::new(
             AdminFailureKind::Settings,
@@ -624,12 +646,8 @@ fn read_roots(path: &Path) -> Result<Vec<reqwest::Certificate>, AdminCallError> 
 }
 
 /// The client identity from a PEM certificate file and a PEM key file.
-fn read_identity(cert: &Path, key: &Path) -> Result<reqwest::Identity, AdminCallError> {
-    let mut pem = read_file(cert)?;
-    // Two files that each lack a final newline still concatenate to PEM.
-    pem.push(b'\n');
-    pem.extend(read_file(key)?);
-    reqwest::Identity::from_pem(&pem).map_err(|error| {
+fn read_identity(cert: &Path, key: &Path) -> Result<ClientIdentity, AdminCallError> {
+    let unusable = |error: &dyn std::fmt::Display| {
         AdminCallError::new(
             AdminFailureKind::Settings,
             format!(
@@ -638,7 +656,19 @@ fn read_identity(cert: &Path, key: &Path) -> Result<reqwest::Identity, AdminCall
                 key.display()
             ),
         )
-    })
+    };
+    let mut pem = read_file(cert)?;
+    // Two files that each lack a final newline still concatenate to PEM.
+    pem.push(b'\n');
+    pem.extend(read_file(key)?);
+    let chain = CertificateDer::pem_slice_iter(&pem)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| unusable(&error))?;
+    if chain.is_empty() {
+        return Err(unusable(&"no certificate found"));
+    }
+    let key = PrivateKeyDer::from_pem_slice(&pem).map_err(|error| unusable(&error))?;
+    Ok(ClientIdentity { chain, key })
 }
 
 /// A transport failure with its causes, and on `https` the TLS material the

@@ -169,7 +169,7 @@ impl OidcError {
 
 /// Keep a built client, or log once and keep none: a fallback client would
 /// drop the redirect and proxy policy the builder carries.
-fn built(client: reqwest::Result<reqwest::Client>) -> Option<reqwest::Client> {
+fn built(client: anyhow::Result<reqwest::Client>) -> Option<reqwest::Client> {
     client
         .inspect_err(|e| warn!(error = %e, "OIDC HTTP client could not be built"))
         .ok()
