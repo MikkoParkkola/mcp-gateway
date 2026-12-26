@@ -17,7 +17,7 @@ on:
       run:
         description: "the proof, or the breaks its rows must notice"
         type: choice
-        options: [proof, fixes, ends, busy, compile, short, rounds, watchdog, breaks, links]
+        options: [proof, switch, fixes, ends, busy, compile, short, rounds, watchdog, breaks, links]
         default: proof
 
 permissions:
@@ -45,9 +45,51 @@ jobs:
       - run: sw_vers
       - run: python3 -u scripts/dev/measure_image_busy.py 22 14
 
+  # The product code with previews on, in the three shapes it is built in and
+  # with no test part, which would hide unused code. Red here starts no rows.
+  switch-compile:
+    name: The switched-on product on a Mac
+    if: inputs.run == 'switch'
+    timeout-minutes: 90
+    runs-on: macos-latest
+    env:
+      NO_WEBUI: --no-default-features --features a2a,config-export,cost-governance,firewall,discovery,semantic-search,tool-profiles,metrics
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.code }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: The product builds
+        shell: bash
+        run: |
+          bad=0
+          cargo check --keep-going --lib --bins --examples || bad=1
+          cargo check --keep-going --lib --bins --examples --all-features || bad=1
+          cargo check --keep-going --lib --bins --examples $NO_WEBUI || bad=1
+          exit "$bad"
+      - name: Clippy on the product
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          bad=0
+          cargo clippy --keep-going --lib --bins --examples || bad=1
+          cargo clippy --keep-going --lib --bins --examples --all-features || bad=1
+          cargo clippy --keep-going --lib --bins --examples $NO_WEBUI || bad=1
+          exit "$bad"
+
   macos-fetch-step:
     name: macOS fetch step
-    if: inputs.run == 'proof' || inputs.run == 'fixes' || inputs.run == 'ends'
+    needs: switch-compile
+    if: >-
+      ${{ !cancelled() && (inputs.run == 'proof' || inputs.run == 'fixes' || inputs.run == 'ends'
+      || (inputs.run == 'switch' && needs.switch-compile.result == 'success')) }}
     timeout-minutes: 210
     runs-on: macos-latest
     steps:
@@ -69,7 +111,7 @@ jobs:
       # RUSTFLAGS above denies warnings in every build below when they are
       # fatal: the product code, the library's rows and the integration rows.
       - name: The library as shipped, and with the test door
-        if: ${{ !cancelled() && inputs.run != 'ends' }}
+        if: ${{ !cancelled() && inputs.run != 'ends' && inputs.run != 'switch' }}
         timeout-minutes: 40
         run: |
           set -o pipefail
@@ -78,7 +120,7 @@ jobs:
           cargo check --lib --bins --examples --features sandbox-fixtures 2>&1 | tee "$RUNNER_TEMP/door.txt"
       # The test profile turns the library's own rows on, so clippy reads them.
       - name: Clippy on the library, its rows and the macOS integration rows
-        if: ${{ !cancelled() && inputs.run != 'ends' }}
+        if: ${{ !cancelled() && inputs.run != 'ends' && inputs.run != 'switch' }}
         timeout-minutes: 60
         run: |
           # Each runs whatever the one before it found.
@@ -133,6 +175,7 @@ jobs:
             echo "PREVIEW_SANDBOX_GATEWAY_BIN=$PWD/target/debug/mcp-gateway"
             echo "PREVIEW_ROWS_NPX=/opt/homebrew/bin/npx:$keg/bin/npx:$nvm/bin/npx:/usr/local/bin/npx"
             echo "PREVIEW_ROWS_NPMRC=${npmrcs#:}"
+            echo "PREVIEW_SANDBOX_REQUIRED=1"
           } >> "$GITHUB_ENV"
       # A filter that matched no test proves nothing, so zero passes is red.
       - name: The preview's own rows, part 1
@@ -163,7 +206,7 @@ jobs:
           done
           exit "$bad"
       - name: The route rows, part 3
-        if: ${{ !cancelled() && inputs.run == 'fixes' }}
+        if: ${{ !cancelled() && (inputs.run == 'fixes' || inputs.run == 'switch') }}
         timeout-minutes: 40
         env:
           MCP_GATEWAY_TEST_PART: "3"
@@ -229,8 +272,17 @@ jobs:
             the_gateway_follows_no_link_npm_left; do
             grep -E "::${row} \.\.\. ok$" "$RUNNER_TEMP/lib.txt"
           done
+      - name: A cold npx preview through the route, part 5
+        if: ${{ !cancelled() && inputs.run == 'switch' }}
+        timeout-minutes: 30
+        env:
+          MCP_GATEWAY_TEST_PART: "5"
+        run: |
+          set -o pipefail
+          cargo test --lib -- gateway::ui::preview::command::cold_npx_tests:: 2>&1 | tee "$RUNNER_TEMP/cold.txt"
+          grep -E '^test result: ok\. 2 passed' "$RUNNER_TEMP/cold.txt"
       - name: A published server from the public registry
-        if: ${{ !cancelled() && inputs.run != 'ends' }}
+        if: ${{ !cancelled() && inputs.run != 'ends' && inputs.run != 'switch' }}
         timeout-minutes: 30
         env:
           MCP_GATEWAY_TEST_PART: "5"
