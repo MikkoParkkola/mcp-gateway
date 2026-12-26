@@ -558,6 +558,7 @@ fn a_disconnected_scrubber_fails() {
 /// its arguments, nothing a backend's rules could inject. The destructure
 /// names every field and has no `..`, so a field added to the Target (an
 /// environment, a secret) stops this build until the class is reviewed again.
+#[cfg(feature = "webui")]
 #[test]
 fn a_preview_target_carries_only_a_program_and_its_arguments() {
     let target = crate::preview_sandbox::Target {

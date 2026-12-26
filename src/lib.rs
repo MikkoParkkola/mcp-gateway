@@ -133,6 +133,8 @@ pub(crate) mod open_nonblocking;
 pub(crate) mod personal_accounts;
 #[doc(hidden)]
 pub mod playbook;
+// Built with the web UI, whose preview route is its one caller.
+#[cfg(feature = "webui")]
 #[doc(hidden)]
 pub mod preview_sandbox;
 #[cfg(tp3)]
