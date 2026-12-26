@@ -30,6 +30,7 @@ mod sanitize;
 mod schemas;
 
 pub use convert::OpenApiConverter;
+#[cfg(any(feature = "discovery", feature = "webui"))]
 pub(crate) use convert::SPEC_LIMIT;
 
 #[cfg(feature = "webui")]

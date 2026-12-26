@@ -146,8 +146,7 @@ async fn an_oversized_resource_document_is_refused_not_absent() {
     let error = client
         .discover_resource_metadata()
         .await
-        .err()
-        .expect("over the limit");
+        .expect_err("over the limit");
     assert_limit(&error, 200);
 }
 

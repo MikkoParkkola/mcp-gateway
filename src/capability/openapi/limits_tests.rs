@@ -107,7 +107,7 @@ fn many_required_names_are_each_kept_once_in_order() {
         "schema": {"type": "object", "required": twice}}}});
     let paths = json!({"/a": {"post": {"operationId": "a", "requestBody": body}}});
     let made = convert(&spec(&paths, &json!({}))).expect("inside the budget");
-    assert!(input_schema(&made[0])["required"] == json!(names));
+    assert_eq!(input_schema(&made[0])["required"], json!(names));
 }
 
 /// Text outside a schema is never read, so it is neither copied nor charged.
