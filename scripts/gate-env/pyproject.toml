@@ -10,4 +10,6 @@ dependencies = [
 
 [tool.uv]
 package = false
-required-version = ">=0.13,<0.14"
+# No upper limit: a newer uv on a developer's machine must not stop every push. --locked still refuses any uv that
+# would change the lock, and CI installs one exact version.
+required-version = ">=0.13"
