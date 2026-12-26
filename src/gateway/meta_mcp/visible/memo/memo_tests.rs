@@ -40,6 +40,22 @@ async fn a_nested_scope_reuses_the_outer_memo() {
     .await;
 }
 
+/// Two requests polled in turn on one thread: each finds its own memo again
+/// after the other ran.
+/// Mutant killed: one memo shared by the requests of a thread.
+#[tokio::test]
+async fn interleaved_requests_keep_their_own_memo() {
+    let request = |judged: Visibility| {
+        with_visibility_memo(async move {
+            VISIBILITY_MEMO.with(|memo| memo.record("alpha", "read", judged));
+            tokio::task::yield_now().await;
+            recorded("alpha", "read")
+        })
+    };
+    let seen = tokio::join!(request(WITHHELD), request(Visibility::Visible));
+    assert_eq!(seen, (Some(WITHHELD), Some(Visibility::Visible)));
+}
+
 #[tokio::test]
 async fn outside_a_scope_there_is_no_memo_and_scopes_do_not_leak() {
     assert!(!in_scope(), "a memo outside any request scope");
