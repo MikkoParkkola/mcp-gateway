@@ -241,6 +241,24 @@ jobs:
           grep -E '^test result: FAILED\. 1 passed; 1 failed;' "$out"
           grep -E '::a_dropped_guard_that_holds_its_leader_ends_it \.\.\. ok$' "$out"
           if grep -E 'cleanup: |processes found, not killed: 42' "$out"; then exit 1; fi
+      # Not a commit before its fix: this one takes a line out on purpose. The
+      # row waits its whole bound before it fails.
+      - name: Red without the first word before a detach
+        if: ${{ !cancelled() && inputs.run == 'fixes' }}
+        timeout-minutes: 30
+        env:
+          MCP_GATEWAY_TEST_PART: "1"
+        run: |
+          red=9d7bbf5a915a328a5a9feb0b63bb0da68424c32a
+          out="$RUNNER_TEMP/red-tell.txt"
+          git fetch --depth=1 origin "$red"
+          git checkout --force --detach "$red"
+          status=0
+          cargo test --lib -- --exact preview_sandbox::macos::launch::tests::a_held_detach_leaves_the_fetchs_killed_processes_told > "$out" 2>&1 || status=$?
+          cat "$out"
+          [ "$status" -ne 0 ]
+          grep -E '^test result: FAILED\. 0 passed; 1 failed;' "$out"
+          grep -F 'the end told nothing before its detach' "$out"
       - name: Red before its fix, a failed image create
         if: ${{ !cancelled() && inputs.run == 'fixes' }}
         timeout-minutes: 30
