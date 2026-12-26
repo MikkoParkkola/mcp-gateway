@@ -80,10 +80,10 @@ pub(super) struct AdminAuth;
 impl FromRequestParts<RouteState> for AdminAuth {
     type Rejection = axum::response::Response;
 
-    async fn from_request_parts(
+    fn from_request_parts(
         parts: &mut Parts,
         state: &RouteState,
-    ) -> Result<Self, Self::Rejection> {
-        check_admin_auth(&state.key_server, &state.live, parts).map(|()| Self)
+    ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
+        std::future::ready(check_admin_auth(&state.key_server, &state.live, parts).map(|()| Self))
     }
 }
