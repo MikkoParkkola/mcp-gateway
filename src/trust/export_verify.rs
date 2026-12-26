@@ -166,7 +166,7 @@ fn trust_set(jwk: Option<&Path>, config: Option<&Path>) -> Result<TrustSet, Stri
     };
     TrustSet::from_json(&text).map_err(|refusal| match refusal {
         TrustSetRefusal::BadMlDsa65 => {
-            "the --jwk file is refused (bad_ml_dsa_65): its ml_dsa_65 is not a public ML-DSA-65 key"
+            "the --jwk file is refused (trust_bad_ml_dsa_65): its ml_dsa_65 is not a public ML-DSA-65 key"
                 .into()
         }
         _ => "the --jwk file is not a public Ed25519 JWK".into(),

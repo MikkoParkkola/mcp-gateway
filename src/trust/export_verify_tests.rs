@@ -170,7 +170,7 @@ fn export_verdicts_print_one_document_and_keep_their_text() {
     let refused = export_verdict(&file, Some(&bad), None, Render::Text);
     assert_eq!((refused.exit, refused.stdout.as_str()), (1, ""));
     assert!(
-        refused.stderr.contains("bad_ml_dsa_65"),
+        refused.stderr.contains("(trust_bad_ml_dsa_65)"),
         "{}",
         refused.stderr
     );

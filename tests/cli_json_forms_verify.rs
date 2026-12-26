@@ -716,3 +716,77 @@ fn audit_verify_export_missing_file_is_a_verdict() {
         })
     );
 }
+
+/// A receipt and an export signed with both keys name the suite, in text and in JSON.
+#[test]
+fn a_document_signed_with_both_keys_prints_its_suite() {
+    use aws_lc_rs::signature::{KeyPair as _, ML_DSA_65_SIGNING, PqdsaKeyPair};
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+    use sha2::Digest as _;
+    let home = tempfile::tempdir().expect("home");
+    let h = home.path();
+    let read = |path: &str| -> Value {
+        serde_json::from_slice(&std::fs::read(path).expect("fixture")).expect("JSON")
+    };
+    let write = |path: &str, bytes: &[u8]| std::fs::write(path, bytes).expect("written");
+    // The Ed25519 seed is the one the fixtures were signed with.
+    let ed = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32]).expect("seed");
+    let ml = PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &[0x2a; 32]).expect("seed");
+    let ed_sign = |tag: &str, msg: &[u8]| B64.encode(ed.sign(&[tag.as_bytes(), msg].concat()));
+    let ml_sign = |tag: &str, msg: &[u8]| {
+        let mut sig = vec![0; 3309];
+        ml.sign(&[tag.as_bytes(), msg].concat(), &mut sig)
+            .expect("signed");
+        B64.encode(sig)
+    };
+    let trust = fixture(h, "jwk.json");
+    let mut jwk = read(&trust);
+    jwk["ml_dsa_65"] = B64.encode(ml.public_key().as_ref()).into();
+    write(&trust, jwk.to_string().as_bytes());
+
+    let receipt = fixture(h, "provenance.json");
+    let mut signed = read(&receipt);
+    let old = signed["public_signature"]["payload"].as_str().expect("one");
+    let mut payload: Value =
+        serde_json::from_slice(&B64.decode(old).expect("base64url")).expect("JSON");
+    payload["suite"] = "Ed25519+ML-DSA-65".into();
+    let bytes = payload.to_string().into_bytes();
+    signed["public_signature"] = json!({
+        "payload": B64.encode(&bytes),
+        "sig": ed_sign("mcp-gateway-provenance-ed25519-v1\0", &bytes),
+        "sig_ml_dsa_65": ml_sign("mcp-gateway-provenance-ml-dsa-65-v1\0", &bytes),
+    });
+    write(&receipt, signed.to_string().as_bytes());
+    let result = fixture(h, "result.json");
+    let (plain, printed) = provenance(h, &trust, &receipt, Some(&result), &[]);
+    let line = "BOUND kid=prov-test-1 suite=Ed25519+ML-DSA-65\n";
+    assert_eq!((plain.code, plain.stdout.as_str()), (Some(0), line));
+    let mut expected = verdict("bound", true, Some("prov-test-1"), None);
+    expected["suite"] = "Ed25519+ML-DSA-65".into();
+    assert_eq!(document(&printed, 0), expected);
+
+    let row = "{\"kind\":\"call\"}\n";
+    let mut manifest = json!({"kind": "manifest", "kid": "prov-test-1", "rows": 1, "truncated": "no",
+        "integrity_failed": 0, "sha256": hex::encode(sha2::Sha256::digest(row)), "suite": "Ed25519+ML-DSA-65"});
+    let canonical = |m: &Value| serde_json_canonicalizer::to_vec(m).expect("canonical");
+    manifest["public_signature_ml_dsa_65"] = ml_sign(
+        "mcp-gateway-activity-export-ml-dsa-65-v1\0",
+        &canonical(&manifest),
+    )
+    .into();
+    let tag = "mcp-gateway-activity-export-ed25519-v1\0";
+    manifest["public_signature"] = ed_sign(tag, &canonical(&manifest)).into();
+    let export = h.join("export.ndjson").to_str().expect("utf-8").to_owned();
+    write(&export, format!("{row}{manifest}\n").as_bytes());
+    let mut args = vec!["audit", "verify", "--export", &export, "--jwk", &trust];
+    let plain = run(h, &args);
+    let line = "VALID export: 1 rows, truncated=no, integrity_failed=0, key prov-test-1 suite=Ed25519+ML-DSA-65\n";
+    assert_eq!(plain.code, Some(0), "{}{}", plain.stdout, plain.stderr);
+    assert!(plain.stdout.starts_with(line), "{}", plain.stdout);
+    args.push("--json");
+    assert_eq!(
+        document(&run(h, &args), 0),
+        json!({"schema_version": 1, "valid": true, "reason": null, "rows": 1, "truncated": "no",
+               "integrity_failed": 0, "kid": "prov-test-1", "suite": "Ed25519+ML-DSA-65"})
+    );
+}
