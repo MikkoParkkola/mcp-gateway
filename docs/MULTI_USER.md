@@ -625,9 +625,10 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
    `domain_not_allowed`, and the consent also asks for the account's address
    (the `email` scope). A Workspace account counts by its Workspace domain; a
    personal account counts only with a verified `gmail.com` or
-   `googlemail.com` address, and only if that domain is listed. Without a
-   Google entry, or with an empty list, any Google account can connect.
-   Accounts connected earlier stay connected.
+   `googlemail.com` address, and only if that domain is listed. **While
+   `key_server.enabled` is false, the list protects nothing:** any Google
+   account can connect, as it can without a Google entry or with an empty
+   list. Accounts connected earlier stay connected.
 
 When a connect is refused for one of these two reasons, or because Google did
 not prove which account it was, the gateway saves nothing. It asks Google to

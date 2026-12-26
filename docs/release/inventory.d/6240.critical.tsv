@@ -1,0 +1,2 @@
+src/personal_accounts/worker_callback_google.rs	refusal	1	critical	d	refusal	Refuses a verified Google consent whose login is older than the connect or whose account is outside the listed domains; a mistaken pass would save that account's access
+src/personal_accounts/worker_callback_google.rs	ends_access	1	critical	d	ends_access	Names the refusals whose fresh access is also ended at the provider; a missing one would leave that access active, an extra one could end a grant still in use
