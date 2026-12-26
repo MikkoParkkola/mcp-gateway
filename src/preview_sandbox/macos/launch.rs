@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 
 use super::fetch::{self, Fetched, Order};
 use super::home::{PreviewDir, Root};
+use super::home_image::make::make_home;
 use super::home_image::root_acl::{Prepared, prepare_root};
-use super::home_image::{Detached, Image, make_home};
+use super::home_image::{Detached, Image};
 use super::node;
 use super::plan::{FROM_STDIN, Plan, ProfilePlan};
 use super::probe::plan_processes;

@@ -521,8 +521,7 @@ impl Image {
 
 /// Making the image, and settling a failed make.
 #[path = "home_make.rs"]
-mod make;
-pub(crate) use make::make_home;
+pub(super) mod make;
 use make::{Settle, create, settle};
 
 /// How the plain tries ended.
