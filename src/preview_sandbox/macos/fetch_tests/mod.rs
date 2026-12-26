@@ -22,6 +22,7 @@ use super::super::home_image::root_acl::{Prepared, prepare_root};
 use super::super::launch::start;
 use super::*;
 use crate::preview_sandbox::Started;
+use crate::preview_sandbox::preview::Preview;
 
 #[cfg(tp5)]
 mod npm_rows;
@@ -163,6 +164,12 @@ impl Rig {
             .map(|entry| entry.expect("an entry").path())
             .collect()
     }
+}
+
+/// `preview` ends clean; the row's failure says what an unclean end left open.
+async fn clean(preview: Preview) {
+    let ended = preview.finish().await;
+    assert!(ended.clean, "the end was not clean: {ended:?}");
 }
 
 /// What `look` finds, asked again and again for up to [`SOON`].

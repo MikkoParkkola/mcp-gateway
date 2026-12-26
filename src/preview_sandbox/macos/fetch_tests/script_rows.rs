@@ -91,7 +91,7 @@ fn a_finished_fetch_closes_its_credential_before_the_run() {
         let first = tokio::time::timeout(SOON, lines.next_line()).await;
         let first = first.expect("the run spoke").expect("read it");
         assert_eq!(first.as_deref(), Some("ran"));
-        assert!(started.preview.end().await, "the end was clean");
+        clean(started.preview).await;
     });
 }
 
@@ -342,7 +342,7 @@ fn no_argument_list_shows_the_credential() {
             } => credential,
         };
         let started = fetching.await.expect("the fetch and the start");
-        assert!(started.preview.end().await, "the end was clean");
+        clean(started.preview).await;
         for secret in [credential.secret(), "http://x:"] {
             let shown = lists.iter().any(|list| list.contains(secret));
             assert!(!shown, "an argument list shows it");
