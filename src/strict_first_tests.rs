@@ -90,7 +90,7 @@ struct Offer {
 impl Offer {
     fn is_strict(&self) -> bool {
         let safe = [X25519MLKEM768, SECP256R1MLKEM768, SECP384R1MLKEM1024];
-        self.groups == safe.map(|group| group.name()) && self.shares == self.groups[..1]
+        self.groups == safe.map(SupportedKxGroup::name) && self.shares == self.groups[..1]
     }
 
     /// Read `message`, a `ClientHello` without its record header.
@@ -251,7 +251,8 @@ async fn attend(mut tcp: TcpStream, act: &(impl Fn(&Offer) -> Act + Sync)) -> Se
         return seen;
     };
     let session = tls.get_ref().1;
-    let group = session.negotiated_key_exchange_group().map(|g| g.name());
+    let group = session.negotiated_key_exchange_group();
+    let group = group.map(SupportedKxGroup::name);
     seen.agreed = session.protocol_version().map(|version| (version, group));
     seen.sent = read_request(&mut tls).await;
     match tunnel {
@@ -430,12 +431,11 @@ async fn an_old_server_costs_one_extra_connection_an_hour() {
             assert_eq!((peer.count(), log.fallbacks()), (connections, lines));
         }
         drop(client);
-
         let seen = peer.settle().await;
         let strict: Vec<_> = seen.iter().map(|s| s.offer.is_strict()).collect();
         assert_eq!(strict, [true, false, false, true, false], "{version:?}");
         let open = &seen[1].offer;
-        let classical = [X25519, SECP256R1, SECP384R1].map(|group| group.name());
+        let classical = [X25519, SECP256R1, SECP384R1].map(SupportedKxGroup::name);
         let every = [&seen[0].offer.groups[..], &classical].concat();
         assert_eq!(open.groups, every);
         assert_eq!(
@@ -544,8 +544,9 @@ async fn a_refused_tcp_connection_writes_no_entry() {
 /// Alert numbers from RFC 8446, section 6, and a plain close.
 #[tokio::test]
 async fn each_sign_of_an_old_server_is_answered() {
+    type Sign = (&'static str, fn() -> Act);
     let pki = pki();
-    let signs: [(&str, fn() -> Act); 6] = [
+    let signs: [Sign; 6] = [
         ("alert HandshakeFailure", || Act::Alert(40)),
         ("alert IllegalParameter", || Act::Alert(47)),
         ("alert DecodeError", || Act::Alert(50)),
@@ -651,7 +652,7 @@ async fn a_mixed_pool_of_servers_answers_every_request() {
     let peer = Peer::start(move |offer| {
         if !offer.is_strict() {
             Act::Serve(Arc::clone(&old))
-        } else if turn.fetch_add(1, Ordering::SeqCst) % 2 == 0 {
+        } else if turn.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) {
             Act::Serve(Arc::clone(&safe))
         } else {
             Act::Alert(40)
@@ -726,12 +727,12 @@ async fn web_socket(tls: &WebSocketTls, addr: SocketAddr) -> io::Result<Option<N
     let tcp = dial(addr).await?;
     let connecting = tls.connect(HOST, addr.port(), tcp, dial(addr));
     let connected = tokio::time::timeout(HANG_BOUND, connecting).await??;
-    let session = connected.get_ref().1;
-    Ok(session.negotiated_key_exchange_group().map(|g| g.name()))
+    let group = connected.get_ref().1.negotiated_key_exchange_group();
+    Ok(group.map(SupportedKxGroup::name))
 }
 
 fn web_socket_tls(pki: &TestPki, hosts: &Arc<Hosts>) -> WebSocketTls {
-    WebSocketTls::new(trusted(pki), Arc::clone(hosts)).unwrap()
+    WebSocketTls::new(&trusted(pki), Arc::clone(hosts)).unwrap()
 }
 
 #[tokio::test]
