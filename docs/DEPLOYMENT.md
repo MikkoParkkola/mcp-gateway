@@ -745,6 +745,10 @@ WantedBy=multi-user.target
 
 The same unit is in
 [`deploy/single-node/mcp-gateway.service`](../deploy/single-node/mcp-gateway.service).
+Two of its `Environment` lines override `gateway.yaml`, so change them before you install the
+unit if you listen on a network address (`MCP_GATEWAY_SERVER__HOST`) or already keep the
+governance store in another folder (`MCP_GATEWAY_CONTROL_PLANE__STORE_DIR`): otherwise the
+gateway answers on this machine only, and starts a new, empty store.
 
 ```bash
 sudo useradd -r -d /var/lib/mcp-gateway -s /usr/sbin/nologin mcp-gateway
