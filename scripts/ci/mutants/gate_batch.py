@@ -100,7 +100,8 @@ def program(target: str, part: int | None, log: Path) -> tuple[rm.Outcome, list[
 
 def killer_only(rows: list[rm.Row], logs: Path):
     """How a gate job builds (rm.every_target has the contract): each row's own test program and no other. All
-    baselines run here, on the clean head. A killer that is not exactly one test of what was built is VOID."""
+    baselines run here, on the clean head. A killer that is not exactly one test of what was built is VOID. A
+    second copy in a part no row needed is not seen: a RED still needs the named test to fail at its declared line."""
     clean: dict[tuple[str, ...], rm.Verdict | None] = {}
     want = {tuple(r.args): k for r in rows if (k := killer(r))}
 
