@@ -58,6 +58,7 @@ async fn authorization_server() -> String {
                     "issuer": base,
                     "authorization_endpoint": format!("{base}/authorize"),
                     "token_endpoint": format!("{base}/token"),
+                    "code_challenge_methods_supported": ["S256"],
                 }))
             }
         }),

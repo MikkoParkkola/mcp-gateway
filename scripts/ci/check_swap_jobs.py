@@ -73,7 +73,7 @@ WRAPPERS = (
     re.compile(r"scripts/ci/packaged-tests\.sh\s+(build|run)\b"),
     # The mutant harness, run from the repo or from the copy mutants.yml takes
     # off the release line into $RUNNER_TEMP.
-    re.compile(r"run_mutants\.py\"?\s+run\b"),
+    re.compile(r"(?:run_mutants|gate_batch)\.py\"?\s+run\b"),
 )
 COPIED_SWAP = re.compile(r"\b(swapon|mkswap)\b")
 
@@ -101,7 +101,7 @@ EXPECTED = {
     ("ci.yml", "test-throwaway-hosted"),
     ("coverage-probe.yml", "linux-part"),
     ("maps-live-smoke.yml", "gateway"),
-    ("mutants.yml", "linux-hosted"),
+    ("mutants.yml", "linux-gate"), ("mutants.yml", "linux-hosted"),
     ("packaged-suite.yml", "packaged-suite"),
     ("release.yml", "verify"),
 }
@@ -112,7 +112,7 @@ EXPECTED = {
 HELPER = "scripts/ci/lib-parts.sh"
 WHOLE_BUILD_ALLOWED = {
     ("ci.yml", "test-throwaway-hosted"): "stage B: the throwaway full-test job",
-    ("mutants.yml", "linux-hosted"): "stage B: mutant batches",
+    ("mutants.yml", "linux-gate"): "stage B: mutant batches", ("mutants.yml", "linux-hosted"): "stage B: mutant batches",
     ("ci.yml", "test-shards"): "builds the integration targets only (int-a, int-b): no lib test target",
 }
 
@@ -343,7 +343,7 @@ SHELL_KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "ti
 LINT_EXPECTED = {
     ("ci.yml", "check"),
     ("ci.yml", "windows-clippy"),
-    ("feature-combos.yml", "feature-combos"),
+    ("feature-combos.yml", "feature-combos"), ("feature-combos.yml", "feature-combos-lane"),  # the lane: aliased steps
 }
 # Scripts a lint job runs, read with the same rule: the census cannot see into a script any other way.
 LINT_SCRIPTS = (Path("scripts/dev/check_clock_lint.sh"),)

@@ -38,6 +38,26 @@ class Resolution(unittest.TestCase):
         self.assertIn("in-place\tHTTP dispatch rank 1 Guard::admits", out)
         self.assertIn("1 framed obligations, 0 framed items unresolved", out)
 
+    def test_any_other_number_of_obligations_is_refused_though_each_resolves(self) -> None:
+        # A row dropped from the ranking resolves to nothing at all: only the count can tell.
+        for declared in (0, 2):
+            with tempfile.TemporaryDirectory() as scratch:
+                code, out = self.repo.run("--manifest", scratch, declared=declared)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"refused: 1 obligations, not the declared {declared}", out)
+                self.assertEqual(list(Path(scratch).iterdir()), [])
+
+    def test_a_manifest_row_without_an_id_and_patch_of_its_own_is_refused(self) -> None:
+        # The killer-gap table names the one obligation twice: under its rank, then under another.
+        table = self.repo.files[GAP_TABLE]
+        row = next(line for line in table.splitlines() if line.startswith("1\t"))
+        for again in (row, "2" + row[1:]):
+            self.repo.files[GAP_TABLE] = f"{table.rstrip()}\n{again}\n"
+            with tempfile.TemporaryDirectory() as scratch:
+                with self.assertRaisesRegex(LookupError, "1 rows, each with its own id and patch"):
+                    self.repo.run("--manifest", scratch)
+                self.assertFalse((Path(scratch) / "manifest.tsv").exists())
+
     def test_a_moved_function_resolves_and_its_patch_follows_it(self) -> None:
         self.repo.files.pop("src/guard.rs")
         self.repo.files["src/guards/host.rs"] = "// moved here\n" + GUARD
@@ -493,26 +513,20 @@ class KillerFilters(unittest.TestCase):
 
 
 class TheReleaseLine(unittest.TestCase):
-    """The resolver on this repository's own tree: the 68 obligations, their manifest ids in
-    killer-gap order, and the six freeze-day batches the procedure documents."""
+    """The resolver on this repository's own tree: every obligation and its manifest id in
+    killer-gap order. How a gate run deals them is scripts/ci/mutants/test_gate_batch.py's."""
 
-    def test_every_obligation_resolves_and_the_batches_are_the_documented_ones(self) -> None:
+    def test_every_obligation_resolves_into_one_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 code = c6.main(["--tree", "HEAD", "--manifest", scratch])
             self.assertEqual(code, 0, out.getvalue())
-            self.assertIn("68 framed obligations, 0 framed items unresolved", out.getvalue())
+            self.assertIn(f"{c6.OBLIGATIONS} framed obligations, 0 framed items unresolved", out.getvalue())
             rows = (Path(scratch) / "manifest.tsv").read_text().splitlines()[1:]
         ids = [row.split("\t")[0] for row in rows]
-        self.assertEqual(len(ids), 68)
-        # The procedure's six hosted batches: the manifest's rows dealt round robin.
-        batches = [[i for k, i in enumerate(ids) if k % 6 == b] for b in range(6)]
-        self.assertEqual([len(b) for b in batches], [12, 12, 11, 11, 11, 11])
-        self.assertEqual(sorted(i for b in batches for i in b), sorted(ids))
-        self.assertEqual(batches[4][:6], ["HTTP_05", "HTTP_11", "ACCT_01", "ACCT_07", "ACCT_13", "OAUTH_03"])
-        # Batch 5 carries the three rows whose patches once had a tracker id in their context.
-        self.assertTrue({"HTTP_11", "OAUTH_03", "STARTUP_03"} <= set(batches[4]))
+        self.assertEqual((len(ids), len(set(ids))), (c6.OBLIGATIONS, c6.OBLIGATIONS))
+        self.assertEqual(ids[:2] + ids[16:18], ["HTTP_01", "HTTP_02", "ACCT_01", "ACCT_02"])
         self.assertIn("STARTUP_09", ids)
         self.assertNotIn("STARTUP_01", ids)  # replaced under G11
 

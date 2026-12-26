@@ -12,7 +12,7 @@ use crate::personal_accounts::AccountKey;
 use crate::personal_accounts::AccountRevocation;
 use crate::personal_accounts::config::{AccountDescriptor, AccountsLimits};
 use crate::personal_accounts::provider::{Clock, PersonalOAuthRefresh, ProviderHttp, SecretSource};
-use crate::personal_accounts::service::CredentialReleaseObserver;
+use crate::personal_accounts::service::{CredentialReleaseObserver, ProviderRefreshError};
 use crate::personal_accounts::storage::journey::{
     JourneyError, JourneyId, JourneyLimits, JourneyRefusal, JourneyView, START_WINDOW, StartSecrets,
 };
@@ -184,12 +184,12 @@ where
             Ok(armed) => armed,
             Err(error) => return Ok(Err(error)),
         };
-        // The URL carries exactly the state the store sealed; a URL the
-        // provider cannot build is a descriptor fault, not the user's.
-        let url = self
-            .provider()?
-            .authorize_url_for_verifier(&account, &secrets.state, &secrets.verifier)
-            .map_err(|_| JourneyError::Storage(AccountError::InvalidConfiguration));
+        // The URL carries exactly the state the store sealed.
+        let url = self.provider()?.authorize_url_for_verifier(
+            &account,
+            &secrets.state,
+            &secrets.verifier,
+        );
         Ok(url.map(|authorize_url| JourneyStarted {
             authorize_url,
             binding: secrets.binding,
@@ -214,6 +214,14 @@ fn arm(
     let secrets = store.start_journey(now, limits, id, owner)?;
     let deadline = store.journey_status(now, limits, id)?.expires_at;
     Ok((secrets, deadline.unwrap_or(now).saturating_sub(now)))
+}
+
+/// An authorize URL the provider cannot build is a descriptor fault, not the
+/// user's.
+impl From<ProviderRefreshError> for JourneyError {
+    fn from(_: ProviderRefreshError) -> Self {
+        Self::Storage(AccountError::InvalidConfiguration)
+    }
 }
 
 impl From<&AccountsLimits> for JourneyLimits {

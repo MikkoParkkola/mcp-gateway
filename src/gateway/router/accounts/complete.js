@@ -7,9 +7,26 @@ for (const button of document.querySelectorAll("button[data-account]")) {
     button.disabled = true;
     const url = "/accounts/v1/connections/" + encodeURIComponent(button.dataset.account);
     let ok = false;
+    let ended = false;
     try {
-      ok = (await fetch(url, { method: "DELETE", credentials: "same-origin" })).ok;
+      const answer = await fetch(url, {
+        method: "DELETE",
+        credentials: "same-origin",
+        redirect: "error",
+      });
+      ok = answer.ok;
+      const { local_status, provider_revocation } = await answer.json();
+      // A 503 whose audit record failed still says the account was disconnected.
+      ok ||= local_status === "revoked";
+      ended = ["confirmed", "not_applicable"].includes(provider_revocation);
     } catch (_) {}
     button.textContent = ok ? "Disconnected" : "Failed; reload and retry";
+    if (ok && !ended) {
+      button.after(
+        " The gateway gave up its access, but the access may still be active at the provider." +
+          " Remove this app in your account settings there" +
+          " (Google: myaccount.google.com/connections).",
+      );
+    }
   });
 }

@@ -67,7 +67,13 @@ Run from a clean checkout of the release commit (the tip of the release line).
 
 ### 1. Preconditions (before any tag exists)
 
-First land the changelog. Pull requests add `changelog.d/<number>.<type>.md` rather
+First merge the version bump, in its own pull request with the `no-changelog` label. The
+bump changes files that ship, such as `server.json`, and has no entry of its own, so in
+one pull request with the fold below it turns the *Changelog fragment* check red. It comes
+before the fold because the Security check reads the new release heading only once
+`Cargo.toml` names that version.
+
+Then land the changelog. Pull requests add `changelog.d/<number>.<type>.md` rather
 than editing the shared section, so the release folds them in: on a branch cut from
 the release line, run the commands below, rename `## [Unreleased]` to the release
 heading, add a new empty `## [Unreleased]` above it, and merge that as a pull request. The *Changelog fragment* check accepts a
@@ -90,12 +96,16 @@ each row and section, raises `.frozen-max` and deletes the fragments:
 ```sh
 python3 scripts/release/upgrading_fragments.py assemble --dry-run | less   # review
 python3 scripts/release/upgrading_fragments.py assemble   # writes the guide and .frozen-max, deletes the fragments
+python3 scripts/release/notes_refusals.py write           # the release notes gain a row for each new item that can refuse the start
 ```
+
+Read the rows it added and reword them where a plain condition is clearer. The assembler also
+gives each changelog entry that cites `upgrading.d/<pr>.md` its item number. Stage the deleted
+fragments before running `scripts/release/check_version_sites.py`: it reads every tracked file.
 
 For 4.0.0 only, the same pull request also folds the older `## [4.0.0] - Unreleased`
 section, so that the release leaves exactly one `[4.0.0]` heading. The
-`[4.0.0-beta.4]` and `[4.0.0-beta.5]` sections stay as history, like the other betas:
-v4.0.0-beta.4 was tagged, though never published. Before the fold,
+section of every beta that was tagged stays as history, published or not. Before the fold,
 every pull request that `docs/release/v4.0.0-release-notes-DRAFT.md` cites must be merged,
 or its mention removed from the draft.
 
@@ -106,18 +116,36 @@ or its mention removed from the draft.
 1. Rename `## [Unreleased]` to `## [4.0.0] - <date>`.
 2. Move every bullet of `## [4.0.0] - Unreleased`, and its upgrading and performance-numbers
    notes, into the matching subsection of the new heading. Copy (don't move) into the new heading every
-   bullet that appears only in `[4.0.0-beta.1]` or `[4.0.0-beta.2]` (beta.3's entries are already in
-   `[Unreleased]` and the fragments, so nothing is copied from `[4.0.0-beta.3]`,
-   `[4.0.0-beta.4]` or `[4.0.0-beta.5]`). The beta sections keep their bullets as
+   bullet that appears only in `[4.0.0-beta.1]` or `[4.0.0-beta.2]` (the entries of every
+   later beta are already in `[Unreleased]` and the fragments, so nothing is copied from
+   those). The beta sections keep their bullets as
    history. Create a missing subsection in the order Added, Changed, Removed, Fixed, Security.
-3. Delete the old heading and its "Not tagged yet" note.
-4. Reword the beta prefaces (beta.1, beta.2 and beta.3) so each one says what that beta was, in the past tense, and points to
+3. Delete the old heading and its "Not tagged yet" note. Its other two notes go right under the new
+   heading, above Highlights. In the copied bullets, leave out what is only about this repository's
+   CI: the beta.1 bullet on the `-full` smoke gate, and the sentences on the new CI step and the
+   kind check in the two Helm chart bullets.
+4. Reword the preface of every beta section that stays, so each one says what that beta was, in the past tense, and points to
    the `[4.0.0]` section above as the complete list. Remove any text under `[4.0.0]` that calls
-   criteria open or lists known gaps.
+   criteria open or lists known gaps, the last sentence of Highlights included.
 5. Give every Security entry in the new heading the versions it affects and what an operator
    has to do, or "no action" when there is nothing to do. Fragment bullets already carry this
-   (checked above by `check_security_fragments.py`); the older section's bullets do not.
-6. Add a new empty `## [Unreleased]` above.
+   (checked above by `check_security_fragments.py`); the older section's ten bullets do not.
+   Their lines are ready in `docs/release/v4.0.0-gate-day-procedure.md`, freeze day step 2. Run that
+   check again when the bullets are in place: with the version bumped, it reads the new heading too.
+   Some bullets copied from beta.1 and beta.2 no longer describe 4.0. Correct them in the copy, and
+   drop tracker ids there, which the hygiene check refuses in new lines:
+   - "WebSocket is not a configurable backend transport": leave out; `url` takes `ws://` and `wss://`.
+   - The required audit log: it rotates, and is on by default with auth on, so no
+     `enabled: true` is needed.
+   - "A config or env file other users can read": Windows checks files too, by their access list.
+   - Undeclared argument keys: "an unlisted tool is forwarded and counted" holds only under
+     `standard`. The gateway lists the backend's tools first, and `closed`, the default, refuses a
+     tool the list lacks.
+   - Attestation: `enforce` is accepted, and covers the direct route.
+   - Cost budgets: a blocked budget opens again at the host's local midnight, not at UTC midnight.
+6. Add a new empty `## [Unreleased]` above, and move the "New entries go in" comment to it. In the
+   links at the end of the file, compare `[Unreleased]` from `v4.0.0` to `HEAD` and end `[4.0.0]`
+   at `v4.0.0`.
 7. Check the Known limitations section of `docs/release/v4.0.0-release-notes-DRAFT.md`.
    Every MIK id named there must be open and in a milestone later than 4.0.0 (4.0.1 or after).
    If a named ticket is in the 4.0.0 milestone, or already Done, the line is stale. One example
@@ -182,8 +210,9 @@ off a tag it is `continue-on-error`, and a dispatch counts as a publishing conte
 ### 3. Deploy the release build to the listening gateway (NFR.SEC.7)
 
 NFR.SEC.7 closes when the gateway actually listening on `127.0.0.1:39401` carries the
-merged security controls. The cutover is the maintainer's step: replace the install
-answering on that port, then re-run the probe that sends a foreign `Origin` and `Host`.
+merged security controls. A lane prepares the build and installs it beside the old one, which
+stays for rollback. The gateway restarts onto it only after the release owner's word. The lane
+then re-runs the probe that sends a foreign `Origin` and `Host`.
 The cutover runbook is kept with the maintainer's private release records. Before the tag,
 use the runbook's self-build option (1b) on the release commit. After the tag (step 6
 below), repeat with option 1a against the `v4.0.0` `mcp-gateway-darwin-arm64` asset: set
@@ -280,7 +309,7 @@ Owners for this step:
 | `smoke-image.sh` and `smoke-full-image.sh` on the published tags | lane, on a Linux arm64 host; amd64 by citing the `Docker (amd64)` leg |
 | `crane digest` for `4.0.0`, `4.0` and `latest`; `cosign verify` on that digest | lane, on a Linux arm64 host |
 | The two-platform manifest list | lane, on a Linux arm64 host, reading the CI step too |
-| NFR.SEC.7 redeploy and `check-control-drift.py` | lane, on the release owner's Mac. Tell every lane before the listening gateway restarts, keep the previous binary for rollback, and check `/health` after the restart |
+| NFR.SEC.7 redeploy and `check-control-drift.py` | lane, on the release owner's Mac: install beside the previous binary, which stays for rollback. Restart only after the release owner's word, tell every lane first, and check `/health` afterwards |
 | Grading the results in the criteria ledger | release lead (ledger owner) |
 
 Record both results as evidence for the criteria ledger. The ledger owner grades them;

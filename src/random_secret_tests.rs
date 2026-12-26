@@ -214,6 +214,8 @@ const ID_CALLERS: &[(&str, usize)] = &[
     ("src/identity_propagation/mod.rs", 1),
     ("src/identity_propagation/token_exchange.rs", 1),
     ("src/key_server/store.rs", 1),
+    // A gateway run's folder name in the user's own 0700 preview root (not a secret).
+    ("src/preview_sandbox/macos/home_leftovers.rs", 1),
     // The macOS probe's folder suffix (a temp folder name, not a secret).
     ("src/preview_sandbox/macos/probe_run.rs", 1),
     ("src/protocol/continuation/ledger.rs", 2),

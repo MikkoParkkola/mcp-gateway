@@ -205,7 +205,8 @@ pub(super) async fn audited_call(
     ));
     #[cfg(feature = "firewall")]
     if state.firewall.as_ref().is_some_and(|fw| fw.relay_active()) {
-        let collected = crate::gateway::meta_mcp::invoke::relay::collecting(Box::pin(judged));
+        use crate::gateway::meta_mcp::invoke::relay::{collecting, holding};
+        let collected = collecting(holding(Box::pin(judged)));
         return crate::gateway::meta_mcp::sealed_hold::scoped(collected).await;
     }
     crate::gateway::meta_mcp::sealed_hold::scoped(Box::pin(judged)).await

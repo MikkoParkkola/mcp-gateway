@@ -16,6 +16,7 @@ import importlib.util
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parent / "check-orphan-test-modules.py"
 
@@ -237,6 +238,16 @@ class TestOnlyFiles(unittest.TestCase):
             }
         )
         self.assertEqual(found, ["src/a.rs", "src/a/child.rs"])
+
+    def test_one_scan_maps_the_macros_at_most_once(self):
+        for modules, maps in ((0, 0), (3, 1)):
+            with self.subTest(modules=modules), TemporaryDirectory() as tmp:
+                body = "mod plain {}\n" + "".join(f"mod t{i} {{\n    #![cfg(test)]\n}}\n" for i in range(modules))
+                tree(Path(tmp), {"src/lib.rs": body})
+                guard = load_guard(Path(tmp))
+                with patch.object(guard, "macro_spans", wraps=guard.macro_spans) as spans:
+                    guard.declarations(Path(tmp) / "src/lib.rs", True)
+                self.assertEqual(spans.call_count, maps)
 
 
 class CfgIsTest(unittest.TestCase):

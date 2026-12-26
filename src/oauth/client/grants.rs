@@ -644,7 +644,7 @@ impl OAuthClient {
         deadline: Option<tokio::time::Instant>,
         ui: Option<super::sign_in::Hook>,
     ) -> Result<TokenInfo> {
-        let auth_meta = self.auth_meta()?;
+        let auth_meta = self.auth_meta()?.require_s256(self.backend_name())?;
         // A UI sign-in's link goes to its route; nothing else sees it.
         let held_for_ui = ui.is_some();
         let confirm_window = super::sign_in::confirm_window_of(ui.as_ref());

@@ -6,6 +6,9 @@
 //! the words are true is the review's (S2). `upgrading_fragments.py check`,
 //! the rest of R39, is its own CI step.
 
+#[path = "common/upgrading_entry.rs"]
+mod upgrading_entry;
+
 use std::path::Path;
 
 fn doc(file: &str) -> String {
@@ -74,7 +77,7 @@ fn r38_security_names_every_refused_host_and_limit() {
 /// `AppArmor` step by its heading's anchor; the previews surface row says it.
 #[test]
 fn r39_upgrading_points_at_the_sandbox_and_its_apparmor_step() {
-    let fragment = doc("upgrading.d/10240.md");
+    let fragment = upgrading_entry::entry("Command-server previews run in a sandbox");
     assert!(fragment.contains("previews run inside the Linux sandbox"));
     // The hosts are checked in the body's list, not the front matter's summary,
     // so a dropped bullet fails even though the summary still names the host.

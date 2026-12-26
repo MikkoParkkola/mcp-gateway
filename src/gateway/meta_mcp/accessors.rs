@@ -31,6 +31,17 @@ impl MetaMcp {
         self.cache.as_deref().map(|cache| cache.wrote(server))
     }
 
+    /// Free every cached answer past its lifetime, the capabilities' own
+    /// included: nobody asks for most keys again (the 60 s sweep).
+    pub(in crate::gateway) fn drop_expired_answers(&self) {
+        if let Some(cache) = &self.cache {
+            cache.evict_expired();
+        }
+        if let Some(capabilities) = self.get_capabilities() {
+            capabilities.answers().evict_expired();
+        }
+    }
+
     /// A write `server` settled after its call returned (its own task): strand
     /// that backend's cached reads now.
     pub(in crate::gateway) fn settled_write(&self, server: &str) {
@@ -252,12 +263,12 @@ impl MetaMcp {
         &self,
         session_id: Option<&str>,
     ) -> std::sync::Arc<crate::routing_profile::RoutingProfile> {
-        let default_name = self.profile_registry.default_name();
-        let name = session_key(session_id).map_or_else(
-            || default_name.to_string(),
-            |sid| self.session_profiles.get_profile_name(sid, default_name),
-        );
-        self.profile_registry.get_shared(&name)
+        session_key(session_id)
+            .and_then(|sid| self.session_profiles.chosen(sid))
+            .map_or_else(
+                || self.profile_registry.default_shared(),
+                |name| self.profile_registry.get_shared(&name),
+            )
     }
 }
 

@@ -1,26 +1,67 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! The preview root's ACL step and the ACL listing check, run through the
-//! home image's own bounded tool runner.
+//! Preparing the preview root before a gateway run's first preview, in the
+//! one order that is safe, and the ACL listing check, run through the home
+//! image's own bounded tool runner.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 use super::super::home::Root;
+use super::leftovers::{GatewayFolder, clear_leftovers};
 use super::{Hdiutil, Output, Ran};
 use crate::preview_sandbox::Refusal;
 
-/// The roots this process has prepared, each with the device and inode its
-/// ACL step saw: the step and the leftover report run once per root in a
-/// gateway run, and again if the root's path later names another folder.
-static PREPARED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (u64, u64)>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// How long the first preview waits, at most, for what dead gateway runs
+/// left to be cleared.
+const CLEAR_BUDGET: Duration = Duration::from_secs(20);
 
-/// Before the first preview under `root` in this process: strip the root's
-/// ACL and confirm it is gone (refusing otherwise), then report what earlier
-/// gateway runs left under it. Later calls for the same root folder do
-/// nothing.
-pub(crate) fn prepare_root(tool: &Hdiutil, root: &Root) -> Result<(), Refusal> {
+/// What a gateway run's previews use once the root is prepared: the root,
+/// this run's own folder (its lock held while this lives), and the tool,
+/// whose every step holds a copy of that lock.
+#[derive(Debug)]
+pub(crate) struct Prepared {
+    root: Root,
+    folder: GatewayFolder,
+    tool: Hdiutil,
+}
+
+impl Prepared {
+    /// This gateway run's folder: each preview's folder is made in it.
+    pub(crate) fn folder(&self) -> &GatewayFolder {
+        &self.folder
+    }
+
+    /// The tool every later step runs, holding this run's lock.
+    pub(crate) fn tool(&self) -> &Hdiutil {
+        &self.tool
+    }
+}
+
+/// The roots this process has prepared, each with the device and inode its
+/// ACL step saw: preparing runs once per root in a gateway run, and again
+/// if the root's path later names another folder or this run's own folder or
+/// lock file is gone.
+type Seen = std::collections::BTreeMap<PathBuf, ((u64, u64), Arc<Prepared>)>;
+static PREPARED: std::sync::Mutex<Seen> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Before every preview: the root under `temp` (the system's temporary
+/// directory), prepared once per gateway run with the real tool.
+#[cfg(target_os = "macos")]
+pub(crate) fn prepare_root(temp: &Path) -> Result<Arc<Prepared>, Refusal> {
+    prepare_with(&Hdiutil::system(), temp)
+}
+
+/// [`prepare_root`] with `tool`. In order: open the root; strip its ACL and
+/// confirm it gone (refusing otherwise); make and lock this run's folder and
+/// give the tool its hold; clear what dead runs left, within
+/// [`CLEAR_BUDGET`]. Later calls for the same root folder return the same
+/// result and run nothing, while this run's folder and lock file are still
+/// the ones made; once either is gone, all of it runs again.
+pub(crate) fn prepare_with(tool: &Hdiutil, temp: &Path) -> Result<Arc<Prepared>, Refusal> {
     use std::os::unix::fs::MetadataExt as _;
+    let root = Root::open(temp)?;
     let identity = || {
         std::fs::symlink_metadata(root.path())
             .map(|meta| (meta.dev(), meta.ino()))
@@ -30,19 +71,32 @@ pub(crate) fn prepare_root(tool: &Hdiutil, root: &Root) -> Result<(), Refusal> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let before = identity()?;
-    if prepared.get(root.path()) == Some(&before) {
-        return Ok(());
+    if let Some((seen, ready)) = prepared.get(root.path())
+        && *seen == before
+        && ready.folder.still_ours()
+    {
+        return Ok(Arc::clone(ready));
     }
-    strip_acl(tool, root)?;
+    // Its lock goes with it unless a preview still holds it, so the clearing
+    // below can take what it left.
+    prepared.remove(root.path());
+    strip_acl(tool, &root)?;
     // The folder checked must be the folder cleared.
     if identity()? != before {
         return Err(Refusal::Step(
             "the preview home root changed while its access control list was cleared".to_owned(),
         ));
     }
-    root.report_leftovers();
-    prepared.insert(root.path().to_path_buf(), before);
-    Ok(())
+    let folder = GatewayFolder::make(&root)?;
+    let mut tool = tool.clone();
+    tool.hold = Some(folder.lock());
+    clear_leftovers(&tool, &root, &folder, CLEAR_BUDGET);
+    let ready = Arc::new(Prepared { root, folder, tool });
+    prepared.insert(
+        ready.root.path().to_path_buf(),
+        (before, Arc::clone(&ready)),
+    );
+    Ok(ready)
 }
 
 /// Remove every ACL entry from the root and refuse unless a listing then

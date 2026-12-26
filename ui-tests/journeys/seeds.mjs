@@ -220,7 +220,8 @@ async function oauthProvider() {
     const origin = `http://127.0.0.1:${server.address().port}`;
     if (req.method !== 'GET' || req.url !== '/.well-known/oauth-authorization-server') { res.writeHead(404).end(); return; }
     res.writeHead(200, { 'content-type': 'application/json' })
-      .end(JSON.stringify({ issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token` }));
+      .end(JSON.stringify({ issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`,
+        code_challenge_methods_supported: ['S256'] }));
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const { port } = server.address();

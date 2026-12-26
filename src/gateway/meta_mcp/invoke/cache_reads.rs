@@ -70,7 +70,7 @@ mod tests {
 
     use super::*;
     use crate::cache::{EntryOwner, ResponseCache};
-    use crate::gateway::gateway_writes::WriteRecord;
+    use crate::gateway::gateway_writes::{self, WriteRecord};
     use crate::security::firewall::tenant_guard::TenantGuardConfig;
     use crate::security::firewall::{Firewall, FirewallConfig};
     use crate::security::hash_argument;
@@ -140,5 +140,38 @@ mod tests {
         let read = cache.get_read("bare").expect("stored").read;
         let ((), bare) = with_read_scope(fw, async { restore(read.as_ref()) }).await;
         assert!(bare.uninspected, "an entry without a reading is unread");
+    }
+
+    /// What is kept beside an answer counts towards the cache's bytes: a small
+    /// answer with 256 tenants, or with 128 write notes, is over 8,000.
+    #[tokio::test]
+    async fn what_is_kept_beside_an_answer_is_weighed() {
+        let cache = ResponseCache::with_limits(0, 8_000);
+        let stores = |read, writes| {
+            let beside = (read, writes, EntryOwner::Shared);
+            cache.set_read("k", json!({"note": "x"}), beside, Duration::from_secs(60))
+        };
+        let tenants = (0..256).map(|i| format!("{i:064}")).collect();
+        let notes = gateway_writes::scope(async {
+            let member = crate::protocol::reserved_members::noted()
+                .find(|path| path.len() == 1)
+                .expect("a top-level member the gateway notes");
+            gateway_writes::note(
+                gateway_writes::Layer::Answer,
+                member,
+                &json!({member[0]: 1}),
+            );
+            for _ in 0..7 {
+                gateway_writes::restore(&gateway_writes::recorded());
+            }
+            gateway_writes::recorded()
+        })
+        .await;
+        assert!(stores(None, WriteRecord::default()), "small by itself");
+        assert!(!stores(
+            Some(ReadAttribution::of(tenants, false)),
+            WriteRecord::default()
+        ));
+        assert!(!stores(None, notes));
     }
 }

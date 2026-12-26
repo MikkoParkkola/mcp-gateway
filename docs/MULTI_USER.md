@@ -582,10 +582,15 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
 ### Google OAuth web-client checklist
 
 0. Create a **dedicated Google Cloud project** that holds only this
-   gateway's OAuth client. When a user disconnects, the gateway revokes their
-   Google token, and Google's revoke removes that user's grant for every client
-   in the same project. In a shared project, your other apps would lose access
-   to the user's Google data and need the user to authorize them again. The
+   gateway's OAuth client. When a user disconnects, the gateway gives up its own
+   access to their tokens and asks Google once to revoke them. It does not ask
+   while another Google account is connected to the gateway, and it does not
+   retry a request that failed. In both cases the page tells the user that the
+   access may still be active, and that they can remove it at
+   `myaccount.google.com/connections`. A revoke that succeeds removes that
+   user's grant for every client in the same project. In a shared project, your
+   other apps would lose access to the user's Google data and need the user to
+   authorize them again. The
    gateway cannot see which project a client lives in, so it refuses to
    start with more than one `personal_managed` descriptor whose `issuer` is
    `https://accounts.google.com`: put every Google scope in one descriptor.
