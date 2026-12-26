@@ -119,6 +119,7 @@ gateway::ui::backends::signin::tests
 gateway::ui::backends::signin::timing_tests
 gateway::ui::cli_parity_tests
 gateway::ui::keys_create_fixture_tests
+gateway::ui::preview::command::cold_npx_tests
 idempotency::tests
 key_server::issuance_row_tests
 mtls::access_control::rule_id_tests
@@ -130,6 +131,7 @@ personal_accounts::revoke_fixture::google
 personal_accounts::revoke_fixture::token
 personal_accounts::storage::journey::tests
 preview_sandbox::linux::route_seam_tests
+preview_sandbox::macos::fetch::rows::route_seam
 secret_store::unused::delete_tests
 secret_store::unused::tests
 security::firewall::response_tests

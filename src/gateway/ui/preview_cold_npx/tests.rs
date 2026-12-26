@@ -122,6 +122,7 @@ async fn cold_preview() -> Option<(Value, u16, Value)> {
 /// answers 200 listing the fetched server's tool. The tool exists only in the
 /// package the sandbox fetched from the fake registry, and its description
 /// shows the run phase had no proxy socket left: the listing is offline.
+#[cfg(tp5)]
 #[tokio::test(flavor = "current_thread")]
 async fn r3_a_cold_npx_preview_through_the_route_lists_the_fetched_servers_tools() {
     let Some((_, status, listed)) = cold_preview().await else {
@@ -144,6 +145,7 @@ async fn r3_a_cold_npx_preview_through_the_route_lists_the_fetched_servers_tools
 
 /// R15 (ROUTE.2): the same preview's isolation record names the fetch
 /// network as the proxy's allowlist, and the run's as none.
+#[cfg(tp5)]
 #[tokio::test(flavor = "current_thread")]
 async fn r15_the_route_shows_the_fetch_network_from_the_proxys_allowlist() {
     let Some((described, status, listed)) = cold_preview().await else {
