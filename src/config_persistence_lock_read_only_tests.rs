@@ -246,6 +246,24 @@ async fn only_a_regular_file_counts_as_the_lock_file() {
     }
 }
 
+/// Opening a pipe for reading waits for a writer unless the open says not to.
+#[tokio::test]
+async fn a_named_pipe_as_the_lock_file_is_refused_without_hanging() {
+    if root() {
+        return;
+    }
+    for mode in [0o600, 0o400, 0o000] {
+        let folder = Folder::new();
+        std::fs::remove_file(folder.lock()).expect("remove the lock file");
+        crate::test_fifo::make_fifo(&folder.lock());
+        let folder = folder.sealed(mode);
+        let row = format!("a named pipe, {mode:o}");
+        tokio::time::timeout(LONG, refused(&row, &folder.config()))
+            .await
+            .unwrap_or_else(|_| panic!("{row}: hung"));
+    }
+}
+
 /// The service's own case: the folder is mounted read-only for this process. The row runs itself
 /// again in a private mount namespace, where it may make that mount.
 #[cfg(target_os = "linux")]
