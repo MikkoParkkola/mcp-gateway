@@ -216,7 +216,7 @@ async fn two_backends_on_one_descriptor_share_each_callers_own_account() {
     let sent: Vec<_> = dispatches
         .calls()
         .iter()
-        .map(|call| call.authorization())
+        .map(super::account_resolver_fixture::Dispatch::authorization)
         .collect();
     let alice = Some(format!("Bearer {ALICE_WORK_TOKEN}"));
     let bob = Some(format!("Bearer {BOB_WORK_TOKEN}"));
