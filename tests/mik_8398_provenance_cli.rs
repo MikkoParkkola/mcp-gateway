@@ -200,6 +200,73 @@ fn public_key_with_a_bad_seed_leaks_nothing() {
     assert!(!stderr.contains(bad.as_str()), "stderr leaks the seed");
 }
 
+/// The two fingerprints printed with the seed are the ones printed from the
+/// trust file without it, and only the second one sees a swapped second key.
+#[test]
+fn public_key_from_a_trust_file_prints_the_same_fingerprints() {
+    let home = tempfile::tempdir().expect("temporary home");
+    let printed = |ml_seed: u8| -> Value {
+        let seed = STANDARD.encode([[7u8; 32], [ml_seed; 32]].concat());
+        let env_file = home.path().join("dual.env");
+        let text = format!("{SEED_ENV}={seed}\n{KID_ENV}={KID}\n");
+        write_private(&env_file, text.as_bytes());
+        let config = config_with_env_files(home.path(), &[env_file]);
+        let out = run(home.path(), &public_key_args(&config), &[]);
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "exit 0, stderr: {stderr}");
+        assert!(!stderr.contains(&seed), "stderr leaks the seed");
+        serde_json::from_slice(&out.stdout).expect("one JSON object")
+    };
+    let from_file = |keys: &Value| {
+        let trust = home.path().join("trust.json");
+        write_private(&trust, keys.to_string().as_bytes());
+        let args = ["provenance", "public-key", "--trust"].map(str::to_owned);
+        let args = [&args[..], &[trust.display().to_string()]].concat();
+        run(home.path(), &args, &[])
+    };
+    let mine = printed(0x2a);
+    let swapped = printed(0x11);
+    let old = fixture_json("jwk_other.json");
+    let out = from_file(&serde_json::json!({"keys": [mine["jwk"], old]}));
+    assert!(out.status.success());
+    let listed: Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+    let entries = listed["keys"].as_array().expect("a list");
+    assert_eq!(entries.len(), 2);
+    let find = |kid: &Value| entries.iter().find(|e| e["kid"] == *kid).expect("listed");
+    let same = find(&mine["jwk"]["kid"]);
+    assert_eq!(same["thumbprint"], mine["thumbprint"]);
+    assert_eq!(same["ml_dsa_65_sha256"], mine["ml_dsa_65_sha256"]);
+    assert!(same["ml_dsa_65_sha256"].is_string());
+    assert!(find(&old["kid"])["ml_dsa_65_sha256"].is_null());
+    assert_eq!(swapped["thumbprint"], mine["thumbprint"]);
+    assert_ne!(swapped["ml_dsa_65_sha256"], mine["ml_dsa_65_sha256"]);
+
+    let mut broken = mine["jwk"].clone();
+    broken["ml_dsa_65"] = Value::Null;
+    let out = from_file(&broken);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(stderr.contains("trust_bad_ml_dsa_65"), "{stderr}");
+}
+
+/// `--json` names the suite of a verified receipt, and null for a refused one.
+#[test]
+fn verify_json_names_the_suite() {
+    let home = tempfile::tempdir().expect("temporary home");
+    let trust = copy_fixture_to(home.path(), "jwk.json");
+    let receipt = copy_fixture_to(home.path(), "provenance.json");
+    for (key, suite) in [
+        (trust, serde_json::json!("Ed25519")),
+        (copy_fixture_to(home.path(), "jwk_other.json"), Value::Null),
+    ] {
+        let args = verify_args(&key, &receipt, None, &["--signature-only", "--json"]);
+        let out = run(home.path(), &args, &[]);
+        let verdict: Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+        assert_eq!(verdict.get("suite"), Some(&suite), "{verdict}");
+    }
+}
+
 #[test]
 fn verify_bounds_with_a_result() {
     let home = tempfile::tempdir().expect("temporary home");

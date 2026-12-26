@@ -38,6 +38,11 @@ pub(super) const CAPS: Caps = Caps {
 /// download stays within the cap.
 pub(super) const MANIFEST_RESERVE: usize = 4096;
 
+/// The room an NDJSON export signed by `signer` keeps for its manifest.
+pub(super) fn manifest_reserve(_signer: Option<&ProvenancePublicSigner>) -> usize {
+    MANIFEST_RESERVE
+}
+
 /// Room kept inside the byte cap for the CSV header and `#end` line.
 pub(super) fn csv_framing() -> usize {
     // The longest `#end` line: a row count of the cap's width, the longest state.
@@ -385,6 +390,10 @@ pub(super) fn csv(collected: &Collected) -> String {
     w.finish(collected.truncated)
 }
 
+#[cfg(tp5)]
+#[cfg(test)]
+#[path = "export_ml_dsa_tests.rs"]
+mod ml_dsa_tests;
 #[cfg(test)]
 #[path = "export_tests.rs"]
 mod tests;

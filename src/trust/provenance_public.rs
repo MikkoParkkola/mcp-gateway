@@ -596,6 +596,13 @@ pub(crate) use cli::run_provenance_command;
 #[cfg(test)]
 #[path = "provenance_public_kid_tests.rs"]
 mod kid_tests;
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "provenance_ml_dsa_tests.rs"]
+mod ml_dsa_tests;
+#[cfg(test)]
+#[path = "provenance_ml_dsa_test_support.rs"]
+pub(crate) mod test_support;
 #[cfg(test)]
 #[path = "provenance_public_tests.rs"]
 mod tests;

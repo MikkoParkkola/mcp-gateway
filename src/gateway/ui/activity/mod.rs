@@ -569,7 +569,7 @@ fn export_response(
     let framing = if csv {
         export::csv_framing()
     } else {
-        export::MANIFEST_RESERVE
+        export::manifest_reserve(signer)
     };
     let caps = export::Caps {
         bytes: export::CAPS.bytes - framing,

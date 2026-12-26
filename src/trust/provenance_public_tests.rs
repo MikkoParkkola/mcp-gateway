@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! MIK-8398 red-phase tests: the A0 fixture writer/checker plus rows B1-B8.
 
-use std::collections::BTreeMap;
-
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use ring::signature::{Ed25519KeyPair, KeyPair as _};
@@ -124,17 +122,7 @@ fn trust_of(signer: &ProvenancePublicSigner) -> TrustSet {
         KID_TWO => &SEED_TWO,
         other => panic!("trust_of knows only the two test kids, got {other:?}"),
     };
-    let text = jwk_for(seed, signer.kid());
-    let value: serde_json::Value = serde_json::from_str(&text).expect("the literal JWK parses");
-    let x = value
-        .get("x")
-        .and_then(serde_json::Value::as_str)
-        .expect("the literal JWK carries x");
-    let decoded = URL_SAFE_NO_PAD.decode(x).expect("the literal x decodes");
-    let key: [u8; 32] = decoded.try_into().expect("the literal x is 32 bytes");
-    let mut keys = BTreeMap::new();
-    keys.insert(signer.kid().to_owned(), key);
-    TrustSet { keys }
+    TrustSet::from_json(&jwk_for(seed, signer.kid())).expect("the literal JWK loads")
 }
 
 fn signed_prov(result: Option<&serde_json::Value>) -> serde_json::Value {
@@ -270,14 +258,14 @@ fn a_blank_seed_resolves_to_no_signer() {
     }
 }
 
-/// Every seed length but 32 is refused, value-free. The refusal is ring's own
-/// (`Ed25519KeyPair::from_seed_unchecked` converts the slice to `[u8; 32]`),
-/// so this pins the dependency's behaviour, not only two lengths. A 0-byte
-/// seed encodes to an empty value, which resolves to no signer.
+/// Every seed length but 32 and 64 is refused, value-free, and the refusal
+/// names both lengths. A 0-byte seed encodes to an empty value, which resolves
+/// to no signer.
 #[cfg(tp4)]
 #[test]
 fn a_short_or_long_seed_is_refused() {
-    for seed in [vec![7u8; 1], vec![7u8; 31], vec![7u8; 33], vec![7u8; 64]] {
+    for length in [1usize, 31, 33, 63, 65, 96] {
+        let seed = vec![7u8; length];
         let encoded = seed_b64(&seed);
         let (_dir, env) = overlay_with(&[
             (PROVENANCE_SEED_ENV, encoded.as_str()),
@@ -287,10 +275,9 @@ fn a_short_or_long_seed_is_refused() {
         assert_eq!(
             error.to_string(),
             format!(
-                "Configuration validation error: {PROVENANCE_SEED_ENV} must be standard base64 of exactly 32 bytes"
+                "Configuration validation error: {PROVENANCE_SEED_ENV} must be standard base64 of 32 bytes (Ed25519) or 64 bytes (Ed25519, then ML-DSA-65)"
             ),
-            "the refusal text is unchanged for {} bytes",
-            seed.len()
+            "the refusal names both lengths for {length} bytes"
         );
         assert_value_free(&error, &seed);
     }
@@ -670,9 +657,7 @@ fn a_non_canonical_payload_verifies_verbatim() {
 #[test]
 fn a_plain_signature_has_no_public_part() {
     let plain = serde_json::to_value(sample().sign(&hmac())).expect("signed serializes");
-    let trust = TrustSet {
-        keys: BTreeMap::new(),
-    };
+    let trust = TrustSet::from_json(r#"{"keys":[]}"#).expect("an empty set loads");
     assert_eq!(
         verify_public(&plain, &trust, Some(&result_json())),
         Err(VerifyRefusal::NoPublicSignature)

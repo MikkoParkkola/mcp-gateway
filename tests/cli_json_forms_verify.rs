@@ -564,7 +564,9 @@ fn provenance(
 type VerifyCase<'a> = (&'a str, Option<&'a str>, &'a [&'a str], i32, &'a str, Value);
 
 fn verdict(status: &str, accepted: bool, kid: Option<&str>, reason: Option<&str>) -> Value {
-    json!({"schema_version": 1, "status": status, "accepted": accepted, "kid": kid, "reason": reason})
+    // These receipts carry one signature; a refused one names no suite.
+    let suite = kid.map(|_| "Ed25519");
+    json!({"schema_version": 1, "status": status, "accepted": accepted, "kid": kid, "suite": suite, "reason": reason})
 }
 
 #[test]
@@ -710,7 +712,7 @@ fn audit_verify_export_missing_file_is_a_verdict() {
         document(&json, 1),
         json!({
             "schema_version": 1, "valid": false, "reason": why, "rows": null, "truncated": null,
-            "integrity_failed": null, "kid": null
+            "integrity_failed": null, "kid": null, "suite": null
         })
     );
 }

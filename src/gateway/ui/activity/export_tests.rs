@@ -30,7 +30,7 @@ fn trust(s: &ProvenancePublicSigner) -> TrustSet {
 }
 
 /// A signed log of `n` calls written by the real logger.
-fn log(dir: &tempfile::TempDir, n: usize) -> std::path::PathBuf {
+pub(super) fn log(dir: &tempfile::TempDir, n: usize) -> std::path::PathBuf {
     let path = dir.path().join("inv.jsonl");
     let l = TransparencyLogger::open(Arc::new(TransparencyLogConfig {
         enabled: true,
@@ -54,7 +54,7 @@ fn log(dir: &tempfile::TempDir, n: usize) -> std::path::PathBuf {
     path
 }
 
-fn all(path: &Path, caps: Caps, size: fn(&Value) -> usize) -> Collected {
+pub(super) fn all(path: &Path, caps: Caps, size: fn(&Value) -> usize) -> Collected {
     collect(
         path,
         None,

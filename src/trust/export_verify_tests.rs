@@ -135,7 +135,7 @@ fn export_verdicts_print_one_document_and_keep_their_text() {
     assert_eq!(
         one_document(&valid.stdout),
         json!({"schema_version": 1, "valid": true, "reason": null, "rows": 1, "truncated": "none",
-               "integrity_failed": 0, "kid": "cli-test-1"})
+               "integrity_failed": 0, "kid": "cli-test-1", "suite": "Ed25519"})
     );
 
     // A refusal and a read failure: the reason is the text after `INVALID `, written out here (A8), the four report
@@ -158,9 +158,22 @@ fn export_verdicts_print_one_document_and_keep_their_text() {
         assert_eq!(
             one_document(&json.stdout),
             json!({"schema_version": 1, "valid": false, "reason": reason, "rows": null, "truncated": null,
-                   "integrity_failed": null, "kid": null})
+                   "integrity_failed": null, "kid": null, "suite": null})
         );
     }
+
+    // A key file whose ML-DSA-65 key is unusable says so, in place of the general sentence.
+    let bad = dir.path().join("bad-ml.jwk");
+    let mut entry = s.public_jwk();
+    entry["ml_dsa_65"] = "AAAA".into();
+    std::fs::write(&bad, entry.to_string()).unwrap();
+    let refused = export_verdict(&file, Some(&bad), None, Render::Text);
+    assert_eq!((refused.exit, refused.stdout.as_str()), (1, ""));
+    assert!(
+        refused.stderr.contains("bad_ml_dsa_65"),
+        "{}",
+        refused.stderr
+    );
 
     // No key file: not a verdict, stderr only, the same in both forms.
     let no_key = dir.path().join("no-key.jwk");
