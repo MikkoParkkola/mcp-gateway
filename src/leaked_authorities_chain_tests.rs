@@ -267,8 +267,67 @@ fn a_disallowed_certificate_is_dropped_wherever_it_is() {
     assert_eq!(roots, [good], "roots");
 }
 
+/// Throwaway: prints what one connection pays, in a build without optimisation.
+/// On Linux the wrapper is not used, so its numbers there mean nothing.
+#[allow(clippy::disallowed_methods, reason = "throwaway: measures time")]
+#[test]
+fn how_long_the_check_takes() {
+    let (sent, now) = good_server();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let signatures = provider.signature_verification_algorithms;
+    let name = ServerName::try_from("letsencrypt.org").expect("a host name");
+    let system = rustls_platform_verifier::Verifier::new(provider.clone()).expect("the system");
+    let real = guard(Arc::new(system), Vec::new(), &provider)
+        .verify_server_cert(&sent[0], &sent[1..], &name, &[], now)
+        .map(|_| ());
+    println!(
+        "TIMING {}: system and check: {real:?}",
+        std::env::consts::OS
+    );
+    let guarded = Guarded {
+        system: Arc::new(AcceptsAll(signatures)),
+        extra: Vec::new(),
+        signatures,
+    };
+    let print = |what: &str, work: &dyn Fn() -> String| {
+        let mut answer = String::new();
+        let mut took: Vec<Duration> = (0..50)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                answer = work();
+                start.elapsed()
+            })
+            .collect();
+        let first = took[0];
+        took.sort();
+        println!(
+            "TIMING {} {what}: first {first:?}, median {:?}, longest {:?}, of 50: {answer}",
+            std::env::consts::OS,
+            took[25],
+            took[49],
+        );
+    };
+    print("stores and path", &|| {
+        let answer = guarded.verify_server_cert(&sent[0], &sent[1..], &name, &[], now);
+        format!("{:?}", answer.map(|_| ()))
+    });
+    #[cfg(windows)]
+    print("stores alone", &|| {
+        let (stores, _) = installed(&sent[1..], &[]).expect("the stores");
+        format!(
+            "{} roots, {} helpers",
+            stores.roots.len(),
+            stores.helpers.len()
+        )
+    });
+    #[cfg(target_os = "macos")]
+    print("stores alone", &|| {
+        let stores = installed(&sent[0], &sent[1..], &[]).expect("the settings");
+        format!("{} roots", stores.roots.len())
+    });
+}
+
 /// What a good public server sent, and a time at which all of it is valid.
-#[cfg(target_os = "macos")]
 fn good_server() -> (Vec<Der>, UnixTime) {
     let file = "tests/fixtures/public-chain/letsencrypt.org.pem";
     let sent = certificates(&Path::new(env!("CARGO_MANIFEST_DIR")).join(file));
