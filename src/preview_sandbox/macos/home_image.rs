@@ -285,7 +285,7 @@ impl Ran {
             Self::Ok => format!("done after {seconds:.1} s"),
             Self::NotStarted => "it did not start".to_owned(),
             Self::Failed(status) => format!("{status} after {seconds:.1} s"),
-            Self::TimedOut => format!("stopped unfinished after {seconds:.1} s"),
+            Self::TimedOut => format!("not finished after {seconds:.1} s"),
         }
     }
 }
@@ -523,8 +523,7 @@ impl Image {
 
 /// Making the image, and settling a failed make.
 #[path = "home_make.rs"]
-mod make;
-pub(crate) use make::make_home;
+pub(super) mod make;
 use make::{Settle, create, settle};
 
 /// How the plain tries ended.

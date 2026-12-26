@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::super::super::super::home::{ImageDisk, PreviewDir, Root};
-use super::super::super::{Detached, Hdiutil, Image, detach_disk, make_home};
+use super::super::super::make::make_home;
+use super::super::super::{Detached, Hdiutil, Image, detach_disk};
 use super::super::{calls, detaches, listing, logging, preview};
 use super::unmounted_detach;
 use crate::preview_sandbox::Refusal;
