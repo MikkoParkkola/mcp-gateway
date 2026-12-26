@@ -227,19 +227,19 @@ impl OAuthClient {
     }
 
     /// The connection for a revoke at `endpoint`; it follows no redirect.
-    /// Beside the token endpoint it is the refresh's own connection, whatever
-    /// that may reach. Elsewhere only a public https address will do.
+    /// At the token endpoint's own origin it is the refresh's connection,
+    /// whatever that may reach. Elsewhere only a public https address will do.
     fn revocation_client(&self, endpoint: &str, token_endpoint: &str) -> Result<reqwest::Client> {
         self.check_destination(endpoint, "revocation_endpoint")?;
-        let host = |url: &str| {
-            url::Url::parse(url)
-                .ok()
-                .and_then(|url| url.host_str().map(str::to_owned))
+        let parsed = |url: &str| {
+            url::Url::parse(url).map_err(|_| Error::OAuth("a provider address is not a URL".into()))
         };
-        if host(endpoint) == host(token_endpoint) {
+        let (listed, token) = (parsed(endpoint)?, parsed(token_endpoint)?);
+        // Scheme, host and port: another port is another service.
+        if listed.origin() == token.origin() {
             return self.refresh_client_for(endpoint);
         }
-        if !url::Url::parse(endpoint).is_ok_and(|url| url.scheme() == "https") {
+        if listed.scheme() != "https" {
             return Err(Error::OAuth("the revocation endpoint is not https".into()));
         }
         // Judges an address written as a number; the pinned client judges
