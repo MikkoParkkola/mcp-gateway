@@ -7,7 +7,8 @@
 use serde_json::{Value, json};
 
 use crate::security::firewall::{
-    FirewallAction, FirewallRule, OUTPUT_ONLY, RuleKeys, ScanType, first_refusal, refused_shape,
+    FirewallAction, FirewallRule, OUTPUT_ONLY, RuleKeys, ScanType, first_refusal, glob_respells,
+    refused_shape,
 };
 
 /// Every scan type, in `ScanType` order. The match below fails to compile
@@ -266,9 +267,17 @@ pub(super) fn as_compiled(rule: &FirewallRule) -> FirewallRule {
 
 /// The earlier rules that shadow rule `i` of `rules` (read as compiled), per
 /// type: an earlier rule with `match: "*"` or the identical match, deciding
-/// the type, with no `servers`, `keys` or `except`.
+/// the type, with no `servers`, `keys` or `except`. A blocking rule also
+/// holds for other spellings of its match, which an identical allowing or
+/// warning rule leaves to it, so only another blocking rule or `*` shadows it.
 pub(super) fn shadowed(rules: &[FirewallRule], i: usize) -> Vec<Value> {
     let later = &rules[i];
+    let respells = later.action == FirewallAction::Block && glob_respells(&later.tool_match);
+    let covers = |a: &FirewallRule| {
+        a.tool_match == "*"
+            || (a.tool_match == later.tool_match
+                && (a.action == FirewallAction::Block || !respells))
+    };
     decides(later)
         .into_iter()
         .filter_map(|t| {
@@ -276,7 +285,7 @@ pub(super) fn shadowed(rules: &[FirewallRule], i: usize) -> Vec<Value> {
                 .iter()
                 .enumerate()
                 .filter(|(_, a)| {
-                    (a.tool_match == "*" || a.tool_match == later.tool_match)
+                    covers(a)
                         && a.servers.is_none()
                         && a.keys.is_none()
                         && a.except.is_none()
