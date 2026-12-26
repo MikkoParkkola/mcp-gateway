@@ -497,3 +497,8 @@ impl ServerCertVerifier for Guarded {
 #[cfg(test)]
 #[path = "leaked_authorities_chain_tests.rs"]
 mod chain_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "leaked_authorities_tests.rs"]
+mod tests;
