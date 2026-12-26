@@ -32,6 +32,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gating_ctx import SHARDS_UNNEEDED  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 JOBS = {  # os: (shard job, aggregate job, aggregate name, shard name prefix)
     "linux": ("test-shards", "test", "Tests", "Linux shard "),
@@ -56,6 +59,12 @@ SHARED_CALL = {
     # The exe's path is the step's env.LIB_EXE (check_shared_lib.py finds the step by it).
     "windows": 'python scripts/ci/shard_tests.py run-prebuilt windows ${{ matrix.shard }} "$env:LIB_EXE"',
 }
+# On top of their guard the Windows shards skip on a lane whose diff cannot matter there; `Windows check` then allows
+# those two skips and no other, and needs scope to know.
+SHARD_SKIP = {"windows": f" && !({SHARDS_UNNEEDED})"}
+VERDICT_NEEDS = {"windows-check": ["scope"]}
+VERDICT = {"windows-check": 'skippable=() if [ "$SHARDS_UNNEEDED" = true ]; then skippable=(--allow-skipped '
+                            'windows-shards,windows-lib-shards) fi python3 scripts/ci/check_needs.py "${skippable[@]}" $ROLLUP_EXPECTS'}
 # Every aggregate skips on a same-repo merge-train PR into the release line: merge-train judges its needs
 # itself from the base copy of this workflow (the ROLLUP_EXPECTS ids below).
 TRAIN_SKIP = ("!(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line'"
@@ -258,15 +267,19 @@ def workflow_problems(jobs: dict, st) -> list[str]:
             guard = guard[3:-2].strip()
         # A shard job that needs scope carries !cancelled() itself; its aggregates add their own.
         guard = guard.removeprefix("!cancelled() && ")
+        shard_skip = SHARD_SKIP.get(os_kind, "")
+        if not guard.endswith(shard_skip):
+            out.append(f"{shard_key}: its if must end in the lane skip, exactly")
+        guard = guard.removesuffix(shard_skip)
         if str(agg.get("if", "")).replace(" ", "") != ("${{ !cancelled() && " + guard + " && " + TRAIN_SKIP + " }}").replace(" ", ""):
             out.append(f"{agg_key}: if must be !cancelled(), the shards' own guard and the merge-train skip, exactly")
         for extra in EXTRA_NEEDS.get(agg_key, []):
             if extra == shared_key or extra in UNION_JOBS:
                 # It runs when the build failed too, so a failed part turns it red, never skipped.
-                want_if = "${{ !cancelled() && " + guard + " }}"
+                want_if = "${{ !cancelled() && " + guard + (shard_skip if extra == shared_key else "") + " }}"
                 if str(jobs.get(extra, {}).get("if", "")).replace(" ", "") != want_if.replace(" ", ""):
                     out.append(f"{extra}: if must be !cancelled() and {shard_key}'s guard, exactly")
-            elif str(jobs.get(extra, {}).get("if", "")) != str(shard.get("if", "")):
+            elif str(jobs.get(extra, {}).get("if", "")) != "${{ " + guard + " }}":
                 out.append(f"{extra}: if must equal {shard_key}'s guard")
         if shared_key:
             sj = jobs.get(shared_key) or {}
@@ -293,7 +306,8 @@ def workflow_problems(jobs: dict, st) -> list[str]:
         verdict = [" ".join(l.strip() for l in s.get("run", "").splitlines() if l.strip() and not l.strip().startswith("#"))
                    for s in steps]
         expects = [str((s.get("env") or {}).get("ROLLUP_EXPECTS", "")).split() for s in steps]
-        if verdict != ["python3 scripts/ci/check_needs.py $ROLLUP_EXPECTS"] or expects != [want]:
+        want = [*VERDICT_NEEDS.get(agg_key, []), *want]
+        if verdict != [VERDICT.get(agg_key, "python3 scripts/ci/check_needs.py $ROLLUP_EXPECTS")] or expects != [want]:
             out.append(f"{agg_key}: verdict step {verdict} with ROLLUP_EXPECTS {expects} must pass exactly {want}")
         envs = [s.get("env", {}).get("NEEDS") for s in agg.get("steps", []) if "run" in s]
         if "${{ toJSON(needs) }}" not in envs:

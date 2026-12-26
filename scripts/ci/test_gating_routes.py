@@ -3,12 +3,16 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Per-family routing checks for ci.yml, each with the mutants that prove it can fail: the release
 pull-request jobs, the macOS train jobs, the inline decision, the aggregates' cancel rows, the lane
-label jobs, the post-merge push and dead cache saves. The job sets and the simulation live in
+label jobs, scope's Windows shard decision, the post-merge push and dead cache saves. The job sets and the simulation live in
 gating_ctx.py; the docs-only classification itself stays in test_docs_only_gating.py."""
 from __future__ import annotations
 
+import copy
+import os
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -19,8 +23,10 @@ import cache_writers  # noqa: E402
 from gating_ctx import (  # noqa: E402,F401
     AGGREGATES, BINARY_STEPS, HEAVY_GATE, HEAVY_JUDGED, INLINE, INLINE_DECISION, KEPT, LANE_LABEL,
     MACOS_TRAIN, NOT_ON_PRS, POST_MERGE_PUSH, POST_MERGE_SKIPPED, PUSH_ONLY_WORKFLOWS, RELEASE_PRS,
-    SAVE_FLAGS, SAVING_PUSHES, SKIPPED, as_train, ctx, runs, simulate, step_runs, with_needs,
+    LANE, SAVE_FLAGS, SAVING_PUSHES, SKIPPED, WINDOWS_SHARD_JOBS, as_train, ctx, runs, simulate, step_runs, with_needs,
+    with_scope,
 )
+from test_heavy_train_gating import SHARD_SKIP_LANES, contexts as routes  # noqa: E402
 
 
 def release_pr_errors(jobs: dict) -> list[str]:
@@ -269,6 +275,47 @@ def lane_label_errors(jobs: dict) -> list[str]:
     return errors
 
 
+def label_exists_errors(jobs: dict) -> list[str]:
+    """The os-int-label job is red when a label CI reads is gone: its lookup step, run with a `gh` that knows $KNOWN."""
+    step = next((st for st in jobs["os-int-label"]["steps"] if "/labels/" in str(st.get("run", ""))), None)
+    if step is None:
+        return ["os-int-label: no step looks the labels up"]
+    errors = []
+    with tempfile.TemporaryDirectory() as tmp:
+        gh = Path(tmp, "gh")
+        gh.write_text('#!/bin/sh\nfor l in $KNOWN; do [ "${2##*/}" = "$l" ] && echo "$l" && exit 0; done\necho "HTTP 404"; exit 1\n')
+        gh.chmod(0o755)
+        for known, want in (("os-int windows-shards", 0), ("os-int", 1), ("windows-shards", 1)):
+            env = {"PATH": f"{tmp}:{os.environ['PATH']}", "KNOWN": known, "GITHUB_REPOSITORY": REPO}
+            code = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, capture_output=True).returncode
+            if code != want:
+                errors.append(f"os-int-label: with only the labels '{known}' the lookup exits {code}, not {want}")
+    return errors
+
+
+def windows_decision_errors(jobs: dict) -> list[str]:
+    """scope publishes `windows_shards` from a step of its own that runs on a same-repository lane and nowhere else, and
+    over the whole graph a `false` there takes away the two shard jobs on a lane and nothing anywhere else. What the
+    step runs is not pinned: switching the rule off edits that line alone."""
+    scope = jobs["scope"]
+    m = re.fullmatch(r"\$\{\{ steps\.([\w-]+)\.outputs\.windows_shards \}\}", str((scope.get("outputs") or {}).get("windows_shards", "")))
+    step = next((st for st in scope["steps"] if m and st.get("id") == m.group(1)), None)
+    if step is None or step["id"] == "decide":
+        return ["scope: no output windows_shards published from a step of its own"]
+    errors = []
+    for label, (c, _) in routes().items():
+        lane = label in SHARD_SKIP_LANES
+        if step_runs(step, c) != lane:
+            errors.append(f"scope: {label} {'skips' if lane else 'runs'} the Windows shard decision")
+        today = simulate(jobs, with_scope(c, "success", None), keep_scope=True)
+        for output in ("true", "false"):
+            want = today - WINDOWS_SHARD_JOBS if lane and output == "false" else today
+            got = simulate(jobs, with_scope(c, "success", output), keep_scope=True)
+            if got != want:
+                errors.append(f"scope: {label} with windows_shards {output} changes {sorted(got ^ want)}")
+    return errors
+
+
 def post_merge_errors(jobs: dict) -> list[str]:
     """A release-line push runs everything but POST_MERGE_SKIPPED and NOT_ON_PRS, and the macOS jobs."""
     errors = []
@@ -320,12 +367,27 @@ def main() -> int:
     errors = []
     errors += release_pr_errors(jobs)
     errors += macos_train_errors(jobs)
-    errors += lane_label_errors(jobs)
+    errors += lane_label_errors(jobs) + label_exists_errors(jobs) + windows_decision_errors(jobs)
     errors += post_merge_errors(jobs)
     errors += dead_save_errors(jobs)
+    # The Windows decision's checks must be able to fail: each mutant is caught by the row named beside it.
+    def step_unlaned(j: dict) -> None:
+        for st in j["scope"]["steps"]:
+            if LANE in str(st.get("if", "")):
+                st["if"] = "${{ github.event_name == 'pull_request' }}"
+    for label, mutate, expected in (
+        ("the output missing from scope", lambda j: j["scope"]["outputs"].pop("windows_shards", None),
+         "scope: no output windows_shards published from a step of its own"),
+        ("the decision step loses its lane condition", step_unlaned, "scope: code train runs the Windows shard decision"),
+        ("the lib shards ignore the decision", lambda j: j["windows-lib-shards"].update(
+            {"if": "${{ !cancelled() }}"}), "scope: code PR with windows_shards false changes ['windows-lib-shards']"),
+    ):
+        mutated = copy.deepcopy(jobs)
+        mutate(mutated)
+        if expected not in windows_decision_errors(mutated):
+            errors.append(f"Windows decision self-test: '{label}' was not caught by: {expected}")
     # The macOS cases must be able to fail: each mutant is caught by the case
     # named beside it, not merely by some case.
-    import copy
     # The train gate, with the os-sensitive label's alternative inside it.
     gate = (" && (github.event_name != 'pull_request' || (startsWith(github.head_ref, 'train/')"
             " && github.event.pull_request.head.repo.full_name == github.repository)"
@@ -446,7 +508,6 @@ def main() -> int:
         elif expected not in release_pr_errors(mutated):
             errors.append(f"feature-combos self-test: '{label}' was not caught by: {expected}")
     # The post-merge check must be able to fail: each mutation is caught.
-    import copy
     mutations = {
         "a heavy job loses its post-merge skip": lambda j: j["test"].update(
             {"if": str(j["test"]["if"]).replace(" && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line')", "")}),
@@ -514,7 +575,7 @@ def main() -> int:
     for e in errors:
         print(f"gating-routes: {e}", file=sys.stderr)
     if not errors:
-        print("gating-routes: release, macOS, inline, cancel, lane-label, post-merge and dead-save routes hold")
+        print("gating-routes: release, macOS, inline, cancel, lane-label, Windows decision, post-merge and dead-save routes hold")
     return 1 if errors else 0
 
 

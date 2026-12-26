@@ -7,10 +7,15 @@ A lane pull request whose diff adds or removes a line, in a Rust or TOML file, t
 the keychain or a file lock is OS-sensitive: macOS behaves differently there, and only a merge train ran
 macOS (train 46u: the keychain change to `init` passed its own CI and broke the macOS int shard).
 Docs, a file's name alone, and platform cfg lines do not count.
+
+windows_rows covers the script's other mode, --windows-shards, where names and cfg lines do count
+(docs/design/lane-windows-shards.md).
 """
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,6 +30,85 @@ def diff(path: str, *lines: str) -> str:
     adds = [x for x in lines if x.startswith("+")]
     return (f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n"
             f"@@ -10,{len(lines) - len(adds)} +10,{len(adds)} @@\n" + "\n".join(lines) + "\n")
+
+
+def windows_rows(row, make_pr) -> None:
+    """--windows-shards: which pull requests keep the Windows shards. `false` only when nothing matched."""
+    asks = getattr(osd, "windows_reasons", lambda text, names, labels: ["no such mode"])
+
+    def changed(path: str, line: str) -> bool:
+        return bool(asks(diff(path, line), [path], []))
+
+    def by_path(*paths: str) -> list[str]:
+        return [p for p in paths if asks("", [p], [])]
+
+    # Rule 1: the macOS rule's three scans.
+    row("each macOS scan keeps the Windows shards",
+        [changed("src/a.rs", "+    secret_store::open();"), changed("src/a.rs", "+    child.start_kill();"),
+         changed("src/preview_sandbox/npm.rs", "+    let n = 1;")], [True] * 3)
+    row("a bare Mutex lock does not", changed("src/a.rs", "+    let g = state.lock();"), False)
+    # Rule 2: platform code, an attribute line included, added or removed, in Rust or TOML.
+    platform = ["#[cfg(windows)]", "#[cfg(not(unix))]", "#[cfg(all(test, windows))]", "if cfg!(windows) {",
+                "#[cfg_attr(unix, allow(dead_code))]", '#[cfg(target_os = "linux")]', '#[cfg(target_family = "wasm")]',
+                '#[cfg(target_env = "msvc")]', "use std::os::fd::AsFd;", "use windows_sys::Win32;", "win_acl::owner_only(p)?;",
+                "private_fs::create(p)?;"]
+    row("each platform word keeps them", [w for w in platform if not changed("src/a.rs", f"+{w}")], [])
+    row("a removed platform line does too", changed("src/a.rs", "-#[cfg(windows)]"), True)
+    row("so does a TOML target table", changed("deny.toml", "+[target.'cfg(windows)'.x]"), True)
+    row("a platform near miss does not",
+        [w for w in ('#[cfg(feature = "webui")]', "let unix_time = now();", "// on windows this differs", "use std::ops::Add;")
+         if changed("src/a.rs", f"+{w}")], [])
+    row("nor does the same line in markdown", changed("README.md", "+#[cfg(windows)]"), False)
+    # Rule 3: a word in a Rust file's path, bounded.
+    named = ["src/lock/mod.rs", "src/decisions_lock_tests.rs", "src/locks.rs", "src/reload_retry.rs", "tests/a-windows.rs",
+             "src/win_acl.rs", "src/private_fs/io.rs", "lock.rs"]
+    row("each path word keeps them", by_path(*named), named)
+    row("a path near miss does not", by_path("src/clock.rs", "src/blocks.rs", "src/reloaded.rs", "src/windowsill.rs",
+                                               "docs/lock.md", "src/lock/data.json"), [])
+    # Rule 4: what builds or runs the shards.
+    builds = ["Cargo.toml", "crates/x/Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml", ".cargo/config.toml",
+              ".github/workflows/ci.yml", "scripts/ci/shard_tests.py", "scripts/ci/check_needs.py",
+              "scripts/ci/os_sensitive_diff.py", "scripts/ci/windows-privileged-rows.ps1"]
+    row("each build or runner file keeps them", by_path(*builds), builds)
+    row("a build near miss does not", by_path("src/rebuild.rs", "docs/Cargo.toml.md", ".github/workflows/feature-combos.yml",
+                                                "scripts/ci/test_shard_tests.py", "scripts/dev/windows-x.ps1",
+                                                "scripts/ci/check_x.py"), [])
+    # Rule 5: by hand.
+    row("each of three labels keeps them", [bool(asks("", [], [x])) for x in ("windows-shards", "os-sensitive", "os-int")], [True] * 3)
+    row("another label does not", asks("", [], ["windows-shards-x", "os-int-not", "no-changelog"]), [])
+
+    # The command, over the merge commit as CI has it.
+    def decide(repo: str, second: str, labels: str = "[]", base: str = "HEAD^1", env: dict | None = None) -> tuple[bool, str]:
+        """(exit 0, what lands in the job's output file)."""
+        r = subprocess.run([sys.executable, str(Path(osd.__file__)), "--windows-shards", "--repo", repo, "--base", base,
+                            "--head", "HEAD", "--labels", labels, "--expect-second-parent", second],
+                           capture_output=True, text=True, env={**os.environ, **(env or {})})
+        return r.returncode == 0, r.stdout
+
+    yes, no = (True, "windows_shards=true\n"), (True, "windows_shards=false\n")
+    fn = b"fn f() {}\n"
+    plain = make_pr({"b.rs": fn, "README.md": b"windows\n"})
+    row("a plain change prints false", decide(*plain), no)
+    row("a label prints true", decide(*plain, labels='["windows-shards"]'), yes)
+    row("a removed line counts", decide(*make_pr({"b.rs": fn}, base={"b.rs": b"#[cfg(unix)]\n" + fn})), yes)
+    # What only the name list sees: git shows no changed line for the first three.
+    row("a pure rename counts under its old path", decide(*make_pr({"b.rs": fn, "lock.rs": None}, base={"lock.rs": fn})), yes)
+    row("and under its new path", decide(*make_pr({"lock.rs": fn, "b.rs": None}, base={"b.rs": fn})), yes)
+    row("a mode-only change counts", decide(*make_pr({}, base={"reload.rs": fn}, executable=("reload.rs",))), yes)
+    row("an emptied file counts", decide(*make_pr({"build.rs": b""}, base={"build.rs": fn})), yes)
+    # The two faults only a Windows shard showed in ten days, as small diffs: d561fbe2c and 05e2c78a7.
+    row("d561fbe2c keeps the shards", decide(*make_pr({"src/capability/backend_reload_roots.rs": fn})), yes)
+    row("05e2c78a7 keeps the shards", decide(*make_pr({"src/gateway/ui/decisions_lock_tests.rs": fn})), yes)
+    # No answer is never `false`: exit non-zero, nothing printed.
+    row("an unreadable base gives no answer", decide(*plain, base="no-such-ref"), (False, ""))
+    row("a checkout that is not the merge gives no answer", decide(plain[0], "0" * 40), (False, ""))
+    for failing in ("--unified=0", "--name-only"):
+        with tempfile.TemporaryDirectory() as shim:
+            git = Path(shim, "git")
+            git.write_text(f'#!/bin/sh\ncase " $* " in *" {failing} "*) exit 128;; esac\nexec "{shutil.which("git")}" "$@"\n')
+            git.chmod(0o755)
+            row(f"a failed git diff {failing} gives no answer",
+                decide(*plain, env={"PATH": f"{shim}:{os.environ['PATH']}"}), (False, ""))
 
 
 def main() -> int:
@@ -109,17 +193,26 @@ def main() -> int:
 
     # The command line, against real repositories shaped like GitHub's pull request merge ref: the base moves on, the
     # pull request's commits are merged into it with --no-ff, HEAD is that merge and HEAD^1 the base it was cut from.
-    def make_pr(pr_files: dict[str, bytes], base_moves: dict[str, bytes] | None = None) -> tuple[str, str]:
-        """(repo dir, the pull request's head sha) with HEAD checked out at the merge commit."""
+    def make_pr(pr_files: dict[str, bytes | None], base_moves: dict[str, bytes] | None = None,
+                base: dict[str, bytes] | None = None, executable: tuple = ()) -> tuple[str, str]:
+        """(repo dir, the pull request's head sha) with HEAD checked out at the merge commit. `base` is there before
+        the pull request; a None in `pr_files` deletes a file, `executable` changes only a file's mode."""
         tmp = tempfile.mkdtemp()
         def git(*a: str) -> str:
             return subprocess.run(["git", "-C", tmp, "-c", "user.email=t@t", "-c", "user.name=t", *a],
                                   check=True, capture_output=True, text=True).stdout.strip()
         git("init", "-q", "-b", "base")
-        (Path(tmp) / "a.rs").write_text("fn a() {}\n"); git("add", "."); git("commit", "-q", "-m", "base")
+        (Path(tmp) / "a.rs").write_text("fn a() {}\n")
+        for name, data in (base or {}).items():
+            (Path(tmp) / name).write_bytes(data)
+        git("add", "."); git("commit", "-q", "-m", "base")
         git("checkout", "-q", "-b", "pr")
         for name, data in pr_files.items():
-            (Path(tmp) / name).write_bytes(data)
+            path = Path(tmp) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.unlink() if data is None else path.write_bytes(data)
+        for name in executable:
+            (Path(tmp) / name).chmod(0o755)
         git("add", "."); git("commit", "-q", "-m", "pr")
         head = git("rev-parse", "HEAD")
         git("checkout", "-q", "base")
@@ -239,6 +332,8 @@ def main() -> int:
     row("the command exits 1 naming os-sensitive on an unlabelled OS-process hit, 0 when labelled",
         (cli.returncode, "--add-label os-sensitive" in cli.stdout, run_cli(repo, pr_head, '["os-sensitive"]').returncode),
         (1, True, 0))
+
+    windows_rows(row, make_pr)
 
     for e in errors:
         print(f"os-sensitive-diff: {e}")
