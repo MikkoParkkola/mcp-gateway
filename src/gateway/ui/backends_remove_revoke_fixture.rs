@@ -72,7 +72,7 @@ async fn revoke(State(p): State<Provider>, Form(form): Form<Fields>) -> Response
     match answer {
         Answer::Ok => StatusCode::OK.into_response(),
         Answer::Refuse => (
-            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": "server_error", "error_description": "body-never-logged"})),
         )
             .into_response(),
