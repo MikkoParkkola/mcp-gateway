@@ -660,6 +660,8 @@ fn build_success_tool_result(capability: &CapabilityDefinition, result: Value) -
 
 #[path = "backend_listing.rs"]
 mod listing;
+#[cfg(all(test, feature = "webui"))]
+pub(crate) use listing::catalogue_copies;
 #[cfg(test)]
 pub(crate) use listing::listing_watches_started;
 #[path = "backend_loading.rs"]
