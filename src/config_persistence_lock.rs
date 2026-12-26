@@ -21,7 +21,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 use super::journal::Recovered;
@@ -383,13 +383,12 @@ async fn lock_with(
 ) -> crate::Result<Result<Locked, NotLocked>> {
     let root = config;
     let config = config.to_path_buf();
-    let waiting = Arc::new(AtomicBool::new(true));
-    let _cancel = StopWaiting(Arc::clone(&waiting));
+    let (_cancel, waiting) = while_awaited();
     off_runtime(Some(root), move || {
         if matches!(preflight, Preflight::Loads) && !super::journal::exists(&config) {
             super::load_existing_or_default(&config)?;
         }
-        Ok(acquire(&config, deadline, recovery, &|| waiting.load(SeqCst), |_| {}))
+        Ok(acquire(&config, deadline, recovery, &waiting, |_| {}))
     })
     .await
     .unwrap_or_else(|why| {
@@ -404,13 +403,12 @@ async fn lock_with(
     })
 }
 
-/// Tells the locking thread to stop waiting once its caller is gone.
-struct StopWaiting(Arc<AtomicBool>);
-
-impl Drop for StopWaiting {
-    fn drop(&mut self) {
-        self.0.store(false, SeqCst);
-    }
+/// A token for the caller to keep, and the locking thread's question before each further wait:
+/// does the caller still keep it?
+pub(crate) fn while_awaited() -> (Arc<()>, impl Fn() -> bool + Send + 'static) {
+    let kept = Arc::new(());
+    let caller = Arc::downgrade(&kept);
+    (kept, move || caller.strong_count() > 0)
 }
 
 /// Recover a pending replace journal under a lock already held: what [`lock_config`] does while
@@ -444,34 +442,49 @@ fn acquire(
     let dangling = std::fs::symlink_metadata(config).is_ok_and(|m| m.file_type().is_symlink())
         && std::fs::metadata(config).is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
     let lock = lock_path(&target);
+    let held = wait_for(&lock, deadline, waiting, on_wait, || {
+        try_once(config, &lock, Owners::UserOrRoot)
+    })?;
+    let mut locked = Locked {
+        target,
+        held,
+        recovered: Recovered::Nothing,
+        journal_pending: false,
+        dangling,
+        existed: false,
+    };
+    match recovery {
+        Recovery::OnAcquire => recover_held(&mut locked)?,
+        Recovery::Deferred => {
+            locked.journal_pending = super::journal::exists(&locked.target);
+        }
+    }
+    locked.existed = std::fs::symlink_metadata(&locked.target).is_ok();
+    Ok(locked)
+}
+
+/// The one wait for a config lock, exclusive or shared: `attempt` every [`POLL`] until it takes
+/// the lock, as [`acquire`] describes.
+fn wait_for<T>(
+    lock: &Path,
+    deadline: Instant,
+    waiting: &dyn Fn() -> bool,
+    on_wait: impl FnOnce(&Path),
+    mut attempt: impl FnMut() -> Result<Option<T>, NotLocked>,
+) -> Result<T, NotLocked> {
     let mut on_wait = Some(on_wait);
     // Test-only: counts this caller as a waiter once it finds the lock held.
     #[cfg(test)]
     let mut counted = Waiting::default();
     loop {
-        if let Some(held) = try_once(config, &lock, Owners::UserOrRoot)? {
-            let mut locked = Locked {
-                target,
-                held,
-                recovered: Recovered::Nothing,
-                journal_pending: false,
-                dangling,
-                existed: false,
-            };
-            match recovery {
-                Recovery::OnAcquire => recover_held(&mut locked)?,
-                Recovery::Deferred => {
-                    locked.journal_pending = super::journal::exists(&locked.target);
-                }
-            }
-            locked.existed = std::fs::symlink_metadata(&locked.target).is_ok();
-            return Ok(locked);
+        if let Some(held) = attempt()? {
+            return Ok(held);
         }
         if let Some(say) = on_wait.take() {
-            say(&lock);
+            say(lock);
         }
         #[cfg(test)]
-        counted.start(&lock);
+        counted.start(lock);
         if !waiting() || Instant::now() >= deadline {
             return Err(NotLocked::Busy);
         }
@@ -680,6 +693,10 @@ pub(crate) fn lock_config_blocking_deferred(
     acquire(config, deadline, Recovery::Deferred, &|| true, on_wait)
 }
 
+#[path = "config_persistence_lock_no_writer.rs"]
+mod no_writer;
+pub(crate) use no_writer::{NoWriter, SharedLock, no_writer};
+
 #[path = "config_persistence_lock_reader.rs"]
 mod reader;
 #[cfg(test)]
@@ -766,6 +783,11 @@ mod reader_gate_tests;
 #[cfg(test)]
 #[path = "config_persistence_lock_keep_tests.rs"]
 mod keep_tests;
+
+#[cfg(tp3)]
+#[cfg(all(test, unix))]
+#[path = "config_persistence_lock_read_only_tests.rs"]
+mod read_only_tests;
 
 /// Dispatch an already held lock without recursively acquiring it.
 pub(crate) fn dispatch_journal(
