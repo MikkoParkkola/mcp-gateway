@@ -754,10 +754,9 @@ gateway answers on this machine only, and starts a new, empty store.
 sudo useradd -r -d /var/lib/mcp-gateway -s /usr/sbin/nologin mcp-gateway
 sudo cp target/release/mcp-gateway /usr/local/bin/
 sudo install -d -m 700 -o mcp-gateway -g mcp-gateway /etc/mcp-gateway /var/lib/mcp-gateway
-# As the service user, in its home: the admin token file stays there, the config moves.
+# As the service user, so that it can read the config and the admin token file.
 sudo -H -u mcp-gateway /usr/local/bin/mcp-gateway init --profile local \
-  --output /var/lib/mcp-gateway/gateway.yaml
-sudo mv /var/lib/mcp-gateway/gateway.yaml /var/lib/mcp-gateway/capabilities /etc/mcp-gateway/
+  --output /etc/mcp-gateway/gateway.yaml
 sudo cp deploy/single-node/mcp-gateway.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now mcp-gateway
