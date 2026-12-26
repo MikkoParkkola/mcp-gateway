@@ -85,6 +85,10 @@ and data paths absent or masked), drops every capability, sets resource limits a
 filter, and runs the command with no network. Before the command starts, the package fetch reaches the package
 registries only, through an allowlist proxy the gateway starts for that one preview.
 
+On macOS, Seatbelt (`sandbox-exec`) holds the command instead of namespaces; what it allows and
+what it cannot stop is in
+[ADR-027](docs/adr/ADR-027-preview-sandbox.md#macos-seatbelt-two-profiles-escapees-inherit-no-network).
+
 Each preview is bounded. Fetching the package and running the server get 30 seconds together.
 The server's answers may carry at most 4 MiB each and 8 MiB in all. The home is deleted when the
 preview ends, and every package cache lives in it, so nothing persists from one preview to the
@@ -95,7 +99,7 @@ A `uvx` server is not previewed yet: the preview is refused with "uvx previews a
 this build".
 
 Memory is bounded at 4 GiB. On Linux that is a hard per-process limit (`RLIMIT_AS`). macOS
-refuses that limit, so once macOS previews are enabled the bound is kept by polling instead: every
+refuses that limit, so there the bound is kept by polling instead: every
 100 ms the gateway adds up the physical memory of the preview's process group and stops the whole
 group when the total passes 4 GiB. Between two polls a fast allocation can go over the bound
 briefly, and a process that left the preview's process group is not counted.
@@ -109,7 +113,7 @@ ignores that signal, or one that sleeps, keeps running, without network and with
 files, until it is ended (for example with Activity Monitor). Restarting the gateway does not
 promise to find it, and logging out ends it only if macOS ends your processes then.
 
-On macOS, once enabled, the preview's home is a 1 GiB disk image that the gateway attaches for
+On macOS the preview's home is a 1 GiB disk image that the gateway attaches for
 that preview and detaches afterwards; a preview starts only with at least 3 GiB free on the
 volume at that moment. If the gateway itself ends while a preview runs, or a teardown cannot
 finish, the image can stay attached and its folder stays under the preview root. The next gateway
@@ -137,8 +141,9 @@ be added without a preview:
   the host's hardening forbids user namespaces, and the gateway does not ask to change it.
 - **Containers** (Docker, Podman defaults): the container's seccomp profile denies new
   namespaces, so the sandbox cannot nest. Preview from a host install.
-- **macOS**: refused until its sandbox (a Seatbelt profile) lands, planned for 4.0.1.
-  On macOS, Python servers cannot be previewed in 4.0.0; they can still be added without a
+- **macOS 14 and earlier**: previews need macOS 15 or later, because older systems lack the call that
+  ends a preview's processes without risk of ending another program's.
+- **Python servers on macOS**: they cannot be previewed in 4.0.0; they can still be added without a
   preview.
 - **Windows**: no sandbox in 4.0.0.
 
