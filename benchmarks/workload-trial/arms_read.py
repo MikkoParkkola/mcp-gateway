@@ -10,10 +10,12 @@ against 3.5.0 on the slow kind of machine? Fixed before the run:
    review as one change, on this result. Otherwise it is dropped for good.
 2. The limit is "met" on this machine only if the upper end of set/3.5.0 is at
    most 1.05 for P50 and at most 1.10 for P99. It is "over" if a lower end is
-   above its limit, and "not settled" in every other case.
+   above its limit, and "not settled" in every other case. After "not settled"
+   there is no further run: the final graded test decides.
 3. Only this run's times count. Nothing of an earlier run is added.
-4. 576 rounds: 4 jobs of 144. By the spread of the slow block of run
-   51910037020 (kept/3.5.1) this gives about 1.4 points either side on P50.
+4. 1152 rounds: 8 jobs of 144. By the spread of the slow block of run
+   51910037020 (kept/3.5.1) this gives about 1.0 point either side on P50, and
+   about 80 % chance of an upper end below 1.05 if the true ratio is 1.035.
    Each round's ratio is taken inside its own job, then all are read together.
    A job's times are read whole or not at all; with one missing there is no
    verdict.
@@ -29,7 +31,7 @@ import json
 import pathlib
 import sys
 
-ROUNDS = 576
+ROUNDS = 1152
 FAST_BELOW_MS = 0.25
 P50_LIMIT, P99_LIMIT = 1.05, 1.10
 
