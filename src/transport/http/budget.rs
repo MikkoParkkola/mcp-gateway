@@ -147,10 +147,8 @@ impl ByteBudget {
 
     /// The whole of `response`'s body, refused past either budget.
     pub(crate) async fn read(self: &Arc<Self>, response: reqwest::Response) -> Result<Bytes> {
-        self.read_or(response, |e| {
-            safe_request_error("Failed to read response", &e)
-        })
-        .await
+        let broken = |e| safe_request_error("Failed to read response", &e);
+        self.read_or(response, broken).await
     }
 
     /// [`Self::read`], with `broken` naming a body that failed on the way.
