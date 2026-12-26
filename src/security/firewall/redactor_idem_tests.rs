@@ -54,6 +54,23 @@ fn i1_each_scheme_in_text_a_key_and_an_array_value_is_stable() {
     }
 }
 
+/// Escaped and plain slashes mixed, and more backslashes than the writer's
+/// short-run limit: the barrier space is still written, so pass two agrees.
+#[test]
+fn i1b_a_prefix_with_mixed_slashes_is_stable() {
+    let (bearer, token) = (bearer(), "t".repeat(20));
+    let long = r"\".repeat(80);
+    for slashes in [r"\//", r"/\/", &format!("{long}//"), &format!("/{long}/")] {
+        for text in [
+            format!("redis:{slashes}{bearer}"),
+            format!(r#"["redis:{slashes}","{bearer}"]"#),
+        ] {
+            let once = assert_stable(&text, &token);
+            assert!(once.contains(&format!(" {MARK}")), "no barrier: {once}");
+        }
+    }
+}
+
 #[test]
 fn i2_a_header_line_is_byte_identical_to_today() {
     // A space already precedes the span, so no barrier is written.

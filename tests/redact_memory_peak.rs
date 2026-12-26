@@ -124,4 +124,10 @@ fn redaction_over_the_cap_stays_within_its_stated_memory() {
         work <= 9 * len + slack,
         "escaped-key working memory {work} over 9x {len}"
     );
+    let mut answer = json!(doc);
+    redactor.scan_and_redact(&mut answer);
+    assert!(
+        answer.as_str().is_some_and(|text| !text.contains(&value)),
+        "the secret in the escaped key is still readable"
+    );
 }
