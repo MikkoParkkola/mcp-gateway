@@ -63,7 +63,12 @@ fn forwarded_for(headers: &HeaderMap, config: &CallerIdentityConfig) -> Option<I
     for line in headers.get_all("x-forwarded-for").iter().rev() {
         for entry in line.as_bytes().rsplit(|byte| *byte == b',') {
             let entry = std::str::from_utf8(entry).ok()?.trim();
-            let ip = entry
+            // Some proxies write an IPv6 address in brackets, without a port.
+            let bare = entry
+                .strip_prefix('[')
+                .and_then(|entry| entry.strip_suffix(']'))
+                .unwrap_or(entry);
+            let ip = bare
                 .parse::<IpAddr>()
                 .or_else(|_| entry.parse::<SocketAddr>().map(|address| address.ip()))
                 .ok()?;

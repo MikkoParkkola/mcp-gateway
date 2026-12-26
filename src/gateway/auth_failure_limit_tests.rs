@@ -413,6 +413,20 @@ async fn forwarded_ipv6_neighbours_in_one_64_share_a_count() {
 }
 
 #[tokio::test]
+async fn a_bracketed_ipv6_client_has_its_own_count() {
+    let (state, _dir) = protected(None).await;
+    trust(&state, &[PROXY]);
+    let client = "[2001:db8:5::1]";
+    for n in 0..10 {
+        assert_eq!(forwarded(&state, PROXY, client, &wrong(n)).await, REFUSED);
+    }
+    let bare = "2001:db8:5::1";
+    assert_eq!(forwarded(&state, PROXY, bare, &wrong(10)).await, LIMITED);
+    let other = "[2001:db8:6::1]";
+    assert_eq!(forwarded(&state, PROXY, other, &wrong(10)).await, REFUSED);
+}
+
+#[tokio::test]
 async fn loopback_is_limited_too() {
     let (state, _dir) = protected(None).await;
     block(&state, "127.0.0.1").await;
@@ -428,6 +442,35 @@ async fn a_wrong_agent_token_counts_on_a_public_path() {
         let status = login(&state, PEER, &guess).await;
         assert_eq!(status, if n < 10 { REFUSED } else { LIMITED }, "guess {n}");
     }
+}
+
+/// With authentication off, the agent layer alone decides who gets in.
+#[tokio::test]
+async fn agent_guesses_are_limited_with_authentication_off() {
+    let (state, _dir) = with_agents(None).await;
+    let mut config = (*state.live_config.get()).clone();
+    config.auth.enabled = false;
+    state.live_config.set(config);
+    let expires_at = now() + 3600;
+    let known = agent_token(AGENT_SECRET, expires_at);
+    assert_eq!(login(&state, PEER, &known).await, StatusCode::OK);
+    for n in 0..11 {
+        let expired = agent_token(AGENT_SECRET, now() - 3600 - n);
+        assert_eq!(login(&state, PEER, &expired).await, REFUSED, "expired {n}");
+    }
+    let guess = |n: usize| agent_token(&wrong(n).repeat(2), expires_at);
+    for n in 0..10 {
+        assert_eq!(login(&state, PEER, &guess(n)).await, REFUSED, "guess {n}");
+    }
+    let refused = send(&state, post(PEER, &[], &guess(10))).await;
+    assert_eq!(refused.status(), LIMITED);
+    assert_eq!(
+        refused.headers().get(header::RETRY_AFTER),
+        Some(&HeaderValue::from_static("60"))
+    );
+    let new = agent_token(AGENT_SECRET, expires_at + 1);
+    assert_eq!(login(&state, PEER, &new).await, LIMITED);
+    assert_eq!(login(&state, PEER, &known).await, StatusCode::OK);
 }
 
 /// Old company tokens carrying the signature of another one: their age is no
@@ -566,6 +609,21 @@ async fn expired_credentials_do_not_block() {
     }
     let agent = agent_token(AGENT_SECRET, now() + 3600);
     assert_eq!(login(&agents, PEER, &agent).await, StatusCode::OK);
+}
+
+/// The gateway accepted these keys, so they are no guesses, though the agent
+/// layer behind it wants an agent token and refuses them.
+#[tokio::test]
+async fn valid_keys_the_agent_layer_refuses_do_not_block() {
+    let (state, _dir) = with_agents(None).await;
+    let mut config = (*state.live_config.get()).clone();
+    config.auth = auth(&["/mcp"], (0..11).map(|n| key(&wrong(n))).collect());
+    state.live_config.set(config);
+    for n in 0..11 {
+        assert_eq!(login(&state, PEER, &wrong(n)).await, REFUSED, "key {n}");
+    }
+    let agent = agent_token(AGENT_SECRET, now() + 3600);
+    assert_eq!(login(&state, PEER, &agent).await, StatusCode::OK);
 }
 
 #[tokio::test]
