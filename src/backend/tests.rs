@@ -39,6 +39,8 @@ pub(crate) mod login_window;
 #[cfg(tp3)]
 mod metric_label;
 #[cfg(tp3)]
+mod oauth_client_refs;
+#[cfg(tp3)]
 mod per_identity_catalogue;
 #[cfg(tp3)]
 mod race_rows;

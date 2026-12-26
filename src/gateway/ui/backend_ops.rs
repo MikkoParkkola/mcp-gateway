@@ -765,5 +765,10 @@ mod backend_add_tests;
 
 #[cfg(tp3)]
 #[cfg(test)]
+#[path = "backend_add_google_tests.rs"]
+mod backend_add_google_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
 #[path = "backend_ops_credential_tests.rs"]
 mod credential_tests;

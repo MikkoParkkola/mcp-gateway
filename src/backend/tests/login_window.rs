@@ -43,6 +43,19 @@ impl Browser {
         })
         .await
     }
+
+    /// The seam that keeps a backend's tokens in `dir` and opens this browser.
+    pub(crate) fn seam(self: &Arc<Self>, dir: &std::path::Path) -> OAuthTestSeam {
+        let seen = Arc::clone(self);
+        OAuthTestSeam {
+            storage_dir: dir.to_path_buf(),
+            open_browser: Arc::new(move |url: &str| {
+                seen.opened.lock().unwrap().push(url.to_string());
+                seen.signal.notify_waiters();
+                true
+            }),
+        }
+    }
 }
 
 /// Bounds a wait, so a regression fails at its assertion instead of hanging.
@@ -158,15 +171,7 @@ pub(crate) fn login_backend_with(
         &crate::config::FailsafeConfig::default(),
         Duration::from_secs(60),
     ));
-    let seen = Arc::clone(browser);
-    *backend.oauth_test_seam.lock() = Some(OAuthTestSeam {
-        storage_dir: dir.to_path_buf(),
-        open_browser: Arc::new(move |url: &str| {
-            seen.opened.lock().unwrap().push(url.to_string());
-            seen.signal.notify_waiters();
-            true
-        }),
-    });
+    *backend.oauth_test_seam.lock() = Some(browser.seam(dir));
     backend
 }
 

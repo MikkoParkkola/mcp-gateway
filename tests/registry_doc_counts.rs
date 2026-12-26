@@ -55,6 +55,32 @@ fn documented_server_counts_match_the_registry() {
     }
 }
 
+/// The Google examples show the Calendar entry as `add google-calendar` writes
+/// it. They named `mcp.googleapis.com/mcp`, which is no Google endpoint.
+#[test]
+fn the_google_examples_show_the_entry_add_writes() {
+    for (doc, text) in [
+        (
+            "docs/REMOTE_BACKENDS.md",
+            include_str!("../docs/REMOTE_BACKENDS.md"),
+        ),
+        (
+            "examples/gateway-full.yaml",
+            include_str!("../examples/gateway-full.yaml"),
+        ),
+    ] {
+        assert!(!text.contains("//mcp.googleapis.com/mcp"), "{doc}");
+        for line in [
+            "google-calendar:",
+            "http_url: \"https://calendarmcp.googleapis.com/mcp/v1\"",
+            "client_id: \"${GOOGLE_MCP_CLIENT_ID}\"",
+            "client_secret: \"${GOOGLE_MCP_CLIENT_SECRET}\"",
+        ] {
+            assert!(text.contains(line), "{doc} lacks: {line}");
+        }
+    }
+}
+
 #[test]
 fn the_count_reader_reads_the_number_before_the_claim() {
     assert_eq!(
