@@ -66,6 +66,7 @@ async fn removing_a_server_revokes_refresh_then_access() {
         "{}",
         reply.body
     );
+    assert!(!reply.note().contains("still open"), "{}", reply.body);
 }
 
 #[tokio::test]

@@ -111,6 +111,37 @@ async fn a_sign_in_cancelled_by_removal_is_revoked() {
     assert!(server.stored().is_none());
 }
 
+/// Remove `server` while the dashboard's sign-in of it has its link out.
+async fn removed_with_the_dashboard_sign_in_open(server: &Server) -> String {
+    let rig = Rig::new(&[server]).await;
+    let started = rig.start_sign_in(server.name).await;
+    let link = started["authorization_url"].as_str().unwrap_or_default();
+    assert_ne!(link, "", "the sign-in starts: {started}");
+    let reply = rig.delete(server.name).await;
+    assert_eq!(reply.status, axum::http::StatusCode::OK, "{}", reply.body);
+    reply.note()
+}
+
+#[tokio::test]
+async fn removal_says_a_sign_in_was_open_beside_the_end_of_the_saved_one() {
+    let server = Server::new("open-second").await;
+    server.sign_in();
+    let note = removed_with_the_dashboard_sign_in_open(&server).await;
+    assert!(
+        note.contains("access at the provider has ended"),
+        "the saved sign-in: {note}"
+    );
+    assert!(note.contains("was still open"), "the open one: {note}");
+}
+
+#[tokio::test]
+async fn removal_says_a_sign_in_was_open_when_none_was_saved() {
+    let server = Server::new("open-first").await;
+    let note = removed_with_the_dashboard_sign_in_open(&server).await;
+    assert!(note.contains("was still open"), "{note}");
+    assert!(!note.contains("has ended"), "nothing was ended: {note}");
+}
+
 /// Guard: the name is free again, and its new sign-in is saved.
 #[tokio::test]
 async fn a_server_added_again_under_the_same_name_can_sign_in() {
