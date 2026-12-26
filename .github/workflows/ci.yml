@@ -120,7 +120,7 @@ jobs:
           cargo check --lib --bins --examples --features sandbox-fixtures 2>&1 | tee "$RUNNER_TEMP/door.txt"
       # The test profile turns the library's own rows on, so clippy reads them.
       - name: Clippy on the library, its rows and the macOS integration rows
-        if: ${{ !cancelled() && inputs.run != 'ends' && inputs.run != 'switch' }}
+        if: ${{ !cancelled() && inputs.run != 'ends' }}
         timeout-minutes: 60
         run: |
           # Each runs whatever the one before it found.
@@ -176,6 +176,8 @@ jobs:
             echo "PREVIEW_ROWS_NPX=/opt/homebrew/bin/npx:$keg/bin/npx:$nvm/bin/npx:/usr/local/bin/npx"
             echo "PREVIEW_ROWS_NPMRC=${npmrcs#:}"
             echo "PREVIEW_SANDBOX_REQUIRED=1"
+            # A row that cannot run here fails; it does not skip itself.
+            echo "TESTS_REQUIRE_ALL=1"
           } >> "$GITHUB_ENV"
       # A filter that matched no test proves nothing, so zero passes is red.
       - name: The preview's own rows, part 1
@@ -215,6 +217,7 @@ jobs:
           cargo test --lib -- gateway::ui::preview::command::tests:: 2>&1 | tee "$RUNNER_TEMP/route.txt"
           grep -E '::a_failed_image_create_answers_422_with_the_tools_reason \.\.\. ok$' "$RUNNER_TEMP/route.txt"
           grep -E '::a_surviving_watchdog_answers_500_and_keeps_the_home \.\.\. ok$' "$RUNNER_TEMP/route.txt"
+          grep -E '::a_detach_past_the_limit_still_names_the_processes \.\.\. ok$' "$RUNNER_TEMP/route.txt"
       # Why a preview's end is unclean: the first row to meet it, then all of
       # them, one process a round so a home kept by one cannot fail the next.
       # Each round is counted; none is run again to make it pass.
@@ -278,6 +281,7 @@ jobs:
             a_caller_that_leaves_after_the_fetch_starts_no_run \
             a_finished_fetch_closes_its_credential_before_the_run \
             a_failed_fetch_closes_its_credential_too \
+            an_escapee_from_one_fetch_cannot_use_the_proxy_in_the_next \
             a_survivor_refuses_the_run_and_is_listed_by_pid \
             a_dropped_start_ends_its_fetch_at_once \
             a_dropped_start_leaves_the_queue_for_the_slot \
@@ -332,6 +336,7 @@ jobs:
           save-if: false
       - name: The pins, part 2
         env:
+          TESTS_REQUIRE_ALL: "1"
           MCP_GATEWAY_TEST_PART: "2"
         run: |
           set -o pipefail
@@ -345,15 +350,6 @@ jobs:
           set -o pipefail
           cargo test --lib -- fs_read_population 2>&1 | tee "$RUNNER_TEMP/files.txt"
           grep -E '^test result: ok\. [1-9]' "$RUNNER_TEMP/files.txt"
-      # The part is built already; the route reads a preview's end.
-      - name: The preview route's rows, part 3
-        if: ${{ !cancelled() }}
-        env:
-          MCP_GATEWAY_TEST_PART: "3"
-        run: |
-          set -o pipefail
-          cargo test --lib -- gateway::ui::preview::command::tests:: 2>&1 | tee "$RUNNER_TEMP/route.txt"
-          grep -E '::a_detach_past_the_limit_still_names_the_processes \.\.\. ok$' "$RUNNER_TEMP/route.txt"
 
   # What a user's Mac compiles, with no test build to hide unused code.
   compile:
