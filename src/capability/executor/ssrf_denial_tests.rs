@@ -225,6 +225,7 @@ async fn a_single_attempt_ssrf_denial_records_refused() {
     use crate::gateway::delivery_facts;
     let (client, _lookups) = pinned_client(Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))));
     let health = crate::failsafe::HealthTracker::new("test");
+    #[allow(clippy::disallowed_methods, reason = "this row needs such a body")]
     let body = reqwest::Body::wrap_stream(futures::stream::once(async {
         Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"streamed"))
     }));
