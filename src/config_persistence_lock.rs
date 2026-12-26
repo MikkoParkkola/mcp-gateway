@@ -767,6 +767,11 @@ mod reader_gate_tests;
 #[path = "config_persistence_lock_keep_tests.rs"]
 mod keep_tests;
 
+#[cfg(tp3)]
+#[cfg(all(test, unix))]
+#[path = "config_persistence_lock_read_only_tests.rs"]
+mod read_only_tests;
+
 /// Dispatch an already held lock without recursively acquiring it.
 pub(crate) fn dispatch_journal(
     locked: &Locked,
