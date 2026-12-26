@@ -68,6 +68,9 @@ impl From<&'static server_registry::ServerCatalogEntry> for RegistryEntryJson {
                 server_registry::Auth::None => "none".to_string(),
                 server_registry::Auth::EnvVars => format!("env: {}", e.required_env.join(", ")),
                 server_registry::Auth::OAuth => "oauth".to_string(),
+                server_registry::Auth::OAuthClient { .. } => {
+                    format!("oauth ({})", e.required_env.join(", "))
+                }
                 server_registry::Auth::Header { name, .. } => {
                     format!("header: {name} ({})", e.required_env.join(", "))
                 }

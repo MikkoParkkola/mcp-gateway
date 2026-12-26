@@ -183,6 +183,46 @@ async fn one_provider_two_descriptor_ids_stay_separate_accounts() {
     );
 }
 
+/// Two backends may name ONE descriptor: one consent serves both. Each caller
+/// gets their own token on both, never the other caller's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_backends_on_one_descriptor_share_each_callers_own_account() {
+    let custody = custody_with(&[
+        (account_key("alice", WORK), grant(ALICE_WORK_TOKEN, FRESH)),
+        (account_key("bob", WORK), grant(BOB_WORK_TOKEN, FRESH)),
+    ]);
+    let installed = custody.installed();
+    let (_log, meta, dispatches) = gateway(
+        &[
+            ("mail", Bind::Account(WORK)),
+            ("calendar", Bind::Account(WORK)),
+        ],
+        &Descriptors::same(&[WORK]),
+        &installed,
+        &slots(&[("alice", WORK), ("bob", WORK)]),
+    );
+
+    for (who, backend) in [
+        ("alice", "mail"),
+        ("bob", "mail"),
+        ("alice", "calendar"),
+        ("bob", "calendar"),
+    ] {
+        Box::pin(execute(&meta, backend, Some(&identity(who))))
+            .await
+            .unwrap_or_else(|e| panic!("{who} on {backend}: {e}"));
+    }
+
+    let sent: Vec<_> = dispatches
+        .calls()
+        .iter()
+        .map(|call| call.authorization())
+        .collect();
+    let alice = Some(format!("Bearer {ALICE_WORK_TOKEN}"));
+    let bob = Some(format!("Bearer {BOB_WORK_TOKEN}"));
+    assert_eq!(sent, [alice.clone(), bob.clone(), alice, bob]);
+}
+
 /// NO PRINCIPAL, NO ACCOUNT, NO FALLBACK — at the dispatch entry, not at a
 /// resolver helper. A Code Mode call with no verified identity against a managed
 /// backend is refused, and the proof that it did not degrade to a static
