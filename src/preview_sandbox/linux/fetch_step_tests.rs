@@ -3,7 +3,7 @@
 //! Rows for the helper's npm fetch step (R-env, R-lock-cap).
 
 use super::fetch_deadline;
-use crate::preview_sandbox::npm::{self, Install, LOCK_CAP, Start};
+use crate::preview_sandbox::npm::{self, Install, LOCK_CAP};
 
 /// Kills "a variable is added, dropped or changed": the npm environment is
 /// exactly this list, the credential and relay port substituted.
@@ -108,7 +108,7 @@ fn the_run_after_a_fetch_is_the_packages_bin() {
         "@s/pkg@1.2.3",
         &["--flag".into()],
         "/opt/node/bin",
-        Start::Direct,
+        None,
     )
     .expect("run");
     let bin = package
