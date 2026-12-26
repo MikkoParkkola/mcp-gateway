@@ -40,7 +40,7 @@ fn signed(key: &GatewayKeyPair, set: &Value) -> String {
 fn verify(set: &Value) -> Result<String, OidcError> {
     let key = GatewayKeyPair::generate().expect("keypair");
     let jwks = serde_json::to_string(&key.jwks()).expect("jwks");
-    verify_consent_token(&signed(&key, set), &jwks, ISSUER, CLIENT, NONCE)
+    verify_consent_token(&signed(&key, set), &jwks, ISSUER, CLIENT, NONCE).map(|claims| claims.sub)
 }
 
 fn kind(result: Result<String, OidcError>) -> ErrorKind {

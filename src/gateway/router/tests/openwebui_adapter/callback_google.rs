@@ -87,6 +87,18 @@ async fn assert_refused(
     );
 }
 
+/// A first consent (grant 1) that names nobody: nothing is connected, and the
+/// provider ends the access it just gave.
+async fn assert_ended(gw: &Gateway, outcome: &(StatusCode, HeaderMap, String), flow: &Flow) {
+    assert_outcome(outcome, "identity_unverified; the provider has ended");
+    let status = journey_status(gw, ALICE, &flow.id).await;
+    assert_eq!(status["status"], "failed", "{status}");
+    assert_eq!(status["reason"], "identity_unverified", "{status}");
+    let received = gw.fixture.received();
+    let last = received.last().map(|(token, _)| token.as_str());
+    assert_eq!(last, Some("fresh-access-1-9e4a"), "{received:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn google_authorize_url_asks_for_openid_and_a_per_journey_nonce() {
     // GIVEN
@@ -145,7 +157,7 @@ async fn google_consent_without_an_id_token_is_refused() {
     // WHEN
     let (outcome, flow) = consent(&gw, |_| RevokeFixture::google_tokens(1)).await;
     // THEN
-    assert_refused(&gw, &outcome, &flow, "identity_unverified").await;
+    assert_ended(&gw, &outcome, &flow).await;
     assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "absent");
 }
 
@@ -159,7 +171,7 @@ async fn google_consent_with_a_forged_id_token_is_refused() {
     })
     .await;
     // THEN
-    assert_refused(&gw, &outcome, &flow, "identity_unverified").await;
+    assert_ended(&gw, &outcome, &flow).await;
     assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "absent");
 }
 
@@ -175,7 +187,7 @@ async fn google_consent_with_another_journeys_nonce_is_refused() {
     })
     .await;
     // THEN
-    assert_refused(&gw, &outcome, &flow, "identity_unverified").await;
+    assert_ended(&gw, &outcome, &flow).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -188,7 +200,7 @@ async fn google_consent_with_no_nonce_is_refused() {
     })
     .await;
     // THEN
-    assert_refused(&gw, &outcome, &flow, "identity_unverified").await;
+    assert_ended(&gw, &outcome, &flow).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -202,7 +214,7 @@ async fn google_consent_with_an_id_token_for_another_client_is_refused() {
     })
     .await;
     // THEN
-    assert_refused(&gw, &outcome, &flow, "identity_unverified").await;
+    assert_ended(&gw, &outcome, &flow).await;
 }
 
 /// The acceptance row: a reconnect signed in as a different Google account is

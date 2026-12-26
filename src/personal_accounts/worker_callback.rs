@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::CustodyHandle;
+use crate::key_server::email_trust::GoogleDomains;
 use crate::personal_accounts::config::{AccessType, AccountDescriptor};
 use crate::personal_accounts::consent::FenceCause;
 use crate::personal_accounts::provider::{
@@ -28,6 +29,9 @@ use crate::personal_accounts::{
     PersonalAccountStore, ProviderFamily,
 };
 use crate::security::TransparencyLogger;
+
+#[path = "worker_callback_google.rs"]
+mod google;
 
 #[cfg(tp5)]
 #[cfg(test)]
@@ -53,6 +57,8 @@ pub(crate) struct CallbackRequest {
     pub(crate) audit: Option<Arc<TransparencyLogger>>,
     /// Whether a configured server may use the same Google grant.
     pub(crate) google_server: GoogleElsewhere,
+    /// The live domains a Google account must be in.
+    pub(crate) google_domains: GoogleDomains,
 }
 
 /// What the page says. `message` is gateway text built from closed reasons.
@@ -79,16 +85,17 @@ enum Mark {
 
 /// What an abort does with the fresh tokens. Revoking one token at Google
 /// revokes the user's whole grant to the project, the connection they already
-/// had included, so only a disconnect of this account revokes, and then only
-/// when nothing else may depend on the grant. The choice is made after the
+/// had included, so only a disconnect of this account or a consent refused for
+/// who gave it ([`google::ends_access`]) revokes, and then only when nothing
+/// else may depend on the grant. The choice is made after the
 /// code exchange and before any provider revocation request; the callback then
 /// tries to audit it before acting, and a failed audit write does not stop a
 /// revocation.
 #[derive(Clone, Copy)]
 enum Fresh {
     Revoke,
-    /// A disconnect fenced the sign-in, but another entry may hold a grant at
-    /// the same Google project: the tokens are dropped and Google is not asked.
+    /// The tokens should be revoked, but another entry may hold a grant at the
+    /// same Google project: they are dropped and Google is not asked.
     NotSent,
     Drop,
 }
@@ -330,10 +337,15 @@ fn admissible(
     descriptor: &AccountDescriptor,
     tokens: &TokenRefresh,
     identity: ConsentIdentity,
+    started_at: Option<u64>,
+    domains: &GoogleDomains,
 ) -> Result<Option<String>, JourneyReason> {
     let subject = match identity {
         ConsentIdentity::NotRequired => None,
-        ConsentIdentity::Verified(sub) => Some(sub),
+        ConsentIdentity::Verified(claims) => {
+            google::refusal(&claims, started_at, domains).map_or(Ok(()), Err)?;
+            Some(claims.sub)
+        }
         ConsentIdentity::Unverified => return Err(JourneyReason::IdentityUnverified),
     };
     invalid_grant(descriptor, tokens).map_or(Ok(subject), Err)
@@ -597,24 +609,15 @@ where
                 );
             }
         };
-        let abort = |reason, mark| {
-            self.abort_after_exchange(&provider, &journey, reason, mark, Fresh::Drop, &tokens)
-        };
-        let revoke = |reason, fresh| {
-            let mark = Mark::AlreadyRecorded;
+        let revoke = |reason, mark, fresh| {
             self.abort_after_exchange(&provider, &journey, reason, mark, fresh, &tokens)
         };
+        let abort = |reason, mark| revoke(reason, mark, Fresh::Drop);
         // Without a clock we can't know if the journey expired mid-exchange,
         // so the new tokens are discarded and nothing is saved.
         if after.is_err() {
             return Ok(abort(JourneyReason::ProviderUnavailable, Mark::Record).await);
         }
-        // Google must say which account consented, and the grant must have a
-        // shape this account can store; otherwise nothing is saved.
-        let subject = match admissible(descriptor, &tokens, identity) {
-            Ok(subject) => subject,
-            Err(reason) => return Ok(abort(reason, Mark::Record).await),
-        };
         let audit = |action, reason| {
             crate::identity_propagation::audit_identity_propagation(
                 request.audit.as_ref(),
@@ -624,6 +627,18 @@ where
                 None,
                 reason,
             )
+        };
+        // Google must say which account consented, and when, and the grant must
+        // have a shape this account can store; otherwise nothing is saved.
+        let (started, domains) = (journey.admitted.started_at, &request.google_domains);
+        let subject = match admissible(descriptor, &tokens, identity, started, domains) {
+            Ok(subject) => subject,
+            Err(reason) if google::ends_access(reason) => {
+                let (fresh, note) = self.fresh_choice(family, request.google_server).await;
+                let _ = audit("account_grant_refused", Some(note)).await;
+                return Ok(revoke(reason, Mark::Record, fresh).await);
+            }
+            Err(reason) => return Ok(abort(reason, Mark::Record).await),
         };
         if audit("account_grant_attempt", None).await.is_err() {
             return Ok(abort(JourneyReason::AuditUnavailable, Mark::Record).await);
@@ -663,9 +678,9 @@ where
         // under the gate, before any revocation request (the code exchange has
         // already run); the page reports how a revoke went.
         if let FenceCause::Disconnected = cause {
-            let (fresh, note) = self.fenced_choice(family, request.google_server).await;
+            let (fresh, note) = self.fresh_choice(family, request.google_server).await;
             let _ = audit("account_grant_fenced", Some(note)).await;
-            return Ok(revoke(reason, fresh).await);
+            return Ok(revoke(reason, Mark::AlreadyRecorded, fresh).await);
         }
         let _ = audit("account_grant_fenced", Some("drop_fresh_tokens")).await;
         Ok(abort(reason, Mark::AlreadyRecorded).await)
@@ -705,11 +720,11 @@ where
         }
     }
 
-    /// What a disconnect-fenced sign-in does with its fresh tokens, and the
-    /// audit reason that names it: for Google, withhold the revoke while
-    /// another entry or a server may hold a grant, else revoke. Called under
-    /// the gate.
-    async fn fenced_choice(
+    /// What a sign-in whose access should end does with its fresh tokens, and
+    /// the audit reason that names it: for Google, withhold the revoke while
+    /// any account (this one's saved connection too) or a server may hold a
+    /// grant, else revoke. Called under the gate.
+    async fn fresh_choice(
         &self,
         family: ProviderFamily,
         server: GoogleElsewhere,
@@ -727,9 +742,9 @@ where
     /// (H2). It records the reason unless the store already did. Any failure
     /// leaves the user's existing connection alone and just discards the new
     /// tokens, because revoking at Google would kill that connection too.
-    /// The one exception is a fence caused by a disconnect: the account is
-    /// already gone, so the new tokens are revoked (refresh token if there is
-    /// one, else the access token) and the outcome shown on the page, unless
+    /// The exceptions are a fence caused by a disconnect (the account is
+    /// already gone) and a consent refused for who gave it: the new tokens are
+    /// revoked, refresh token first, and the outcome shown on the page, unless
     /// another entry may hold a Google grant, when they are only dropped.
     async fn abort_after_exchange(
         &self,
@@ -744,26 +759,24 @@ where
             // Best effort: the page reports the reason even if the write fails.
             let _ = self.finish(journey, JourneyStatus::Failed, reason).await;
         }
-        match fresh {
-            Fresh::Drop => return journey.page(not_saved(reason)),
+        let text = match fresh {
+            Fresh::Drop => not_saved(reason),
             Fresh::NotSent => {
-                return journey.page(format!(
-                    "{}; nothing was saved. {GOOGLE_NOT_ASKED}",
-                    reason_text(reason)
-                ));
+                let reason = reason_text(reason);
+                format!("{reason}; nothing was saved. {GOOGLE_NOT_ASKED}")
             }
-            Fresh::Revoke => {}
-        }
-        let account = journey.admitted.account_id.as_str();
-        let (token, hint) = tokens.refresh_token.as_ref().map_or(
-            (&tokens.access_token, TokenTypeHint::AccessToken),
-            |refresh| (refresh, TokenTypeHint::RefreshToken),
-        );
-        let revocation = provider.revoke_token(account, token, hint).await;
-        journey.page(format!(
-            "{}; {}",
-            reason_text(reason),
-            revocation_text(revocation)
-        ))
+            Fresh::Revoke => {
+                let account = journey.admitted.account_id.as_str();
+                let refresh = tokens.refresh_token.as_deref();
+                let sent: Vec<_> = refresh
+                    .map(|token| (token, TokenTypeHint::RefreshToken))
+                    .into_iter()
+                    .chain([(tokens.access_token.as_str(), TokenTypeHint::AccessToken)])
+                    .collect();
+                let ended = revocation_text(provider.revoke_each(account, &sent).await);
+                format!("{}; {ended}", reason_text(reason))
+            }
+        };
+        journey.page(google::with_advice(text, reason))
     }
 }

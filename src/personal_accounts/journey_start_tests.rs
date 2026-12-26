@@ -7,6 +7,7 @@
 
 use super::revoke_fixture::{ISSUER, RevocationEndpoint, RevokeFixture, descriptor};
 use super::{AccountError, AccountKey, JourneyError, JourneyLimits, JourneyStatus};
+use crate::key_server::email_trust::GoogleDomains;
 
 const RESOURCE: &str = "https://api.fixture.test/";
 
@@ -49,7 +50,7 @@ async fn a_url_the_provider_cannot_build_is_a_configuration_fault() {
     );
 
     let started = journeys
-        .start(limits(), id.clone(), owner)
+        .start(limits(), id.clone(), owner, GoogleDomains::default())
         .await
         .expect("custody admits");
     assert!(

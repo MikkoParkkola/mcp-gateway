@@ -312,6 +312,7 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
             if descriptor.mode != DescriptorMode::PersonalManaged {
                 continue;
             }
+            grant_flow::warn_of_a_silent_google_prompt(account_id, descriptor);
             let (metadata, jwks_uri) = discover(&http, descriptor).await?;
             if let Some(jwks_uri) = jwks_uri.filter(|_| super::scope::is_google(descriptor)) {
                 consent_keys.insert(account_id.clone(), jwks_uri);

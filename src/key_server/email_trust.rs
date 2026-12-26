@@ -4,9 +4,11 @@
 //! (`allowed_domains`, policy `email`/`domain`, control-plane role mapping)
 //! only when this rule trusts it, and every decision compares through the
 //! same normalisers. The verifier applies the rule once, after a passed
-//! audience check; nothing else may make an address trusted.
+//! audience check; nothing else may make an address trusted. A Google account
+//! connect judges its verified claims here too ([`GoogleDomains`]).
 
-use crate::config::KeyServerProviderConfig;
+use super::oidc::ConsentClaims;
+use crate::config::{KeyServerConfig, KeyServerProviderConfig};
 
 /// Google's ID-token issuer, in both spellings its documentation allows.
 const GOOGLE_ISSUERS: [&str; 2] = ["https://accounts.google.com", "accounts.google.com"];
@@ -108,6 +110,54 @@ impl EmailClaims<'_> {
             provider.email_trusted && self.verified
         };
         ok.then_some(email)
+    }
+}
+
+/// The domains an account connect at Google is held to: every Google entry of
+/// an enabled key server that lists `allowed_domains`. Google's issuer has two
+/// spellings, so there can be two entries; a domain either one lists will do.
+/// No such entry means no restriction.
+#[derive(Clone, Default)]
+pub(crate) struct GoogleDomains(Vec<KeyServerProviderConfig>);
+
+impl GoogleDomains {
+    pub(crate) fn of(config: &KeyServerConfig) -> Self {
+        let listed = config
+            .oidc
+            .iter()
+            .filter(|_| config.enabled)
+            .filter(|entry| is_google_issuer(&entry.issuer) && !entry.allowed_domains.is_empty());
+        Self(listed.cloned().collect())
+    }
+
+    pub(crate) fn restricted(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    /// Whether the account that consented is in a listed domain. `hd` decides
+    /// when Google sends it. Without it only a verified address in Google's
+    /// own consumer domains counts: anyone can open a personal Google account
+    /// under an outside address.
+    pub(crate) fn admit(&self, claims: &ConsentClaims) -> bool {
+        let in_listed = |entry: &KeyServerProviderConfig| {
+            let domain = if let Some(hd) = &claims.hd {
+                hd.as_str().and_then(normalize_domain)
+            } else {
+                let address = EmailClaims {
+                    email: claims.email.as_deref(),
+                    verified: claims.email_verified,
+                    hosted_domain: None,
+                    marked: false,
+                };
+                let trusted = address.trusted(entry);
+                trusted.as_deref().and_then(domain_of).map(str::to_owned)
+            };
+            let mut listed = entry.allowed_domains.iter();
+            domain.is_some_and(|got| {
+                listed.any(|want| normalize_domain(want).as_deref() == Some(got.as_str()))
+            })
+        };
+        !self.restricted() || self.0.iter().any(in_listed)
     }
 }
 

@@ -8,9 +8,40 @@
 
 use jsonwebtoken::jwk::JwkSet;
 
-use super::{OidcError, find_key_in_jwks, identity::missing_subject, signed_unexpired_claims};
+use super::{
+    IdTokenClaims, OidcError, find_key_in_jwks, identity::missing_subject, signed_unexpired_claims,
+};
 
-/// The verified `sub` of a consent ID token, or the refusal.
+/// What a verified consent ID token says about the person and their login.
+#[derive(Clone, Eq, PartialEq)]
+pub(crate) struct ConsentClaims {
+    pub(crate) sub: String,
+    /// Google's hosted (Workspace) domain, raw.
+    pub(crate) hd: Option<serde_json::Value>,
+    pub(crate) email: Option<String>,
+    pub(crate) email_verified: bool,
+    /// When the person signed in, raw: `Some` whenever the token has the key.
+    pub(crate) auth_time: Option<serde_json::Value>,
+}
+
+impl std::fmt::Debug for ConsentClaims {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConsentClaims").finish_non_exhaustive()
+    }
+}
+
+impl IdTokenClaims {
+    /// JSON `true`, or the string `"true"` some providers send.
+    pub(super) fn email_is_verified(&self) -> bool {
+        match &self.email_verified {
+            Some(serde_json::Value::Bool(verified)) => *verified,
+            Some(serde_json::Value::String(text)) => text == "true",
+            _ => false,
+        }
+    }
+}
+
+/// The claims of a verified consent ID token, or the refusal.
 ///
 /// # Errors
 ///
@@ -23,7 +54,7 @@ pub(crate) fn verify_consent_token(
     issuer: &str,
     client_id: &str,
     nonce: &str,
-) -> Result<String, OidcError> {
+) -> Result<ConsentClaims, OidcError> {
     let keys: JwkSet = serde_json::from_str(jwks).map_err(|_| invalid_token())?;
     let header = jsonwebtoken::decode_header(token)?;
     let kid = header.kid.clone().ok_or(OidcError::MissingKeyId)?;
@@ -61,7 +92,13 @@ pub(crate) fn verify_consent_token(
     if nonce.is_empty() || sent != Some(nonce) {
         return Err(OidcError::NonceMismatch);
     }
-    Ok(claims.sub)
+    Ok(ConsentClaims {
+        email_verified: claims.email_is_verified(),
+        sub: claims.sub,
+        hd: claims.hd,
+        email: claims.email,
+        auth_time: claims.auth_time,
+    })
 }
 
 fn invalid_token() -> OidcError {
