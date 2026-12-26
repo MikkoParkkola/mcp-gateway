@@ -72,6 +72,7 @@ fn client(dir: &std::path::Path, issuer: &str, client_id: Option<&str>) -> OAuth
             "authorization_endpoint": format!("{issuer}/authorize"),
             "token_endpoint": format!("{issuer}/token"),
             "registration_endpoint": format!("{issuer}/register"),
+            "code_challenge_methods_supported": ["S256"],
         }))
         .unwrap(),
     );

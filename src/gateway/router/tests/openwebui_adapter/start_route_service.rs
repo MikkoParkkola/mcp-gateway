@@ -109,6 +109,34 @@ async fn start_without_a_session_adapter_is_the_expired_page() {
     assert!(owui.seen().is_empty(), "{:?}", owui.seen());
 }
 
+/// A sign-in server that does not announce S256: the page says that trying
+/// again will not help and who can fix it, and names neither the account nor
+/// the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn start_at_a_server_without_s256_says_who_must_fix_it() {
+    // GIVEN
+    let owui = FakeOwui::start(users(), Answer::Session).await;
+    let fixture = RevokeFixture::start_without_s256(&[WORK, HOME], RESOURCE).await;
+    let gw = gateway_on(&owui, 5, fixture).await;
+    let id = create(&gw, ALICE, WORK).await;
+    // WHEN
+    let (status, headers, body) = start(&gw, &id, &[&session_cookie()]).await;
+    // THEN
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert!(
+        body.contains(
+            "This account cannot be connected. Its sign-in server does not support a \
+             protection this gateway requires, and trying again will not help. That \
+             server's administrator must fix this."
+        ),
+        "{body}"
+    );
+    assert!(!headers.contains_key(header::LOCATION), "{headers:?}");
+    for detail in [WORK, "accounts.fixture.test", "S256"] {
+        assert!(!body.contains(detail), "{detail:?} in {body}");
+    }
+}
+
 /// A journey whose account a reload removed cannot be started: the same
 /// expired page, and no authorize redirect.
 #[tokio::test(flavor = "multi_thread")]
