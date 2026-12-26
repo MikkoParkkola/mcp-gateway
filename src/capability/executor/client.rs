@@ -13,6 +13,7 @@ use crate::counters::End;
 use crate::gateway::SendTimer;
 use crate::security::RedirectEvidence;
 use crate::security::ssrf::{RedirectDecision, redirect_decision};
+use crate::transport::ByteBudget;
 use crate::{Error, Result};
 
 /// Build a pooled HTTP client suitable for capability execution.
@@ -291,13 +292,18 @@ pub(super) async fn send_with_retry(
         retry_timeouts,
         health,
         MAX_SEND_ATTEMPTS,
+        MAX_ANSWER_BYTES,
     )
     .await
 }
 
+/// The most one answer may carry, as for an HTTP or stdio backend. A call that
+/// saves a file adds the file's own declared size (`save_file::answer_limit`).
+pub(super) const MAX_ANSWER_BYTES: usize = crate::transport::DEFAULT_MAX_FRAME_BYTES;
+
 /// [`send_with_retry`] with at most `max_attempts` attempts: a call to a
 /// paced host makes one, since a second attempt is a request its pacer never
-/// admitted.
+/// admitted. An answer over `max_answer` bytes is refused while it is read.
 pub(super) async fn send_attempts(
     request: reqwest::RequestBuilder,
     redirects: &AtomicU64,
@@ -305,6 +311,7 @@ pub(super) async fn send_attempts(
     retry_timeouts: bool,
     health: &crate::failsafe::HealthTracker,
     max_attempts: u32,
+    max_answer: usize,
 ) -> Result<reqwest::Response> {
     let started = std::time::Instant::now();
     let mut backoff_ms: u64 = 100;
@@ -322,17 +329,20 @@ pub(super) async fn send_attempts(
                 None => return Err(Error::Internal(format!("{label}: request already sent"))),
             },
         };
-        let e = match timed_attempt(this, redirects).await {
+        let e = match timed_attempt(this, redirects, label, max_answer).await {
             Ok(resp) => {
                 health.record_success(started.elapsed());
                 return Ok(resp);
             }
+            // The backend answered, only too much: no sign of bad health, and
+            // asking again gets the same answer.
+            Err(Failed::Body(e @ Error::ResponseTooLarge { .. })) => {
+                health.record_success(started.elapsed());
+                return Err(e);
+            }
             Err(Failed::Body(e)) => {
                 health.record_failure();
-                return Err(Error::Protocol(format!(
-                    "{label}: failed to read the response body: {}",
-                    redact_url(e)
-                )));
+                return Err(e);
             }
             Err(Failed::Send(e)) => e,
         };
@@ -366,16 +376,21 @@ pub(super) async fn send_attempts(
 /// How one attempt failed: before an answer arrived, or reading its body.
 enum Failed {
     Send(reqwest::Error),
-    Body(reqwest::Error),
+    /// Already the caller's error: it broke on the way, or was too large.
+    Body(Error),
 }
 
 /// One attempt, timed from the send through the body read, so a slow or
 /// stalled body counts and the backoff between attempts does not. The body
-/// is read here (every caller reads it whole) and handed back in a rebuilt
-/// response, which callers read as they did the original.
+/// is read here (every caller reads it whole), at most `max_answer` bytes of
+/// it, and handed back in a rebuilt response, which callers read as they did
+/// the original. The bytes are counted as decoded, so a small compressed
+/// answer cannot unpack past the limit.
 async fn timed_attempt(
     request: reqwest::RequestBuilder,
     redirects: &AtomicU64,
+    label: &str,
+    max_answer: usize,
 ) -> std::result::Result<reqwest::Response, Failed> {
     let (client, built) = request.build_split();
     let request = built.map_err(Failed::Send)?;
@@ -394,7 +409,17 @@ async fn timed_attempt(
         }
     };
     let (status, version, headers) = (sent.status(), sent.version(), sent.headers().clone());
-    match sent.bytes().await {
+    let mut timed_out = false;
+    let read = Arc::new(ByteBudget::for_answer(max_answer))
+        .read_or(sent, |e| {
+            timed_out = e.is_timeout();
+            Error::Protocol(format!(
+                "{label}: failed to read the response body: {}",
+                redact_url(e)
+            ))
+        })
+        .await;
+    match read {
         Ok(body) => {
             timer.finish(End::Answered);
             // The rebuilt response carries no request URL: no capability
@@ -406,14 +431,16 @@ async fn timed_attempt(
             Ok(reqwest::Response::from(rebuilt))
         }
         Err(e) => {
-            timer.finish(if e.is_timeout() {
+            timer.finish(if matches!(e, Error::ResponseTooLarge { .. }) {
+                End::Answered
+            } else if timed_out {
                 End::TimedOut
             } else {
                 End::Failed
             });
             // A refusal (a 401, a 429) keeps its status even when its body
-            // never arrives: callers classify by status (credential refresh,
-            // rate limits), so it goes back with an empty body. A success
+            // never arrives or is over the limit: callers classify by status
+            // (credential refresh, rate limits), so it goes back with an empty body. A success
             // whose body failed is an error, never an empty success.
             if status.is_success() {
                 Err(Failed::Body(e))
