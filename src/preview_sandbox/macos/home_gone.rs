@@ -24,10 +24,11 @@ pub(super) fn listed_by(
         if entry || last {
             return listed;
         }
-        if Instant::now() >= end {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
             return Binding::Unknown;
         }
-        std::thread::sleep(tool.pause);
+        std::thread::sleep(tool.pause.min(left));
     }
 }
 

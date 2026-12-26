@@ -147,13 +147,16 @@ fn a_detach_refused_eight_times_ends_clean_without_force() {
 
 /// Kills "a limit is raised and the answer's wait forgotten": every step of a
 /// preview's end at its own limit, one after the other, fits the wait: the
-/// scan, the leader's reap, the plain tries, the read before the forced
-/// detach, that detach, and the look for what is left.
+/// watchdog's last kill passes, the scan, the leader's reap, the plain tries,
+/// the read before the forced detach, that detach, and the look for what is
+/// left. Of the kill passes only the pauses between them have a limit.
 #[test]
 fn every_step_of_the_end_at_its_limit_fits_the_answers_wait() {
+    use crate::preview_sandbox::macos::{scan, watchdog};
     use crate::preview_sandbox::{MACOS_END_CAP, TEARDOWN_CAP};
     let tool = Hdiutil::system();
-    let processes = crate::preview_sandbox::macos::scan::DEADLINE + TEARDOWN_CAP;
+    let kills = watchdog::EVERY * watchdog::DRAIN_PASSES;
+    let processes = kills + scan::DEADLINE + TEARDOWN_CAP;
     let home = tool.detach + tool.info + tool.forced + tool.info;
     assert_eq!(processes + home, MACOS_END_CAP);
 }

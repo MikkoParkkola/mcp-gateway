@@ -426,9 +426,10 @@ as follows; prerequisite 1 is met by the run profile's own denies on the home (m
   budget of 20 s: a single one can take all of it, and a refused one is tried again after 1 s. On a busy
   macOS 26.7.3 with one image at a time, 163 detach calls took 3.2 s at the median and 16.2 s at most; in
   382 rounds, 221 of them with three images at once, a detach was refused in 4, and two of those images
-  came free only at the eighth try, about 10 s later. With every step at its own limit a preview's end takes 52 s:
-  2 s for the escapee scan, 5 s for the reap, 20 s of plain tries, 10 s for the read before the forced
-  detach, 5 s for that detach and 10 s of looking for what is left. That is a ceiling, not a wait. A gateway
+  came free only at the eighth try, about 10 s later. With every step at its own limit a preview's end takes 53 s:
+  1 s for the watchdog's last kill passes, 2 s for the escapee scan, 5 s for the reap, 20 s of plain tries, 10 s for the
+  read before the forced detach, 5 s for that detach and 10 s of looking for what is left. A kill pass has no time limit
+  of its own; only the pauses between passes are counted. That is a ceiling, not a wait. A gateway
   that is shutting down waits 30 s by default, so it can cut a very slow end off; the image then stays, and
   the next gateway run clears it. An unknown read says nothing
   about our image, so the plain tries read again within their own time; with an `hdiutil` that cannot start

@@ -51,7 +51,7 @@ pub(crate) struct Hdiutil {
 impl Hdiutil {
     /// The system's tools with the design's deadlines: create and attach 30 s
     /// each (about 1.3 s together when measured), 20 s for all the plain
-    /// detaches together (one took up to 16.8 s on a busy Mac), then a forced
+    /// detaches together (one took up to 16.2 s on a busy Mac), then a forced
     /// one 5 s, and 10 s for each listing.
     pub(crate) fn system() -> Self {
         Self {
