@@ -8,7 +8,6 @@
 //! cannot read the install's `etc`.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 
 use super::{err, helper_command, inside, plan, required, rig};
@@ -23,8 +22,7 @@ fn fake_node(user: &std::path::Path, status: u8, marker: &std::path::Path) -> Pa
         "#!/bin/sh\nif [ \"$1\" = --version ]; then exit {status}; fi\necho ran > '{}'\n",
         marker.display()
     );
-    fs::write(&node, script).unwrap();
-    fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_stub::write_executable(&node, &script);
     node
 }
 

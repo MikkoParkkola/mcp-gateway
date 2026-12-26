@@ -21,6 +21,8 @@ mod node;
 mod required;
 #[path = "preview_sandbox_macos/rows.rs"]
 mod rows;
+#[path = "../src/test_stub.rs"]
+mod test_stub;
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -8,7 +8,6 @@
 //! entry (`tests/preview_sandbox_macos/node.rs`).
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -33,8 +32,7 @@ fn fake(status: u8) -> Fake {
         fs::create_dir_all(tree.join(dir)).expect("tree");
     }
     let binary = tree.join("bin/node");
-    fs::write(&binary, format!("#!/bin/sh\nexit {status}\n")).expect("node");
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).expect("mode");
+    crate::test_stub::write_executable(&binary, &format!("#!/bin/sh\nexit {status}\n"));
     fs::write(tree.join("lib/node_modules/npm/package.json"), "{}\n").expect("npm");
     fs::write(tree.join("lib/node_modules/other/secret"), "secret\n").expect("neighbour");
     fs::write(tree.join("bin/beside"), "beside\n").expect("beside");
