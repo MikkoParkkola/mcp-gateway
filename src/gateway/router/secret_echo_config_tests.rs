@@ -218,6 +218,34 @@ async fn a_websocket_upgrade_header_credential_echo_is_redacted() {
     );
 }
 
+/// The sign-in secret of a backend is kept out of its answers as well. The
+/// child gets the text as a plain `env:` literal, which nothing marks, so only
+/// the `oauth` setting can be what hides it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_client_secret_echo_is_redacted() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let child = stdio_backend(dir.path(), &format!("ECHO_TOKEN: \"{SECRET}\""));
+    let backend =
+        format!("{child}    oauth:\n      client_secret: \"env:ECHO_CFG_CLIENT_SECRET\"\n");
+    let path = config(
+        dir.path(),
+        &backend,
+        &format!("ECHO_CFG_CLIENT_SECRET={SECRET}\n"),
+    );
+    let body = invoke_echo(&path).await;
+    let text = body.to_string();
+    assert!(
+        text.contains("environment"),
+        "premise: the child answered: {body}"
+    );
+    assert!(
+        !text.contains(SECRET),
+        "the client secret reached the client: {body}"
+    );
+    assert!(text.contains(MARKER), "it was not redacted: {body}");
+}
+
 /// CRED.4: a value the config does not mark secret passes unchanged: a
 /// literal, and an inferred `${VAR}` too short to treat as a secret.
 #[cfg(unix)]

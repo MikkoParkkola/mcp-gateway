@@ -629,6 +629,9 @@ impl OAuthClient {
 #[cfg(test)]
 use url::Url;
 
+#[cfg(tp3)]
+#[cfg(test)]
+mod configured_reference_tests;
 mod grants;
 pub(crate) use grants::OAUTH_AUTHORIZATION_WINDOW;
 #[cfg(tp3)]

@@ -844,6 +844,9 @@ mod keychain_test_build_tests;
 mod keychain_windows_tests;
 #[cfg(tp3)]
 #[cfg(test)]
+mod oauth_reference_tests;
+#[cfg(tp3)]
+#[cfg(test)]
 mod oauth_rewrite_latch_tests;
 #[cfg(tp3)]
 #[cfg(test)]

@@ -373,6 +373,26 @@ mod tests {
         assert_eq!(meta.resource, "https://gateway.internal");
     }
 
+    /// An address refused for its user name or query is logged without them.
+    #[test]
+    fn a_refused_public_url_is_logged_without_user_name_or_query() {
+        let mut config = config_with_host("0.0.0.0", 8080);
+        config.server.public_url =
+            Some("https://visitor7@gateway.example/?note=marker-word".to_string());
+
+        let (origin, log) =
+            crate::test_log_capture::capture_warnings(|| resolve_resource_origin(&config, None));
+
+        assert_eq!(origin, None, "premise: the address is refused");
+        assert!(
+            log.contains("https://gateway.example/"),
+            "the host stays: {log}"
+        );
+        for hidden in ["visitor7", "marker-word"] {
+            assert!(!log.contains(hidden), "{hidden} is logged: {log}");
+        }
+    }
+
     #[test]
     fn loopback_bind_origin_advertises_http_and_brackets_ipv6() {
         // http is RFC-legal only for loopback (OAuth loopback exception); a

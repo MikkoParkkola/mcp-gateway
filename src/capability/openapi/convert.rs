@@ -754,4 +754,41 @@ mod fetch_error_tests {
             "expected SSRF reason in: {message}"
         );
     }
+
+    /// The key a spec address may carry; no message repeats it.
+    const ADDRESS_KEY: &str = "cli-spec-key-58ac02";
+
+    #[tokio::test]
+    async fn a_refused_connection_message_has_no_address() {
+        let closed = crate::test_ports::reserved_port();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("client");
+        let url = format!("http://127.0.0.1:{closed}/spec?key={ADDRESS_KEY}");
+        let error = tokio::time::timeout(crate::test_wait::HANG_BOUND, client.get(url).send())
+            .await
+            .expect("bounded")
+            .expect_err("nothing listens there");
+        let message = fetch_error_message(&error);
+        assert!(
+            message.starts_with("Failed to fetch OpenAPI spec: "),
+            "{message}"
+        );
+        assert!(!message.contains(ADDRESS_KEY), "{message}");
+    }
+
+    #[tokio::test]
+    async fn an_unparseable_spec_address_is_not_repeated() {
+        let error = OpenApiConverter::new()
+            .convert_url(&format!("spec.example/openapi?key={ADDRESS_KEY}"))
+            .await
+            .expect_err("an address without a scheme is refused");
+        let message = error.to_string();
+        assert!(
+            message.contains("Invalid OpenAPI spec URL"),
+            "premise: {message}"
+        );
+        assert!(!message.contains(ADDRESS_KEY), "{message}");
+    }
 }
