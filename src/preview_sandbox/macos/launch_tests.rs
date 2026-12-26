@@ -253,7 +253,8 @@ fn an_end_whose_scan_does_not_settle_keeps_the_home() {
 /// processes when it names none left, and of the home it kept.
 const OTHERS_LEFT: &str = "other processes may be left";
 const NOBODY_KNOWN: &str = "it is not known which processes are left";
-const HOME_OPEN: &str = "the cleanup of its home image was not confirmed";
+const HOME_OPEN: &str = "the cleanup of its home image was not confirmed. \
+    Restart the gateway; its next preview tries to clear it.";
 
 /// Kills "an early and a late reader disagree": what the end told before its
 /// detach is replaced once the detach is done.
@@ -374,7 +375,8 @@ fn a_launch_whose_caller_has_left_makes_no_home() {
 fn a_refused_start_whose_detach_fails_says_so() {
     let _serial = real_tool_rows();
     let temp = tempfile::tempdir().expect("a temporary base");
-    let tool = fixture::detaching("exit 1", Path::new("sh"));
+    let mut tool = fixture::detaching("exit 1", Path::new("sh"));
+    tool.detach = Duration::from_secs(4);
     let (mut guard, _home, _temp) = fixture::guard_with_tool(&tool, temp);
     let said = torn_down(&mut guard, Refusal::Step("a step".to_owned()));
     let image = guard.image.take().expect("the guard kept the image");
@@ -421,7 +423,8 @@ fn a_held_detach_leaves_the_fetchs_killed_processes_told() {
 fn an_end_whose_detach_fails_says_so() {
     let _serial = real_tool_rows();
     let temp = tempfile::tempdir().expect("a temporary base");
-    let tool = fixture::detaching("exit 1", Path::new("sh"));
+    let mut tool = fixture::detaching("exit 1", Path::new("sh"));
+    tool.detach = Duration::from_secs(4);
     let (mut guard, home, _temp) = fixture::guard_with_tool(&tool, temp);
     let ended = guard.finish();
     let kept = home.exists();

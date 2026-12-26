@@ -55,6 +55,7 @@ fn logging(base: &Path, listing: &str, rest: &str) -> (Hdiutil, PathBuf) {
         detach: Duration::from_secs(2),
         forced: Duration::from_secs(2),
         info: Duration::from_secs(2),
+        pause: Duration::from_millis(50),
         chmod: PathBuf::from("/bin/sh"),
         ls: PathBuf::from("/bin/sh"),
         reserve: 0,
@@ -125,7 +126,7 @@ fn a_failed_attach_plainly_detaches_only_our_one_entry_at_our_mount() {
     settle(&tool, &dir, Settle::Attached);
     assert_eq!(
         detaches(&log),
-        ["detach -quiet /dev/disk6"],
+        ["detach /dev/disk6"],
         "one plain detach, never forced"
     );
     assert!(
@@ -217,7 +218,7 @@ fn settle_fixture(
     .expect("write the fake tool");
     std::fs::write(temp.path().join("empty.plist"), listing(&[])).expect("write");
     tool.lead = vec![file.into_os_string()];
-    // Room for all three tries and their pauses inside the one deadline.
+    // Room for a row's tries and their pauses inside the one deadline.
     tool.detach = Duration::from_secs(10);
     dir.attaching();
     (temp, dir, tool, log)
@@ -299,11 +300,12 @@ fn a_busy_detach_leaves_the_next_read_only_the_rest_of_the_budget() {
 #[test]
 fn the_last_words_of_hdiutil_are_kept_over_the_tries_and_through_a_timeout() {
     // The first try explains itself; the later ones fail silently.
-    let (_temp, dir, tool, _log) = settle_fixture(
+    let (_temp, dir, mut tool, _log) = settle_fixture(
         "[ \"$(wc -l < \"$COUNT\")\" -le 1 ] && echo 'hdiutil: could not unmount: Resource busy' >&2\n\
          exit 16",
         0,
     );
+    tool.detach = Duration::from_secs(2);
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let (_, said) = super::plain_tries(&tool, &dir, &disk, std::time::Instant::now() + tool.detach);
     assert!(
@@ -379,11 +381,12 @@ fn the_last_words_stay_when_a_later_detach_leaves_no_evidence() {
 
 #[test]
 fn a_volume_busy_every_time_is_left_with_hdiutils_message() {
-    let (_temp, dir, tool, log) = busy_detach(3);
+    let (_temp, dir, mut tool, log) = busy_detach(999);
+    tool.detach = Duration::from_secs(4);
     let path = dir.path().to_path_buf();
     let ((), warnings) =
         crate::test_log_capture::capture_warnings(|| settle(&tool, &dir, Settle::Attached));
-    assert_eq!(detaches(&log).len(), 3, "three plain tries");
+    assert!(detaches(&log).len() > 3, "tries for the whole budget");
     assert!(path.join("home.sparseimage").is_file(), "the image stays");
     let line = warnings
         .lines()
@@ -487,7 +490,7 @@ fn no_detach_runs_unless_a_fresh_read_ties_the_disk_to_our_image() {
         Some("info -plist"),
         "read before the detach: {all:?}"
     );
-    assert_eq!(detaches(&log), ["detach -quiet /dev/disk6"]);
+    assert_eq!(detaches(&log), ["detach /dev/disk6"]);
 }
 
 #[test]

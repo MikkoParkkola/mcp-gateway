@@ -121,7 +121,9 @@ impl Ended {
             parts.push(others.to_owned());
         }
         if self.home_unconfirmed {
-            parts.push("the cleanup of its home image was not confirmed".to_owned());
+            let open = "the cleanup of its home image was not confirmed. \
+                Restart the gateway; its next preview tries to clear it.";
+            parts.push(open.to_owned());
         }
         parts
     }

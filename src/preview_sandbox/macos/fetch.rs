@@ -105,6 +105,12 @@ impl Order {
         }
         Ok(())
     }
+
+    /// Whether a step that was refused may be tried once more: the start is
+    /// still wanted and its deadline has not passed.
+    pub(super) fn in_time(&self) -> bool {
+        self.wanted().is_ok() && Instant::now() < self.deadline
+    }
 }
 
 /// The package a preview fetches, and the node and npm that fetch it.

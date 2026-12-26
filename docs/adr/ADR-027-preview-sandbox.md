@@ -422,9 +422,17 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   time, and needs a fresh read as strict as the attach's, plus our volume still mounted here. It runs once.
   Refused, it can still have unmounted the volume and left the disk busy for up to about 3 s (macOS 26.7.3
   under load: 8 of 320 forced detaches, each finished by a later detach), so the plain tries go on after it,
-  each behind its own fresh read, until the forced detach's own 5 s are up. An unknown read says nothing
+  each behind its own fresh read, until the forced detach's own 5 s are up. The plain tries share one
+  budget of 20 s: a single one can take all of it, and a refused one is tried again after 1 s. On a busy
+  macOS 26.7.3 with one image at a time, 163 detach calls took 3.2 s at the median and 16.2 s at most; in
+  382 rounds, 221 of them with three images at once, a detach was refused in 4, and two of those images
+  came free only at the eighth try, about 10 s later. With every step at its own limit a preview's end takes 52 s:
+  2 s for the escapee scan, 5 s for the reap, 20 s of plain tries, 10 s for the read before the forced
+  detach, 5 s for that detach and 10 s of looking for what is left. That is a ceiling, not a wait. A gateway
+  that is shutting down waits 30 s by default, so it can cut a very slow end off; the image then stays, and
+  the next gateway run clears it. An unknown read says nothing
   about our image, so the plain tries read again within their own time; with an `hdiutil` that cannot start
-  at all, a teardown therefore takes up to 20 s to report the image as left. When no
+  at all, a teardown therefore takes up to 30 s to report the image as left. When no
   plain detach ran (no read authorized one, or the tool could not start), force is ruled out; the
   teardown still goes on when a fresh check proves the image already detached, and otherwise fails and
   can be called again. This closes the reused-disk-number
@@ -438,12 +446,14 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   detach, nothing is mounted at the mount point and a fresh, complete read lists our image nowhere. A
   missing image file is no evidence: `hdiutil create` attaches the image itself to format it, and when it
   fails with "Resource busy" it removes the file and leaves the disk attached (macOS 26.7.3: 8 of 3,599
-  creates on two idle Macs, all 8 left attached). Our entry is therefore found by our exact path even
-  when the file is gone. A failed create or
+  creates on two idle Macs, all 8 left attached; none of 382 on a busy one). Our entry is therefore found by our exact path even
+  when the file is gone. Such a create is tried once more, 1 s later and in a new folder, only after the
+  refused one's folder was removed with evidence, and never once the preview's deadline has passed. An
+  attach is not tried again: none was refused in those 382 rounds. A failed create or
   attach (it erred, timed out or was refused) reads the binding again, and only our one entry, at our
-  mount point or attached with no mount, is detached, plainly: up to three tries, each behind its own
+  mount point or attached with no mount, is detached, plainly, each try behind its own
   fresh read. The reads and
-  the detaches all share one absolute 10 s deadline, checked before each command starts, since a
+  the detaches all share one absolute 20 s deadline, checked before each command starts, since a
   volume mounted a moment ago can still be busy. If it stays attached, the WARN names the image, the
   mount point and `hdiutil`'s own last message, and says to look up the current disk with
   `hdiutil info`; it names no disk number, since one can be reused. With no entry, several, or one
@@ -478,7 +488,8 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   it held. One call, `prepare_root`, runs the order: open the root, clear its ACL, make and lock this
   run's folder, then clear what dead runs left, within 20 s. A lock it can take marks a dead run;
   that run's folders are cleared with the same evidence rules as a failed attach (plain detaches
-  only, never forced, removal only with evidence), each step holding that folder's own lock. A held
+  only, never forced, removal only with evidence), with at most 10 s of tries for each image, so that
+  one stuck image leaves the first preview some of its 30 s, each step holding that folder's own lock. A held
   lock is left alone and never waited on; a folder with no lock file beside it is never touched.
   What stays is named in a warning with no disk number; what the deadline cuts off is counted in
   one line.

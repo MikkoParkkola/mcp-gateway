@@ -714,7 +714,7 @@ async fn r6a_a_frame_past_the_cap() {
 #[cfg(not(target_os = "macos"))]
 const TEARDOWN_TEXT: &str = "the preview did not finish tearing down within 5 s";
 #[cfg(target_os = "macos")]
-const TEARDOWN_TEXT: &str = "the preview did not finish tearing down within 22 s";
+const TEARDOWN_TEXT: &str = "the preview did not finish tearing down within 52 s";
 
 /// R5m: the failure set's statuses and texts. The route's own texts are
 /// pinned here, beside their definition; the pipe's come from the pipe.

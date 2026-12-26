@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use super::fetch::{self, Fetched, Order};
 use super::home::{PreviewDir, Root};
 use super::home_image::root_acl::{Prepared, prepare_root};
-use super::home_image::{Detached, Image};
+use super::home_image::{Detached, Image, make_home};
 use super::node;
 use super::plan::{FROM_STDIN, Plan, ProfilePlan};
 use super::probe::plan_processes;
@@ -420,8 +420,9 @@ fn launch(
     let mark = crate::ids::new_v4().simple().to_string();
     order.wanted()?;
     let mut guard = Guard::new(Arc::clone(&prepared), mark.clone());
-    let dir = PreviewDir::make(prepared.root(), prepared.folder().path(), &mark)?;
-    let image = guard.image.insert(Image::make(prepared.tool(), dir)?);
+    let place = |name: &str| PreviewDir::make(prepared.root(), prepared.folder().path(), name);
+    let made = make_home(prepared.tool(), &mark, place, || order.in_time())?;
+    let image = guard.image.insert(made);
     // From here the home exists: whatever is refused, its teardown comes first.
     let home = text(image.home().path());
     let in_home = |guard: &mut Guard| {
