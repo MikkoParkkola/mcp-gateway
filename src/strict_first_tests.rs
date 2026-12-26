@@ -468,17 +468,18 @@ async fn a_caller_that_gives_up_on_silence_succeeds_next_time() {
         let hosts = Arc::new(Hosts::new(HOUR, Duration::ZERO));
         let peer = refuses_strict(&pki, || Act::Hang).await;
         let port = peer.addr.port();
+        let client = client(&hosts, &pki, &peer);
         if connect_limit {
             let hasty = builder(&hosts, &pki, peer.addr).connect_timeout(IMPATIENT);
             let ended = post(&hasty.build().unwrap(), port).await;
             assert!(ended.expect_err("silence").is_timeout());
         } else {
             tokio::select! {
-                early = post(&client(&hosts, &pki, &peer), port) => panic!("{early:?}"),
+                early = post(&client, port) => panic!("{early:?}"),
                 () = peer.greeted.notified() => {}
             }
         }
-        let next = post(&client(&hosts, &pki, &peer), port).await;
+        let next = post(&client, port).await;
         assert_eq!(next.expect("an answer"), 200, "{connect_limit}");
         assert_eq!(bodies(&peer.settle().await), 1);
     }
@@ -693,8 +694,7 @@ async fn a_dropped_caller_beside_a_success_leaves_ten_seconds() {
     let silent = std::future::pending::<io::Result<()>>();
     let polled = futures::poll!(Box::pin(watch(&hosts, &current, silent)));
     assert!(polled.is_pending(), "polled once, then dropped");
-    let left = remaining(&hosts, HOST).expect("old");
-    assert!(left <= OLD_BESIDE_A_SUCCESS, "{left:?}");
+    assert!(remaining(&hosts, HOST).expect("old") <= OLD_BESIDE_A_SUCCESS);
 }
 
 /// An earlier success says nothing about a failure that began after it.
