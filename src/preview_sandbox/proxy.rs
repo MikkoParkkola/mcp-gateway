@@ -4,17 +4,6 @@
 //! allowlist proxy"): an HTTP CONNECT proxy that serves one Unix socket in a
 //! fresh owner-only directory, one proxy per preview, and admits only the
 //! package registries, behind a fresh credential per fetch.
-#![cfg_attr(
-    not(any(
-        test,
-        target_os = "linux",
-        all(target_os = "macos", feature = "sandbox-fixtures")
-    )),
-    expect(
-        dead_code,
-        reason = "only the Linux launcher calls the proxy; see staged_dark.tsv"
-    )
-)]
 
 use std::collections::HashMap;
 use std::io;
@@ -93,13 +82,8 @@ impl Credential {
     /// The `Proxy-Authorization` header value for this credential: `Basic `
     /// plus standard base64 of `x:<secret>` (user `x`, the secret as the
     /// password).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "only tests build the header; the caller is staged, see staged_dark.tsv"
-        )
-    )]
+    /// Only the rows build it: npm and uv take the credential in a URL.
+    #[cfg(test)]
     pub(crate) fn basic(&self) -> String {
         use base64::Engine as _;
         let raw = format!("x:{}", self.secret);
@@ -273,19 +257,14 @@ impl AllowlistProxy {
     }
 
     /// The proxy's socket, beside which the Linux launcher puts its own.
-    #[cfg_attr(
-        not(any(test, target_os = "linux")),
-        expect(dead_code, reason = "a macOS fetch comes through the front")
-    )]
+    /// A macOS fetch comes through the front instead.
+    #[cfg(any(test, target_os = "linux"))]
     pub(crate) fn unix_path(&self) -> &Path {
         &self.unix_path
     }
 
     /// How many fetches have begun: past zero, a credential has been issued.
-    #[cfg_attr(
-        not(target_os = "linux"),
-        expect(dead_code, reason = "only the Linux fetch step reads it")
-    )]
+    #[cfg(target_os = "linux")]
     pub(crate) fn fetches_begun(&self) -> u64 {
         self.shared
             .fetches
@@ -708,7 +687,7 @@ mod host_addresses;
 use host_addresses::within;
 #[cfg(any(target_os = "macos", test))]
 mod front;
-#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[cfg(target_os = "macos")]
 pub(crate) use front::{Attached, FRONT, Front, Holder};
 #[cfg(any(target_os = "macos", test))]
 mod host_addresses_macos;

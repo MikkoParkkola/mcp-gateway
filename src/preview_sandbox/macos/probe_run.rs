@@ -41,7 +41,8 @@ pub enum CanaryPlace {
     /// A fresh folder in the gateway's data folder, which the product's
     /// own protected list covers.
     DataDir,
-    /// A folder inside the probe's own home (test builds only use this).
+    /// A folder inside the probe's own home (test builds only).
+    #[cfg(any(test, feature = "sandbox-fixtures"))]
     ProbeHome,
 }
 
@@ -51,7 +52,8 @@ pub enum CanaryPlace {
 pub enum Launcher {
     /// `/usr/bin/sandbox-exec`, looked up where macOS puts it.
     AtItsPath,
-    /// As if it were not installed.
+    /// As if it were not installed (test builds only).
+    #[cfg(any(test, feature = "sandbox-fixtures"))]
     Missing,
 }
 
@@ -149,7 +151,7 @@ pub(crate) async fn probe_with(
     place: CanaryPlace,
     extra: &[PathBuf],
 ) -> Result<(), Refusal> {
-    if launcher == Launcher::Missing || !Path::new(SANDBOX_EXEC).is_file() {
+    if launcher != Launcher::AtItsPath || !Path::new(SANDBOX_EXEC).is_file() {
         return Err(Refusal::MissingTool(SANDBOX_EXEC));
     }
     let id = random();
@@ -160,6 +162,7 @@ pub(crate) async fn probe_with(
     let home = fresh_folder(&temp, "mcp-gateway-probe", random, &mut made)?;
     let canary_folder = match place {
         CanaryPlace::DataDir => fresh_folder(&data, "preview-probe", random, &mut made)?,
+        #[cfg(any(test, feature = "sandbox-fixtures"))]
         CanaryPlace::ProbeHome => fresh_folder(&home, "canary", random, &mut made)?,
     };
     let canary = canary_folder.join("canary");

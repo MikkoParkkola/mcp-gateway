@@ -174,12 +174,16 @@ pub(super) async fn run_on(
     (target, configured): (Target, Option<String>),
     described: Value,
 ) -> Response {
+    run(busy, name, target, protected(state), configured, described).await
+}
+
+/// What `state`'s gateway asks the sandbox to hide beyond its own list.
+pub(super) fn protected(state: &crate::gateway::router::AppState) -> Vec<PathBuf> {
     let config_path = state
         .meta_mcp
         .reload_context()
         .map(|context| context.config_path.clone());
-    let protected = protected_dir(config_path.as_deref());
-    run(busy, name, target, protected, configured, described).await
+    protected_dir(config_path.as_deref())
 }
 
 /// The loaded config file's folder, which the sandbox hides as well; with no
@@ -193,18 +197,19 @@ pub(super) fn protected_dir(config_path: Option<&Path>) -> Vec<PathBuf> {
 }
 
 /// Whether describe may offer `target` a preview: the command's own plan
-/// first, then the host (D1, D2). No token is minted on a refusal.
-pub(super) async fn admit(target: &Target) -> Result<(), Refusal> {
+/// first, then the host (D1, D2), asked with the `protected` paths a start
+/// would get. No token is minted on a refusal.
+pub(super) async fn admit(target: &Target, protected: Vec<PathBuf>) -> Result<(), Refusal> {
     crate::preview_sandbox::check(target)?;
-    host().await
+    host(protected).await
 }
 
-async fn host() -> Result<(), Refusal> {
+async fn host(protected: Vec<PathBuf>) -> Result<(), Refusal> {
     #[cfg(all(test, unix))]
     if let Some(answer) = seam::host() {
         return answer;
     }
-    crate::preview_sandbox::availability().await
+    crate::preview_sandbox::availability(protected).await
 }
 
 /// One confirmed command preview, on one 30 s clock (D1).

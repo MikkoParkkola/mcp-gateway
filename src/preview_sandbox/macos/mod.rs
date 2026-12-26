@@ -1,16 +1,23 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The macOS sandbox (ADR-027): each phase runs under a Seatbelt profile
-//! through `/usr/bin/sandbox-exec`. Dark until the macOS flip: on macOS
-//! `start_preview` and `availability` still refuse (`staged_dark.tsv`), and
-//! nothing starts the helper subcommand.
+//! through `/usr/bin/sandbox-exec`.
 #![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the macOS flip wires it to start_preview")
+    not(target_os = "macos"),
+    allow(dead_code, reason = "elsewhere only the portable rows run it")
 )]
 
-// The fetch, part of the launch and as dark.
-#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[cfg(target_os = "macos")]
+use std::ffi::OsString;
+#[cfg(target_os = "macos")]
+use std::path::{Path, PathBuf};
+
+#[cfg(target_os = "macos")]
+use super::{Refusal, StartFailed, Started, Target};
+#[cfg(target_os = "macos")]
+use probe_run::{CanaryPlace, Launcher};
+
+#[cfg(target_os = "macos")]
 pub(super) mod fetch;
 #[cfg(all(test, target_os = "macos"))]
 use super::fetch_registry;
@@ -20,15 +27,13 @@ pub(super) mod home_info;
 pub(super) mod node;
 pub(super) mod plan;
 pub(super) mod probe;
-// Only the probe's test door runs it until the macOS flip.
-#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[cfg(target_os = "macos")]
 pub(super) mod probe_run;
 pub(super) mod profile;
 
 pub(super) mod home;
 pub(super) mod home_image;
-// The launch, dark: only the rows' door starts it until the macOS flip.
-#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[cfg(target_os = "macos")]
 pub(super) mod launch;
 pub(super) mod scan;
 pub(super) mod watchdog;
@@ -36,6 +41,27 @@ pub(super) mod watchdog;
 /// The environment variable every preview process inherits (ADR-027
 /// Cleanup); its value is the preview id.
 pub(crate) const MARK: &str = "MCP_PREVIEW_MARK";
+
+/// `start_preview`'s macOS half. A Mac has no runtime folder to pass on.
+#[cfg(target_os = "macos")]
+pub(super) async fn start(
+    gateway: PathBuf,
+    target: Target,
+    extra: Vec<PathBuf>,
+    deadline: tokio::time::Instant,
+    (ca_bundle, _): (Option<OsString>, Option<OsString>),
+) -> Result<Started, Box<StartFailed>> {
+    let order = fetch::Order::new(deadline, ca_bundle);
+    launch::start(gateway, target, extra, order).await
+}
+
+/// Whether this Mac runs previews: it can end them, and the probe passes.
+#[cfg(target_os = "macos")]
+pub(super) async fn probe(gateway: &Path, extra: &[PathBuf]) -> Result<(), Refusal> {
+    launch::can_end(crate::transport::kill_available())?;
+    let (launcher, place) = (Launcher::AtItsPath, CanaryPlace::DataDir);
+    probe_run::probe_with(gateway, launcher, place, extra).await
+}
 
 /// Run `args` as the helper when they name it; `None` for any other command.
 #[cfg(target_os = "macos")]

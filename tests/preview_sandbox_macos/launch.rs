@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! The macOS launch through the shipped binary (ADR-027), dark: the rows
+//! The macOS launch through the shipped binary (ADR-027): the rows
 //! call the launch directly. A system tool runs in its own home image under
 //! the run profile, speaks over its pipes, and its end leaves nothing: no
 //! process of its group and no home. A fake nvm node serves an MCP request

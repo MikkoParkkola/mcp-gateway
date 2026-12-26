@@ -5,13 +5,6 @@
 //! descriptor, and snapshotted by its bytes into the preview's private
 //! directory, which the helper binds read-only into the sandbox root (on
 //! macOS, the trust folder inside the preview home).
-#![cfg_attr(
-    all(target_os = "macos", not(any(test, feature = "sandbox-fixtures"))),
-    expect(
-        dead_code,
-        reason = "until the macOS fetch is switched on, only the Linux launcher reads a bundle"
-    )
-)]
 
 use std::ffi::OsStr;
 use std::io;

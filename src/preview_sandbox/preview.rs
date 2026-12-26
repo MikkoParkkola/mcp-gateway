@@ -2,16 +2,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! One running preview, from its start to its end, and what that end found.
 
-#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[cfg(target_os = "macos")]
 use super::macos;
 
 /// How a preview's end went, with the processes a macOS end names by pid.
 /// The default is an end nothing is known about: not clean, nobody named.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-#[allow(
-    dead_code,
-    reason = "without the web UI's preview route nothing reads the pids or the cause"
-)]
 pub(crate) struct Ended {
     /// The whole end was confirmed: every process ended, the home removed.
     pub(crate) clean: bool,
@@ -180,13 +176,13 @@ impl Told {
 #[derive(Debug)]
 enum Inner {
     Child(tokio::process::Child),
-    #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+    #[cfg(target_os = "macos")]
     Guard(Box<macos::launch::Guard>),
 }
 
 /// How often a macOS preview's natural end is looked for: its leader is
 /// read without being reaped, so there is no exit to wait on.
-#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[cfg(target_os = "macos")]
 const EXIT_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
 impl Preview {
@@ -205,7 +201,7 @@ impl Preview {
     }
 
     /// A macOS preview, held by its launch's guard.
-    #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+    #[cfg(target_os = "macos")]
     pub(crate) fn guarded(guard: macos::launch::Guard) -> Self {
         Self {
             inner: Inner::Guard(Box::new(guard)),
@@ -228,7 +224,7 @@ impl Preview {
     pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
         match &mut self.inner {
             Inner::Child(child) => child.wait().await,
-            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+            #[cfg(target_os = "macos")]
             // ponytail: a poll, as the leader must stay unreaped; a blocking
             // waitid on the blocking pool if the 20 ms matters.
             Inner::Guard(guard) => loop {
@@ -248,7 +244,7 @@ impl Preview {
     pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         match &mut self.inner {
             Inner::Child(child) => child.try_wait(),
-            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+            #[cfg(target_os = "macos")]
             Inner::Guard(guard) => guard.try_wait(),
         }
     }
@@ -259,7 +255,7 @@ impl Preview {
     pub fn id(&self) -> Option<u32> {
         match &self.inner {
             Inner::Child(child) => child.id(),
-            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+            #[cfg(target_os = "macos")]
             Inner::Guard(guard) => guard.id(),
         }
     }
@@ -291,7 +287,7 @@ impl Preview {
     pub fn kill(&mut self) -> std::io::Result<()> {
         match &mut self.inner {
             Inner::Child(child) => child.start_kill(),
-            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+            #[cfg(target_os = "macos")]
             Inner::Guard(guard) => guard.kill(),
         }
     }
@@ -314,7 +310,7 @@ impl Preview {
                     ..Ended::default()
                 }
             }
-            #[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+            #[cfg(target_os = "macos")]
             Inner::Guard(mut guard) => tokio::task::spawn_blocking(move || guard.finish())
                 .await
                 .unwrap_or_else(|_| Ended::unknown()),

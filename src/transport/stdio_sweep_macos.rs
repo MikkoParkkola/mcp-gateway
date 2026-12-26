@@ -311,11 +311,8 @@ impl MacTable {
 /// pid was taken by a later process is never killed as the preview's.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
-    not(any(test, feature = "sandbox-fixtures")),
-    expect(
-        dead_code,
-        reason = "the macOS preview's memory watchdog reads it once the preview is wired"
-    )
+    not(feature = "webui"),
+    allow(dead_code, reason = "only the web UI's command preview calls it")
 )]
 pub(crate) fn leader_start(pid: u32) -> Option<u64> {
     MacTable::identity_of(pid).map(|id| id.start)
@@ -326,6 +323,10 @@ pub(crate) fn leader_start(pid: u32) -> Option<u64> {
 /// process (getpgid refused) is never a member; a member we may not read
 /// (another user's) counts as live.
 #[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(feature = "webui"),
+    allow(dead_code, reason = "only the web UI's command preview calls it")
+)]
 pub(crate) fn group_members(pgid: u32) -> Option<Vec<u32>> {
     let group = i32::try_from(pgid)
         .ok()
@@ -358,11 +359,8 @@ pub(crate) fn group_members(pgid: u32) -> Option<Vec<u32>> {
 /// the preview's memory watchdog: the one libproc call added.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the macOS preview's memory watchdog reads it once the preview is wired"
-    )
+    not(feature = "webui"),
+    allow(dead_code, reason = "only the web UI's command preview calls it")
 )]
 pub(crate) fn footprint(pid: u32) -> Option<u64> {
     let pid = i32::try_from(pid).ok()?;
@@ -399,8 +397,8 @@ const UNDER_CAP: usize = 10;
 /// of starts followed (ADR-027's named limit). `None` when either fails.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the escapee scan lists through it once wired")
+    not(feature = "webui"),
+    allow(dead_code, reason = "only the web UI's command preview calls it")
 )]
 pub(crate) fn listing() -> Option<crate::transport::procargs::Listed> {
     use crate::transport::procargs::Listed;
@@ -477,8 +475,8 @@ struct BsdInfoWithUniqId {
 /// Read under contracts 1, 3 and 10.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
-    not(any(test, feature = "sandbox-fixtures")),
-    expect(dead_code, reason = "the escapee scan reads identities once wired")
+    not(feature = "webui"),
+    allow(dead_code, reason = "only the web UI's command preview calls it")
 )]
 pub(crate) fn identity(pid: u32) -> crate::transport::procargs::Ident {
     use crate::transport::procargs::Ident;
@@ -538,8 +536,8 @@ const _: () = assert!(size_of::<AuditToken>() == 32);
 
 /// The token for one identity: pid and pid version, every other word zero.
 #[cfg_attr(
-    all(target_os = "macos", not(test)),
-    expect(dead_code, reason = "the escapee scan kills through it once wired")
+    not(feature = "webui"),
+    allow(dead_code, reason = "only the web UI's command preview calls it")
 )]
 fn token(pid: u32, idversion: u32) -> AuditToken {
     let mut val = [0; 8];
@@ -577,8 +575,8 @@ fn signal_with_token() -> Option<SignalWithToken> {
 /// are refused, never killed by pid.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
-    not(any(test, feature = "sandbox-fixtures")),
-    expect(dead_code, reason = "the macOS launch path asks it once wired")
+    not(feature = "webui"),
+    allow(dead_code, reason = "only the web UI's command preview calls it")
 )]
 pub(crate) fn kill_available() -> bool {
     signal_with_token().is_some()
@@ -588,8 +586,8 @@ pub(crate) fn kill_available() -> bool {
 /// kernel looks the identity up and answers ESRCH when no such one exists.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the escapee scan kills through it once wired")
+    not(feature = "webui"),
+    allow(dead_code, reason = "only the web UI's command preview calls it")
 )]
 pub(crate) fn kill_identity(pid: u32, idversion: u32) -> crate::transport::procargs::Killed {
     use crate::transport::procargs::Killed;
@@ -624,11 +622,8 @@ pub(crate) fn kill_identity(pid: u32, idversion: u32) -> crate::transport::proca
 /// again before this returns, so no read's bytes outlive it.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the macOS preview's escapee scan reads it once the preview is wired"
-    )
+    not(feature = "webui"),
+    allow(dead_code, reason = "only the web UI's command preview calls it")
 )]
 pub(crate) fn marked(
     pid: u32,

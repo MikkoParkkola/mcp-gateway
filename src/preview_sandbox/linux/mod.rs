@@ -141,8 +141,8 @@ async fn start_phased(
 /// Here alone the sandbox's stderr is read, from the handle the launch hands
 /// back, when `unshare` ended before any status or the target failed after
 /// one: `/bin/true` runs no package, so the text is `unshare`'s and the
-/// helper's.
-pub(super) async fn probe(helper: &Path) -> Result<(), Refusal> {
+/// helper's. The route's own folders are the macOS probe's to check.
+pub(super) async fn probe(helper: &Path, _: &[PathBuf]) -> Result<(), Refusal> {
     let spawn = |unshare: &Path, plan: &plan::Plan| launch(unshare, helper, plan);
     let deadline = tokio::time::Instant::now() + super::PROBE_DEADLINE;
     probe_with(probe_prepare, spawn, &HostFacts::read(), deadline).await

@@ -35,6 +35,16 @@ async fn s1_the_real_probe_answers_available() {
     assert_eq!(got, Ok(()));
 }
 
+/// S5: the call the web UI's route makes reaches that same run, kill check
+/// included. Kills "macOS still answers unsupported".
+#[tokio::test]
+async fn s5_the_products_own_question_is_answered_yes() {
+    require_private_home!();
+    let gateway = Path::new(gateway_bin::path());
+    let got = mcp_gateway::preview_sandbox::probe_with_helper(gateway).await;
+    assert_eq!(got, Ok(()));
+}
+
 /// S2: with the launcher missing, the probe names the missing tool.
 #[tokio::test]
 async fn s2_a_missing_sandbox_exec_is_named() {

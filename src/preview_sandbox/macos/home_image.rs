@@ -448,22 +448,12 @@ impl Image {
     }
 
     /// The preview's home: the image's mount point.
-    #[cfg_attr(
-        all(test, not(target_os = "macos")),
-        expect(
-            dead_code,
-            reason = "only a real image reaches it: macOS rows, and the shared teardown later"
-        )
-    )]
     pub(crate) fn home(&self) -> &PreviewHome {
         &self.home
     }
 
     /// The image's own whole disk, as our attach reported it.
-    #[cfg_attr(
-        all(test, not(target_os = "macos")),
-        expect(dead_code, reason = "only a real image reaches it: macOS rows")
-    )]
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn device(&self) -> &std::path::Path {
         self.attached.image.path()
     }
@@ -476,13 +466,6 @@ impl Image {
     /// [`Detached::Plain`], [`Detached::Forced`] or [`Detached::NotMounted`]
     /// only when the image is verified detached; [`Detached::Failed`]
     /// otherwise, and the call can be repeated. Blocking.
-    #[cfg_attr(
-        all(test, not(target_os = "macos")),
-        expect(
-            dead_code,
-            reason = "only a real image reaches it: macOS rows, and the shared teardown later"
-        )
-    )]
     pub(crate) fn detach(&self, tool: &Hdiutil) -> Detached {
         let Attachment { image, volume } = &self.attached;
         let (detached, said) = match self.dir.mount() {

@@ -38,12 +38,8 @@ mod save_file;
 pub(crate) use cli_argv::check_cli_templates;
 pub(crate) use cli_run::ProcessNote;
 pub(crate) use readiness::SeenLogins;
-// The command preview resolves its program the way the executor does: on
-// Linux, and in the dark macOS launch's test builds.
-#[cfg(any(
-    target_os = "linux",
-    all(target_os = "macos", any(test, feature = "sandbox-fixtures"))
-))]
+// The command preview resolves its program the way the executor does.
+#[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "webui"))]
 pub(crate) use cli_run::resolve_command;
 pub use save_file::SaveFileSpec;
 mod xml;

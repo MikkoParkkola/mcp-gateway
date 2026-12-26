@@ -697,8 +697,8 @@ pub(super) use linux::LinuxTable;
 mod macos;
 #[cfg(target_os = "macos")]
 pub(super) use macos::MacTable;
-// The macOS preview's memory watchdog reads these two, and nothing else here.
-#[cfg(target_os = "macos")]
+// What the macOS preview reads and ends processes with, and nothing else here.
+#[cfg(all(target_os = "macos", feature = "webui"))]
 pub(crate) use macos::{
     footprint, group_members, identity, kill_available, kill_identity, leader_start, listing,
     marked,

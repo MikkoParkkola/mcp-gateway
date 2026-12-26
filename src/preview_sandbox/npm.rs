@@ -5,17 +5,6 @@
 //! what npm installed. Those reads never follow a link and take only regular
 //! files, because on macOS the gateway itself makes them, outside the
 //! sandbox that wrote the files.
-#![cfg_attr(
-    not(any(
-        test,
-        target_os = "linux",
-        all(target_os = "macos", feature = "sandbox-fixtures")
-    )),
-    expect(
-        dead_code,
-        reason = "until the macOS fetch is switched on, only the Linux helper calls these"
-    )
-)]
 
 use std::ffi::OsStr;
 use std::fs::File;
@@ -290,17 +279,12 @@ impl Install {
 /// How the run starts the package's bin.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Start<'a> {
+    // Each system's build has its own; the rows run both.
     /// The bin itself; its first line picks the interpreter (Linux).
-    #[cfg_attr(
-        all(target_os = "macos", feature = "sandbox-fixtures", not(test)),
-        expect(dead_code, reason = "only the Linux fetch starts a bin directly")
-    )]
+    #[cfg(any(test, target_os = "linux"))]
     Direct,
     /// `<node> <bin>` with the node the layout check picked (macOS).
-    #[cfg_attr(
-        all(target_os = "linux", not(test)),
-        expect(dead_code, reason = "only the macOS fetch starts a bin by node")
-    )]
+    #[cfg(any(test, target_os = "macos"))]
     ByNode(&'a Path),
 }
 
@@ -334,7 +318,9 @@ pub(crate) fn run_after(
             .ok_or_else(|| Refusal::Step("the package's entry point is not UTF-8".to_owned()))
     };
     let mut argv = match start {
+        #[cfg(any(test, target_os = "linux"))]
         Start::Direct => Vec::new(),
+        #[cfg(any(test, target_os = "macos"))]
         Start::ByNode(node) => vec![text(node)?],
     };
     argv.push(text(&install.bin(spec)?)?);

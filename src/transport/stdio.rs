@@ -506,8 +506,8 @@ mod reaper;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "stdio_sweep.rs"]
 mod sweep;
-// The path to the two process-table reads the macOS preview watchdog uses.
-#[cfg(target_os = "macos")]
+// The path to the process reads and the kill the macOS preview uses.
+#[cfg(all(target_os = "macos", feature = "webui"))]
 pub(crate) use sweep::{
     footprint, group_members, identity, kill_available, kill_identity, leader_start, listing,
     marked,

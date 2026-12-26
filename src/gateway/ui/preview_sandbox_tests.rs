@@ -245,7 +245,7 @@ async fn r1_describe_answers_each_host_refusal_with_its_text() {
     ];
     for refusal in refusals {
         seam::script(Scripted::host(vec![Err(refusal.clone())]));
-        assert_eq!(admit(&f1_target()).await, Err(refusal));
+        assert_eq!(admit(&f1_target(), Vec::new()).await, Err(refusal));
     }
     assert_eq!(seam::starts(), 0, "describe starts nothing");
     assert_eq!(seam::probes(), 7, "the host was asked each time");
@@ -261,7 +261,7 @@ async fn r2_describe_refuses_an_option_before_the_npx_spec() {
     };
     let plan = crate::preview_sandbox::check(&npx).expect_err("the plan refuses");
     assert!(matches!(plan, Refusal::Command(_)), "got {plan:?}");
-    assert_eq!(admit(&npx).await, Err(plan));
+    assert_eq!(admit(&npx, Vec::new()).await, Err(plan));
     assert_eq!(seam::probes(), 0, "refused before the host was asked");
 }
 
@@ -274,15 +274,18 @@ async fn r18_describe_of_uvx_answers_the_uv_gate() {
         args: vec!["probe-cli".into()],
     };
     let gate = Refusal::Command(crate::preview_sandbox::UV_NOT_ENABLED.to_owned());
-    assert_eq!(admit(&uvx).await, Err(gate));
+    assert_eq!(admit(&uvx, Vec::new()).await, Err(gate));
 }
 
 /// R11c: the route keeps no refusal; the next describe asks the host again.
 #[tokio::test(flavor = "current_thread")]
 async fn r11c_describe_after_a_refusal_asks_the_host_again() {
     seam::script(Scripted::host(vec![Err(Refusal::Container), Ok(())]));
-    assert_eq!(admit(&f1_target()).await, Err(Refusal::Container));
-    assert_eq!(admit(&f1_target()).await, Ok(()));
+    assert_eq!(
+        admit(&f1_target(), Vec::new()).await,
+        Err(Refusal::Container)
+    );
+    assert_eq!(admit(&f1_target(), Vec::new()).await, Ok(()));
     assert_eq!(seam::probes(), 2);
 }
 

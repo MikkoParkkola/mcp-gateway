@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! The macOS launch (ADR-027), dark: only the rows' door starts it until the
-//! macOS flip. One preview is the prepared root, a fresh folder with its
+//! The macOS launch (ADR-027). One preview is the prepared root, a fresh folder with its
 //! 1 GiB home image, the helper under the run profile leading its own
 //! process group, and the memory watchdog over that group. [`Guard`] takes
 //! each over as it is made and ends exactly what it holds, in one order.
@@ -635,7 +634,7 @@ fn env(home: &str, node: Option<&node::Node>) -> Result<Vec<(String, String)>, R
 /// escaped process could only be killed by a pid that may be another's by
 /// then. The function's presence decides, never a version number; the text
 /// names the version that is promised.
-fn can_end(available: bool) -> Result<(), Refusal> {
+pub(super) fn can_end(available: bool) -> Result<(), Refusal> {
     if available {
         return Ok(());
     }
