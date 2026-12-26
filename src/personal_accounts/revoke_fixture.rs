@@ -229,6 +229,14 @@ impl Flavour {
             Self::Fixture | Self::WithoutS256 => ISSUER,
         }
     }
+
+    /// The one PKCE method the metadata announces.
+    fn pkce_method(&self) -> &'static str {
+        match self {
+            Self::WithoutS256 => "plain",
+            Self::Fixture | Self::Google { .. } => "S256",
+        }
+    }
 }
 
 fn seed(store: &PersonalAccountStore, key: &AccountKey, record: &GrantRecord, how: Seed) {
@@ -397,10 +405,7 @@ impl RevokeFixture {
             ),
             Flavour::Fixture | Flavour::WithoutS256 => (String::new(), None),
         };
-        let method = match flavour {
-            Flavour::WithoutS256 => "plain",
-            _ => "S256",
-        };
+        let method = flavour.pkce_method();
         let named = flavour.issuer();
         let metadata = format!(
             r#"{{"issuer":"{named}","authorization_endpoint":"{ISSUER}/authorize",
