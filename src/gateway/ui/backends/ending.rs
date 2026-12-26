@@ -18,6 +18,12 @@ use crate::config_reload::BackendOp;
 use crate::gateway::router::AppState;
 use crate::personal_accounts::GoogleElsewhere;
 
+/// Said beside the answer about the saved sign-in, which says nothing of the
+/// tokens an open one may have bought.
+const STILL_OPEN: &str = "A sign-in to this server was still open when the server was removed. If \
+     someone had already approved it at the provider, that access may still be active. To end it, \
+     open the security settings of your account at the provider and remove this app there.";
+
 /// Whether an account, or a server other than `server`, may use Google.
 pub(super) async fn google_elsewhere(state: &AppState, server: &str) -> GoogleElsewhere {
     let config = state.live_config.get();
@@ -61,6 +67,9 @@ pub(super) async fn remove(
     name: String,
 ) -> Result<Vec<String>, Box<Response>> {
     let server = as_it_was(&state, &name);
+    // Read before the write, whose reload cancels an open sign-in.
+    let gate = server.as_ref().map(|server| Arc::clone(&server.login_gate));
+    let seen = gate.map(|gate| (gate.in_flight(), gate.cohort(), gate));
     // Worked out inside the edit, which runs under the config lock, from the
     // text this removal splices: never another writer's change. The write
     // runs detached, so the note comes back as its value.
@@ -94,6 +103,14 @@ pub(super) async fn remove(
         if let Some(end) = server.end_sign_in(google).await {
             notes.push(end.user_note().to_owned());
         }
+    }
+    // A cohort is replaced when a login ends without a token, so a new one
+    // means a sign-in began after the first look and was cancelled.
+    let still_open = seen.is_some_and(|(open, cohort, gate)| {
+        open || gate.in_flight() || !Arc::ptr_eq(&cohort, &gate.cohort())
+    });
+    if still_open {
+        notes.push(STILL_OPEN.to_owned());
     }
     // A removed entry takes its own comments with it: name the
     // lines, never their text (a `#` inside a quoted value can be a secret).
