@@ -17,6 +17,8 @@ src/outgoing_tls.rs fails too, listed or not.
 What it does not see: a new caller of a client an existing site builds, a
 DNS lookup, a child process's traffic, or a request the browser makes. Those
 are reviewed by hand; PRIVACY.md says so.
+Nor a reqwest client made by a bare `Default::default()` or through a type
+alias of an imported name.
 
 Test code is excluded the way the other gates exclude it: files compiled only
 under test, and `#[cfg(test)]` items inside product files, both found by the
@@ -30,7 +32,9 @@ from __future__ import annotations
 
 import collections
 import importlib.util
+import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 _SPEC = importlib.util.spec_from_file_location(
@@ -64,6 +68,7 @@ NEEDLES = (
 # clippy.toml bans the other TLS setters, in tests too; it cannot name one this
 # build does not compile. The constructors are refused here and not there,
 # since over a hundred test files start clients of their own.
+# `reqwest::{x` stands for x anywhere in a braced import: see `braced_imports`.
 BUILDER = "src/outgoing_tls.rs"
 REFUSED = (
     "Client::builder",
@@ -79,6 +84,9 @@ REFUSED = (
     "= reqwest::Client",
     "reqwest::*",
     "reqwest::{*",
+    "reqwest::{get",
+    "reqwest::{blocking",
+    "reqwest::{self as ",
     "tls_backend_",
     "tls_built_in_",
     "use_native_tls",
@@ -102,6 +110,23 @@ def first_match(line: str, needles: tuple[str, ...]) -> str | None:
     return None
 
 
+def braced_imports(code: str) -> Iterator[tuple[int, str]]:
+    """Each name directly inside a `reqwest::{...}`, on one line or several, as
+    its line number and `reqwest::{name`."""
+    for group in re.finditer(r"\breqwest\s*::\s*\{", code):
+        depth, start = 1, group.end()
+        for at in range(start, len(code)):
+            char = code[at]
+            depth += (char == "{") - (char == "}")
+            if depth == 0 or (depth == 1 and char == ","):
+                item = code[start:at]
+                name = item.lstrip()
+                yield code.count("\n", 0, at - len(name)) + 1, "reqwest::{" + name
+                start = at + 1
+            if depth == 0:
+                break
+
+
 def site_counts(needles: tuple[str, ...]) -> dict[str, collections.Counter]:
     """Product-code lines with one of `needles`, per file under src/ and per
     needle: one kind replacing another in a file changes it."""
@@ -113,6 +138,9 @@ def site_counts(needles: tuple[str, ...]) -> dict[str, collections.Counter]:
         text = path.read_text(encoding="utf-8", errors="replace")
         code, _ = guard.blank(text)
         lines = {n: k for n, line in enumerate(code.split("\n"), 1) if (k := first_match(line, needles))}
+        for n, name in braced_imports(code):
+            if k := first_match(name, needles):
+                lines.setdefault(n, k)
         if not lines:
             continue
         rel = str(path.relative_to(guard.ROOT))
