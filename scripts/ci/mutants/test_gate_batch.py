@@ -455,6 +455,11 @@ class Cargo:
         self.scratch, self.parts, self.targets = scratch, parts, targets
         self.patched, self.builds, self.ran = False, [], []
         self.lost: set[str] = set()  # tests the patched build no longer holds
+        self.steps: list[str] = []  # test runs and reverts, in order
+
+    def revert(self) -> None:
+        self.patched = False
+        self.steps.append("revert")
 
     def __call__(self, cmd: list[str], limit: int, log: Path, env: dict | None = None):
         if cmd[0] == "cargo":
@@ -475,8 +480,9 @@ class Cargo:
         program = json.loads(Path(cmd[0]).read_text())
         if "--list" in cmd:
             return rm.Outcome(0, "".join(f"{t}: test\n" for t in program["tests"]), False)
-        hits = [t for t in program["tests"] if cmd[1] in t]
-        self.ran.append((cmd[1], program["patched"]))
+        hits = [t for t in program["tests"] if (cmd[-1] == t if "--exact" in cmd else cmd[-1] in t)]
+        self.ran.append((cmd[-1], program["patched"]))
+        self.steps.append("run")
         if program["patched"] and hits:
             return rm.Outcome(101, f"test result: FAILED. 0 passed; {len(hits)} failed; 0 ignored", False)
         return rm.Outcome(0, f"test result: ok. {len(hits)} passed; 0 failed; 0 ignored", False)
@@ -501,7 +507,7 @@ class KillerOnly(unittest.TestCase):
 
         with unittest.mock.patch.multiple(
                 rm, plan=lambda: rows, header=lambda rows: {"head_sha": "a" * 40, "batch_sha": BATCH, "run_id": RUN, "runner": "x"},
-                revert=lambda: setattr(cargo, "patched", False), run_cmd=cargo,
+                revert=cargo.revert, run_cmd=cargo,
                 part_table=lambda: ([("src", 1), ("src/two", 2)], 3)), \
                 unittest.mock.patch.object(rm.subprocess, "run", applied), contextlib.redirect_stdout(io.StringIO()):
             rm.run("linux", out, bench=gate.killer_only)
@@ -529,14 +535,33 @@ class KillerOnly(unittest.TestCase):
         self.assertEqual(got, [("VOID", "killer-in-0-places"), ("RED", "named test failed")])
         self.assertNotIn("two::gone", [name for name, _ in self.cargo.ran])
 
-    def test_a_killer_in_two_places_is_void(self) -> None:
-        for parts in ({1: ["two::kills"], 2: ["two::kills"]}, {2: ["two::kills", "two::kills_too"]}):
+    def test_a_short_name_is_looked_for_in_every_part_and_two_matches_are_void(self) -> None:
+        for parts in ({1: ["one::kills"], 3: ["three::kills"]}, {2: ["two::kills", "two::kills_too"]}):
             with self.subTest(parts):
-                # The second row makes the runner build part 1 as well.
-                got = self.results([["--lib", "two::kills"], ["--lib", "one::x"]],
-                                   {**parts, 1: [*parts.get(1, []), "one::x"]})
-                self.assertEqual(got, [("VOID", "killer-in-2-places"), ("RED", "named test failed")])
-                self.assertNotIn("two::kills", [name for name, _ in self.cargo.ran])
+                self.assertEqual(self.results([["--lib", "kills"]], parts), [("VOID", "killer-in-2-places")])
+                self.assertEqual([part for _, part, _ in self.cargo.builds], ["1", "2", "3"])
+                self.assertEqual(self.cargo.ran, [])
+
+    def test_a_short_name_with_one_match_runs_that_test_by_its_full_path(self) -> None:
+        self.assertEqual(self.results([["--lib", "kills"]], {2: ["two::kills"]}), [("RED", "named test failed")])
+        self.assertEqual([part for _, part, _ in self.cargo.builds], ["1", "2", "3", "2"])
+        self.assertEqual(self.cargo.ran, [("two::kills", False), ("two::kills", True)])
+
+    def test_a_full_path_is_that_test_alone_and_ends_the_search(self) -> None:
+        for args, parts, targets in ((["--lib", "two::kills"], {2: ["two::kills", "two::kills_too"]}, {}),
+                                     (["--test", "acs", "two::kills"], {}, {"acs": ["two::kills", "two::kills_too"]})):
+            with self.subTest(args):
+                self.assertEqual(self.results([args], parts, targets), [("RED", "named test failed")])
+                self.assertEqual(self.cargo.ran, [("two::kills", False), ("two::kills", True)])
+                self.assertEqual(len(self.cargo.builds), 2)
+
+    def test_rows_of_one_target_share_its_clean_build(self) -> None:
+        self.results([["--test", "acs", "a"], ["--test", "acs", "b"]], {}, {"acs": ["a", "b"]})
+        self.assertEqual([patched for *_, patched in self.cargo.builds], [False, True, True])
+
+    def test_each_clean_run_is_followed_by_a_revert(self) -> None:
+        self.results([["--lib", "two::kills"], ["--test", "acs", "a"]], {2: ["two::kills"]}, {"acs": ["a"]})
+        self.assertEqual(self.cargo.steps[:4], ["run", "revert"] * 2)
 
     def test_a_target_that_does_not_exist_or_lacks_the_killer_is_void(self) -> None:
         got = self.results([["--test", "none", "kills"], ["--test", "acs", "gone"]], {}, {"acs": ["kills"]})
@@ -549,7 +574,7 @@ class KillerOnly(unittest.TestCase):
 
     def test_arguments_that_do_not_name_one_target_and_one_test_are_void(self) -> None:
         for args in (["two::kills"], ["--lib"], ["--lib", "two::kills", "--ignored"], ["--lib", "--ignored"],
-                     ["--test", "acs"], ["--bins", "x"]):
+                     ["--test", "acs"], ["--bins", "x"], ["--lib", ""], ["--test", "", "kills"], ["--test", "acs", ""]):
             with self.subTest(args):
                 self.assertEqual(self.results([args], {2: ["two::kills"]}, {"acs": ["kills"]}), [("VOID", "killer-args")])
                 self.assertEqual(self.cargo.builds, [])

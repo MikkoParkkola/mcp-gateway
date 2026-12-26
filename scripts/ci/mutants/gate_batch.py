@@ -67,10 +67,12 @@ def deal(rows: list) -> list[list]:
 
 def killer(row: rm.Row) -> tuple[str, str] | None:
     """(target, test filter) of a row, target "" for the library; None when its arguments are of any other shape."""
+    if any(not name or name.startswith("-") for name in row.args[1:]):
+        return None
     match row.args:
-        case ["--lib", test] if not test.startswith("-"):
+        case ["--lib", test]:
             return "", test
-        case ["--test", target, test] if not (target.startswith("-") or test.startswith("-")):
+        case ["--test", target, test]:
             return target, test
     return None
 
@@ -100,8 +102,10 @@ def program(target: str, part: int | None, log: Path) -> tuple[rm.Outcome, list[
 
 def killer_only(rows: list[rm.Row], logs: Path):
     """How a gate job builds (rm.every_target has the contract): each row's own test program and no other. All
-    baselines run here, on the clean head. A killer that is not exactly one test of what was built is VOID."""
+    baselines run here, on the clean head. A killer is the test whose full path the row gives, or else the only
+    test of the whole target the row's shorter name matches; none or several is VOID. It runs alone, by full path."""
     clean: dict[tuple[str, ...], rm.Verdict | None] = {}
+    named: dict[tuple[str, ...], tuple[int | None, str]] = {}  # a row's part and its killer's full path
     want = {tuple(r.args): k for r in rows if (k := killer(r))}
 
     def clean_part(k: int) -> list[dict]:
@@ -110,33 +114,38 @@ def killer_only(rows: list[rm.Row], logs: Path):
             raise rm.Abort(f"part {k} of the clean head does not compile (exit {built.exit}); nothing can be classified")
         return made
 
-    def baseline(args: tuple[str, ...], places: int, exe: str) -> None:
-        clean[args] = (rm.Verdict("VOID", f"killer-in-{places}-places") if places != 1 else rm.classify_baseline(
-            rm.run_cmd([exe, want[args][1]], rm.TEST_LIMIT, logs / f"baseline-run-{len(clean)}.log")))
+    def baseline(args: tuple[str, ...], found: list[tuple[int | None, str]], exe) -> None:
+        """`found`: every (part, test) the row's name matches; `exe(part)`: the clean program to run it in."""
+        found = [f for f in found if f[1] == want[args][1]] or found
+        if len(found) != 1:
+            clean[args] = rm.Verdict("VOID", f"killer-in-{len(found)}-places")
+            return
+        named[args] = part, test = found[0]
+        clean[args] = rm.reverting(lambda: rm.classify_baseline(rm.run_cmd(
+            [exe(part), "--exact", test], rm.TEST_LIMIT, logs / f"baseline-run-{len(clean)}.log")))
 
     def hits(test: str, listed: set[str]) -> list[str]:
         return [name for name in listed if test in name]  # as the test program itself filters
 
     in_lib = {args: test for args, (target, test) in want.items() if not target}
-    part: dict[str, list[int]] = {}
     with tempfile.TemporaryDirectory() as scratch:
         if in_lib:
-            copies, part = rm.place_in_parts(sorted(set(in_lib.values())), clean_part, Path(scratch), logs, hits)
+            copies, found = rm.place_in_parts(sorted(set(in_lib.values())), clean_part, Path(scratch), logs, hits)
             for args, test in in_lib.items():
-                baseline(args, len(part[test]), rm.checked(copies[part[test][0]]) if part[test] else "")
-    for args, (target, test) in want.items():
-        if target:
-            _, made = program(target, None, logs / f"baseline-{target}-compile.log")
+                baseline(args, found[test], lambda part: rm.checked(copies[part]))
+    for target in dict.fromkeys(target for target, _ in want.values() if target):
+        _, made = program(target, None, logs / f"baseline-{target}-compile.log")
+        listed = rm.listed_tests(made[0]["executable"], logs / f"list-{target}.log") if made else set()
+        for args in (args for args, (t, _) in want.items() if t == target):
             if made:
-                exe = made[0]["executable"]
-                baseline(args, len(hits(test, rm.listed_tests(exe, logs / f"list-{target}.log"))), exe)
+                baseline(args, [(None, name) for name in hits(want[args][1], listed)], lambda _: made[0]["executable"])
             else:
                 clean[args] = rm.Verdict("VOID", "baseline-compile")
 
     def build(row: rm.Row, log: Path) -> tuple[rm.Outcome, list[str]]:
-        target, test = want[tuple(row.args)]
-        built, made = program(target, None if target else part[test][0], log)
-        return built, [made[0]["executable"], test] if made else []
+        part, test = named[tuple(row.args)]
+        built, made = program(want[tuple(row.args)][0], part, log)
+        return built, [made[0]["executable"], "--exact", test] if made else []
 
     return lambda row, log: clean.get(tuple(row.args), rm.Verdict("VOID", "killer-args")), build
 
