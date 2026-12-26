@@ -52,7 +52,7 @@ jobs:
           fence bash 1 > first.sh
           bash -ex first.sh
           sudo ls -lAR /etc/mcp-gateway
-          sudo ls -lA $home $home/secrets
+          sudo ls -lA $home
           up
           sudo test -d /etc/mcp-gateway/capabilities
           if sudo grep store_dir /etc/mcp-gateway/gateway.yaml; then exit 1; fi
