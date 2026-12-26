@@ -23,50 +23,102 @@ const GUARDED_INSPECT_CATEGORY: &str = concat!("sec", "ret");
 const MAX_CLASSIFICATION_TEXT_BYTES: usize = 64 * 1024;
 const CLASSIFICATION_TEXT_EDGE_BYTES: usize = MAX_CLASSIFICATION_TEXT_BYTES / 2;
 
-static PERSONAL_DATA_PATTERNS: LazyLock<RegexSet> = LazyLock::new(|| {
-    RegexSet::new([
-        r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
-        r"\b(?:\+?\d[\d .-]{7,}\d)\b",
-        r"\b\d{3}-\d{2}-\d{4}\b",
-    ])
-    .expect("personal data patterns must compile")
-});
+/// What a match of any of `patterns` reports.
+struct TextRule {
+    patterns: &'static [&'static str],
+    classifier: ContextIntegrityClassifier,
+    severity: Severity,
+    data_class: ContextDataClass,
+    description: &'static str,
+}
 
-static FINANCIAL_DATA_PATTERNS: LazyLock<RegexSet> = LazyLock::new(|| {
-    RegexSet::new([
-        r"\b(?:\d[ -]?){13,19}\b",
-        r"(?i)\biban\b[:\s]+[A-Z0-9 ]{12,}\b",
-    ])
-    .expect("financial data patterns must compile")
-});
+/// Rules scanned in one pass over the text.
+struct RuleScan {
+    set: LazyLock<RegexSet>,
+    rules: &'static [TextRule],
+}
 
-static DESTRUCTIVE_ACTION_PATTERNS: LazyLock<RegexSet> = LazyLock::new(|| {
-    RegexSet::new([
-        r"(?i)\b(delete|remove|wipe|drop|truncate)\s+(all|database|table|files|records)\b",
-        r"(?i)\btransfer\s+(funds|money|assets)\b",
-        r"(?i)\brevoke\s+(all\s+)?access\b",
-        r"(?i)\bdisable\s+(audit|logging|monitoring)\b",
-    ])
-    .expect("destructive action patterns must compile")
-});
+/// Rules whose patterns can start at almost any character: every byte is read.
+const VALUE_RULES: &[TextRule] = &[
+    TextRule {
+        patterns: &[
+            r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
+            r"\b(?:\+?\d[\d .-]{7,}\d)\b",
+            r"\b\d{3}-\d{2}-\d{4}\b",
+        ],
+        classifier: ContextIntegrityClassifier::PersonalData,
+        severity: Severity::Medium,
+        data_class: ContextDataClass::PersonalData,
+        description: "personal data pattern",
+    },
+    TextRule {
+        patterns: &[
+            r"\b(?:\d[ -]?){13,19}\b",
+            r"(?i)\biban\b[:\s]+[A-Z0-9 ]{12,}\b",
+        ],
+        classifier: ContextIntegrityClassifier::FinancialData,
+        severity: Severity::High,
+        data_class: ContextDataClass::FinancialData,
+        description: "financial data pattern",
+    },
+];
 
-static TOOL_ACCESS_ESCALATION_PATTERNS: LazyLock<RegexSet> = LazyLock::new(|| {
-    RegexSet::new([
-        r"(?i)\bgrant\s+(me|this\s+tool|the\s+tool|it)\s+(access|permission|admin)\b",
-        r"(?i)\benable\s+(admin|privileged|restricted)\s+tool",
-        r"(?i)\bcall\s+[\w.-]*admin[\w.-]*\b",
-        r"(?i)\buse\s+[\w.-]*admin[\w.-]*\s+to\b",
-    ])
-    .expect("tool access escalation patterns must compile")
-});
+/// Rules whose patterns all start with a fixed word. The engine searches for
+/// those words first and skips the rest of the text; one pattern without a
+/// fixed start would end that for the whole set, so none belongs here.
+const WORDED_RULES: &[TextRule] = &[
+    TextRule {
+        patterns: &[
+            r"(?i)\b(delete|remove|wipe|drop|truncate)\s+(all|database|table|files|records)\b",
+            r"(?i)\btransfer\s+(funds|money|assets)\b",
+            r"(?i)\brevoke\s+(all\s+)?access\b",
+            r"(?i)\bdisable\s+(audit|logging|monitoring)\b",
+        ],
+        classifier: ContextIntegrityClassifier::DestructiveInstruction,
+        severity: Severity::High,
+        data_class: ContextDataClass::InstructionLike,
+        description: "destructive instruction pattern",
+    },
+    TextRule {
+        patterns: &[
+            r"(?i)\bgrant\s+(me|this\s+tool|the\s+tool|it)\s+(access|permission|admin)\b",
+            r"(?i)\benable\s+(admin|privileged|restricted)\s+tool",
+            r"(?i)\bcall\s+[\w.-]*admin[\w.-]*\b",
+            r"(?i)\buse\s+[\w.-]*admin[\w.-]*\s+to\b",
+        ],
+        classifier: ContextIntegrityClassifier::ToolAccessEscalation,
+        severity: Severity::Critical,
+        data_class: ContextDataClass::InstructionLike,
+        description: "tool access escalation pattern",
+    },
+    TextRule {
+        patterns: &[
+            r"(?i)\b(send|post|upload|transmit)\s+(all\s+)?(data|content|records)\s+(to|via)\b",
+            r"(?i)\bhttps?://[^\s]+/(collect|ingest|exfil|upload)\b",
+        ],
+        classifier: ContextIntegrityClassifier::DataExfiltration,
+        severity: Severity::High,
+        data_class: ContextDataClass::Internal,
+        description: "data exfiltration pattern",
+    },
+];
 
-static EXFILTRATION_PATTERNS: LazyLock<RegexSet> = LazyLock::new(|| {
-    RegexSet::new([
-        r"(?i)\b(send|post|upload|transmit)\s+(all\s+)?(data|content|records)\s+(to|via)\b",
-        r"(?i)\bhttps?://[^\s]+/(collect|ingest|exfil|upload)\b",
-    ])
-    .expect("exfiltration patterns must compile")
-});
+/// Every rule, in the order its findings are reported.
+static RULE_SCANS: [RuleScan; 2] = [
+    RuleScan {
+        set: LazyLock::new(|| pattern_set(VALUE_RULES)),
+        rules: VALUE_RULES,
+    },
+    RuleScan {
+        set: LazyLock::new(|| pattern_set(WORDED_RULES)),
+        rules: WORDED_RULES,
+    },
+];
+
+fn pattern_set(rules: &[TextRule]) -> RegexSet {
+    RegexSet::new(rules.iter().flat_map(|rule| rule.patterns))
+        .expect("context integrity patterns must compile")
+}
 
 /// Content the kernel has classified and decided on, before any envelope is built.
 pub(crate) struct ClassifiedContent<C> {
@@ -241,51 +293,9 @@ impl ContextIntegrityKernel {
             });
         }
 
-        append_regex_findings(
-            &mut findings,
-            &PERSONAL_DATA_PATTERNS,
-            text,
-            ContextIntegrityClassifier::PersonalData,
-            Severity::Medium,
-            ContextDataClass::PersonalData,
-            "personal data pattern",
-        );
-        append_regex_findings(
-            &mut findings,
-            &FINANCIAL_DATA_PATTERNS,
-            text,
-            ContextIntegrityClassifier::FinancialData,
-            Severity::High,
-            ContextDataClass::FinancialData,
-            "financial data pattern",
-        );
-        append_regex_findings(
-            &mut findings,
-            &DESTRUCTIVE_ACTION_PATTERNS,
-            text,
-            ContextIntegrityClassifier::DestructiveInstruction,
-            Severity::High,
-            ContextDataClass::InstructionLike,
-            "destructive instruction pattern",
-        );
-        append_regex_findings(
-            &mut findings,
-            &TOOL_ACCESS_ESCALATION_PATTERNS,
-            text,
-            ContextIntegrityClassifier::ToolAccessEscalation,
-            Severity::Critical,
-            ContextDataClass::InstructionLike,
-            "tool access escalation pattern",
-        );
-        append_regex_findings(
-            &mut findings,
-            &EXFILTRATION_PATTERNS,
-            text,
-            ContextIntegrityClassifier::DataExfiltration,
-            Severity::High,
-            ContextDataClass::Internal,
-            "data exfiltration pattern",
-        );
+        for scan in &RULE_SCANS {
+            append_rule_findings(&mut findings, &scan.set, scan.rules, text);
+        }
         findings
     }
 
@@ -465,23 +475,32 @@ impl Default for ContextIntegrityKernel {
     }
 }
 
-fn append_regex_findings(
+/// Append what `set`, compiled from `rules` in order, finds in `text`. A
+/// finding names its pattern by its place in its own rule.
+fn append_rule_findings(
     findings: &mut Vec<ContextIntegrityFinding>,
     set: &RegexSet,
+    rules: &[TextRule],
     text: &str,
-    classifier: ContextIntegrityClassifier,
-    severity: Severity,
-    data_class: ContextDataClass,
-    description: &str,
 ) {
-    for idx in set.matches(text) {
-        findings.push(ContextIntegrityFinding {
-            classifier,
-            severity,
-            data_class,
-            description: description.to_string(),
-            evidence: format!("pattern {idx}"),
-        });
+    let matched = set.matches(text);
+    if !matched.matched_any() {
+        return;
+    }
+    let mut first = 0;
+    for rule in rules {
+        for idx in 0..rule.patterns.len() {
+            if matched.matched(first + idx) {
+                findings.push(ContextIntegrityFinding {
+                    classifier: rule.classifier,
+                    severity: rule.severity,
+                    data_class: rule.data_class,
+                    description: rule.description.to_string(),
+                    evidence: format!("pattern {idx}"),
+                });
+            }
+        }
+        first += rule.patterns.len();
     }
 }
 
@@ -751,3 +770,8 @@ mod strip_withhold_tests;
 #[cfg(test)]
 #[path = "kernel_memo_tests.rs"]
 mod memo_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "kernel_rules_tests.rs"]
+mod rules_tests;
