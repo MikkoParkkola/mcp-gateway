@@ -19,6 +19,8 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ClientConfig, RootCertStore};
 use rustls_platform_verifier::Verifier;
 
+use crate::leaked_authorities;
+
 /// Whom a client trusts to vouch for a server.
 pub(crate) enum Roots {
     /// The operating system's roots.
@@ -80,16 +82,23 @@ pub(crate) fn client_builder(tls: OutgoingTls) -> Result<reqwest::ClientBuilder,
     );
     let config = ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()?;
+    let asking_the_system = |extra: Vec<CertificateDer<'static>>| {
+        let system = if extra.is_empty() {
+            Verifier::new(Arc::clone(&provider))?
+        } else {
+            Verifier::new_with_extra_roots(extra.clone(), Arc::clone(&provider))?
+        };
+        let guarded = leaked_authorities::guard(Arc::new(system), extra, &provider);
+        Ok::<_, rustls::Error>(guarded)
+    };
     let config = match tls.roots {
         Roots::Only(roots) => config.with_root_certificates(roots),
-        Roots::SystemPlus(extra) if !extra.is_empty() => config
+        Roots::SystemPlus(extra) => config
             .dangerous()
-            .with_custom_certificate_verifier(Arc::new(Verifier::new_with_extra_roots(
-                extra, provider,
-            )?)),
-        Roots::System | Roots::SystemPlus(_) => config
+            .with_custom_certificate_verifier(asking_the_system(extra)?),
+        Roots::System => config
             .dangerous()
-            .with_custom_certificate_verifier(Arc::new(Verifier::new(provider)?)),
+            .with_custom_certificate_verifier(asking_the_system(Vec::new())?),
     };
     let mut config = match tls.client_identity {
         Some(identity) => config.with_client_auth_cert(identity.chain, identity.key)?,
