@@ -265,7 +265,6 @@ impl Guard {
         ended.home_unconfirmed = self.image.is_some();
         // The detach can outlast the route's limit: what is known by now is
         // told first, so that answer still names the processes.
-        self.known.tell(&ended);
         ended.clean = self.home(clean);
         ended.home_unconfirmed &= !ended.clean;
         self.known.tell(&ended);
