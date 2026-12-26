@@ -252,6 +252,8 @@ pub(crate) struct JourneyView {
 }
 
 /// A journey-level refusal. `retry_after` is in seconds (design §5.3).
+/// `SignInServerUnsupported`: the account's sign-in server does not announce
+/// S256 (PKCE), so only its administrator can help, never a retry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum JourneyRefusal {
     InvalidRequest,
@@ -264,6 +266,7 @@ pub(crate) enum JourneyRefusal {
     BrowserMismatch,
     RateLimited { retry_after: u64 },
     CapacityExceeded { retry_after: u64 },
+    SignInServerUnsupported,
 }
 
 /// Everything a journey operation can answer besides success.

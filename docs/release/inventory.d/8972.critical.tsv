@@ -1,0 +1,2 @@
+src/oauth/metadata.rs	supports_pkce	1	critical	b	AuthorizationServerMetadata::supports_pkce	Says whether a sign-in server announces S256; require_s256 refuses the sign-in on its answer
+src/oauth/metadata.rs	require_s256	1	critical	b	AuthorizationServerMetadata::require_s256	Refuses a new sign-in, for a backend or a personal account, at a server that does not announce S256

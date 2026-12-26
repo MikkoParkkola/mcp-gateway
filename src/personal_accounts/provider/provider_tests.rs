@@ -220,7 +220,8 @@ fn status(code: u16, body: &str) -> Result<HttpResponse, HttpError> {
 fn metadata_doc(issuer: &str, authorization: &str, token: &str, revocation: &str) -> String {
     format!(
         r#"{{"issuer":"{issuer}","authorization_endpoint":"{authorization}",
-            "token_endpoint":"{token}","revocation_endpoint":"{revocation}"}}"#
+            "token_endpoint":"{token}","revocation_endpoint":"{revocation}",
+            "code_challenge_methods_supported":["plain","S256"]}}"#
     )
 }
 

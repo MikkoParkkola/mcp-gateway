@@ -44,6 +44,7 @@ async fn serve(advertised: &Advertised) -> u16 {
         "authorization_endpoint": format!("{reachable}/authorize"),
         "token_endpoint": fill(advertised.token),
         "registration_endpoint": fill(advertised.registration),
+        "code_challenge_methods_supported": ["S256"],
     });
     let app = Router::new()
         .route(

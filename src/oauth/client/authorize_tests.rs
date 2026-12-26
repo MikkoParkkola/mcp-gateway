@@ -99,6 +99,7 @@ pub(crate) fn client_on(
             "issuer": issuer,
             "authorization_endpoint": format!("{issuer}/authorize"),
             "token_endpoint": format!("{issuer}/token"),
+            "code_challenge_methods_supported": ["S256"],
         }))
         .unwrap()
     });
