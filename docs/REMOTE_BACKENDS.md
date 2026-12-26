@@ -165,10 +165,9 @@ backends:
     headers:
       Authorization: "Bearer ${MY_SAAS_TOKEN}"
 
-  # As `mcp-gateway add google-tasks` writes it; see "Google's own servers" below.
+  # The server `mcp-gateway add google-tasks` sets up; see "Google's own servers" below.
   google-tasks:
-    http_url: "https://tasksmcp.googleapis.com/mcp/v1"
-    streamable_http: true
+    url: "https://tasksmcp.googleapis.com/mcp/v1"
     oauth:
       client_id: "${GOOGLE_MCP_CLIENT_ID}"
       client_secret: "${GOOGLE_MCP_CLIENT_SECRET}"

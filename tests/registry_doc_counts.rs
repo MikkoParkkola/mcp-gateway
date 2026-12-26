@@ -59,7 +59,7 @@ fn documented_server_counts_match_the_registry() {
     }
 }
 
-/// The Google examples show the Tasks entry as `add google-tasks` writes it. They named `mcp.googleapis.com/mcp`, which is no Google endpoint.
+/// The Google examples show the server `add google-tasks` sets up. They named `mcp.googleapis.com/mcp`, which is no Google endpoint.
 #[cfg(feature = "webui")]
 #[test]
 fn the_google_examples_show_the_entry_add_writes() {
@@ -90,9 +90,16 @@ fn the_google_examples_show_the_entry_add_writes() {
             .skip(1)
             .take_while(|line| line.starts_with("  "))
             .collect();
-        let shown: BackendConfig = yaml::from_str(&entry.join("\n")).expect(doc);
+        // The loader reads an `https` `url` as `http_url`; this reads the entry alone.
+        let entry = entry.join("\n").replacen("  url:", "  http_url:", 1);
+        let shown: BackendConfig = yaml::from_str(&entry).expect(doc);
+        // `add` also pins the transport, a key the docs leave to detection.
         let parts = |backend: &BackendConfig| {
-            serde_json::to_value((&backend.transport, &backend.oauth)).expect("it serializes")
+            let mut parts =
+                serde_json::to_value((&backend.transport, &backend.oauth)).expect("it serializes");
+            let transport = parts[0].as_object_mut().expect("a mapping");
+            transport.remove("streamable_http");
+            parts
         };
         assert_eq!(parts(&shown), parts(&added), "{doc}");
     }

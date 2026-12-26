@@ -301,11 +301,10 @@ backends:
   #   description: "GitMCP — on-demand docs + code search for any GitHub repo"
   #   timeout: 30s
 
-  # Example: backend with OAuth, as `mcp-gateway add google-tasks` writes it.
+  # Example: backend with OAuth, the server `mcp-gateway add google-tasks` sets up.
   # You make the OAuth client: docs/REMOTE_BACKENDS.md, "Google's own servers".
   # google-tasks:
-  #   http_url: "https://tasksmcp.googleapis.com/mcp/v1"
-  #   streamable_http: true
+  #   url: "https://tasksmcp.googleapis.com/mcp/v1"
   #   description: "Google Tasks lists and tasks, read and write (Google-hosted, OAuth)"
   #   oauth:
   #     client_id: "${GOOGLE_MCP_CLIENT_ID}"
