@@ -162,7 +162,7 @@ fn npms_own_npmrc_is_unreadable_as_a_file_and_through_a_link() {
 #[test]
 fn a_kegs_own_npmrc_is_unreadable_in_the_store_and_through_opt() {
     if std::env::var_os("CI").is_none() {
-        eprintln!("skipped: it would write to this Mac's Homebrew folder");
+        crate::test_wait::skip_or_fail("a CI Mac: the row writes to the real Homebrew folder");
         return;
     }
     let formula = tempfile::tempdir_in("/opt/homebrew/Cellar").expect("a formula folder");
