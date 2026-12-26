@@ -23,7 +23,10 @@ use crate::personal_accounts::storage::journey::{
     Admitted, JourneyCommit, JourneyError, JourneyGrant, JourneyLimits, JourneyReason,
     JourneyRefusal, JourneyStatus,
 };
-use crate::personal_accounts::{AccountKey, GrantRecord, PersonalAccountStore, ProviderFamily};
+use crate::personal_accounts::{
+    AccountKey, GOOGLE_NOT_ASKED, GoogleElsewhere, GrantRecord, JourneyService,
+    PersonalAccountStore, ProviderFamily,
+};
 use crate::security::TransparencyLogger;
 
 #[cfg(tp5)]
@@ -48,6 +51,8 @@ pub(crate) struct CallbackRequest {
     /// The live descriptors, for the revision (`config_changed`) and grant checks.
     pub(crate) descriptors: BTreeMap<String, AccountDescriptor>,
     pub(crate) audit: Option<Arc<TransparencyLogger>>,
+    /// Whether a configured server may use the same Google grant.
+    pub(crate) google_server: GoogleElsewhere,
 }
 
 /// What the page says. `message` is gateway text built from closed reasons.
@@ -658,7 +663,7 @@ where
         // under the gate, before any revocation request (the code exchange has
         // already run); the page reports how a revoke went.
         if let FenceCause::Disconnected = cause {
-            let (fresh, note) = self.fenced_choice(family).await;
+            let (fresh, note) = self.fenced_choice(family, request.google_server).await;
             let _ = audit("account_grant_fenced", Some(note)).await;
             return Ok(revoke(reason, fresh).await);
         }
@@ -702,22 +707,20 @@ where
 
     /// What a disconnect-fenced sign-in does with its fresh tokens, and the
     /// audit reason that names it: for Google, withhold the revoke while
-    /// another entry may hold a grant, else revoke. Called under the gate.
-    async fn fenced_choice(&self, family: ProviderFamily) -> (Fresh, &'static str) {
-        if family == ProviderFamily::Google && self.google_grant_held().await {
+    /// another entry or a server may hold a grant, else revoke. Called under
+    /// the gate.
+    async fn fenced_choice(
+        &self,
+        family: ProviderFamily,
+        server: GoogleElsewhere,
+    ) -> (Fresh, &'static str) {
+        if family == ProviderFamily::Google
+            && (server == GoogleElsewhere::Possible || JourneyService::google_held(self).await)
+        {
             (Fresh::NotSent, "withhold_fresh_tokens")
         } else {
             (Fresh::Revoke, "revoke_fresh_tokens")
         }
-    }
-
-    /// Whether any entry of the store holds Google token material. A store
-    /// that cannot answer counts as holding: that only withholds a revoke.
-    async fn google_grant_held(&self) -> bool {
-        let answered = self
-            .journey_op(|store| store.google_grant_held().map_err(JourneyError::Storage))
-            .await;
-        !matches!(answered, Ok(Ok(false)))
     }
 
     /// The single path out when the exchange worked but nothing gets saved
@@ -745,9 +748,7 @@ where
             Fresh::Drop => return journey.page(not_saved(reason)),
             Fresh::NotSent => {
                 return journey.page(format!(
-                    "{}; nothing was saved. Google was not asked to end this sign-in, because \
-                     another Google account may be connected here, so it may still be active. \
-                     You can end it at myaccount.google.com/connections.",
+                    "{}; nothing was saved. {GOOGLE_NOT_ASKED}",
                     reason_text(reason)
                 ));
             }
