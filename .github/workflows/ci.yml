@@ -229,36 +229,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
-      - name: All features
-        run: cargo check --keep-going --lib --bins --examples --all-features
-      - name: Default features
-        if: ${{ !cancelled() }}
-        run: cargo check --keep-going --lib --bins --examples
-      - name: With the test door
-        if: ${{ !cancelled() }}
-        run: cargo check --keep-going --lib --bins --examples --features sandbox-fixtures
-      # Built, not run. Warnings are only listed here: a denied one would stop
-      # the build before it shows that every part's rows compile.
-      - name: The library's tests, all parts
-        if: ${{ !cancelled() }}
-        env:
-          RUSTFLAGS: ""
-        run: cargo test --all-features --lib --no-run
-      # A denied warning in the library stops the binaries and examples from
-      # being checked at all; listed only, every target shows its own.
-      - name: Every finding, when one was denied
-        if: ${{ failure() }}
-        env:
-          RUSTFLAGS: ""
-        run: |
-          cargo check --keep-going --lib --bins --examples --all-features
-          cargo check --keep-going --lib --bins --examples
-          cargo check --keep-going --lib --bins --examples --features sandbox-fixtures
       # The check must be able to see the problem: the commit known to fail
       # has to fail here, with its nine unused functions and nothing else.
+      # First, so that a blind check ends the job before anything else is built.
       - name: The commit known to fail does fail
-        if: ${{ !cancelled() }}
+        id: control
         shell: bash
+        env:
+          CODE: ${{ inputs.code }}
         run: |
           bad=6d1741ca24939afadc86665ec0475d40efe60e1d
           git fetch --depth=1 origin "$bad"
@@ -273,6 +251,43 @@ jobs:
           unused="$(grep -c ' is never used$' "$RUNNER_TEMP/bad.txt")"
           echo "unused functions: $unused"
           [ "$unused" -eq 9 ]
+          grep 'due to 9 previous errors' "$RUNNER_TEMP/bad.txt"
+          git checkout --detach "$CODE"
+      - name: All features
+        run: cargo check --keep-going --lib --bins --examples --all-features
+      - name: Default features
+        if: ${{ !cancelled() && steps.control.outcome == 'success' }}
+        run: cargo check --keep-going --lib --bins --examples
+      - name: With the test door
+        if: ${{ !cancelled() && steps.control.outcome == 'success' }}
+        run: cargo check --keep-going --lib --bins --examples --features sandbox-fixtures
+      # Built, not run. Seven items in src/transport are used by Linux-only
+      # rows, so a Mac warns about them; any other warning is red.
+      - name: The library's tests, all parts
+        if: ${{ !cancelled() && steps.control.outcome == 'success' }}
+        shell: bash
+        env:
+          RUSTFLAGS: ""
+        run: |
+          cargo test --all-features --lib --no-run 2>&1 | tee "$RUNNER_TEMP/tests.txt"
+          if grep -E '^ *--> ' "$RUNNER_TEMP/tests.txt" | grep -v -- '--> src/transport/'; then
+            echo "::error::a warning outside src/transport"
+            exit 1
+          fi
+          grep -F '(lib test) generated 7 warnings' "$RUNNER_TEMP/tests.txt"
+          for item in Member NESTED_TERM_MARGIN_FOR_TEST kill_sent_at Only waiting_for_exit; do
+            grep -E "^warning: .*\`([a-z:]*::)?${item}\`" "$RUNNER_TEMP/tests.txt"
+          done
+      # A denied warning in the library stops the binaries and examples from
+      # being checked at all; listed only, every target shows its own.
+      - name: Every finding, when one was denied
+        if: ${{ failure() && steps.control.outcome == 'success' }}
+        env:
+          RUSTFLAGS: ""
+        run: |
+          cargo check --keep-going --lib --bins --examples --all-features
+          cargo check --keep-going --lib --bins --examples
+          cargo check --keep-going --lib --bins --examples --features sandbox-fixtures
 
   # The lowered-bound row alone. Here `code` is the commit that switches the
   # watchdog off, so this job is meant to end red, at the row's kill check.
