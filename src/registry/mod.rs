@@ -163,9 +163,13 @@ async fn fetch_capability(client: &reqwest::Client, url: &str) -> crate::Result<
     if !response.status().is_success() {
         return Ok(None);
     }
-    let body = response.text().await.map_err(|e| {
+    let unread = "Failed to read capability content";
+    let whole = crate::transport::read_within(response, crate::transport::FILE_LIMIT)
+        .await
+        .map_err(|e| Error::Transport(e.message(unread)))?;
+    let body = whole.text().await.map_err(|e| {
         let e = e.without_url();
-        Error::Transport(format!("Failed to read capability content: {e}"))
+        Error::Transport(format!("{unread}: {e}"))
     })?;
     Ok(Some(body))
 }

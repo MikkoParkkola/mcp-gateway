@@ -375,6 +375,74 @@ fn a_document_just_inside_the_budget_loads() {
     assert_eq!(list.len(), 1_700_000);
 }
 
+/// Past the budget the second pass stops: it visits under half the events here.
+#[test]
+fn the_guard_stops_where_the_budget_ends() {
+    let items = 4_000_000;
+    let (passed, work) = yaml::guard_work(&format!("[{}]", vec!["a"; items].join(",")));
+    assert_eq!(
+        passed.expect_err("over the budget").limit(),
+        Some(&yaml::Limit::Memory)
+    );
+    let tokens = 2 * items as u64;
+    assert!(work < tokens + 2_000_000, "work: {work}");
+}
+
+/// This process's peak resident memory, in bytes.
+#[cfg(target_os = "linux")]
+fn peak() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").expect("own status");
+    let line = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))
+        .expect("a peak");
+    let kib = line.trim().trim_end_matches("kB").trim();
+    1024 * kib.parse::<u64>().expect("a number")
+}
+
+/// The costs are upper bounds: one-entry mappings, the costliest shape, just
+/// inside the budget. Each format is measured in a child run of this test,
+/// where nothing else moves the peak.
+#[cfg(target_os = "linux")]
+#[test]
+fn parsing_just_inside_the_budget_stays_under_640_mib() {
+    const FORMAT: &str = "MCP_GATEWAY_TEST_PEAK_OF";
+    if let Ok(format) = std::env::var(FORMAT) {
+        let (item, count) = match format.as_str() {
+            "yaml" => ("{a: 1}", 370_000),
+            _ => (r#"{"a":1}"#, 660_000),
+        };
+        let text = format!("[{}]", vec![item; count].join(","));
+        let before = peak();
+        let value: serde_json::Value = match format.as_str() {
+            "yaml" => yaml::from_str(&text).expect("inside the budget"),
+            _ => yaml::from_json(&text).expect("inside the budget").0,
+        };
+        let grown = peak() - before;
+        assert_eq!(value.as_array().map(Vec::len), Some(count));
+        println!("{format} grew by {grown} bytes");
+        assert!(grown <= 640 * 1024 * 1024, "{format}: {grown} bytes");
+        return;
+    }
+    for format in ["yaml", "json"] {
+        let child = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args([
+                "--exact",
+                "parsing_just_inside_the_budget_stays_under_640_mib",
+                "--nocapture",
+            ])
+            .env(FORMAT, format)
+            .output()
+            .expect("the child run started");
+        let said = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && said.contains(" grew by "),
+            "{format}: {said}{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
+}
+
 /// ACCEPTED: just under 16 MiB, with names and texts of ordinary length.
 #[test]
 fn a_large_ordinary_document_passes_the_guard() {

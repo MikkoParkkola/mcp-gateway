@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use bytes::{Bytes, BytesMut};
 use futures::{Stream, StreamExt};
 
-use crate::security::http_diagnostics::safe_request_error;
+use crate::security::http_diagnostics::{safe_request_error, safe_reqwest_message};
 use crate::{Error, Result};
 
 /// One response's limit, and the limit on everything this transport reads.
@@ -159,6 +159,13 @@ impl ByteBudget {
     ) -> Result<Bytes> {
         // An empty body charges nothing, so the kept refusal is checked here too.
         self.check()?;
+        // An answer that announces too much is refused before it is sent.
+        let announced = response.content_length().unwrap_or(0);
+        if self.kind == Kind::Answer && announced > self.per_response as u64 {
+            return Err(Error::ResponseTooLarge {
+                limit: self.per_response,
+            });
+        }
         let stream = response
             .bytes_stream()
             .map(move |chunk| chunk.map_err(&mut broken));
@@ -171,6 +178,54 @@ impl ByteBudget {
         }
         Ok(body.freeze())
     }
+}
+
+/// The most a file or an admin answer read whole may carry; the YAML guard
+/// refuses a longer file anyway.
+pub(crate) const FILE_LIMIT: usize = 16 * 1024 * 1024;
+
+/// Why [`read_within`] has no body.
+#[derive(Debug)]
+pub(crate) enum ReadFailure {
+    /// The answer is over this many bytes.
+    TooLarge(usize),
+    /// It broke off on the way.
+    Broken(reqwest::Error),
+}
+
+impl ReadFailure {
+    /// `context` and the reason, with nothing of the address or the body.
+    pub(crate) fn message(&self, context: &str) -> String {
+        match self {
+            Self::TooLarge(limit) => {
+                format!("{context}: the answer is over the {} limit", mib(*limit))
+            }
+            Self::Broken(e) => safe_reqwest_message(context, e),
+        }
+    }
+}
+
+/// `response` with its body already read, at most `limit` decoded bytes of
+/// it, for a caller that then takes it as text or JSON.
+pub(crate) async fn read_within(
+    response: reqwest::Response,
+    limit: usize,
+) -> std::result::Result<reqwest::Response, ReadFailure> {
+    let (status, headers) = (response.status(), response.headers().clone());
+    let mut broken = None;
+    let read = Arc::new(ByteBudget::for_answer(limit))
+        .read_or(response, |e| {
+            broken = Some(e);
+            Error::Transport(String::new())
+        })
+        .await;
+    let Ok(body) = read else {
+        return Err(broken.map_or(ReadFailure::TooLarge(limit), ReadFailure::Broken));
+    };
+    let mut whole = axum::http::Response::new(body);
+    *whole.status_mut() = status;
+    *whole.headers_mut() = headers;
+    Ok(reqwest::Response::from(whole))
 }
 
 /// `error` is a [`ByteBudget`] refusal, which a caller must report rather

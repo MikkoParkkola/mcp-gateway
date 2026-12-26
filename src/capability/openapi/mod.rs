@@ -27,7 +27,10 @@ mod refs;
 
 mod sanitize;
 
+mod schemas;
+
 pub use convert::OpenApiConverter;
+pub(crate) use convert::SPEC_LIMIT;
 
 #[cfg(feature = "webui")]
 pub(crate) use generated::is_name_taken;

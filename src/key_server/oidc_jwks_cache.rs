@@ -17,6 +17,7 @@ use super::{
     is_loopback_http_url, remote_redirect_policy, validate_discovery_document,
 };
 use crate::security::diagnostic_url;
+use crate::transport::{ReadFailure, read_within};
 
 /// Cached JWKS entry.
 struct CachedJwks {
@@ -53,6 +54,15 @@ impl DiscoveryError {
     fn into_inner(self) -> OidcError {
         match self {
             Self::Unreachable(e) | Self::Refused(e) => e,
+        }
+    }
+}
+
+impl From<ReadFailure> for OidcError {
+    fn from(failure: ReadFailure) -> Self {
+        match failure {
+            ReadFailure::TooLarge(_) => Self::AnswerTooLarge,
+            ReadFailure::Broken(error) => error.into(),
         }
     }
 }
@@ -249,6 +259,9 @@ impl JwksCache {
                 resp.status().as_u16(),
             )));
         }
+        let resp = read_within(resp, crate::oauth::answer::LIMIT)
+            .await
+            .map_err(|e| DiscoveryError::Unreachable(e.into()))?;
         let doc: OidcDiscoveryDocument = resp.json().await.map_err(unreachable)?;
         validate_discovery_document(issuer, doc).map_err(DiscoveryError::Refused)
     }
@@ -330,7 +343,9 @@ impl JwksCache {
             "Fetching JWKS from {}",
             diagnostic_url(jwks_uri)
         );
-        let jwks: JwkSet = client.get(jwks_uri).send().await?.json().await?;
+        let answer = client.get(jwks_uri).send().await?;
+        let answer = read_within(answer, crate::oauth::answer::LIMIT).await?;
+        let jwks: JwkSet = answer.json().await?;
         self.inner.insert(
             issuer.to_string(),
             CachedJwks {

@@ -212,6 +212,9 @@ impl DiscoveryEngine {
                     "SSRF check failed for base URL: {refusal}"
                 )));
             }
+            if let Some(refusal) = chain.size_refusal() {
+                return Err(crate::Error::Config(format!("{refusal} at {shown}")));
+            }
             return Err(crate::Error::Config(format!(
                 "No API spec found at {shown} — tried well-known paths, HTML scanning"
             )));
@@ -220,7 +223,7 @@ impl DiscoveryEngine {
         info!(format = %result.format, "Discovered API spec");
 
         // 3. Verify format with SpecDetector (double-check chain's quick sniff)
-        let confirmed_format = SpecDetector::detect(&result.spec_content).unwrap_or(result.format);
+        let confirmed_format = SpecDetector::detect(&result.spec_content)?.unwrap_or(result.format);
 
         if confirmed_format == SpecFormat::GraphQL {
             warn!("GraphQL spec detected — support is Phase 2, skipping");

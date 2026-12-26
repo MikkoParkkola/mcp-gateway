@@ -191,8 +191,8 @@ pub(crate) use loader::unloadable_issues;
 pub(crate) use loader::{IssueLog, refuse_unloadable};
 #[cfg(feature = "webui")]
 pub(crate) use openapi::is_name_taken;
-pub(crate) use openapi::name_taken;
 pub use openapi::{AuthTemplate, CacheTemplate, GeneratedCapability, OpenApiConverter};
+pub(crate) use openapi::{SPEC_LIMIT, name_taken};
 pub(crate) use parser::validate_cli_templates;
 pub use parser::{parse_capability, parse_capability_file, validate_capability};
 pub use pin_file::pin_file;

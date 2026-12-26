@@ -50,6 +50,9 @@ impl std::fmt::Display for Error {
                     )
                 }
                 Limit::Expansion => f.write_str("YAML refused: alias expansion over the limit"),
+                Limit::Memory => f.write_str(
+                    "document refused: its items would take over 640 MiB of memory; split it into smaller files",
+                ),
                 Limit::AnchorReuse { offset } => {
                     write!(f, "YAML refused: anchor name reused at byte {offset}")
                 }
@@ -234,6 +237,8 @@ pub(crate) enum Limit {
     TagDirectives { max: usize, offset: usize },
     /// One document's aliases would expand past 64 MiB, or an alias points at an open anchor.
     Expansion,
+    /// Parsing the text, or the copies made from it, would take more than 640 MiB of memory.
+    Memory,
     /// An anchor name is defined twice in one document; the byte of the reusing `&`.
     AnchorReuse { offset: usize },
     /// An anchor or alias name leaves `[A-Za-z0-9_-]`; the byte of its `&` or `*`.

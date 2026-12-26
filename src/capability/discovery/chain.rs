@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! `DiscoveryChain` — parallel well-known path probing.
 //!
-//! Probes up to 10 well-known paths concurrently via `futures::future::join_all`
-//! for single-RTT discovery latency (~200-500ms). Every URL is SSRF-validated
-//! before fetching.
+//! Probes the well-known paths concurrently for single-RTT discovery latency
+//! (~200-500ms). Every URL is SSRF-validated before fetching.
 
-use futures::future::join_all;
+use futures::stream::{FuturesUnordered, StreamExt};
 use reqwest::Client;
 use tracing::debug;
 
+use crate::capability::SPEC_LIMIT;
 use crate::security::ssrf::{SSRF_BLOCKED, validate_url_not_ssrf};
+use crate::transport::{ReadFailure, read_within};
 
 /// Ordered chain of spec probe strategies.
 pub struct DiscoveryChain<'a> {
@@ -18,7 +19,12 @@ pub struct DiscoveryChain<'a> {
     auth: Option<&'a str>,
     /// The first pinning-resolver refusal seen by any probe (#2027).
     ssrf_refusal: std::sync::Mutex<Option<String>>,
+    /// The first answer refused for its size.
+    size_refusal: std::sync::OnceLock<String>,
 }
+
+/// What a probe says of an answer it could not read.
+const UNREAD: &str = "Failed to read the API spec";
 
 /// A single probe strategy.
 struct Probe {
@@ -50,29 +56,42 @@ impl<'a> DiscoveryChain<'a> {
             client,
             auth,
             ssrf_refusal: std::sync::Mutex::new(None),
+            size_refusal: std::sync::OnceLock::new(),
         }
     }
 
     /// Probe all well-known paths in parallel, return first successful result
     /// in priority order.
     ///
-    /// All probes are launched concurrently via `join_all`, reducing latency
-    /// from up to N * RTT (sequential) to a single network RTT (~200-500ms).
-    /// Priority order is preserved: the first successful probe in the probe
-    /// list wins when multiple succeed simultaneously.
+    /// All probes are launched concurrently, reducing latency from up to
+    /// N * RTT (sequential) to a single network RTT (~200-500ms). The first
+    /// successful probe in the probe list wins, whichever answers first. One
+    /// found spec is held at a time, and the probes still running are dropped
+    /// once none of them could win.
     pub async fn probe(&self, base_url: &str) -> Option<super::DiscoveryResult> {
         let probes = Self::probes();
-
-        // Launch all probes concurrently
-        let futures: Vec<_> = probes
+        let mut running: FuturesUnordered<_> = probes
             .iter()
-            .map(|p| self.probe_single(base_url, p))
+            .enumerate()
+            .map(|(rank, p)| async move { (rank, self.probe_single(base_url, p).await) })
             .collect();
+        let mut unanswered = vec![true; probes.len()];
+        let mut best: Option<(usize, super::DiscoveryResult)> = None;
 
-        let results = join_all(futures).await;
-
-        // Preserve priority order: first Some wins
-        results.into_iter().find_map(|r| r)
+        while let Some((rank, found)) = running.next().await {
+            unanswered[rank] = false;
+            if let Some(found) = found
+                && best.as_ref().is_none_or(|(held, _)| rank < *held)
+            {
+                best = Some((rank, found));
+            }
+            if let Some((held, _)) = &best
+                && !unanswered[..*held].contains(&true)
+            {
+                break;
+            }
+        }
+        best.map(|(_, found)| found)
     }
 
     /// Probe a single well-known path. Returns `None` on any failure.
@@ -109,15 +128,19 @@ impl<'a> DiscoveryChain<'a> {
 
         match req.send().await {
             Ok(resp) if resp.status().is_success() => {
-                // Guard against excessively large specs (10 MB limit)
-                if let Some(len) = resp.content_length()
-                    && len > 10 * 1024 * 1024
-                {
-                    debug!(probe = probe.path, len = len, "Spec too large, skipping");
-                    return None;
-                }
+                let whole = match read_within(resp, SPEC_LIMIT).await {
+                    Ok(whole) => whole,
+                    Err(refused) => {
+                        if matches!(refused, ReadFailure::TooLarge(_)) {
+                            debug!(probe = probe.path, "Spec too large, skipping");
+                            // Only the first is kept.
+                            let _ = self.size_refusal.set(refused.message(UNREAD));
+                        }
+                        return None;
+                    }
+                };
 
-                match resp.text().await {
+                match whole.text().await {
                     Ok(body) if Self::looks_like_spec(&body, probe.format) => {
                         debug!(probe = probe.path, format = ?probe.format, "Probe succeeded");
                         Some(super::DiscoveryResult {
@@ -147,6 +170,11 @@ impl<'a> DiscoveryChain<'a> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// Why the probes found nothing, when an answer was over [`SPEC_LIMIT`].
+    pub(crate) fn size_refusal(&self) -> Option<&str> {
+        self.size_refusal.get().map(String::as_str)
     }
 
     /// Keep the first "SSRF blocked" message found in a request error's

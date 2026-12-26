@@ -136,7 +136,13 @@ async fn handle_stats_response(
             RUN_DOCTOR,
         ));
     }
-    match response.json::<serde_json::Value>().await {
+    let whole = crate::transport::read_within(response, crate::transport::FILE_LIMIT)
+        .await
+        .map_err(|e| {
+            let why = e.message("Failed to read response");
+            failure(format_args!("{why}"), RUN_DOCTOR)
+        })?;
+    match whole.json::<serde_json::Value>().await {
         Ok(body) => print_stats_body(&body, url, render),
         Err(e) => Err(failure(
             format_args!("Failed to parse response: {e}"),

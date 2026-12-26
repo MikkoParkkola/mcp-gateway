@@ -416,12 +416,14 @@ async fn fetch_skill_from_url(
             response.status()
         ));
     }
-    let content = response.text().await.map_err(|e| {
-        mcp_gateway::security::http_diagnostics::safe_reqwest_message(
-            &format!("Failed to read body from '{shown_url}'"),
-            &e,
-        )
-    })?;
+    let unread = format!("Failed to read body from '{shown_url}'");
+    let whole = crate::transport::read_within(response, crate::transport::FILE_LIMIT)
+        .await
+        .map_err(|e| e.message(&unread))?;
+    let content = whole
+        .text()
+        .await
+        .map_err(|e| mcp_gateway::security::http_diagnostics::safe_reqwest_message(&unread, &e))?;
     mcp_gateway::skills::parse_skill_md(&content).map_err(|e| e.to_string())
 }
 

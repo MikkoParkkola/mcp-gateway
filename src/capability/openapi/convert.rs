@@ -5,25 +5,27 @@
 //! Single responsibility: drive spec parsing, SSRF-guarded fetching, and
 //! capability generation. Holds the SSRF hardening on `convert_url`.
 
-use std::collections::HashMap;
 use std::fmt::Write;
 use std::fs;
 
 use serde_json::Value;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 use crate::security::sanitize::redact_url_for_diagnostics;
 use crate::security::{safe_reqwest_message, validate_url_not_ssrf};
+use crate::yaml::{Error as OverBudget, Meter};
 use crate::{Error, Result};
 
 use super::auth::ResolvedAuth;
 use super::generated::{AuthTemplate, CacheTemplate, GeneratedCapability};
-use super::model::{
-    OpenApiComponents, OpenApiOperation, OpenApiParameter, OpenApiRequestBody, OpenApiResponse,
-    OpenApiSpec,
-};
-use super::refs::{resolve_parameter, resolve_request_body, resolve_schema_refs};
+use super::model::{OpenApiComponents, OpenApiOperation, OpenApiParameter, OpenApiSpec};
+use super::refs::{resolve_parameter, resolve_request_body};
 use super::sanitize::{sanitize_description, yaml_scalar};
+use super::schemas::{build_input_schema, build_output_schema};
+
+/// The most a downloaded API description may carry: twice the largest
+/// published one known.
+pub(crate) const SPEC_LIMIT: usize = 64 * 1024 * 1024;
 
 /// `OpenAPI` to Capability converter
 pub struct OpenApiConverter {
@@ -113,12 +115,13 @@ impl OpenApiConverter {
     ///
     /// Returns an error if the content cannot be parsed as YAML or JSON.
     pub fn convert_string(&self, content: &str) -> Result<Vec<GeneratedCapability>> {
-        // Try JSON first (most specs are served as JSON); fall back to YAML.
-        let spec: OpenApiSpec = serde_json::from_str(content)
-            .or_else(|_| crate::yaml::from_str(content))
-            .map_err(|e| Error::Config(format!("Failed to parse OpenAPI spec: {e}")))?;
+        // JSON first (most specs are served as JSON), else YAML. What parsing
+        // cost is where the conversion's own copies start counting.
+        let (spec, mut spent) = crate::yaml::from_json_or_yaml::<OpenApiSpec>(content)
+            .map_err(|e| Error::Config(format!("Failed to parse OpenAPI spec: {}", e.yaml)))?;
 
-        self.convert_spec(&spec)
+        self.convert_spec(&spec, &mut spent)
+            .map_err(|e| Error::Config(format!("Failed to expand OpenAPI spec: {e}")))
     }
 
     /// Fetch an `OpenAPI` spec from `url`, parse it, and convert it to
@@ -186,16 +189,23 @@ impl OpenApiConverter {
             )));
         }
 
-        let body = response.text().await.map_err(|e| {
-            Error::Config(safe_reqwest_message("Failed to read OpenAPI spec body", &e))
-        })?;
+        let unread = "Failed to read OpenAPI spec body";
+        let whole = crate::transport::read_within(response, SPEC_LIMIT)
+            .await
+            .map_err(|e| Error::Config(e.message(unread)))?;
+        let body = whole.text().await;
+        let body = body.map_err(|e| Error::Config(safe_reqwest_message(unread, &e)))?;
 
         self.convert_string(&body)
     }
 
-    /// Convert a parsed `OpenAPI` spec to capabilities
-    #[allow(clippy::unnecessary_wraps)]
-    fn convert_spec(&self, spec: &OpenApiSpec) -> Result<Vec<GeneratedCapability>> {
+    /// Convert a parsed `OpenAPI` spec to capabilities; every copy it makes
+    /// is charged to `spent`, one total for all operations.
+    fn convert_spec(
+        &self,
+        spec: &OpenApiSpec,
+        spent: &mut Meter,
+    ) -> std::result::Result<Vec<GeneratedCapability>, OverBudget> {
         let version = spec
             .openapi
             .as_deref()
@@ -228,21 +238,16 @@ impl OpenApiConverter {
                 if !Self::is_http_method(method) {
                     continue;
                 }
-                match self.convert_operation(
+                let cap = self.convert_operation(
                     &base_url,
                     path,
                     method,
                     operation,
                     components,
                     auth_scheme.as_ref(),
-                ) {
-                    Ok(cap) => {
-                        capabilities.push((path.as_str(), method.as_str(), cap));
-                    }
-                    Err(e) => {
-                        warn!(path = %path, method = %method, error = %e, "Skipping operation");
-                    }
-                }
+                    spent,
+                )?;
+                capabilities.push((path.as_str(), method.as_str(), cap));
             }
         }
 
@@ -344,7 +349,7 @@ impl OpenApiConverter {
     }
 
     /// Convert a single operation to a capability
-    #[allow(clippy::unnecessary_wraps)]
+    #[allow(clippy::too_many_arguments)]
     fn convert_operation(
         &self,
         base_url: &str,
@@ -353,7 +358,8 @@ impl OpenApiConverter {
         op: &OpenApiOperation,
         components: &OpenApiComponents,
         auth_scheme: Option<&ResolvedAuth>,
-    ) -> Result<GeneratedCapability> {
+        spent: &mut Meter,
+    ) -> std::result::Result<GeneratedCapability, OverBudget> {
         // Generate capability name: prefer operationId, otherwise synthesise
         // one from `method_path` (so multiple ops on the same path remain
         // unique).
@@ -377,7 +383,7 @@ impl OpenApiConverter {
         let description = sanitize_description(&raw_description);
 
         // Resolve $refs on every parameter before schema generation.
-        let resolved_params: Vec<OpenApiParameter> = op
+        let resolved_params: Vec<&OpenApiParameter> = op
             .parameters
             .iter()
             .filter_map(|p| resolve_parameter(p, components))
@@ -390,11 +396,10 @@ impl OpenApiConverter {
             .and_then(|b| resolve_request_body(b, components));
 
         // Build input schema from resolved parameters and request body.
-        let input_schema =
-            self.build_input_schema(&resolved_params, resolved_body.as_ref(), components);
+        let input_schema = build_input_schema(&resolved_params, resolved_body, components, spent)?;
 
         // Build output schema from responses
-        let output_schema = self.build_output_schema(&op.responses);
+        let output_schema = build_output_schema(&op.responses, spent)?;
 
         // Build the YAML
         let yaml = self.build_yaml(
@@ -408,6 +413,7 @@ impl OpenApiConverter {
             &output_schema,
             auth_scheme,
         );
+        spent.charge_text(yaml.len())?;
 
         Ok(GeneratedCapability { name, yaml })
     }
@@ -449,115 +455,6 @@ impl OpenApiConverter {
         }
     }
 
-    /// Build input schema from parameters and request body
-    #[allow(clippy::unused_self)]
-    fn build_input_schema(
-        &self,
-        params: &[OpenApiParameter],
-        body: Option<&OpenApiRequestBody>,
-        components: &OpenApiComponents,
-    ) -> Value {
-        let mut properties = serde_json::Map::new();
-        let mut required = Vec::new();
-
-        // Add parameters
-        for param in params {
-            if param.name.is_empty() {
-                continue;
-            }
-            let schema = param
-                .schema
-                .clone()
-                .map(|s| resolve_schema_refs(&s, components))
-                .unwrap_or(serde_json::json!({"type": "string"}));
-            let mut prop = if schema.is_object() {
-                schema.as_object().cloned().unwrap_or_default()
-            } else {
-                serde_json::Map::new()
-            };
-
-            if let Some(ref desc) = param.description {
-                let sanitized = sanitize_description(desc);
-                if !sanitized.is_empty() {
-                    prop.insert("description".to_string(), Value::String(sanitized));
-                }
-            }
-
-            properties.insert(param.name.clone(), Value::Object(prop));
-
-            if param.required {
-                required.push(Value::String(param.name.clone()));
-            }
-        }
-
-        // Add request body properties (simplified — assumes object type).
-        // Prefer application/json, then form, then the media type whose name
-        // sorts first (the content map has no order of its own).
-        if let Some(body) = body {
-            let media = body
-                .content
-                .get("application/json")
-                .or_else(|| body.content.get("application/x-www-form-urlencoded"))
-                .or_else(|| {
-                    body.content
-                        .iter()
-                        .min_by_key(|(name, _)| *name)
-                        .map(|(_, m)| m)
-                });
-            if let Some(media) = media
-                && let Some(ref raw_schema) = media.schema
-            {
-                let schema = resolve_schema_refs(raw_schema, components);
-                if let Some(body_props) = schema.get("properties").and_then(|p| p.as_object()) {
-                    for (k, v) in body_props {
-                        properties.entry(k.clone()).or_insert_with(|| v.clone());
-                    }
-                }
-                if let Some(body_required) = schema.get("required").and_then(|r| r.as_array()) {
-                    for r in body_required {
-                        if !required.contains(r) {
-                            required.push(r.clone());
-                        }
-                    }
-                }
-            }
-        }
-
-        if required.is_empty() {
-            serde_json::json!({
-                "type": "object",
-                "properties": properties
-            })
-        } else {
-            serde_json::json!({
-                "type": "object",
-                "properties": properties,
-                "required": required
-            })
-        }
-    }
-
-    /// Build output schema from responses
-    #[allow(clippy::unused_self)]
-    fn build_output_schema(&self, responses: &HashMap<String, OpenApiResponse>) -> Value {
-        // Look for 200 or 2xx response
-        let response = responses
-            .get("200")
-            .or_else(|| responses.get("201"))
-            .or_else(|| responses.get("default"));
-
-        if let Some(resp) = response
-            && let Some(ref content) = resp.content
-            && let Some(media) = content.get("application/json")
-            && let Some(ref schema) = media.schema
-        {
-            return schema.clone();
-        }
-
-        // Default: any object
-        serde_json::json!({"type": "object"})
-    }
-
     /// Build the capability YAML
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn build_yaml(
@@ -567,7 +464,7 @@ impl OpenApiConverter {
         base_url: &str,
         path: &str,
         method: &str,
-        params: &[OpenApiParameter],
+        params: &[&OpenApiParameter],
         input_schema: &Value,
         output_schema: &Value,
         auth_scheme: Option<&ResolvedAuth>,
