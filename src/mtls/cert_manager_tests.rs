@@ -137,6 +137,47 @@ fn write_to_dir_cert_file_contains_pem_header() {
     assert!(contents.contains("BEGIN CERTIFICATE"));
 }
 
+/// 252 bytes pass as a stem but not with `.crt` or `.key` behind them. The
+/// refusal comes before the folder is created.
+#[test]
+fn write_to_dir_refuses_a_name_too_long_with_its_ending() {
+    let parent = tempfile::tempdir().unwrap();
+    let out = parent.path().join("out");
+    let ca = CertGenerator::init_ca(&CaParams {
+        cn: "CA",
+        validity_days: 365,
+    })
+    .unwrap();
+
+    let refused = CertGenerator::write_to_dir(&ca, &out, &"a".repeat(252));
+
+    assert!(refused.is_err());
+    assert!(!out.exists(), "the folder was created before the check");
+}
+
+/// The command may refuse these names before it writes, so the check itself is
+/// asked here: Windows resolves each to somewhere other than a file in `out`.
+#[cfg(windows)]
+#[test]
+fn write_to_dir_refuses_names_windows_resolves_elsewhere() {
+    let parent = tempfile::tempdir().unwrap();
+    let out = parent.path().join("out");
+    let ca = CertGenerator::init_ca(&CaParams {
+        cn: "CA",
+        validity_days: 365,
+    })
+    .unwrap();
+
+    for stem in ["C:x", r"..\x", "nul"] {
+        let refused = CertGenerator::write_to_dir(&ca, &out, stem);
+        assert!(
+            matches!(refused, Err(Error::ConfigValidation(_))),
+            "{stem}: {refused:?}"
+        );
+        assert!(!out.exists(), "{stem}: the folder was created");
+    }
+}
+
 // POSIX mode bits: asserts 0600 owner-only; Windows enforces owner-only through DACLs (win_acl).
 #[cfg(unix)]
 #[test]

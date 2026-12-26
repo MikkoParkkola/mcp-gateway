@@ -174,6 +174,19 @@ mod tests {
     }
 
     #[test]
+    fn a_config_built_in_code_requires_a_client_certificate() {
+        assert!(MtlsConfig::default().require_client_cert);
+    }
+
+    #[test]
+    fn a_config_without_an_mtls_block_requires_a_client_certificate() {
+        let cfg: crate::config::Config =
+            crate::yaml::from_str("server:\n  port: 39400\n").expect("config");
+        assert!(cfg.mtls.require_client_cert);
+        assert!(!cfg.mtls.enabled);
+    }
+
+    #[test]
     fn require_client_cert_can_be_overridden_to_false() {
         // GIVEN: explicit require_client_cert: false
         let yaml =
