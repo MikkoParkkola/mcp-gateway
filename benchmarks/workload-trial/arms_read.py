@@ -13,7 +13,9 @@ Fixed before the measurement:
    change that fails this is taken out.
 4. The atomics flag stays only if inline is faster than kept.
 5. No repeat of the run to turn a verdict. The ratios to 3.5.1 are printed for
-   the +5 % question and decide nothing here."""
+   the +5 % question and decide nothing here.
+Tried and rejected: checking a wrapper's print only at its delivery (about 4.5k
+cycles a call), as a second copy of the answer would stay until then."""
 import importlib.util
 import json
 import pathlib
@@ -28,7 +30,6 @@ MS_PER_CYCLE = 0.27e-6  # as measured on this kind of machine before
 OWN = {
     "scopes and boxing": r"with_dispatch_scope|with_caller_slot|with_visibility_memo|TaskLocalFuture|collecting_http|relay::replay",
     "text rules": r"context_integrity|RegexSet|regex_automata|aho_corasick",
-    "wrapper print": r"rewritten_text|FinalAnswer|serde_json::(de|read|ser)",
     "counters": r"mcp_gateway::counters::|MetaMcp>::count_call",
 }
 
