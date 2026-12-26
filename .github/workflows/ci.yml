@@ -295,7 +295,7 @@ jobs:
           cargo test --lib -- gateway::ui::preview::command::cold_npx_tests:: 2>&1 | tee "$RUNNER_TEMP/cold.txt"
           grep -E '^test result: ok\. 2 passed' "$RUNNER_TEMP/cold.txt"
       - name: A published server from the public registry
-        if: ${{ !cancelled() && inputs.run != 'ends' && inputs.run != 'switch' }}
+        if: ${{ !cancelled() && inputs.run != 'ends' }}
         timeout-minutes: 30
         env:
           MCP_GATEWAY_TEST_PART: "5"
@@ -316,7 +316,7 @@ jobs:
     # After the other job, so a proof takes one Mac at a time; whatever that
     # job found, these still run.
     needs: macos-fetch-step
-    if: ${{ !cancelled() && inputs.run == 'proof' }}
+    if: ${{ !cancelled() && (inputs.run == 'proof' || inputs.run == 'switch') }}
     timeout-minutes: 120
     runs-on: macos-latest
     steps:
