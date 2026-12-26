@@ -5,6 +5,9 @@
 //! can hold back or make fail, and a memory watchdog whose kill never takes,
 //! so it reports `Survived`.
 
+/// The turn every row with a real image takes; the route's rows take it here.
+#[cfg(feature = "webui")]
+pub(crate) use super::super::home_image::real_tool_rows;
 use super::super::home_image::{Hdiutil, root_acl::prepare_with};
 use super::*;
 
