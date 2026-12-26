@@ -109,10 +109,12 @@ impl Hosts {
     }
 
     fn begin(&self, host: &str) -> Handshake {
+        let table = self.table.lock();
+        let started = self.now();
         Handshake {
             host: host.to_owned(),
-            strict: false,
-            started: self.now(),
+            strict: !table.get(host).is_some_and(|known| known.is_old(started)),
+            started,
             finished: false,
         }
     }
