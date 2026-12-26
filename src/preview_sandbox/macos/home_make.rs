@@ -71,7 +71,7 @@ pub(super) fn create(tool: &Hdiutil, image: &std::path::Path) -> Result<(), Stri
     if ran == Ran::Ok {
         return Ok(());
     }
-    let ended = ran.told(began);
+    let ended = ran.outcome_text(began);
     let words = String::from_utf8_lossy(&errors.bytes);
     // The log alone gets all of them; the user is told the rest.
     let logged = without_disk_names(&words);

@@ -277,7 +277,7 @@ enum Ran {
 impl Ran {
     /// How a step that began at `began` and has just ended went, for a
     /// refusal or the log: its exit and its seconds.
-    fn told(self, began: Instant) -> String {
+    fn outcome_text(self, began: Instant) -> String {
         let seconds = began.elapsed().as_secs_f32();
         match self {
             Self::Ok => format!("done after {seconds:.1} s"),
@@ -405,7 +405,7 @@ impl Image {
             tool.attach,
         );
         if attached != Ran::Ok {
-            let ended = attached.told(began);
+            let ended = attached.outcome_text(began);
             return Err(tried(Refusal::Step(format!(
                 "attaching the preview home image ({ended})"
             ))));
