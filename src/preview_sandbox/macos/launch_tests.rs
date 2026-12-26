@@ -320,10 +320,20 @@ fn previews() -> Vec<PathBuf> {
         .collect()
 }
 
+/// When an entry was last made or removed in the folder that holds this
+/// process's previews.
+fn last_change() -> std::time::SystemTime {
+    let prepared = prepare_root(&std::env::temp_dir()).expect("the preview root");
+    std::fs::metadata(prepared.folder().path())
+        .and_then(|meta| meta.modified())
+        .expect("the folder's time")
+}
+
 /// A launch of `/bin/echo` with `arg` that must be refused: the refusal's
-/// text, and the preview folders that it left. `/usr/bin/true` stands in for
-/// the gateway.
-fn refused_launch(arg: std::ffi::OsString, order: &Order) -> (String, Vec<PathBuf>) {
+/// text, whether it made a preview folder, which every image lies in, even
+/// one it removed again, and the preview folders that it left.
+/// `/usr/bin/true` stands in for the gateway.
+fn refused_launch(arg: std::ffi::OsString, order: &Order) -> (String, bool, Vec<PathBuf>) {
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
     let _inside = runtime.enter();
     let target = Target {
@@ -331,10 +341,12 @@ fn refused_launch(arg: std::ffi::OsString, order: &Order) -> (String, Vec<PathBu
         args: vec![arg],
     };
     let before = previews();
+    let changed = last_change();
     let launched = launch(Path::new("/usr/bin/true"), &target, &[], order);
+    let made = last_change() != changed;
     let mut left = previews();
     left.retain(|made| !before.contains(made));
-    (launched.expect_err("refused").to_string(), left)
+    (launched.expect_err("refused").to_string(), made, left)
 }
 
 /// Kills "a step refused once the home exists returns before the teardown":
@@ -346,14 +358,16 @@ fn a_refusal_after_the_home_is_made_comes_after_its_teardown() {
     let _serial = real_tool_rows();
     let deadline = tokio::time::Instant::now() + crate::test_wait::HANG_BOUND;
     let order = Order::new(deadline, None);
-    let (said, left) = refused_launch(std::ffi::OsString::from_vec(vec![0xff]), &order);
+    let (said, made, left) = refused_launch(std::ffi::OsString::from_vec(vec![0xff]), &order);
     assert!(said.contains("reading an argument (not UTF-8)"), "{said}");
+    assert!(made, "a home made and removed again shows");
     assert!(left.is_empty(), "{left:?}");
 }
 
 /// Kills "a caller that has left still gets a home made": the argument that
 /// is not UTF-8 would be refused right after the home, so the word of the
-/// caller comes from the check before it.
+/// caller comes from a check before that; and no preview folder was made, so
+/// no image was, not even one the teardown removed.
 #[test]
 fn a_launch_whose_caller_has_left_makes_no_home() {
     use std::os::unix::ffi::OsStringExt as _;
@@ -361,8 +375,9 @@ fn a_launch_whose_caller_has_left_makes_no_home() {
     let deadline = tokio::time::Instant::now() + crate::test_wait::HANG_BOUND;
     let order = Order::new(deadline, None);
     order.dropped.cancel();
-    let (said, left) = refused_launch(std::ffi::OsString::from_vec(vec![0xff]), &order);
+    let (said, made, left) = refused_launch(std::ffi::OsString::from_vec(vec![0xff]), &order);
     assert!(said.contains("the request was dropped"), "{said}");
+    assert!(!made, "a preview folder was made");
     assert!(left.is_empty(), "{left:?}");
 }
 
