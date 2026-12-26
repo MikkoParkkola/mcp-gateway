@@ -18,7 +18,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::provenance_public::{
-    ACTIVITY_EXPORT_DOMAIN, TrustSet, VerifyRefusal, configured_signer, from_slice_no_dup,
+    ACTIVITY_EXPORT_DOMAIN, TrustSet, TrustSetRefusal, VerifyRefusal, configured_signer,
+    from_slice_no_dup, ml_dsa,
 };
 
 /// Why an export did not verify, naming the rule and never the data.
@@ -38,6 +39,24 @@ pub(crate) enum ExportRefusal {
     UnknownKid,
     /// The signature is missing, malformed, or does not verify.
     BadSignature,
+    /// The signed suite does not fit the trust entry's keys.
+    SuiteMismatch,
+    /// The trust entry has an ML-DSA-65 key; the export has no such signature.
+    MissingMlDsa65,
+    /// The ML-DSA-65 signature is malformed or does not verify.
+    BadMlDsa65Signature,
+}
+
+impl From<VerifyRefusal> for ExportRefusal {
+    fn from(refusal: VerifyRefusal) -> Self {
+        match refusal {
+            VerifyRefusal::UnknownKid => Self::UnknownKid,
+            VerifyRefusal::SuiteMismatch => Self::SuiteMismatch,
+            VerifyRefusal::MissingMlDsa65 => Self::MissingMlDsa65,
+            VerifyRefusal::BadMlDsa65Signature => Self::BadMlDsa65Signature,
+            _ => Self::BadSignature,
+        }
+    }
 }
 
 impl ExportRefusal {
@@ -50,6 +69,9 @@ impl ExportRefusal {
             Self::DigestMismatch => "digest_mismatch",
             Self::UnknownKid => "unknown_kid",
             Self::BadSignature => "bad_signature",
+            Self::SuiteMismatch => "suite_mismatch",
+            Self::MissingMlDsa65 => "missing_ml_dsa_65",
+            Self::BadMlDsa65Signature => "bad_ml_dsa_65_signature",
         }
     }
 }
@@ -61,6 +83,8 @@ pub(crate) struct ExportReport {
     pub(crate) truncated: String,
     pub(crate) integrity_failed: u64,
     pub(crate) kid: String,
+    /// The signatures that verified.
+    pub(crate) suite: &'static str,
 }
 
 pub(crate) fn verify_export(bytes: &[u8], trust: &TrustSet) -> Result<ExportReport, ExportRefusal> {
@@ -92,14 +116,17 @@ pub(crate) fn verify_export(bytes: &[u8], trust: &TrustSet) -> Result<ExportRepo
         .and_then(Value::as_str)
         .ok_or(ExportRefusal::UnknownKid)?
         .to_string();
-    let signed = serde_json_canonicalizer::to_vec(&Value::Object(manifest.clone()))
-        .map_err(|_| ExportRefusal::BadSignature)?;
-    trust
-        .verify_bytes(&kid, ACTIVITY_EXPORT_DOMAIN, &signed, &sig)
-        .map_err(|refusal| match refusal {
-            VerifyRefusal::UnknownKid => ExportRefusal::UnknownKid,
-            _ => ExportRefusal::BadSignature,
-        })?;
+    let signed = canonical(&manifest)?;
+    trust.verify_bytes(&kid, ACTIVITY_EXPORT_DOMAIN, &signed, &sig)?;
+    // Ed25519 covers the second signature; the second covers all but the two.
+    let second = manifest.remove("public_signature_ml_dsa_65");
+    let suite = trust.verify_second(
+        &kid,
+        manifest.get("suite"),
+        second.as_ref(),
+        ml_dsa::EXPORT_DOMAIN,
+        &canonical(&manifest)?,
+    )?;
     let count = |k: &str| manifest.get(k).and_then(Value::as_u64).unwrap_or(0);
     Ok(ExportReport {
         rows: count("rows"),
@@ -110,7 +137,13 @@ pub(crate) fn verify_export(bytes: &[u8], trust: &TrustSet) -> Result<ExportRepo
             .to_string(),
         integrity_failed: count("integrity_failed"),
         kid,
+        suite,
     })
+}
+
+/// The manifest's RFC 8785 bytes, which its signatures cover.
+fn canonical(manifest: &serde_json::Map<String, Value>) -> Result<Vec<u8>, ExportRefusal> {
+    serde_json_canonicalizer::to_vec(manifest).map_err(|_| ExportRefusal::BadSignature)
 }
 
 /// The trust set: the `--jwk` file, else the gateway's own configured key.
@@ -131,7 +164,13 @@ fn trust_set(jwk: Option<&Path>, config: Option<&Path>) -> Result<TrustSet, Stri
         }
         _ => text,
     };
-    TrustSet::from_json(&text).map_err(|_| "the --jwk file is not a public Ed25519 JWK".into())
+    TrustSet::from_json(&text).map_err(|refusal| match refusal {
+        TrustSetRefusal::BadMlDsa65 => {
+            "the --jwk file is refused (bad_ml_dsa_65): its ml_dsa_65 is not a public ML-DSA-65 key"
+                .into()
+        }
+        _ => "the --jwk file is not a public Ed25519 JWK".into(),
+    })
 }
 
 /// The largest export the gateway writes (64 MiB of rows plus its manifest),
@@ -201,9 +240,13 @@ pub(crate) fn export_verdict(
     };
     let stdout = match (render, &verdict) {
         (Render::Text, ExportVerdict::Valid(r)) => format!(
-            "VALID export: {} rows, truncated={}, integrity_failed={}, key {}\nEach row's own sig authenticates \
+            "VALID export: {} rows, truncated={}, integrity_failed={}, key {}{}\nEach row's own sig authenticates \
              its original log entry and needs the gateway's secret; this check covers the bundle as exported.\n",
-            r.rows, r.truncated, r.integrity_failed, r.kid
+            r.rows,
+            r.truncated,
+            r.integrity_failed,
+            r.kid,
+            ml_dsa::text_suffix(r.suite)
         ),
         (Render::Text, ExportVerdict::Invalid(why)) => format!("INVALID {why}\n"),
         (Render::Json, verdict) => {
@@ -216,6 +259,7 @@ pub(crate) fn export_verdict(
                 truncated: Option<&'a str>,
                 integrity_failed: Option<u64>,
                 kid: Option<&'a str>,
+                suite: Option<&'a str>,
             }
             let view = match verdict {
                 ExportVerdict::Valid(r) => View {
@@ -225,6 +269,7 @@ pub(crate) fn export_verdict(
                     truncated: Some(&r.truncated),
                     integrity_failed: Some(r.integrity_failed),
                     kid: Some(&r.kid),
+                    suite: Some(r.suite),
                 },
                 ExportVerdict::Invalid(why) => View {
                     valid: false,
@@ -233,6 +278,7 @@ pub(crate) fn export_verdict(
                     truncated: None,
                     integrity_failed: None,
                     kid: None,
+                    suite: None,
                 },
             };
             match crate::cli::output::document(&view) {

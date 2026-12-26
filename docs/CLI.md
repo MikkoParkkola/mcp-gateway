@@ -285,7 +285,7 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `audit lookup-email` | (none) | the gateway's lookup page, passed through |
 | `audit show` | (none) | array of log entries |
 | `audit verify` | `--json` | schema_version, ok, hmac_checked, signed_entry_seen, scope, entries_checked, segments_checked, segments_expired, failed_check, failed_at_counter, error, warnings, notes |
-| `audit verify --export` | `--json` | schema_version, valid, reason, rows, truncated, integrity_failed, kid |
+| `audit verify --export` | `--json` | schema_version, valid, reason, rows, truncated, integrity_failed, kid, suite |
 | `auth status` | `--json` | schema_version, gateway, credential, verdict, reason |
 | `backends preview` | (none) | the gateway's answer, passed through |
 | `backends revive` | (none) | the gateway's answer, passed through |
@@ -319,8 +319,9 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `kubernetes controller` | `--format json` | one report per reconcile cycle |
 | `kubernetes plan` | `--format json` | the plan |
 | `list` | `--json` | array of backend objects |
-| `provenance public-key` | (none) | jwk, thumbprint |
-| `provenance verify` | `--json` | schema_version, status, accepted, kid, reason |
+| `provenance public-key` | (none) | jwk, thumbprint; ml_dsa_65_sha256 when the seed has 64 bytes |
+| `provenance public-key` | `--trust <FILE>` | keys: one kid, thumbprint and ml_dsa_65_sha256 (or null) per entry |
+| `provenance verify` | `--json` | schema_version, status, accepted, kid, reason, suite |
 | `ranking eval` | `--format json` | the evaluation report |
 | `registry search` | (none) | the gateway's answer, passed through |
 | `runtime compile` | (none) | the compiled plan |

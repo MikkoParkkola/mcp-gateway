@@ -208,7 +208,7 @@ fn a_full_export_with_both_signatures_stays_within_the_byte_cap() {
     };
     let collected = all(&path, caps, ndjson_size);
     assert!(matches!(collected.truncated, Truncated::Bytes));
-    let file = ndjson(&collected, json!({}), &dual);
+    let file = ndjson(&collected, json!({}), &dual).unwrap();
     assert!(file.len() <= cap, "{} bytes", file.len());
     let (rows, _) = split(&file);
     let manifest = file.len() - rows.len();

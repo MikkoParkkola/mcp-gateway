@@ -35,11 +35,16 @@ pub(crate) struct PublicSignature {
     pub(crate) payload: String,
     /// URL-safe-no-pad base64 of the 64-byte Ed25519 signature.
     pub(crate) sig: String,
+    /// The ML-DSA-65 signature over the same payload, when the key has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sig_ml_dsa_65: Option<String>,
 }
 
-/// Signs runtime-provenance receipts with the gateway's Ed25519 identity.
+/// Signs runtime-provenance receipts with the gateway's Ed25519 identity and,
+/// when its seed holds one, an independent ML-DSA-65 key under the same id.
 pub(crate) struct ProvenancePublicSigner {
     key_pair: ring::signature::Ed25519KeyPair,
+    ml_dsa: Option<ml_dsa::MlDsaSigner>,
     kid: String,
 }
 
@@ -61,38 +66,62 @@ impl ProvenancePublicSigner {
 
     /// RFC 8037 OKP JWK: `{"kty":"OKP","crv":"Ed25519","kid":kid,"x":b64url(pk)}`.
     ///
-    /// Never carries a `d` member.
+    /// Never carries a `d` member. A second key adds `ml_dsa_65`: b64url of
+    /// the raw public key.
     pub(crate) fn public_jwk(&self) -> serde_json::Value {
         use base64::Engine as _;
         use base64::engine::general_purpose::URL_SAFE_NO_PAD;
         use ring::signature::KeyPair as _;
         let x = URL_SAFE_NO_PAD.encode(self.key_pair.public_key().as_ref());
-        serde_json::json!({
+        let mut jwk = serde_json::json!({
             "kty": "OKP",
             "crv": "Ed25519",
             "kid": self.kid,
             "x": x,
-        })
+        });
+        if let Some(second) = &self.ml_dsa {
+            jwk["ml_dsa_65"] = URL_SAFE_NO_PAD.encode(second.public_key()).into();
+        }
+        jwk
     }
 
-    /// RFC 7638 thumbprint: b64url of the SHA-256 of
-    /// `{"crv":"Ed25519","kty":"OKP","x":"<x>"}`, with no spaces.
+    /// The RFC 7638 thumbprint of the Ed25519 key.
     pub(crate) fn jwk_thumbprint(&self) -> String {
-        use base64::Engine as _;
-        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
         use ring::signature::KeyPair as _;
-        use sha2::Digest as _;
-        let x = URL_SAFE_NO_PAD.encode(self.key_pair.public_key().as_ref());
-        let message = format!("{{\"crv\":\"Ed25519\",\"kty\":\"OKP\",\"x\":\"{x}\"}}");
-        URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(message.as_bytes()))
+        thumbprint(self.key_pair.public_key().as_ref())
     }
 
-    /// The [`PublicSignature`] for this receipt and optional result.
+    /// The ML-DSA-65 key's fingerprint, which the thumbprint does not cover.
+    pub(crate) fn ml_dsa_65_sha256(&self) -> Option<String> {
+        let second = self.ml_dsa.as_ref()?;
+        Some(ml_dsa::fingerprint(second.public_key()))
+    }
+
+    /// The suite this signer's documents name: none for Ed25519 alone.
+    pub(crate) fn suite(&self) -> Option<&'static str> {
+        self.ml_dsa.as_ref().map(|_| ml_dsa::SUITE_BOTH)
+    }
+
+    /// The ML-DSA-65 signature over `domain || message`, or `None` when this
+    /// signer holds no such key.
+    pub(crate) fn sign_ml_dsa_65(
+        &self,
+        domain: &[u8],
+        message: &[u8],
+    ) -> Result<Option<String>, SigningFailed> {
+        self.ml_dsa
+            .as_ref()
+            .map(|second| second.sign(domain, message))
+            .transpose()
+    }
+
+    /// The [`PublicSignature`] for this receipt and optional result. A second
+    /// signature that cannot be made fails the whole: never half of the two.
     pub(crate) fn sign_receipt(
         &self,
         receipt: &RuntimeProvenanceReceipt,
         result: Option<&serde_json::Value>,
-    ) -> PublicSignature {
+    ) -> Result<PublicSignature, SigningFailed> {
         use base64::Engine as _;
         use base64::engine::general_purpose::URL_SAFE_NO_PAD;
         let receipt_value = serde_json::to_value(receipt).unwrap_or(serde_json::Value::Null);
@@ -103,21 +132,26 @@ impl ProvenancePublicSigner {
             },
             None => serde_json::Value::Null,
         };
-        let payload = serde_json::json!({
+        let mut payload = serde_json::json!({
             "v": 1,
             "alg": "EdDSA",
             "kid": self.kid,
             "receipt": receipt_value,
             "result_sha256": digest,
         });
+        if let Some(suite) = self.suite() {
+            payload["suite"] = suite.into();
+        }
         let payload_bytes = serde_json::to_vec(&payload).unwrap_or_default();
+        let sig_ml_dsa_65 = self.sign_ml_dsa_65(ml_dsa::RECEIPT_DOMAIN, &payload_bytes)?;
         let mut message = DOMAIN_TAG.to_vec();
         message.extend_from_slice(&payload_bytes);
         let sig = self.key_pair.sign(&message);
-        PublicSignature {
+        Ok(PublicSignature {
             payload: URL_SAFE_NO_PAD.encode(&payload_bytes),
             sig: URL_SAFE_NO_PAD.encode(sig.as_ref()),
-        }
+            sig_ml_dsa_65,
+        })
     }
 
     /// Ed25519 over `domain || message`, as URL-safe-no-pad base64. Each
@@ -139,9 +173,21 @@ impl ProvenancePublicSigner {
             .expect("a 32-byte seed is always a valid Ed25519 seed");
         Self {
             key_pair,
+            ml_dsa: None,
             kid: kid.to_owned(),
         }
     }
+}
+
+/// RFC 7638 thumbprint: b64url of the SHA-256 of
+/// `{"crv":"Ed25519","kty":"OKP","x":"<x>"}`, with no spaces.
+fn thumbprint(public_key: &[u8]) -> String {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use sha2::Digest as _;
+    let x = URL_SAFE_NO_PAD.encode(public_key);
+    let message = format!("{{\"crv\":\"Ed25519\",\"kty\":\"OKP\",\"x\":\"{x}\"}}");
+    URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(message.as_bytes()))
 }
 
 /// A key id is 1-64 bytes of `0x21..=0x7E`.
@@ -167,11 +213,15 @@ pub(crate) fn resolve_public_signer(
         Some(text) if text.trim().is_empty() => return Ok(None),
         Some(text) => text.trim().to_owned(),
     };
-    let seed = STANDARD.decode(trimmed.as_bytes()).map_err(|_| {
+    let bad_seed = || {
         crate::Error::ConfigValidation(format!(
-            "{PROVENANCE_SEED_ENV} must be standard base64 of exactly 32 bytes"
+            "{PROVENANCE_SEED_ENV} must be standard base64 of 32 bytes (Ed25519) or 64 bytes (Ed25519, then ML-DSA-65)"
         ))
-    })?;
+    };
+    let seed = STANDARD
+        .decode(trimmed.as_bytes())
+        .map_err(|_| bad_seed())?;
+    let seed = zeroize::Zeroizing::new(seed);
     let kid = env.resolve(PROVENANCE_KEY_ID_ENV).ok_or_else(|| {
         crate::Error::ConfigValidation(format!(
             "{PROVENANCE_KEY_ID_ENV} is required when {PROVENANCE_SEED_ENV} is set"
@@ -187,14 +237,28 @@ pub(crate) fn resolve_public_signer(
             "{PROVENANCE_KEY_ID_ENV} must not equal the attestation key id or its bnaut/ form"
         )));
     }
-    // The seed's length is the only thing `from_seed_unchecked` rejects, so
-    // its refusal is the length check (a short or long seed lands here).
-    let key_pair = ring::signature::Ed25519KeyPair::from_seed_unchecked(&seed).map_err(|_| {
-        crate::Error::ConfigValidation(format!(
-            "{PROVENANCE_SEED_ENV} must be standard base64 of exactly 32 bytes"
-        ))
-    })?;
-    Ok(Some(ProvenancePublicSigner { key_pair, kid }))
+    let (first, second) = match seed.len() {
+        32 => (seed.as_slice(), None),
+        64 => (&seed[..32], Some(&seed[32..])),
+        _ => return Err(bad_seed()),
+    };
+    if second == Some(first) {
+        return Err(crate::Error::ConfigValidation(format!(
+            "{PROVENANCE_SEED_ENV} holds the same 32 bytes twice, but its Ed25519 and ML-DSA-65 keys must be \
+             independent: make a new value with `openssl rand -base64 64 | tr -d '\\n'` and choose a new \
+             {PROVENANCE_KEY_ID_ENV}"
+        )));
+    }
+    let key_pair =
+        ring::signature::Ed25519KeyPair::from_seed_unchecked(first).map_err(|_| bad_seed())?;
+    let ml_dsa = second
+        .map(|seed| ml_dsa::MlDsaSigner::from_seed(seed).ok_or_else(bad_seed))
+        .transpose()?;
+    Ok(Some(ProvenancePublicSigner {
+        key_pair,
+        ml_dsa,
+        kid,
+    }))
 }
 
 /// How a receipt verified.
@@ -223,6 +287,12 @@ pub(crate) enum VerifyRefusal {
     UnknownKid,
     /// The Ed25519 signature does not verify.
     BadSignature,
+    /// The signed suite does not fit the trust entry's keys.
+    SuiteMismatch,
+    /// The trust entry has an ML-DSA-65 key; the document has no such signature.
+    MissingMlDsa65,
+    /// The ML-DSA-65 signature is malformed or does not verify.
+    BadMlDsa65Signature,
     /// The outer receipt differs from the payload receipt.
     OuterReceiptMismatch,
     /// The given result does not match the payload digest.
@@ -238,13 +308,22 @@ pub(crate) struct VerifiedReceipt {
     pub(crate) status: VerifyStatus,
     /// The signing key id.
     pub(crate) kid: String,
+    /// The signatures that verified.
+    pub(crate) suite: &'static str,
     /// The verified receipt.
     pub(crate) receipt: RuntimeProvenanceReceipt,
 }
 
+/// The public keys one trust entry names.
+struct TrustedKey {
+    ed25519: [u8; 32],
+    /// Present: both signatures are required under this key id.
+    ml_dsa_65: Option<Vec<u8>>,
+}
+
 /// Trusted public keys by key id.
 pub(crate) struct TrustSet {
-    keys: BTreeMap<String, [u8; 32]>,
+    keys: BTreeMap<String, TrustedKey>,
 }
 
 impl TrustSet {
@@ -294,14 +373,42 @@ impl TrustSet {
             .map_err(|_| VerifyRefusal::BadEncoding)?;
         let mut signed = domain.to_vec();
         signed.extend_from_slice(message);
-        UnparsedPublicKey::new(&ED25519, key)
+        UnparsedPublicKey::new(&ED25519, &key.ed25519)
             .verify(&signed, &sig)
             .map_err(|_| VerifyRefusal::BadSignature)
     }
+
+    /// After [`Self::verify_bytes`]: check the document's `suite` and second
+    /// signature against what the entry `kid` requires, and return the suite.
+    pub(crate) fn verify_second(
+        &self,
+        kid: &str,
+        suite: Option<&serde_json::Value>,
+        sig: Option<&serde_json::Value>,
+        domain: &[u8],
+        message: &[u8],
+    ) -> Result<&'static str, VerifyRefusal> {
+        let key = self.keys.get(kid).ok_or(VerifyRefusal::UnknownKid)?;
+        ml_dsa::check_second(key.ml_dsa_65.as_deref(), suite, sig, domain, message)
+    }
+
+    /// Every entry's key id and fingerprints, to compare by hand.
+    fn fingerprints(&self) -> serde_json::Value {
+        self.keys
+            .iter()
+            .map(|(kid, key)| {
+                serde_json::json!({
+                    "kid": kid,
+                    "thumbprint": thumbprint(&key.ed25519),
+                    "ml_dsa_65_sha256": key.ml_dsa_65.as_deref().map(ml_dsa::fingerprint),
+                })
+            })
+            .collect()
+    }
 }
 
-/// One JWK object to its kid and 32-byte key.
-fn parse_jwk(value: &serde_json::Value) -> Result<(String, [u8; 32]), TrustSetRefusal> {
+/// One JWK object to its kid and keys.
+fn parse_jwk(value: &serde_json::Value) -> Result<(String, TrustedKey), TrustSetRefusal> {
     use base64::Engine as _;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let obj = value.as_object().ok_or(TrustSetRefusal::Malformed)?;
@@ -333,7 +440,16 @@ fn parse_jwk(value: &serde_json::Value) -> Result<(String, [u8; 32]), TrustSetRe
     if !is_valid_kid(kid) {
         return Err(TrustSetRefusal::MalformedKid);
     }
-    Ok((kid.to_owned(), bytes))
+    // Present but unusable refuses the file: it must never read as Ed25519 only.
+    let ml_dsa_65 = obj
+        .get("ml_dsa_65")
+        .map(|member| ml_dsa::parse_public_key(member).ok_or(TrustSetRefusal::BadMlDsa65))
+        .transpose()?;
+    let key = TrustedKey {
+        ed25519: bytes,
+        ml_dsa_65,
+    };
+    Ok((kid.to_owned(), key))
 }
 
 /// Why a trust set was refused.
@@ -347,6 +463,8 @@ pub(crate) enum TrustSetRefusal {
     NotEd25519,
     /// `x` is not 32 bytes.
     BadX,
+    /// `ml_dsa_65` is there but is not one valid ML-DSA-65 public key.
+    BadMlDsa65,
     /// A key carries a `d` (private) member.
     PrivateMember,
     /// A key has no `kid`.
@@ -519,9 +637,16 @@ pub(crate) fn verify_public(
     let key = trust.keys.get(kid).ok_or(VerifyRefusal::UnknownKid)?;
     let mut message = DOMAIN_TAG.to_vec();
     message.extend_from_slice(&payload_bytes);
-    UnparsedPublicKey::new(&ED25519, key)
+    UnparsedPublicKey::new(&ED25519, &key.ed25519)
         .verify(&message, &sig_bytes)
         .map_err(|_| VerifyRefusal::BadSignature)?;
+    let suite = trust.verify_second(
+        kid,
+        payload.get("suite"),
+        sig_obj.get("sig_ml_dsa_65"),
+        ml_dsa::RECEIPT_DOMAIN,
+        &payload_bytes,
+    )?;
     let version_ok = payload.get("v").and_then(serde_json::Value::as_u64) == Some(1);
     let alg_ok = payload.get("alg").and_then(serde_json::Value::as_str) == Some("EdDSA");
     if !version_ok || !alg_ok {
@@ -533,40 +658,38 @@ pub(crate) fn verify_public(
     let receipt_value = payload.get("receipt").ok_or(VerifyRefusal::BadProfile)?;
     let receipt: RuntimeProvenanceReceipt =
         serde_json::from_value(receipt_value.clone()).map_err(|_| VerifyRefusal::BadProfile)?;
-    match payload.get("result_sha256") {
-        None | Some(serde_json::Value::Null) => Ok(VerifiedReceipt {
-            status: VerifyStatus::Unbound,
-            kid: kid.to_owned(),
-            receipt,
-        }),
+    let status = match payload.get("result_sha256") {
+        None | Some(serde_json::Value::Null) => VerifyStatus::Unbound,
         Some(serde_json::Value::String(expected)) => match result {
-            None => Ok(VerifiedReceipt {
-                status: VerifyStatus::SignatureOnly,
-                kid: kid.to_owned(),
-                receipt,
-            }),
+            None => VerifyStatus::SignatureOnly,
             Some(offered) => match crate::security::signature_chain::content_digest(offered) {
-                Ok(computed) if computed == *expected => Ok(VerifiedReceipt {
-                    status: VerifyStatus::Bound,
-                    kid: kid.to_owned(),
-                    receipt,
-                }),
-                Ok(_) => Err(VerifyRefusal::ResultMismatch),
-                Err(_) => Err(VerifyRefusal::ResultUnhashable),
+                Ok(computed) if computed == *expected => VerifyStatus::Bound,
+                Ok(_) => return Err(VerifyRefusal::ResultMismatch),
+                Err(_) => return Err(VerifyRefusal::ResultUnhashable),
             },
         },
-        Some(_) => Err(VerifyRefusal::BadProfile),
-    }
+        Some(_) => return Err(VerifyRefusal::BadProfile),
+    };
+    Ok(VerifiedReceipt {
+        status,
+        kid: kid.to_owned(),
+        suite,
+        receipt,
+    })
 }
 
-/// Serialize `signed` and, when `public` is `Some`, add its `public_signature`.
+/// Serialize `signed` and, when `public` is `Some`, add its `public_signature`,
+/// or none at all when it cannot be made.
 pub(crate) fn provenance_value(
     signed: &SignedResultProvenance,
     public: Option<(&ProvenancePublicSigner, Option<&serde_json::Value>)>,
 ) -> serde_json::Value {
     let mut value = serde_json::to_value(signed).unwrap_or(serde_json::Value::Null);
     if let Some((signer, result)) = public {
-        let sig = signer.sign_receipt(&signed.receipt, result);
+        let Ok(sig) = signer.sign_receipt(&signed.receipt, result) else {
+            tracing::error!("ML-DSA-65 signing failed: an event receipt has no public signature");
+            return value;
+        };
         if let Some(obj) = value.as_object_mut() {
             let sig_value = serde_json::to_value(sig).unwrap_or(serde_json::Value::Null);
             obj.insert("public_signature".to_owned(), sig_value);
@@ -591,6 +714,9 @@ pub(crate) fn configured_signer(
 #[path = "provenance_public_cli.rs"]
 mod cli;
 pub(crate) use cli::run_provenance_command;
+#[path = "provenance_ml_dsa.rs"]
+pub(crate) mod ml_dsa;
+use ml_dsa::SigningFailed;
 
 #[cfg(tp4)]
 #[cfg(test)]

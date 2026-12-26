@@ -602,17 +602,24 @@ fn export_response(
         }
     };
     match signer {
-        Some(signer) if !csv => (
-            [
+        Some(signer) if !csv => {
+            let Ok(file) = export::ndjson(&collected, filters_sent(&query.list), signer) else {
+                tracing::error!("ML-DSA-65 signing failed: no activity export was handed out");
+                return flat_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "the export could not be signed",
+                )
+                .into_response();
+            };
+            let headers = [
                 (header::CONTENT_TYPE, "application/x-ndjson"),
                 (
                     header::CONTENT_DISPOSITION,
                     "attachment; filename=\"activity.ndjson\"",
                 ),
-            ],
-            export::ndjson(&collected, filters_sent(&query.list), signer),
-        )
-            .into_response(),
+            ];
+            (headers, file).into_response()
+        }
         _ => (
             [
                 (header::CONTENT_TYPE, "text/csv; charset=utf-8"),

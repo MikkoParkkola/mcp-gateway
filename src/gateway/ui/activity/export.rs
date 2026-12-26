@@ -18,6 +18,7 @@ use super::reader::{
     Cursor, Limits, Line, Look, Seen, Which, read_page_joined, restarted_mid_read,
 };
 use super::rows::{Check, Filter, Kind, kind_of, row};
+use crate::trust::provenance_public::ml_dsa::{EXPORT_DOMAIN, SigningFailed};
 use crate::trust::provenance_public::{ACTIVITY_EXPORT_DOMAIN, ProvenancePublicSigner};
 
 /// The caps, whichever comes first.
@@ -38,9 +39,15 @@ pub(super) const CAPS: Caps = Caps {
 /// download stays within the cap.
 pub(super) const MANIFEST_RESERVE: usize = 4096;
 
+/// Room for the second signature (4,412 characters), its name and the suite.
+const SECOND_SIGNATURE_RESERVE: usize = 4608;
+
 /// The room an NDJSON export signed by `signer` keeps for its manifest.
-pub(super) fn manifest_reserve(_signer: Option<&ProvenancePublicSigner>) -> usize {
-    MANIFEST_RESERVE
+pub(super) fn manifest_reserve(signer: Option<&ProvenancePublicSigner>) -> usize {
+    match signer.and_then(ProvenancePublicSigner::suite) {
+        Some(_) => MANIFEST_RESERVE + SECOND_SIGNATURE_RESERVE,
+        None => MANIFEST_RESERVE,
+    }
 }
 
 /// Room kept inside the byte cap for the CSV header and `#end` line.
@@ -207,12 +214,12 @@ pub(super) fn ndjson_size(row: &Value) -> usize {
 /// manifest's signature covers its canonical JSON (RFC 8785) without the
 /// signature member, and the manifest names the SHA-256 of every byte before
 /// it, so a changed row, a changed manifest field or a removed manifest each
-/// fail the offline check.
+/// fail the offline check. No bytes are returned when signing fails.
 pub(super) fn ndjson(
     collected: &Collected,
     filters: Value,
     signer: &ProvenancePublicSigner,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, SigningFailed> {
     let mut bytes = Vec::new();
     let mut integrity_failed = 0_usize;
     for r in &collected.rows {
@@ -279,16 +286,33 @@ pub(super) fn ndjson(
     manifest.insert("truncated".into(), collected.truncated.as_str().into());
     manifest.insert("sha256".into(), hex::encode(Sha256::digest(&bytes)).into());
     manifest.insert("kid".into(), signer.kid().into());
-    let canonical = serde_json_canonicalizer::to_vec(&Value::Object(manifest.clone()))
-        // invariant: the manifest holds only strings, integers and objects of them, which RFC 8785 always canonicalises.
-        .expect("a manifest of JSON values canonicalises");
-    manifest.insert(
-        "public_signature".into(),
-        signer.sign_bytes(ACTIVITY_EXPORT_DOMAIN, &canonical).into(),
-    );
+    sign_manifest(&mut manifest, signer)?;
     bytes.extend_from_slice(Value::Object(manifest).to_string().as_bytes());
     bytes.push(b'\n');
-    bytes
+    Ok(bytes)
+}
+
+/// Add the manifest's signatures. With two keys the ML-DSA-65 signature goes
+/// in first and Ed25519 covers it too: a verifier that knows only Ed25519
+/// checks everything but its own signature, so it still accepts the export.
+fn sign_manifest(
+    manifest: &mut Map<String, Value>,
+    signer: &ProvenancePublicSigner,
+) -> Result<(), SigningFailed> {
+    let canonical = |manifest: &Map<String, Value>| {
+        serde_json_canonicalizer::to_vec(manifest)
+            // invariant: the manifest holds only strings, integers and objects of them, which RFC 8785 always canonicalises.
+            .expect("a manifest of JSON values canonicalises")
+    };
+    if let Some(suite) = signer.suite() {
+        manifest.insert("suite".into(), suite.into());
+    }
+    if let Some(second) = signer.sign_ml_dsa_65(EXPORT_DOMAIN, &canonical(manifest))? {
+        manifest.insert("public_signature_ml_dsa_65".into(), second.into());
+    }
+    let first = signer.sign_bytes(ACTIVITY_EXPORT_DOMAIN, &canonical(manifest));
+    manifest.insert("public_signature".into(), first.into());
+    Ok(())
 }
 
 /// The CSV columns, in order.
