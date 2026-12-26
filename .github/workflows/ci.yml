@@ -12,6 +12,52 @@ env:
   RUSTFLAGS: -Dwarnings
 
 jobs:
+  library:
+    name: Whole library suite (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      DO_NOT_TRACK: "1"
+      BUILT: ${{ github.workspace }}/target/unit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - uses: ./.github/actions/add-swap
+      # As the release line's own library shards: the mount and sandbox rows need user namespaces.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build the gateway the sandbox rows start
+        run: |
+          cargo build --locked --all-features --bin mcp-gateway
+          mkdir -p "$RUNNER_TEMP/gateway-bin"
+          cp target/debug/mcp-gateway "$RUNNER_TEMP/gateway-bin/mcp-gateway"
+      - name: Build every part
+        run: bash scripts/ci/lib-parts.sh export 1,2,3,4,5 "$BUILT"
+      # The last four skips read the full version of this file, which this branch cuts down.
+      - name: Run each part, also after a red one
+        env:
+          PREVIEW_SANDBOX_REQUIRED: "1"
+        run: |
+          export PREVIEW_SANDBOX_GATEWAY_BIN="$RUNNER_TEMP/gateway-bin/mcp-gateway"
+          pins=gateway::meta_mcp::boundary_pins
+          red=""
+          for n in 1 2 3 4 5; do
+            echo "=== part $n"
+            CARGO_MANIFEST_DIR="$PWD" python3 scripts/ci/shard_tests.py with-home -- \
+              "$BUILT/p$n/lib-tests-p$n" \
+              --skip a_real_sdk_job_outlives_the_gateway_and_its_owner_reads_the_result \
+              --skip mik_7479_full_burst \
+              --skip "$pins::allow_pins::t1f_the_ban_config_and_its_wiring_are_pinned" \
+              --skip "$pins::ci_wiring::drift1_the_fixture_steps_equal_the_checked_in_blocks" \
+              --skip "$pins::heartbeat_wiring_scans::docker_build_marks_only_tag_pushes" \
+              --skip "$pins::heartbeat_wiring_scans::only_the_two_release_workflows_name_the_marker" \
+              || red="$red $n"
+          done
+          [ -z "$red" ] || { echo "::error::red parts:$red"; exit 1; }
   compile:
     name: Rows and lint (${{ matrix.os }})
     strategy:
