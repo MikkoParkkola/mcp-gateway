@@ -165,13 +165,22 @@ backends:
     headers:
       Authorization: "Bearer ${MY_SAAS_TOKEN}"
 
-  my_google:
-    url: "https://mcp.googleapis.com/mcp"
+  # As `mcp-gateway add google-tasks` writes it; see "Google's own servers" below.
+  google-tasks:
+    http_url: "https://tasksmcp.googleapis.com/mcp/v1"
+    streamable_http: true
     oauth:
+      client_id: "${GOOGLE_MCP_CLIENT_ID}"
+      client_secret: "${GOOGLE_MCP_CLIENT_SECRET}"
       scopes:
-        - "https://www.googleapis.com/auth/drive.readonly"
-      client_id: "env:GOOGLE_CLIENT_ID"
+        - "https://www.googleapis.com/auth/tasks.readonly"
+        - "https://www.googleapis.com/auth/tasks"
 ```
+
+`client_id` and `client_secret` take a `${VAR}` template or an `env:`, `file:` or `keychain:`
+reference, as `headers` do. They are read when the gateway starts: if one in an enabled entry does
+not resolve, the gateway does not start, and its error names the field and the variable. After you
+change the value, restart the gateway.
 
 Credentials require TLS. An enabled backend whose `url` or `a2a_url` is
 `http://` against a host off this machine is refused at config load when its
@@ -198,6 +207,86 @@ loopback — write `http://127.0.0.1`.
 See [`examples/gateway-full.yaml`](../examples/gateway-full.yaml) for the full
 set of backend fields, including timeouts, idle hibernation, secret injection,
 and `passthrough` mode.
+
+## Google's own servers
+
+Google hosts an MCP server for each of these Workspace products. `mcp-gateway add <name>` writes the
+whole entry:
+
+| Name | Access |
+|---|---|
+| `google-gmail` | read and write |
+| `google-calendar` | read and write |
+| `google-drive` | read and write |
+| `google-docs` | read and write |
+| `google-sheets` | read and write |
+| `google-slides` | read and write |
+| `google-tasks` | read and write |
+| `google-chat` | read-only |
+| `google-people` | read-only |
+
+To let a server only read, delete the scopes in its entry that do not end in `.readonly`, before you
+sign in. Keep `calendar.events.freebusy` and `userinfo.profile`: those two only read as well. Never
+leave `scopes` empty: the gateway then asks for everything the server offers.
+
+### Set it up once
+
+Google does not register the gateway by itself, so you make one OAuth client. It serves all nine.
+
+1. Follow [Google's setup page](https://developers.google.com/workspace/guides/configure-mcp-servers)
+   to make a Google Cloud project and turn on the products you want.
+   - For yourself, choose the project type **Personal**. Only the account that made the project can
+     sign in.
+   - For several people in one organisation, choose **Internal**.
+   - Otherwise choose **External** and publish the app before anyone signs in. An app left in
+     testing loses every sign-in after seven days.
+2. Make an OAuth client of type **Desktop app**, and turn on its switch for use by an AI agent.
+3. Put the client's id and secret in `GOOGLE_MCP_CLIENT_ID` and `GOOGLE_MCP_CLIENT_SECRET`, in a file
+   listed under `env_files`. Names set only in your terminal are gone when the gateway runs as a
+   service. Write the secret straight into that file with an editor, never on a command line: your
+   shell keeps every command in its history. `add -e` refuses both names, so the secret does not end
+   up in `gateway.yaml`.
+4. Run `mcp-gateway add google-calendar`, and the same for each server you want. If a name is
+   missing, the entry is added switched off, and the output says which name. Set it before you
+   switch the entry on: an enabled entry without its two names stops the next start of the gateway.
+   `mcp-gateway doctor --config <path>`, run with the service's own environment, shows which name is
+   missing.
+5. Restart the gateway, then sign in to each server from its Actions tab on the dashboard. Each
+   server asks for its own scopes only.
+
+### If something does not work
+
+- **HTTP 401 or 403 after you consented:** check the AI agent switch on the OAuth client first.
+- **The gateway runs on another machine:** your browser must reach the gateway's sign-in port.
+  Set `callback_port: 8085` under the server's `oauth`, run
+  `ssh -L 39400:localhost:39400 -L 8085:localhost:8085 <host>`, and open the dashboard as
+  `http://localhost:39400/ui`. Sign in to one server at a time. The dashboard starts a sign-in only
+  when you open it as `localhost` or `127.0.0.1`.
+- **The sign-in does not last after you removed a server and added it again:** Google may give no
+  new refresh token to an app you already allowed. End its access at
+  <https://myaccount.google.com/connections> and sign in again. This ends the access of your other
+  Google servers from the same project too, so sign in to those again as well.
+- **A file is missing from a Drive search:** it may still exist. Google leaves out files it does not
+  let AI tools read, for example because of your organisation's rules, copy protection or client-side
+  encryption, and does not say so. Downloading such a file is refused. See
+  [which files qualify](https://developers.google.com/workspace/drive/api/guides/drive-mcp-server-file-eligibility).
+- **An action is refused because it needs your approval:** Google asks for approval before some
+  actions, such as mail to other people or deleting. The gateway cannot show Google's approval form
+  yet, so Google blocks them. Reading, drafts and your own calendar events do not need it.
+
+### A gateway with several users
+
+An entry written by `add` is refused to everyone there until you choose one of these:
+
+- **Each person uses their own Google account.** Replace `oauth` with `account` in each entry, as in
+  [MULTI_USER.md](MULTI_USER.md). People connect their account through the session bridge. Several
+  entries may name the same account definition: one consent then covers the scopes of all of them,
+  and each of those servers receives a token with all those scopes.
+- **Everyone uses one Google account.** Set `shared_account: true` under `oauth`. Everyone who may
+  call the server then acts as that account, within the scopes granted to the server and the tools
+  the gateway lets them call. Choose this knowingly.
+
+To work with Google Workspace from a shell instead, use Google's own command-line tool, `gwscli`.
 
 ## Undeclared argument keys
 

@@ -7,6 +7,28 @@ use super::{
     ARBITRARY_REACH_REASON, Auth, CatalogTransport, HttpFlavor, Reach, ServerCatalogEntry, Setup,
 };
 
+const GOOGLE_CLIENT: &[&str] = &["GOOGLE_MCP_CLIENT_ID", "GOOGLE_MCP_CLIENT_SECRET"];
+const GOOGLE_SETUP: &str = "https://developers.google.com/workspace/guides/configure-mcp-servers";
+
+/// Google registers no client by itself. One client serves every Google
+/// entry, and each entry signs in for its own scopes only.
+const fn google_sign_in(scopes: &'static [&'static str]) -> Auth {
+    Auth::OAuthClient {
+        client_id: GOOGLE_CLIENT[0],
+        client_secret: GOOGLE_CLIENT[1],
+        scopes,
+        note: "Logs in through your browser on first use, with an OAuth client you make once \
+               for all Google servers: in a Google Cloud project of type Personal (Internal \
+               for one organisation; publish an External one first), a client of type Desktop app \
+               with \"Use this client for an AI-powered agent\" on. Put its id and secret in GOOGLE_MCP_CLIENT_ID and \
+               GOOGLE_MCP_CLIENT_SECRET, in the environment of the gateway service or an \
+               env_files entry, not only in this shell. If Google answers 401 or 403 after you \
+               consent, check the AI-powered agent switch first. On a gateway with several users, \
+               give each their own account (`account:`) or knowingly share one \
+               (`oauth.shared_account: true`): see docs/REMOTE_BACKENDS.md.",
+    }
+}
+
 pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     // ── search ──────────────────────────────────────────────────────────────────────
     ServerCatalogEntry {
@@ -521,6 +543,188 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
         category: "crm",
         homepage: "https://developers.hubspot.com/mcp",
         auth: Auth::EnvVars,
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    // ── Google Workspace, Google's own servers ──────────────────────────────────────
+    ServerCatalogEntry {
+        name: "google-gmail",
+        description: "Gmail messages, drafts, and labels, read and write (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://gmailmcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/gmail.readonly",
+            "https://www.googleapis.com/auth/gmail.compose",
+            "https://www.googleapis.com/auth/gmail.modify",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "google-drive",
+        description: "Google Drive files, read and write (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://drivemcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/drive.readonly",
+            "https://www.googleapis.com/auth/drive.file",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "google-docs",
+        description: "Google Docs documents, read and write (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://docsmcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/drive.readonly",
+            "https://www.googleapis.com/auth/documents.readonly",
+            "https://www.googleapis.com/auth/drive.file",
+            "https://www.googleapis.com/auth/documents",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "google-sheets",
+        description: "Google Sheets spreadsheets, read and write (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://sheetsmcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/drive.readonly",
+            "https://www.googleapis.com/auth/spreadsheets.readonly",
+            "https://www.googleapis.com/auth/drive.file",
+            "https://www.googleapis.com/auth/spreadsheets",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "google-slides",
+        description: "Google Slides presentations, read and write (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://slidesmcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/drive.readonly",
+            "https://www.googleapis.com/auth/presentations.readonly",
+            "https://www.googleapis.com/auth/drive.file",
+            "https://www.googleapis.com/auth/presentations",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "google-calendar",
+        description: "Google Calendar events, read and write (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://calendarmcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events.freebusy",
+            "https://www.googleapis.com/auth/calendar.events.readonly",
+            "https://www.googleapis.com/auth/calendar.events",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "google-tasks",
+        description: "Google Tasks lists and tasks, read and write (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://tasksmcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/tasks.readonly",
+            "https://www.googleapis.com/auth/tasks",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "google-chat",
+        description: "Google Chat spaces and messages, read-only (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://chatmcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/chat.spaces.readonly",
+            "https://www.googleapis.com/auth/chat.memberships.readonly",
+            "https://www.googleapis.com/auth/chat.messages.readonly",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "google-people",
+        description: "Google contacts and your own profile, read-only (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://people.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/userinfo.profile",
+            "https://www.googleapis.com/auth/contacts.readonly",
+        ]),
         reach: Reach::Bounded,
         setup: Setup::Ready,
     },

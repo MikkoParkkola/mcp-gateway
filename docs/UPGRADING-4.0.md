@@ -1236,6 +1236,13 @@ An `env:` reference to a variable that was set but empty passed validation, and 
   lowercase) is refused too, instead of being sent verbatim. As in a POSIX shell, `${VAR:-text}` falls back to
   `text` when `VAR` is unset **or empty** (3.x used the default only when unset), and `${VAR:-}`
   is the way to say empty is intended.
+- **An unset OAuth secret variable now stops the load.** The `oauth.client_id` and
+  `oauth.client_secret` of an enabled backend take the same reference forms as `headers` and
+  `env` (`${VAR}`, `env:`, `file:`, `keychain:`), and so does `client_id` under
+  `accounts.descriptors` while accounts are enabled. Set the variable, disable the backend or its
+  `oauth` block, or write `${VAR:-}` if empty is intended. A `client_secret`, typed or referenced,
+  also stops the load if it contains a redaction marker (`[redacted]`, `<removed>` or `{hidden}`)
+  or takes the backend past 64 secret values.
 - **A disabled backend is not expanded.** Its `${VAR}` text stays as written, so a variable only
   a disabled backend needs does not stop startup. Enabling it from the admin panel writes the
   file and reloads; while the variable is unset that reload fails, names the variable, and the

@@ -12,7 +12,8 @@ use std::fs;
 use serde_json::Value;
 use tracing::{debug, info, warn};
 
-use crate::security::validate_url_not_ssrf;
+use crate::security::sanitize::redact_url_for_diagnostics;
+use crate::security::{safe_reqwest_message, validate_url_not_ssrf};
 use crate::{Error, Result};
 
 use super::auth::ResolvedAuth;
@@ -41,7 +42,7 @@ pub struct OpenApiConverter {
 /// Message for a failed `OpenAPI` spec fetch. (MIK-8660 seam)
 fn fetch_error_message(e: &reqwest::Error) -> String {
     crate::security::http_diagnostics::ssrf_refusal(e).map_or_else(
-        || format!("Failed to fetch OpenAPI spec: {e}"),
+        || safe_reqwest_message("Failed to fetch OpenAPI spec", e),
         |refused| format!("Failed to fetch OpenAPI spec: {refused}"),
     )
 }
@@ -133,9 +134,10 @@ impl OpenApiConverter {
     /// Returns an error if the URL cannot be fetched, the response is not a
     /// success status, or the spec cannot be parsed.
     pub async fn convert_url(&mut self, url: &str) -> Result<Vec<GeneratedCapability>> {
-        info!(url = %url, "Fetching OpenAPI spec");
         let parsed = url::Url::parse(url)
-            .map_err(|e| Error::Config(format!("Invalid OpenAPI spec URL '{url}': {e}")))?;
+            .map_err(|e| Error::Config(format!("Invalid OpenAPI spec URL: {e}")))?;
+        let host = redact_url_for_diagnostics(url);
+        info!(url = %host, "Fetching OpenAPI spec");
 
         // SSRF guard: reject private/reserved/loopback targets before any
         // outbound fetch, matching every other capability fetch path
@@ -176,10 +178,9 @@ impl OpenApiConverter {
             )));
         }
 
-        let body = response
-            .text()
-            .await
-            .map_err(|e| Error::Config(format!("Failed to read OpenAPI spec body: {e}")))?;
+        let body = response.text().await.map_err(|e| {
+            Error::Config(safe_reqwest_message("Failed to read OpenAPI spec body", &e))
+        })?;
 
         self.convert_string(&body)
     }
@@ -753,5 +754,42 @@ mod fetch_error_tests {
             message.contains("SSRF blocked"),
             "expected SSRF reason in: {message}"
         );
+    }
+
+    /// The key a spec address may carry; no message repeats it.
+    const ADDRESS_KEY: &str = "cli-spec-key-58ac02";
+
+    #[tokio::test]
+    async fn a_refused_connection_message_has_no_address() {
+        let closed = crate::test_ports::reserved_port();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("client");
+        let url = format!("http://127.0.0.1:{closed}/spec?key={ADDRESS_KEY}");
+        let error = tokio::time::timeout(crate::test_wait::HANG_BOUND, client.get(url).send())
+            .await
+            .expect("bounded")
+            .expect_err("nothing listens there");
+        let message = fetch_error_message(&error);
+        assert!(
+            message.starts_with("Failed to fetch OpenAPI spec: "),
+            "{message}"
+        );
+        assert!(!message.contains(ADDRESS_KEY), "{message}");
+    }
+
+    #[tokio::test]
+    async fn an_unparseable_spec_address_is_not_repeated() {
+        let error = OpenApiConverter::new()
+            .convert_url(&format!("spec.example/openapi?key={ADDRESS_KEY}"))
+            .await
+            .expect_err("an address without a scheme is refused");
+        let message = error.to_string();
+        assert!(
+            message.contains("Invalid OpenAPI spec URL"),
+            "premise: {message}"
+        );
+        assert!(!message.contains(ADDRESS_KEY), "{message}");
     }
 }
