@@ -1,49 +1,49 @@
 #!/usr/bin/env python3
 """The readings of arms.sh. Throwaway, diagnostic, grades nothing for the release.
     arms_read.py times <out> <eval_workload.py>
-    arms_read.py names <out>
-Fixed before the measurement:
-1. An arm is faster than another only if the upper end of the 95 % interval of
-   their P50 ratio is below 1.00 and the interval of their P99 ratio is not
-   above 1.
-2. The changes go on only if kept is faster than base. If it is not, all are
-   dropped.
-3. If it is, each change stays only if the user cycles of its own functions
-   (OWN below) fall from base to kept by more than twice the standard error. A
-   change that fails this is taken out.
-4. The atomics flag stays only if inline is faster than kept.
-5. No repeat of the run to turn a verdict. The ratios to 3.5.1 are printed for
-   the +5 % question and decide nothing here.
-Tried and rejected: checking a wrapper's print only at its delivery (about 4.5k
-cycles a call), as a second copy of the answer would stay until then."""
+
+Question: does the set, taken as one change, bring the line under the limit
+against 3.5.0 on the slow kind of machine? Fixed before the run:
+
+1. The set is accepted if the 95 % interval of set/tip P50 is wholly below 1.00
+   and the interval of set/tip P99 is not wholly above 1.00. It then goes to
+   review as one change, on this result. Otherwise it is dropped for good.
+2. The limit is "met" on this machine only if the upper end of set/3.5.0 is at
+   most 1.05 for P50 and at most 1.10 for P99. It is "over" if a lower end is
+   above its limit, and "not settled" in every other case.
+3. Only this run's times count. Nothing of an earlier run is added.
+4. 576 rounds: 4 jobs of 144. By the spread of the slow block of run
+   51910037020 (kept/3.5.1) this gives about 1.4 points either side on P50.
+   Each round's ratio is taken inside its own job, then all are read together.
+   A job's times are read whole or not at all; with one missing there is no
+   verdict.
+5. A job runs on the slow kind only. Its first step names the processor and
+   times the stored 3.5.1 binary, which is no arm here: three passes, and a
+   median P50 below 0.25 ms is the fast kind. (Seen before: at most 0.119 on
+   the fast kind, at least 0.315 on the slow.) That step then fails as "wrong
+   machine", before any round.
+6. A job is repeated only when that step failed it. The other steps print no
+   time, so nothing is seen before the verdict."""
 import importlib.util
 import json
 import pathlib
-import re
-import statistics as st
 import sys
 
-import names as n
-
-PASSES, NAME_PASSES = 144, 21
-MS_PER_CYCLE = 0.27e-6  # as measured on this kind of machine before
-OWN = {
-    "scopes and boxing": r"with_dispatch_scope|with_caller_slot|with_visibility_memo|TaskLocalFuture|collecting_http|relay::replay",
-    "text rules": r"context_integrity|RegexSet|regex_automata|aho_corasick",
-    "counters": r"mcp_gateway::counters::|MetaMcp>::count_call",
-}
+ROUNDS = 576
+FAST_BELOW_MS = 0.25
+P50_LIMIT, P99_LIMIT = 1.05, 1.10
 
 
-def faster(p50, p99):
-    """From the two (low, high) intervals of new/old."""
+def accepted(p50, p99):
+    """From the (low, high) intervals of set/tip."""
     return p50[1] < 1.0 and p99[0] <= 1.0
 
 
-def falls(old, new):
-    """(new minus old, twice its standard error, whether that is a fall)."""
-    gap = st.fmean(new) - st.fmean(old)
-    error = 2 * ((st.variance(old) + st.variance(new)) / len(old)) ** 0.5
-    return gap, error, gap < -error
+def limit(p50, p99):
+    """From the (low, high) intervals of set/3.5.0."""
+    if p50[0] > P50_LIMIT or p99[0] > P99_LIMIT:
+        return "OVER"
+    return "MET" if p50[1] <= P50_LIMIT and p99[1] <= P99_LIMIT else "NOT SETTLED"
 
 
 def times(out, grader):
@@ -51,65 +51,42 @@ def times(out, grader):
     ev = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ev)
     ms = {}
-    for arm in ("v351", "base", "kept", "inline"):
-        passes = [json.loads((out / f"{arm}.{i}.json").read_text()) for i in range(1, PASSES + 1)]
+    for arm in ("v350", "tip", "set"):
+        passes = [json.loads((out / f"{arm}.{i}.json").read_text()) for i in range(1, ROUNDS + 1)]
         for metric, key in (("P50", "wall_ms_median"), ("P99", "wall_ms_p99")):
             v = ms[arm, metric] = [p[key] for p in passes]
-            print(f"{metric} {arm}: {ev.pooled(v):.4f} ms, half-width {ev.rel_half_width(v):.1%}")
+            jobs = [f"{ev.pooled(v[at:at + 144]):.4f}" for at in range(0, ROUNDS, 144)]
+            print(f"{metric} {arm}: {ev.pooled(v):.4f} ms, by job {' '.join(jobs)}")
 
     def compare(new, old):
         ends = []
         for metric in ("P50", "P99"):
             each = ev.paired_ratios(ms[new, metric], ms[old, metric])
             low, high = ev.median_interval(each)
-            print(f"RATIO {metric} {new}/{old}: {ev.pooled(each):.4f} [{low:.4f}..{high:.4f}]")
+            jobs = [f"{ev.pooled(each[at:at + 144]):.4f}" for at in range(0, ROUNDS, 144)]
+            print(f"RATIO {metric} {new}/{old}: {ev.pooled(each):.4f} [{low:.4f}..{high:.4f}], by job {' '.join(jobs)}")
             ends.append((low, high))
-        return faster(*ends)
+        return ends
 
-    for arm in ("base", "kept", "inline"):
-        compare(arm, "v351")
-    print(f"THE CHANGES: {'GO ON to their own readings' if compare('kept', 'base') else 'DROP ALL'}")
-    print(f"INLINE ATOMICS: {'KEEP' if compare('inline', 'kept') else 'DROP'}")
-
-
-def by_function(out):
-    arms = ("v351", "base", "kept")
-    got = {arm: n.rounds_of(out, arm, NAME_PASSES, lambda symbol, dso: symbol) for arm in arms}
-    for arm in arms:
-        counted = st.fmean(n.counted(out, arm, "stat", NAME_PASSES)["cycles:u"])
-        named = sum(st.fmean(v) for name, v in got[arm]["cycles"].items() if name != "[unknown]")
-        share = named * n.CALLS / counted
-        print(f"COVERED {arm}: {share:.1%}{'' if share >= 0.9 else ' UNDER 90 %, void'}; {counted / n.CALLS:.0f} cycles a call")
-    for change, own in OWN.items():
-        rounds = {}
-        for arm in arms:
-            mine = [v for name, v in got[arm]["cycles"].items() if re.search(own, name)]
-            rounds[arm] = [sum(at) for at in zip(*mine)] if mine else [0.0] * NAME_PASSES
-        gap, error, fell = falls(rounds["base"], rounds["kept"])
-        print(f"CHANGE {change}: {' '.join(f'{arm} {st.fmean(rounds[arm]):.0f}' for arm in arms)}, {gap:+.0f} ±{error:.0f} "
-              f"cycles, {gap * MS_PER_CYCLE:+.4f} ms: {'STAYS' if fell else 'OUT'}")
-    for old, new in (("base", "kept"), ("v351", "kept")):
-        print(f"\n== cycles:u a call, {new} minus {old} (± is twice the standard error)")
-        for name, gap, error in n.differences(got[old]["cycles"], got[new]["cycles"], NAME_PASSES, 40):
-            print(f"{gap:+9.0f} ±{error:6.0f} {name[:160]}")
+    compare("tip", "v350")
+    print(f"THE SET: {'ACCEPTED' if accepted(*compare('set', 'tip')) else 'DROPPED FOR GOOD'}")
+    print(f"THE LIMIT against 3.5.0, this machine: {limit(*compare('set', 'v350'))}")
 
 
 def self_test():
-    assert faster((0.95, 0.99), (0.97, 1.02))
-    assert not faster((0.95, 1.00), (0.97, 1.02)), "an upper end at 1.00 is not below it"
-    assert not faster((0.95, 0.99), (1.01, 1.05)), "P99 worse beyond its interval"
-    assert falls([10, 11, 12], [1, 2, 3])[2]
-    assert not falls([10, 11, 12], [9, 11, 12])[2], "a fall inside the error is none"
-    assert not falls([1, 2, 3], [10, 11, 12])[2]
-    for own in OWN.values():
-        re.compile(own)
+    assert accepted((0.95, 0.99), (0.97, 1.02))
+    assert not accepted((0.95, 1.00), (0.97, 1.02)), "an upper end at 1.00 is not below it"
+    assert not accepted((0.95, 0.99), (1.01, 1.05)), "P99 wholly above 1"
+    assert limit((1.01, 1.05), (1.00, 1.10)) == "MET", "an upper end at the limit is within it"
+    assert limit((1.01, 1.051), (1.00, 1.02)) == "NOT SETTLED"
+    assert limit((1.01, 1.02), (1.00, 1.11)) == "NOT SETTLED", "P99 alone keeps it open"
+    assert limit((1.051, 1.06), (1.00, 1.02)) == "OVER"
+    assert limit((1.01, 1.02), (1.11, 1.12)) == "OVER"
     print("ok")
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "--self-test":
         self_test()
-    elif sys.argv[1] == "times":
-        times(pathlib.Path(sys.argv[2]), sys.argv[3])
     else:
-        by_function(sys.argv[2])
+        times(pathlib.Path(sys.argv[2]), sys.argv[3])
