@@ -572,7 +572,7 @@ pub(crate) fn repeat() -> reqwest::retry::Builder {
 }
 
 fn found_old_host(error: &(dyn StdError + 'static)) -> bool {
-    std::iter::successors(Some(error), |error| error.source()).any(|error| error.is::<OldHost>())
+    std::iter::successors(Some(error), |&error| error.source()).any(|error| error.is::<OldHost>())
 }
 
 // ── WebSocket ────────────────────────────────────────────────────────────────
