@@ -78,6 +78,28 @@ async fn s2_a_stdio_frame_dropped_unwritten_records_nothing() {
     );
 }
 
+/// s3: `stdout` has the frame before its record is made, so the answer's
+/// fingerprints are computed before the write and none is left for after it.
+/// Mutant killed: a stdio receipt held until its record.
+#[tokio::test(flavor = "current_thread")]
+async fn s3_a_stdio_answer_is_fingerprinted_before_its_write() {
+    use crate::security::firewall::Firewall;
+    let (meta, firewall, cell) = judged_stdio(None);
+    let reads = meta.stdio_reads();
+    let note = tenant_note("t1", PROSE);
+    let before = Firewall::delivery_digests_for_test();
+    let frame = judged_unwritten(&meta, &reads, &cell, &note).await;
+    let judged = Firewall::delivery_digests_for_test();
+    assert!(judged > before, "nothing was computed before the write");
+    frame.stdio_written();
+    assert_eq!(
+        Firewall::delivery_digests_for_test(),
+        judged,
+        "work was left for after the write"
+    );
+    assert!(http_relay_refused(&firewall, &note), "base: recorded");
+}
+
 /// f1: judged under `block`, written after `off` is published: the write
 /// decides, so nothing is recorded.
 /// Mutant killed: m2 (the generation read when the frame is queued).

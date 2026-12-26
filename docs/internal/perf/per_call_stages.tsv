@@ -369,6 +369,7 @@ src/gateway/meta_mcp/invoke/gateway_writes.rs	strip_noted	-	direct /mcp/{backend
 src/gateway/meta_mcp/invoke/gateway_writes.rs	strip_recorded	-	task-row storage only, not a live tools/call
 src/gateway/meta_mcp/invoke/gateway_writes.rs	suspended	-	on-path, untimed: the catalogue relay receipt copy under relay detection only; the harness stages no receipt
 src/gateway/meta_mcp/invoke/gateway_writes.rs	take_since	-	gateway_execute and playbook composite steps only, not a single gateway_invoke
+src/gateway/meta_mcp/invoke/gateway_writes.rs	under	-	on-path, untimed: a held answer read at a recorded delivery only; relay detection is off in the harness
 src/gateway/meta_mcp/invoke/gateway_writes.rs	walk	-	gateway_execute and playbook output mappings only, not a single gateway_invoke
 src/gateway/meta_mcp/invoke/gateway_writes.rs	weight	-	on-path, untimed: only when the response cache or the capability cache stores an answer; the timed tool is a backend's without a read-only hint, so neither does
 src/gateway/meta_mcp/invoke/gateway_writes.rs	without	-	on-path, untimed: cache and replay hits' receipts only; the timed rows dispatch fresh
@@ -526,6 +527,7 @@ src/gateway/meta_mcp/invoke/relay_staging.rs	commit_staged	stdio_invoke_tiny	rea
 src/gateway/meta_mcp/invoke/relay_staging.rs	commit_with	-	direct-route and task-executor receipt commits only
 src/gateway/meta_mcp/invoke/relay_staging.rs	discard_staged	-	task executions and task replays only, not a live tools/call
 src/gateway/meta_mcp/invoke/relay_staging.rs	drop_replay_capture	stdio_invoke_tiny	every stdio delivery admission did not retain (every unkeyed call): clears one Option field; no allocation
+src/gateway/meta_mcp/invoke/relay_staging.rs	holding	-	on-path, untimed: marks HTTP and direct-route deliveries, with a firewall configured only
 src/gateway/meta_mcp/invoke/relay_staging.rs	in_plan_step	-	on-path, untimed: read on interim and task-worker clock checks only
 src/gateway/meta_mcp/invoke/relay_staging.rs	new	-	on-path, untimed: relay-detection constructions (deferred receipts) only; relay detection is off in the harness
 src/gateway/meta_mcp/invoke/relay_staging.rs	none	stdio_invoke_tiny	the no-receipts staged value each stdio dispatch returns with relay detection off
@@ -547,19 +549,25 @@ src/gateway/meta_mcp/invoke/relay_delivered.rs	as_built	-	on-path, untimed: rela
 src/gateway/meta_mcp/invoke/relay_delivered.rs	delivery_commit	-	on-path, untimed: bridged prompt deliveries under relay detection only
 src/gateway/meta_mcp/invoke/relay_delivered.rs	keep_plan_receipts	-	gateway_execute and playbook plan answers only, not a single gateway_invoke
 src/gateway/meta_mcp/invoke/relay_delivered.rs	keep_replayed_receipts	-	on-path, untimed: MIK-8408 plan replays under relay detection only (keeps replayed receipts to the delivered answer); the harness stages no receipt
-src/gateway/meta_mcp/invoke/relay_delivered.rs	keep_to_rewritten	-	on-path, untimed: relay receipts for wrappers a final pass rewrote only
-src/gateway/meta_mcp/invoke/relay_delivered.rs	last_open_quote	-	on-path, untimed: relay receipts for wrappers a final pass rewrote only
-src/gateway/meta_mcp/invoke/relay_delivered.rs	line_literals	-	on-path, untimed: relay receipts for wrappers a final pass rewrote only
+src/gateway/meta_mcp/invoke/relay_rewritten.rs	keep_to_rewritten	-	on-path, untimed: relay receipts for wrappers a final pass rewrote only
+src/gateway/meta_mcp/invoke/relay_rewritten.rs	kept_to_rewritten	-	on-path, untimed: relay receipts for wrappers a final pass rewrote only
+src/gateway/meta_mcp/invoke/relay_rewritten.rs	last_open_quote	-	on-path, untimed: relay receipts for wrappers a final pass rewrote only
+src/gateway/meta_mcp/invoke/relay_rewritten.rs	line_literals	-	on-path, untimed: relay receipts for wrappers a final pass rewrote only
 src/gateway/meta_mcp/invoke/relay_delivered.rs	of	http_invoke_tiny	on the HTTP gateway_invoke path (AnswerShape::of, per egress scan)
 src/gateway/meta_mcp/invoke/relay_delivered.rs	plan_answer	-	gateway_execute and playbook plan answers only, not a single gateway_invoke
+src/gateway/meta_mcp/invoke/relay_held.rs	as_received	-	on-path, untimed: a held answer read at a recorded delivery only; relay detection is off in the harness
+src/gateway/meta_mcp/invoke/relay_held.rs	needs_staged	-	on-path, untimed: reads one field of a held answer, with a firewall configured only
+src/gateway/meta_mcp/invoke/relay_held.rs	of	-	on-path, untimed: copies the final answer for its delivery, with a firewall configured only
+src/gateway/meta_mcp/invoke/relay_held.rs	read	-	on-path, untimed: a held answer read at a recorded delivery only; relay detection is off in the harness
+src/gateway/meta_mcp/invoke/relay_held.rs	rewritten	-	on-path, untimed: a held answer read at a recorded delivery only; relay detection is off in the harness
 src/gateway/meta_mcp/invoke/relay_delivered.rs	rebuild_receipt_from_final	http_invoke_tiny	on the HTTP gateway_invoke path (the final-delivery receipt pass)
 src/gateway/meta_mcp/invoke/relay_delivered.rs	receipt_copy	-	on-path, untimed: relay-active receipt rebuilds only; the harness stages no receipt
 src/gateway/meta_mcp/invoke/relay_delivered.rs	restage_if_changed	http_invoke_tiny	on the HTTP gateway_invoke path (the egress scan's restage check)
-src/gateway/meta_mcp/invoke/relay_delivered.rs	rewritten_answer	-	on-path, untimed: relay receipts for wrappers a final pass rewrote only
+src/gateway/meta_mcp/invoke/relay_rewritten.rs	rewritten_answer	-	on-path, untimed: relay receipts for wrappers a final pass rewrote only
 src/gateway/meta_mcp/invoke/relay_delivered.rs	strip_gateway_stamps	-	on-path, untimed: relay-active receipt copies only; the harness stages no receipt
 src/gateway/meta_mcp/invoke/relay_delivered.rs	task_slot	-	on-path, untimed: task-envelope answers under relay detection only; the timed rows carry no task member
 src/gateway/meta_mcp/invoke/relay_delivered.rs	tool_value	-	on-path, untimed: relay-active receipt rebuilds only; the harness stages no receipt
-src/gateway/meta_mcp/invoke/relay_delivered.rs	unescape	-	on-path, untimed: relay receipts for wrappers a final pass rewrote only
+src/gateway/meta_mcp/invoke/relay_rewritten.rs	unescape	-	on-path, untimed: relay receipts for wrappers a final pass rewrote only
 src/gateway/meta_mcp/invoke/relay_replay.rs	cancel_replay_capture	-	on-path, untimed: keyed synchronous calls that settle without a retained answer; one task-local lookup, a no-op unless relay detection opened a capture scope; the timed rows send no idempotency key
 src/gateway/meta_mcp/invoke/relay_replay.rs	capture_commit	-	on-path, untimed: every receipt commit, but returns at once without a capture (relay detection off, or an unkeyed call); with relay detection on, a keyed answer stores or removes its replay entry (one store lock); the harness stages no receipt
 src/gateway/meta_mcp/invoke/relay_replay.rs	capture_pending_now	-	on-path, untimed: only with relay detection active and a synchronous capture key noted

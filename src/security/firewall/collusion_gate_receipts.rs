@@ -15,7 +15,19 @@ use super::{
     RelayCaller, context_integrity_sensitive, delivery_parts, key_path_joins, key_path_runs,
 };
 
+#[cfg(test)]
+thread_local! {
+    /// How many delivery digests this thread computed.
+    static DELIVERY_DIGESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Firewall {
+    /// How many delivery digests this thread computed so far (tests only).
+    #[cfg(test)]
+    pub(crate) fn delivery_digests_for_test() -> usize {
+        DELIVERY_DIGESTS.get()
+    }
+
     /// Record `result` as delivered to `caller` from `server:tool`. Call it
     /// only with what the caller actually receives. Production records go
     /// through a staged or committed [`DeliveryDigest`]; this one-step form
@@ -47,6 +59,8 @@ impl Firewall {
         tool: &str,
         result: &Value,
     ) -> Option<DeliveryDigest> {
+        #[cfg(test)]
+        DELIVERY_DIGESTS.set(DELIVERY_DIGESTS.get() + 1);
         let (digest, cut) = self.digest_with(server, tool, result, DeliveryDigest::of_parts)?;
         // `MIK-8209`: the key-path joins, on a budget of their own; one walk
         // of `result` serves them and the seam pass.
@@ -162,6 +176,13 @@ impl Firewall {
         digest
     }
 
+    /// The inferred fact of `result`, its text not read; `None` without a
+    /// relay detector.
+    pub(in super::super) fn inferred_fact(&self, result: &Value) -> Option<bool> {
+        self.relay_detector()?;
+        Some(context_integrity_sensitive(result))
+    }
+
     fn digest_with(
         &self,
         server: &str,
@@ -261,6 +282,18 @@ impl Firewall {
         if twice {
             return;
         }
+        // A held answer is read here and nowhere earlier: the action is known
+        // to record, and the answer's first byte has not left.
+        let read;
+        let digest = if digest.is_held() {
+            let Some(taken) = self.read_held(digest) else {
+                return;
+            };
+            read = taken;
+            &read
+        } else {
+            digest
+        };
         let source = format!("{server}:{tool}");
         // The source identity and inferred fact are held; the lists decide
         // retention only.
