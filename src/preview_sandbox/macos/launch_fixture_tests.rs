@@ -21,9 +21,28 @@ pub(super) fn guard_with_home() -> (Guard, PathBuf, tempfile::TempDir) {
 /// The system's tools, except that every detach first runs `before` in a
 /// shell whose `$0` is `file`.
 pub(super) fn detaching(before: &str, file: &Path) -> Hdiutil {
+    stepping("detach", before, file)
+}
+
+/// The refusal of a home whose real `hdiutil create` fails: the image file's
+/// name is taken just before it.
+#[cfg(feature = "webui")]
+pub(crate) fn failed_create() -> Refusal {
+    let temp = tempfile::tempdir().expect("a temporary base");
+    let taken = "for last; do :; done; : > \"$last\"";
+    let tool = stepping("create", taken, temp.path());
+    let prepared = prepare_with(&tool, temp.path()).expect("the root is prepared");
+    let dir = PreviewDir::make(prepared.root(), prepared.folder().path(), "taken")
+        .expect("the preview folder");
+    Image::make(prepared.tool(), dir).expect_err("the create fails")
+}
+
+/// The system's tools, with `before` run ahead of every `step` of `hdiutil`,
+/// as [`detaching`] says.
+fn stepping(step: &str, before: &str, file: &Path) -> Hdiutil {
     let script = format!(
         "case \"$1\" in -h) exec /bin/chmod \"$@\" ;; -lde) exec /bin/ls \"$@\" ;; \
-         detach) {before} ;; esac; exec /usr/bin/hdiutil \"$@\""
+         {step}) {before} ;; esac; exec /usr/bin/hdiutil \"$@\""
     );
     let shell = PathBuf::from("/bin/sh");
     Hdiutil {

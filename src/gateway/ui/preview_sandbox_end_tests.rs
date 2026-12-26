@@ -368,6 +368,26 @@ async fn a_clean_end_whose_reaper_panics_answers_500() {
     told_and_not_confirmed(seam::panic_after_reap, UNCLEAN_TEXT).await;
 }
 
+/// Kills "a home that cannot be made is refused without the reason": the real
+/// `hdiutil` fails, and the answer is 422 with its own last words.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "current_thread")]
+#[expect(
+    clippy::await_holding_lock,
+    reason = "one real image at a time, until the answer is in; the row's runtime runs nothing else"
+)]
+async fn a_failed_image_create_answers_422_with_the_tools_reason() {
+    use crate::preview_sandbox::macos_launch::{failed_create, real_tool_rows};
+    let _serial = real_tool_rows();
+    let refusal = failed_create();
+    seam::script(Scripted::refused_after(Duration::ZERO, refusal));
+    let (status, body) = opened(confirmed(fresh_key(), None).await).await;
+    assert_eq!(status, 422, "{body}");
+    let said = body["error"].as_str().expect("an error text");
+    let why = "creating the preview home image (hdiutil: create failed - File exists)";
+    assert!(said.contains(why), "{said}");
+}
+
 /// A macOS preview whose memory watchdog reports `Survived` answers 500 with
 /// the watchdog's reason, and its home stays attached.
 #[cfg(target_os = "macos")]
