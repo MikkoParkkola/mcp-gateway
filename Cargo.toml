@@ -248,9 +248,9 @@ process-wrap = { version = "10.0.1", default-features = false, features = ["toki
 rustls = { version = "0.23.45", default-features = false, features = ["aws_lc_rs"] }
 # The operating system's certificate check, as reqwest uses it (src/outgoing_tls.rs).
 rustls-platform-verifier = "0.7"
-# A floor, not a use: the first version that refuses the leaked eMudhra keys itself. rustls alone would allow an
-# older one, and Linux and the caller-given roots rely on it (src/leaked_authorities.rs).
-rustls-webpki = { version = "0.103.16", default-features = false }
+# At least 0.103.16, the first version that refuses the leaked eMudhra keys itself: rustls alone would allow an
+# older one, and Linux and the caller-given roots rely on it (src/leaked_authorities.rs, which also names its error).
+rustls-webpki = { version = "0.103.16", default-features = false, features = ["std"] }
 rcgen = { version = "0.14", features = ["pem", "x509-parser"] }
 time = { version = "0.3.47", default-features = false }
 x509-parser = "0.18"
