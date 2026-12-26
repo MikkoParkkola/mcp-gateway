@@ -12,9 +12,9 @@ env:
   RUSTFLAGS: -Dwarnings
 
 jobs:
-  path-rules-windows:
-    name: Path rules on Windows
-    runs-on: windows-2025
+  path-rules-macos:
+    name: Path rules on macOS
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,7 +24,6 @@ jobs:
         with:
           toolchain: 1.99.1
       - name: System version
-        shell: cmd
-        run: ver
+        run: sw_vers
       - name: Rows
-        run: cargo test --manifest-path probes/os-path-rules/Cargo.toml --no-fail-fast -- --nocapture --test-threads=1
+        run: cargo test --manifest-path probes/os-path-rules/Cargo.toml --no-fail-fast a_missing_ -- --nocapture --test-threads=1

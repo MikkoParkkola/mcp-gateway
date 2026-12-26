@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! How the Windows certificate check chains names, and when it downloads an
+//! How the system's certificate check chains names, and when it downloads an
 //! authority the server did not send.
 //!
 //! Every certificate and key is made here, per row, and thrown away. Rows whose
 //! name starts with RECORD only log an answer; the others are controls.
-#![cfg(all(test, windows))]
+#![cfg(all(test, any(target_os = "macos", windows)))]
 
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
@@ -318,8 +318,12 @@ fn a_missing_same_name_authority() {
                 key_id,
                 download: Some(&url),
             });
-            verdict(&row, &anchor, &[leaf, ca.der.clone()]);
+            let accepted = verdict(&row, &anchor, &[leaf, ca.der.clone()]);
             println!("ASKED {row}: {}", asked.load(Ordering::SeqCst));
+            // On macOS the names are what gives a forged certificate away.
+            if cfg!(target_os = "macos") && unrelated {
+                assert!(!accepted, "{row}: a downloaded authority need not be named");
+            }
         }
     }
 }
