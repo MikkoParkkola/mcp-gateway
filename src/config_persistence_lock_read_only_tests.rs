@@ -315,12 +315,7 @@ async fn a_read_only_mount_with_a_lock_file_starts_and_reloads() {
         Err(error) => (false, String::new(), error.to_string()),
     };
     if !stdout.contains("mounted") {
-        // CI allows private mounts and says so with this variable: there, no mount is a failure.
-        assert!(
-            std::env::var_os("PREVIEW_SANDBOX_REQUIRED").is_none(),
-            "no private read-only mount: {stderr}"
-        );
-        eprintln!("skipped: no private read-only mount: {stderr}");
+        crate::test_wait::skip_or_fail(&format!("a private read-only mount: {stderr}"));
         return;
     }
     assert!(ok && stdout.contains(DONE), "{stdout}\n{stderr}");
