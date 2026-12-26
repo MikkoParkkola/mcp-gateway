@@ -269,7 +269,7 @@ impl Redactor {
                     JsonText::Redacted(redacted) => *s = redacted,
                     JsonText::Kept => {}
                     JsonText::NotJson => {
-                        if self.set.is_match(s)
+                        if self.may_match(s)
                             && let Some(redacted) = self.redact_text(s, Site::Value, findings)
                         {
                             *s = redacted;
@@ -303,7 +303,7 @@ impl Redactor {
                     }
                 }
                 // Keys are backend-controlled text the client sees too (#2114).
-                if map.keys().any(|key| self.set.is_match(key)) {
+                if map.keys().any(|key| self.may_match(key)) {
                     self.redact_keys(map, findings);
                 }
             }
@@ -317,8 +317,8 @@ impl Redactor {
     /// masked here), so a text that is not a delivered value (logs, stderr) is
     /// masked at least as widely as [`Self::scan_and_redact`] redacts it.
     pub(crate) fn credential_spans(&self, text: &str) -> Vec<(usize, usize)> {
-        let mut spans: Vec<(usize, usize)> = (self.set.matches(text).into_iter())
-            .flat_map(|idx| self.spans_of(idx, text, &|_| false))
+        let mut spans: Vec<(usize, usize)> = (self.plain_matches(text, &|_| false).into_iter())
+            .flat_map(|(_, spans)| spans)
             .collect();
         spans.sort_unstable();
         merge_spans(spans)
@@ -333,10 +333,7 @@ impl Redactor {
         // is exempt, or that the rule's own checks refuse, counts as no match
         // (values only; a key is never exempt).
         let value = matches!(site, Site::Value);
-        let found: Vec<(usize, Vec<(usize, usize)>)> = (self.set.matches(text).into_iter())
-            .map(|idx| (idx, self.spans_of(idx, text, &|_| value)))
-            .filter(|(_, spans)| !spans.is_empty())
-            .collect();
+        let found = self.plain_matches(text, &|_| value);
         if found.is_empty() {
             return None;
         }

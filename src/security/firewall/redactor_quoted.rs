@@ -4,7 +4,8 @@
 //! logged `key="value"` has a backslash before each quote and no rule fits.
 //! This pass reads every literal decoded, layer by layer, and replaces the raw
 //! bytes each hit came from. It runs on what a walk returned, so it can only
-//! redact more.
+//! redact more. Text that is no JSON document is read the same way, beside
+//! the rules on it as it is.
 
 use super::{
     API_KEY_RULE, AWSSK, JsonText, QUOTED_NAME, Redactor, Site, awssk, merge_spans, overlapping_by,
@@ -113,6 +114,33 @@ impl Redactor {
         });
         self.record_findings(&rules, &redacted, Site::Value, findings);
         Some(redacted)
+    }
+
+    /// Whether [`Self::plain_matches`] can find anything in `text`.
+    pub(super) fn may_match(&self, text: &str) -> bool {
+        text.contains('\\') || self.set.is_match(text)
+    }
+
+    /// Each rule with a match in `text`, no JSON document, and where: read as
+    /// it is, then behind escapes, as a logged string or a cut-off document
+    /// keeps them.
+    pub(super) fn plain_matches(
+        &self,
+        text: &str,
+        in_value: &dyn Fn(usize) -> bool,
+    ) -> Vec<(usize, Vec<(usize, usize)>)> {
+        let mut found: Vec<_> = (self.set.matches(text).into_iter())
+            .map(|rule| (rule, self.spans_of(rule, text, in_value)))
+            .collect();
+        for hit in self.quoted_hits(text, DEPTH) {
+            let span = (hit.start, hit.end);
+            match found.iter_mut().find(|(rule, _)| *rule == hit.rule) {
+                Some((_, spans)) => spans.push(span),
+                None => found.push((hit.rule, vec![span])),
+            }
+        }
+        found.retain(|(_, spans)| !spans.is_empty());
+        found
     }
 
     /// The hits in `content` once decoded, up to `depth` layers down, as
