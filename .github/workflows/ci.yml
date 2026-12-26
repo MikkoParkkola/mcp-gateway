@@ -27,7 +27,8 @@ env:
   RUSTFLAGS: ${{ inputs.warnings == 'fatal' && '-Dwarnings' || '' }}
   CARGO_TERM_COLOR: never
   CARGO_BUILD_JOBS: 2
-  MCP_GATEWAY_TEST_PART: "1"
+  # No MCP_GATEWAY_TEST_PART here: a part turns every unused-code warning off
+  # (src/lib.rs), so only the steps that need a part's rows name one.
 
 jobs:
   macos-fetch-step:
@@ -68,7 +69,7 @@ jobs:
           # Each runs whatever the one before it found.
           bad=0
           cargo clippy --features sandbox-fixtures --lib --test preview_sandbox_macos || bad=1
-          cargo clippy --lib --profile test || bad=1
+          MCP_GATEWAY_TEST_PART=1 cargo clippy --lib --profile test || bad=1
           MCP_GATEWAY_TEST_PART=5 cargo clippy --lib --profile test || bad=1
           exit "$bad"
       - name: The gateway binary the rows start as their helper
@@ -121,6 +122,8 @@ jobs:
       - name: The preview's own rows, part 1
         if: ${{ !cancelled() }}
         timeout-minutes: 60
+        env:
+          MCP_GATEWAY_TEST_PART: "1"
         run: |
           set -o pipefail
           cargo test --lib -- preview_sandbox:: 2>&1 | tee "$RUNNER_TEMP/part.txt"
@@ -234,10 +237,13 @@ jobs:
       - name: With the test door
         if: ${{ !cancelled() }}
         run: cargo check --keep-going --lib --bins --examples --features sandbox-fixtures
-      # Compiled, not run. Without a part named, every part's rows are built.
+      # Built, not run. Warnings are only listed here: a denied one would stop
+      # the build before it shows that every part's rows compile.
       - name: The library's tests, all parts
         if: ${{ !cancelled() }}
-        run: env -u MCP_GATEWAY_TEST_PART cargo test --all-features --lib --no-run
+        env:
+          RUSTFLAGS: ""
+        run: cargo test --all-features --lib --no-run
       # A denied warning in the library stops the binaries and examples from
       # being checked at all; listed only, every target shows its own.
       - name: Every finding, when one was denied
@@ -275,6 +281,8 @@ jobs:
     if: inputs.run == 'watchdog'
     timeout-minutes: 60
     runs-on: macos-latest
+    env:
+      MCP_GATEWAY_TEST_PART: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -434,6 +442,7 @@ jobs:
     env:
       # An unused variable is no reason to refuse a break.
       RUSTFLAGS: --cap-lints=warn
+      MCP_GATEWAY_TEST_PART: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
