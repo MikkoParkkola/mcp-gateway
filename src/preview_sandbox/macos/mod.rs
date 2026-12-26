@@ -55,6 +55,13 @@ pub(super) async fn start(
     launch::start(gateway, target, extra, order).await
 }
 
+/// Whether a preview's home has a place, by the start's own check. Path
+/// lookups alone, so the route asks it before each preview.
+#[cfg(target_os = "macos")]
+pub(super) fn home_has_place(extra: &[PathBuf]) -> Result<(), Refusal> {
+    launch::home_place(extra, None).map(|_| ())
+}
+
 /// Whether this Mac runs previews: it can end them, and the probe passes.
 #[cfg(target_os = "macos")]
 pub(super) async fn probe(gateway: &Path, extra: &[PathBuf]) -> Result<(), Refusal> {

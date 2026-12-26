@@ -30,8 +30,14 @@ const answer = seen => require('readline').createInterface({ input: process.stdi
 const tried = port => new Promise(done => require('net').connect(port, '127.0.0.1')
   .on('connect', () => done('online'))
   .on('error', e => done(e.code === 'EPERM' ? 'offline' : e.code)));
-Promise.all([443, LIVE_PORT].map(tried)).then(seen => answer([...new Set(seen)].join(' and ')));
+Promise.all([443, LIVE_PORT].map(tried)).then(([seen, live]) => answer(seen + ', live port ' + live));
 "#;
+
+/// What [`SERVER`]'s one tool says of itself when the run is offline.
+#[cfg(target_os = "macos")]
+const OFFLINE: &str = "fetched offline, live port offline";
+#[cfg(target_os = "linux")]
+const OFFLINE: &str = "fetched offline";
 
 /// The fetched package's bin: an MCP stdio server whose one tool says whether
 /// the run phase still saw the fetch's proxy socket.
@@ -140,7 +146,7 @@ async fn r3_a_cold_npx_preview_through_the_route_lists_the_fetched_servers_tools
             )
         })
         .collect();
-    assert_eq!(tools, [("cold", "fetched offline")], "{listed}");
+    assert_eq!(tools, [("cold", OFFLINE)], "{listed}");
 }
 
 /// R15 (ROUTE.2): the same preview's isolation record names the fetch

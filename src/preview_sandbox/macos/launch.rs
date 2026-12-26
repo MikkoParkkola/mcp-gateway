@@ -646,9 +646,8 @@ pub(super) fn can_end(available: bool) -> Result<(), Refusal> {
 
 /// What a start protects, with the route's `extra` paths, and the temporary
 /// folder its home goes in; refused where the first cannot be resolved or the
-/// second lies in a place no home may. Path lookups alone, so the route asks
-/// it before each preview.
-pub(crate) fn home_place(
+/// second lies in a place no home may.
+pub(super) fn home_place(
     extra: &[PathBuf],
     node: Option<&node::Node>,
 ) -> Result<(Vec<String>, PathBuf), Refusal> {

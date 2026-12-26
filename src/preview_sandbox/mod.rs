@@ -591,7 +591,7 @@ async fn ask(
     protected: Vec<PathBuf>,
 ) -> Result<(), Refusal> {
     #[cfg(target_os = "macos")]
-    macos::launch::home_place(&protected, None)?;
+    macos::home_has_place(&protected)?;
     on.check_with(|answer| async move {
         let probed = match gateway() {
             Ok(gateway) => os::probe(&gateway, &protected).await,
