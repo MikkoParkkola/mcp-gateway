@@ -4,9 +4,12 @@
 //! callback refuses: an old login, and an account outside the domains the key
 //! server allows for Google.
 
+use super::super::abort::{page_of, queue_or_exchange, spawn_callback};
 use super::*;
 use crate::config::KeyServerProviderConfig;
 use crate::personal_accounts::config::{GOOGLE_ISSUER, Prompt};
+use crate::personal_accounts::store_probe::StoreOp;
+use crate::test_pause::within;
 
 const COMPANY: &str = "company.example";
 const BRANCH: &str = "branch.example";
@@ -361,6 +364,72 @@ async fn a_refused_consent_is_withheld_while_a_google_server_is_configured() {
     assert!(page.contains(CONNECTIONS), "{page}");
 }
 
+/// A started connect whose exchange will answer grant 1 with an old login.
+async fn old_login_flow(gw: &Gateway) -> Flow {
+    let (flow, query) = begin_at(gw, WORK).await;
+    let mut claims = old_login();
+    claims["sub"] = json!(ALICE_GOOGLE);
+    claims["nonce"] = json!(param(&query, "nonce"));
+    let grant = gw.fixture.google_grant(1, &claims);
+    gw.fixture.token.queue(200, grant);
+    flow
+}
+
+/// The gateway stops after the revoke was decided and before it is sent: the
+/// callback sends it through the provider it already holds. One runtime
+/// thread, so the close runs before the callback goes on.
+#[tokio::test]
+async fn a_refused_consent_is_still_revoked_when_custody_closes_meanwhile() {
+    let (_owui, gw) = prompting(None).await;
+    let flow = old_login_flow(&gw).await;
+    let hold = gw.fixture.token.hold();
+    let pending = spawn_callback(&gw, &flow);
+    within("the callback reaches /token", hold.entered.notified()).await;
+    // After the exchange the store is asked twice: whether anything else uses
+    // Google, then to record the refusal. Custody closes during the second.
+    let recording = gw.fixture.watch_store();
+    let mut asked = recording.park(StoreOp::AuthorityAcquired);
+    hold.release.notify_one();
+    asked.wait_entered().await;
+    let mut recorded = recording.park(StoreOp::AuthorityAcquired);
+    asked.release();
+    recorded.wait_entered().await;
+    let mut closing = Box::pin(gw.fixture.close());
+    assert!(
+        futures::poll!(closing.as_mut()).is_pending(),
+        "the close waits for the store work under way"
+    );
+    recorded.release();
+    within("custody closes", closing).await;
+    let (_, page) = page_of(pending).await;
+    drop(recording);
+    assert!(page.contains("the provider has ended"), "{page}");
+    assert_eq!(sent(&gw), FRESH_1);
+}
+
+/// Guard: Google ends a whole grant at once, so a new connect of the same
+/// account waits for the last revoke call, and only the refused tokens go out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_connect_waits_for_the_revoke_of_a_refused_one() {
+    let (_owui, gw) = prompting(None).await;
+    let refused = old_login_flow(&gw).await;
+    let parked = gw.fixture.hold_final_revoke();
+    let first = spawn_callback(&gw, &refused);
+    within("the last revoke call is sent", parked.entered.notified()).await;
+    let (again, query) = begin_at(&gw, WORK).await;
+    let claims = json!({"sub": ALICE_GOOGLE, "nonce": param(&query, "nonce")});
+    let grant = gw.fixture.google_grant(2, &claims);
+    gw.fixture.token.queue(200, grant);
+    let (queued, second) = queue_or_exchange(&gw, &again).await;
+    assert!(queued, "the second connect exchanged during the revoke");
+    parked.release.notify_one();
+    let (_, page) = page_of(first).await;
+    assert!(page.contains(NOT_FRESH), "{page}");
+    let (_, page) = page_of(second).await;
+    assert!(page.contains("Account connection: connected"), "{page}");
+    assert_eq!(sent(&gw), FRESH_1);
+}
+
 // ── The issuer decides, not the descriptor's label ──────────────────────────
 
 /// A gateway with one account whose free-text `provider` is `label`.
@@ -403,6 +472,26 @@ async fn a_foreign_domain_at_google_under_another_label_is_refused() {
 async fn a_fresh_login_at_google_under_another_label_connects() {
     let (_owui, gw) = labelled("work", GOOGLE_ISSUER).await;
     connects(&gw, 1, &json!({"auth_time": unix_now()})).await;
+}
+
+/// Guard: with a domain list the gateway also adds `email`, which Google
+/// answers under its long name.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_allowed_domain_at_google_under_another_label_connects() {
+    let (_owui, gw) = labelled("work", GOOGLE_ISSUER).await;
+    gw.state.live_config.edit(|config| {
+        config.key_server.enabled = true;
+        config.key_server.oidc = vec![provider(GOOGLE_ISSUER, &[COMPANY])];
+    });
+    let (outcome, _) = consent(&gw, |nonce| {
+        let claims = json!({"sub": ALICE_GOOGLE, "nonce": nonce, "hd": COMPANY});
+        let mut grant = gw.fixture.google_grant(1, &claims);
+        let email = "https://www.googleapis.com/auth/userinfo.email";
+        grant["scope"] = json!(format!("openid {GOOGLE_SCOPE} {email}"));
+        grant
+    })
+    .await;
+    assert_outcome(&outcome, "connected");
 }
 
 /// Another provider is asked for no identity, whatever its label says, and a

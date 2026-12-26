@@ -24,7 +24,7 @@ use crate::personal_accounts::storage::journey::{
     JourneyRefusal, JourneyStatus,
 };
 use crate::personal_accounts::{
-    AccountKey, AccountRevocation, GOOGLE_NOT_ASKED, GoogleElsewhere, GrantRecord, JourneyService,
+    AccountKey, GOOGLE_NOT_ASKED, GoogleElsewhere, GrantRecord, JourneyService,
     PersonalAccountStore, ProviderFamily, ProviderOutcome, RevocationMaterial,
 };
 use crate::security::TransparencyLogger;
@@ -611,8 +611,9 @@ where
                 );
             }
         };
-        let revoke =
-            |reason, mark, fresh| self.abort_after_exchange(&journey, reason, mark, fresh, &tokens);
+        let revoke = |reason, mark, fresh| {
+            self.abort_after_exchange(&provider, &journey, reason, mark, fresh, &tokens)
+        };
         let abort = |reason, mark| revoke(reason, mark, Fresh::Drop);
         // Without a clock we can't know if the journey expired mid-exchange,
         // so the new tokens are discarded and nothing is saved.
@@ -747,8 +748,12 @@ where
     /// already gone) and a consent refused for who gave it: the new tokens are
     /// revoked, refresh token first, and the outcome shown on the page, unless
     /// another entry may hold a Google grant, when they are only dropped.
+    ///
+    /// `provider` is the one this callback has held since its exchange, so the
+    /// revoke still goes out when custody closes meanwhile.
     async fn abort_after_exchange(
         &self,
+        provider: &PersonalOAuthRefresh<H, C, S>,
         journey: &Journey,
         reason: JourneyReason,
         mark: Mark,
@@ -768,9 +773,11 @@ where
             Fresh::Revoke => {
                 let account = journey.admitted.account_id.as_str();
                 let (refresh, access) = (tokens.refresh_token.clone(), tokens.access_token.clone());
-                let material = RevocationMaterial::of_tokens(refresh, access);
-                let ended = revocation_text(self.revoke_at_provider(account, material).await);
-                format!("{}; {ended}", reason_text(reason))
+                let ended = match RevocationMaterial::of_tokens(refresh, access) {
+                    Some(fresh) => fresh.revoke_for_account(Some(provider), account).await,
+                    None => ProviderOutcome::NotApplicable,
+                };
+                format!("{}; {}", reason_text(reason), revocation_text(ended))
             }
         };
         journey.page(google::with_advice(text, reason))

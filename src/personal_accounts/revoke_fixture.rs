@@ -499,6 +499,12 @@ impl RevokeFixture {
         self.custody.callback_queued()
     }
 
+    /// Close custody as a gateway stop does: refuse new work, let the work
+    /// under way finish, release the store.
+    pub(crate) async fn close(&self) {
+        self.custody.shutdown().await.expect("custody closes");
+    }
+
     /// Script the `/revoke` answer for one `token_type_hint`, body included.
     pub(crate) fn answer_hint(&self, hint: &str, status: u16, body: &str) {
         self.by_hint
