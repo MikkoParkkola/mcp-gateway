@@ -293,6 +293,17 @@ fn a_secret_found_raw_and_decoded_in_plain_text_is_replaced_once() {
     assert_eq!(spans, [(0, first), (second, end)]);
 }
 
+/// A connection string found as it is ends inside a label found decoded: two
+/// rules, two depths, one marker, and every other byte as sent.
+#[test]
+fn two_rules_that_overlap_raw_and_decoded_leave_one_marker() {
+    let line = |secret: &str| format!(r"C:\new\u00zz \\host {secret} end \q");
+    let (scheme, value) = ("postgres", generic());
+    let sent = line(&format!(r#"{scheme}://user@host/api_key = \"{value}\""#));
+    let endings = ["Database Connection String", API_KEY_DESCRIPTION];
+    assert_delivers(&sent, &line(REDACTED), &endings, "two rules");
+}
+
 /// The same line as an object's key, and as the text the masks cut at spans.
 #[test]
 fn an_escaped_assignment_is_found_on_every_plain_text_route() {
