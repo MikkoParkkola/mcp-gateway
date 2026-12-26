@@ -387,6 +387,25 @@ fn a_refused_start_whose_detach_fails_says_so() {
     assert_eq!(torn_down(&mut guard, refusal.clone()), refusal);
 }
 
+/// Kills "a refused start hides that its watchdog ended it": the refusal
+/// keeps its kind and gives the watchdog's reason first, then what the
+/// teardown left open.
+#[test]
+fn a_refused_start_names_why_its_watchdog_ended_it() {
+    let _serial = real_tool_rows();
+    let (_runtime, mut rig) = rig_on(Held::Surviving);
+    rig.guard.scanner = settled_scan;
+    let said = torn_down(&mut rig.guard, Refusal::Command("a reason".to_owned()));
+    detach_kept(&mut rig);
+    let said = match said {
+        Refusal::Command(said) => said,
+        other => panic!("another kind of refusal: {other:?}"),
+    };
+    let why = "a reason; its processes together passed 4 GiB; ";
+    assert!(said.starts_with(why), "{said}");
+    assert!(said.ends_with(&format!("; {HOME_OPEN}")), "{said}");
+}
+
 #[test]
 fn a_held_detach_leaves_the_fetchs_killed_processes_told() {
     let _serial = real_tool_rows();
