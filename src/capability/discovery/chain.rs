@@ -367,6 +367,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, app).await });
         let client = crate::capability::discovery::discovery_client(
             crate::security::ssrf::pinned_client_builder()
+                .unwrap()
                 .resolve("spec-a.discovery-fixture.test", addr_a)
                 .resolve("spec-b.discovery-fixture.test", addr_a),
             std::time::Duration::from_secs(5),
@@ -414,6 +415,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, app).await });
         let client = crate::capability::discovery::discovery_client(
             crate::security::ssrf::pinned_client_builder()
+                .unwrap()
                 .resolve("spec-a.discovery-fixture.test", address),
             crate::test_wait::HANG_BOUND,
         );
@@ -485,6 +487,7 @@ mod tests {
 
         let client = crate::capability::discovery::discovery_client(
             crate::security::ssrf::pinned_client_builder()
+                .unwrap()
                 .resolve("spec-a.discovery-fixture.test", addr_a)
                 .resolve("spec-b.discovery-fixture.test", addr_b),
             std::time::Duration::from_secs(5),
@@ -577,6 +580,7 @@ mod tests {
 
         let client = crate::capability::discovery::discovery_client(
             crate::security::ssrf::pinned_client_builder()
+                .unwrap()
                 .resolve("spec-a.discovery-fixture.test", addr_a)
                 .resolve("spec-b.discovery-fixture.test", addr_b),
             std::time::Duration::from_secs(5),

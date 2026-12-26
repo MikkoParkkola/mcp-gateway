@@ -12,6 +12,7 @@
 )]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use rustls::pki_types::{CertificateDer, pem::PemObject as _};
 use serde_json::{Value, json};
 
 use super::fanout::SourceEvent;
@@ -435,7 +436,7 @@ type Posts = Arc<parking_lot::Mutex<Vec<(axum::http::HeaderMap, Vec<u8>)>>>;
 /// One HTTPS receiver with its own CA: the posts it got.
 struct Receiver {
     url: String,
-    root: reqwest::Certificate,
+    root: CertificateDer<'static>,
     got: Posts,
 }
 
@@ -498,7 +499,7 @@ async fn receiver_answering(
     });
     Receiver {
         url: format!("https://{addr}/hook"),
-        root: reqwest::Certificate::from_pem(ca.cert_pem.as_bytes()).expect("root"),
+        root: CertificateDer::from_pem_slice(ca.cert_pem.as_bytes()).expect("root"),
         got,
     }
 }
