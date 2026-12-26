@@ -117,6 +117,7 @@ static RULE_SCANS: [RuleScan; 2] = [
 
 fn pattern_set(rules: &[TextRule]) -> RegexSet {
     RegexSet::new(rules.iter().flat_map(|rule| rule.patterns))
+        // invariant: the patterns are constants, and the tests compile both sets
         .expect("context integrity patterns must compile")
 }
 
