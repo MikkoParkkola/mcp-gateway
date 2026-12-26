@@ -199,7 +199,7 @@ impl AuthenticatedClient {
 
         // If denylist is set, tools in the list are blocked
         if let Some(ref denied) = self.denied_tools
-            && crate::config::tool_pattern_matches(denied, &name)
+            && crate::config::tool_deny_matches(denied, &name)
         {
             return Err(format!(
                 "Tool '{tool}' on server '{server}' is blocked by client '{}' policy",

@@ -24,7 +24,7 @@ fn memo(account: &DescriptorId) -> VisibilityMemo {
 #[test]
 fn a_memo_read_allocates_no_key() {
     let account = DescriptorId("acct-1".to_owned());
-    VISIBILITY_MEMO.sync_scope(memo(&account), || {
+    VISIBILITY_MEMO.sync_scope(Box::new(memo(&account)), || {
         let (seen, measured) =
             measure(|| VISIBILITY_MEMO.with(|memo| memo.recorded("alpha", "read")));
         assert_eq!(

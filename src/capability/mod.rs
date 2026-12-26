@@ -62,7 +62,7 @@ pub mod definition;
 #[cfg(feature = "discovery")]
 pub mod discovery;
 mod execution_context;
-mod executor;
+pub(crate) mod executor;
 #[cfg(feature = "webui")]
 pub(crate) mod file_writer;
 #[cfg(feature = "webui")]
