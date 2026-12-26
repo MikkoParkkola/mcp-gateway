@@ -135,6 +135,11 @@ class Sites(unittest.TestCase):
             ("type C = reqwest::Client;", "= reqwest::Client"),
             ("use reqwest::*;", "reqwest::*"),
             ("use reqwest::{*, header::HeaderMap};", "reqwest::{*"),
+            ("use reqwest::{\n    header::{HeaderMap, HeaderName},\n    *,\n};", "reqwest::{*"),
+            ("use reqwest::{header, get};", "reqwest::{get"),
+            ("use reqwest::{\n    header,\n    get as fetch,\n};", "reqwest::{get"),
+            ("use reqwest::{header, blocking::Client};", "reqwest::{blocking"),
+            ("use reqwest::{header, self as r};", "reqwest::{self as "),
             ("let _ = b.tls_backend_native();", "tls_backend_"),
             ("let _ = b.tls_built_in_root_certs(true);", "tls_built_in_"),
             ("let _ = b.use_native_tls();", "use_native_tls"),
@@ -161,6 +166,10 @@ class Sites(unittest.TestCase):
             "docs/PRIVACY.md": privacy("src/fetch.rs", "src/outgoing_tls.rs"),
         }
         self.assertEqual(self.run_check(files), (0, ""))
+
+    def test_an_ordinary_braced_import_is_not_refused(self):
+        source = CLIENT + "use reqwest::{self, Client, header::{self, *}};\nuse axum::routing::{get, post};\n"
+        self.assertEqual(self.run_check({**BASE, "src/fetch.rs": source}), (0, ""))
 
     def test_another_type_named_like_a_client_is_not_refused(self):
         source = CLIENT + "fn more() { let _ = (HttpClient::new(), McpClient::default()); }\n"
