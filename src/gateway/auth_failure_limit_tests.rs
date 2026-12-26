@@ -413,6 +413,20 @@ async fn forwarded_ipv6_neighbours_in_one_64_share_a_count() {
 }
 
 #[tokio::test]
+async fn a_bracketed_ipv6_client_has_its_own_count() {
+    let (state, _dir) = protected(None).await;
+    trust(&state, &[PROXY]);
+    let client = "[2001:db8:5::1]";
+    for n in 0..10 {
+        assert_eq!(forwarded(&state, PROXY, client, &wrong(n)).await, REFUSED);
+    }
+    let bare = "2001:db8:5::1";
+    assert_eq!(forwarded(&state, PROXY, bare, &wrong(10)).await, LIMITED);
+    let other = "[2001:db8:6::1]";
+    assert_eq!(forwarded(&state, PROXY, other, &wrong(10)).await, REFUSED);
+}
+
+#[tokio::test]
 async fn loopback_is_limited_too() {
     let (state, _dir) = protected(None).await;
     block(&state, "127.0.0.1").await;
