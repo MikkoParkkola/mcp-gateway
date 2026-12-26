@@ -143,9 +143,12 @@ be added without a preview:
   namespaces, so the sandbox cannot nest. Preview from a host install.
 - **macOS 14 and earlier**: previews need macOS 15 or later, because older systems lack the call that
   ends a preview's processes without risk of ending another program's.
-- **Python servers on macOS**: they cannot be previewed in 4.0.0; they can still be added without a
-  preview.
 - **Windows**: no sandbox in 4.0.0.
+
+On a Mac that can preview, a preview runs two kinds of program: node installed with Homebrew on Apple
+silicon, nvm or the node.org installer (so also what `npx` starts), and the programs in macOS's own
+folders. Every other program is refused by name, and so is every Python. A server that is its own
+program, for example a Go or Rust binary, is therefore refused; it can still be added without a preview.
 
 #### The AppArmor step on Ubuntu
 
