@@ -37,7 +37,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-RELEASE_LINE = "docs/ranking-1-release-line"
+RELEASE_LINE = "throwaway/c6-trial-line"
 REF_RE = re.compile(r"^refs/heads/throwaway/mutants-(?:gate-(?:trial-)?)?[0-9]+$")  # gate-: gate_batch.py
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 PLATFORMS = ("linux", "windows")

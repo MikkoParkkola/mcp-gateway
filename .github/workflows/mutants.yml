@@ -48,7 +48,7 @@ jobs:
       - name: Fetch the reviewed runner script
         shell: bash
         run: |
-          git fetch --quiet --depth=1 origin docs/ranking-1-release-line
+          git fetch --quiet --depth=1 origin throwaway/c6-trial-line
           git show FETCH_HEAD:scripts/ci/mutants/run_mutants.py > "$RUNNER_TEMP/run_mutants.py"
           git show FETCH_HEAD:scripts/ci/mutants/gate_batch.py > "$RUNNER_TEMP/gate_batch.py"
       - id: plan
@@ -84,7 +84,7 @@ jobs:
       - name: Fetch the reviewed runner scripts, memory wrapper and swap action
         shell: bash
         run: |
-          git fetch --quiet --depth=1 origin docs/ranking-1-release-line
+          git fetch --quiet --depth=1 origin throwaway/c6-trial-line
           git show FETCH_HEAD:scripts/ci/mutants/run_mutants.py > "$RUNNER_TEMP/run_mutants.py"
           git show FETCH_HEAD:scripts/ci/mutants/gate_batch.py > "$RUNNER_TEMP/gate_batch.py"
           git show FETCH_HEAD:scripts/ci/with-memory-log.sh > "$RUNNER_TEMP/with-memory-log.sh"
@@ -121,7 +121,7 @@ jobs:
       - name: Fetch the reviewed runner scripts
         shell: bash
         run: |
-          git fetch --quiet --depth=1 origin docs/ranking-1-release-line
+          git fetch --quiet --depth=1 origin throwaway/c6-trial-line
           git show FETCH_HEAD:scripts/ci/mutants/run_mutants.py > "$RUNNER_TEMP/run_mutants.py"
           git show FETCH_HEAD:scripts/ci/mutants/gate_batch.py > "$RUNNER_TEMP/gate_batch.py"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -185,7 +185,7 @@ jobs:
       - name: Fetch the reviewed runner script, memory wrapper and swap action
         shell: bash
         run: |
-          git fetch --quiet --depth=1 origin docs/ranking-1-release-line
+          git fetch --quiet --depth=1 origin throwaway/c6-trial-line
           git show FETCH_HEAD:scripts/ci/mutants/run_mutants.py > "$RUNNER_TEMP/run_mutants.py"
           git show FETCH_HEAD:scripts/ci/with-memory-log.sh > "$RUNNER_TEMP/with-memory-log.sh"
           mkdir -p .github/actions/add-swap
@@ -242,7 +242,7 @@ jobs:
       - name: Fetch the reviewed runner script, memory wrapper and swap action
         shell: bash
         run: |
-          git fetch --quiet --depth=1 origin docs/ranking-1-release-line
+          git fetch --quiet --depth=1 origin throwaway/c6-trial-line
           git show FETCH_HEAD:scripts/ci/mutants/run_mutants.py > "$RUNNER_TEMP/run_mutants.py"
           git show FETCH_HEAD:scripts/ci/with-memory-log.sh > "$RUNNER_TEMP/with-memory-log.sh"
           mkdir -p .github/actions/add-swap
@@ -280,7 +280,7 @@ jobs:
       - name: Fetch the reviewed runner script
         shell: bash
         run: |
-          git fetch --quiet --depth=1 origin docs/ranking-1-release-line
+          git fetch --quiet --depth=1 origin throwaway/c6-trial-line
           git show FETCH_HEAD:scripts/ci/mutants/run_mutants.py > "$RUNNER_TEMP/run_mutants.py"
       # pwsh, as CI's Windows check launches its tests. Git Bash's MSYS2
       # runtime enables SeBackupPrivilege and SeRestorePrivilege on the admin
