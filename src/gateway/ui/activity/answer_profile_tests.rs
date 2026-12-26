@@ -88,7 +88,7 @@ fn m2_profile_phases_of_a_ten_thousand_row_export() {
             "PROFILE collect: {rows} rows, {} passes",
             rows.div_ceil(100)
         );
-        let (bytes, m) = measure(|| ndjson(&collected, json!({}), &signer()));
+        let (bytes, m) = measure(|| ndjson(&collected, json!({}), &signer()).unwrap());
         report("ndjson serialise+sign", run, m, rows);
         println!("PROFILE output: {} bytes", bytes.len());
     }

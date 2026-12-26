@@ -232,7 +232,10 @@ pub(in crate::gateway::meta_mcp) fn seal_receipt(
         Ok(false) => return note_unsealed("not_minted"),
         Err(_) => return note_unsealed("no_scope"),
     }
-    let sig = public.sign_receipt(&signed.receipt, Some(&*object));
+    let Ok(sig) = public.sign_receipt(&signed.receipt, Some(&*object)) else {
+        tracing::error!("ML-DSA-65 signing failed: a receipt has no public signature");
+        return note_unsealed("signing_failed");
+    };
     if let Some(obj) = object
         .pointer_mut("/_meta/provenance")
         .and_then(|v| v.as_object_mut())
