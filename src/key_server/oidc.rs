@@ -569,21 +569,6 @@ impl OidcVerifier {
             return Err(OidcError::InsecureIssuer);
         }
 
-        // Replay protection: check token age against the caller's cap. The
-        // `ExpOnly` arm leaves `exp` (judged after `decode` below) as the bound.
-        if let TokenAgeCap::MaxIat(max_age_secs) = config.token_age {
-            // A clock that reads before 1970 refuses, as an expired token
-            // would (MIK-8202): the token's age cannot be known.
-            let now_secs = crate::clock::unix_secs().map_err(|_| expired_signature())?;
-            let iat_ago = now_secs.saturating_sub(unverified_claims.iat);
-            if iat_ago > max_age_secs {
-                return Err(OidcError::TokenTooOld {
-                    iat_ago,
-                    max: max_age_secs,
-                });
-            }
-        }
-
         // Get kid from header (clone so `header` stays intact for build_validation)
         let kid = header.kid.clone().ok_or(OidcError::MissingKeyId)?;
 
@@ -614,6 +599,21 @@ impl OidcVerifier {
             .await?;
 
         let (claims, verified_leeway) = signed_unexpired_claims(token, &header, &decoding_key)?;
+        // Replay protection: the token's age against the caller's cap, judged
+        // on the verified claims, so "too old" is never a forger's word. The
+        // `ExpOnly` arm leaves `exp`, judged above, as the bound.
+        if let TokenAgeCap::MaxIat(max_age_secs) = config.token_age {
+            // A clock that reads before 1970 refuses, as an expired token
+            // would (MIK-8202): the token's age cannot be known.
+            let now_secs = crate::clock::unix_secs().map_err(|_| expired_signature())?;
+            let iat_ago = now_secs.saturating_sub(claims.iat);
+            if iat_ago > max_age_secs {
+                return Err(OidcError::TokenTooOld {
+                    iat_ago,
+                    max: max_age_secs,
+                });
+            }
+        }
         // Only a verified token spends the warning: a forgery names any issuer.
         if header.alg == Algorithm::ES256 && self.es256_warned.insert(claims.iss.clone()) {
             warn!(issuer = %claims.iss, "issuer signs ID tokens with ES256 (P-256), which is deprecated; an operator running that IdP should sign with ES384, or RS256 with a key of at least 3072 bits");
@@ -650,7 +650,7 @@ impl OidcVerifier {
 
 /// Extract claims from a JWT without signature verification.
 ///
-/// Used only to read `iss` and `iat` before we know which provider to use.
+/// Used only to read `iss` before we know which provider to use.
 fn extract_unverified_claims(token: &str) -> Result<IdTokenClaims, OidcError> {
     // Split the JWT into parts; base64-decode the payload
     let parts: Vec<&str> = token.splitn(3, '.').collect();
