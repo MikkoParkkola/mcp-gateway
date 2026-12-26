@@ -582,19 +582,12 @@ fn resources_list_drains_pages_whose_total_exceeds_the_backend_timeout() {
 // ORDER of the grant check against the cache read, and nothing else.
 // ===========================================================================
 
-/// A capability whose grant admits exactly one agent, a gateway with a
-/// response cache, and that cache already holding the answer.
-///
-/// Returns the gateway and the body staged under the key the invoke path
-/// derives, so a test can assert on the body by identity rather than by shape.
-async fn meta_with_staged_cache_entry(dir: &tempfile::TempDir) -> (MetaMcp, String) {
-    use crate::capability::{CapabilityBackend, CapabilityExecutor};
-    use crate::identity_grants::{
-        GrantScope, GrantSubject, IdentityGrant, LocalIdentityGrantStore,
-    };
+/// The grant that admits `agent-1`, and no other agent, to the capability.
+fn calendar_grant() -> crate::identity_grants::IdentityGrant {
+    use crate::identity_grants::{GrantScope, GrantSubject, IdentityGrant};
 
     let subject = GrantSubject::for_test("cloudflare_access", "user-123", None);
-    let grant = IdentityGrant {
+    IdentityGrant {
         grant_id: "grant-user-123-calendar".to_string(),
         subject: subject.clone(),
         agent: mtls_agent("agent-1"),
@@ -606,7 +599,17 @@ async fn meta_with_staged_cache_entry(dir: &tempfile::TempDir) -> (MetaMcp, Stri
         revoked_at: None,
         provenance: "unit-test".to_string(),
         reason: "prove a cache hit does not outrank the grant".to_string(),
-    };
+    }
+}
+
+/// A capability whose grant admits exactly one agent, a gateway with a
+/// response cache, and that cache already holding the answer.
+///
+/// Returns the gateway and the body staged under the key the invoke path
+/// derives, so a test can assert on the body by identity rather than by shape.
+async fn meta_with_staged_cache_entry(dir: &tempfile::TempDir) -> (MetaMcp, String) {
+    use crate::capability::{CapabilityBackend, CapabilityExecutor};
+    use crate::identity_grants::LocalIdentityGrantStore;
 
     crate::gateway::test_helpers::write_owner_only(
         dir.path().join("calendar_read.yaml"),
@@ -657,7 +660,7 @@ providers:
         None,
         Duration::from_secs(300),
     )
-    .with_identity_grants(LocalIdentityGrantStore::from_grants(vec![grant]));
+    .with_identity_grants(LocalIdentityGrantStore::from_grants(vec![calendar_grant()]));
     meta.set_capabilities(cap_backend);
 
     // Derived through the same helper the read site uses, with the same inputs

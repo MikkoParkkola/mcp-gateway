@@ -127,9 +127,9 @@ pub(super) const S5_PRE_SEND_ALLOW: &[&str] = &[
     "self.cache_admits",          // invoke.rs:370
     "self.note_declared_effect", // keys.rs the declared effect, noted before the cache so a hit keeps it
     "note_dispatch_slot", // keys.rs the slot this dispatch runs under, noted on its lease for a replay's declared effect
-    "crate::gateway::ui_call::gate", // U12: a web UI call's confirm and caller gate, before the cache
+    "gate_ui_call", // U12: keys.rs a web UI call's confirm and caller gate, settled there on refusal, before the cache
     "crate::gateway::ui_call_runs_live", // U12: a web UI call skips the response cache
-    "self.serve_cached_response",    // invoke.rs:376
+    "self.serve_cached_response", // invoke.rs:376
     "nonce_settle::PreSendExit::Served", // invoke.rs:394
     "TracedOutcome::Live", // invoke.rs:355 the refusal and hit exits; listed from the live body, also :396
 ];
