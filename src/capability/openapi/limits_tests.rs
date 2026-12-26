@@ -97,6 +97,19 @@ fn a_huge_shared_parameter_is_charged_for_every_operation() {
     assert_over_budget(convert(&text), "one name, 200 copies");
 }
 
+/// 300,000 names, each written twice: comparing every one with all before it
+/// would take minutes.
+#[test]
+fn many_required_names_are_each_kept_once_in_order() {
+    let names: Vec<String> = (0..300_000).map(|n| format!("n{n}")).collect();
+    let twice: Vec<&String> = names.iter().chain(&names).collect();
+    let body = json!({"content": {"application/json": {
+        "schema": {"type": "object", "required": twice}}}});
+    let paths = json!({"/a": {"post": {"operationId": "a", "requestBody": body}}});
+    let made = convert(&spec(&paths, &json!({}))).expect("inside the budget");
+    assert!(input_schema(&made[0])["required"] == json!(names));
+}
+
 /// Text outside a schema is never read, so it is neither copied nor charged.
 #[test]
 fn a_request_body_description_and_example_never_reach_the_output() {

@@ -132,6 +132,21 @@ async fn an_oversized_registration_answer_is_refused() {
     }
 }
 
+/// An error, not "no document here": that would pass over what it names.
+#[tokio::test]
+async fn an_oversized_resource_document_is_refused_not_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = serve(200, OVER, |base| format!(r#"{{"resource":"{base}"}}"#)).await;
+    let mut client = client(dir.path(), &base);
+    client.resource_url = base;
+    let error = client
+        .discover_resource_metadata()
+        .await
+        .err()
+        .expect("over the limit");
+    assert_limit(&error, 200);
+}
+
 #[tokio::test]
 async fn an_oversized_metadata_document_is_refused() {
     let base = serve(200, OVER, |base| {

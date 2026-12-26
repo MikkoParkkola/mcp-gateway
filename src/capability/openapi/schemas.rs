@@ -3,7 +3,7 @@
 //! The input and output schema of one operation, each copy charged to the
 //! description's [`Meter`] before it is made.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -83,14 +83,19 @@ pub(super) fn build_input_schema(
                 }
             }
             if let Some(Value::Array(names)) = schema.get_mut("required").map(Value::take) {
-                for name in names {
-                    if !required.contains(&name) {
-                        required.push(name);
-                    }
-                }
+                required.extend(names);
             }
         }
     }
+
+    // Each name once, where it came first. The set borrows the names: a copy
+    // of them would not be charged.
+    let first: Vec<bool> = {
+        let mut seen = HashSet::new();
+        required.iter().map(|name| seen.insert(name)).collect()
+    };
+    let mut first = first.into_iter();
+    required.retain(|_| first.next().unwrap_or(true));
 
     let mut schema = serde_json::Map::new();
     schema.insert("type".to_string(), Value::from("object"));
