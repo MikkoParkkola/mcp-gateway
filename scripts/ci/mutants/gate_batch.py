@@ -217,8 +217,11 @@ def problems(want: dict[str, Want], results: Path, batch_sha: str, run_id: str) 
     """Everything that keeps these results from being a pass; empty when they are one."""
     out: list[str] = []
     finished: dict[str, list[Path]] = {}  # row id -> the finished jobs that judged it
-    for job in sorted(results.iterdir()) if results.is_dir() else []:
-        if not RESULT_RE.match(job.name):
+    folders = sorted(results.iterdir()) if results.is_dir() else []
+    # A run's only artifact is unpacked into `results` itself, without a folder named after it.
+    lone = (results / "mutants-linux.json").is_file() and not any(RESULT_RE.match(f.name) for f in folders)
+    for job in [results] if lone else folders:
+        if not lone and not RESULT_RE.match(job.name):
             out.append(f"{job.name}: not a gate result")
             continue
         final = job / "mutants-linux.json"

@@ -192,6 +192,17 @@ class DeclaredLine(Case):
         log.write_text(red_log("ROW_01", thread="checks::never_kills_row_01"))
         self.assertIsNotNone(gate.red_refusal("ROW_01", want, log))
 
+    def test_a_lone_artifact_unpacked_without_a_folder_of_its_own_is_judged(self) -> None:
+        # What the download action does when a run has one artifact, as a trial of one job has.
+        want = {i: WANT[i] for i in IDS[:2]}
+        self.results.job(0, {i: "RED" for i in want}).rename(self.results.dir / "flat")
+        flat = self.results.dir / "flat"
+        self.assertEqual(gate.problems(want, flat, BATCH, RUN), [])
+        self.assertEqual(gate.problems({**want, "ROW_03": WANT["ROW_03"]}, flat, BATCH, RUN), ["ROW_03: no finished result"])
+        # Beside a job's folder, loose files are no result of any job.
+        (flat / "gate-s1-a1").mkdir()
+        self.assertIn("mutants-linux.json: not a gate result", gate.problems(want, flat, BATCH, RUN))
+
     def test_a_missing_log_is_refused(self) -> None:
         self.assertIn("ROW_01: RED, but its log is missing", self.edit(None))
 
