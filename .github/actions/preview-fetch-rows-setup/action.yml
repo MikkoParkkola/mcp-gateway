@@ -1,0 +1,30 @@
+name: Preview fetch rows setup
+description: >-
+  Names what the macOS preview's fetch rows (lib test part 5) start: the gateway
+  binary the int suite built in this job, and Homebrew's node, installed when the
+  runner has none. Every supported node layout runs before a release, not here.
+runs:
+  using: composite
+  steps:
+    - name: The gateway binary and Homebrew's node
+      shell: bash
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      run: |
+        set -euo pipefail
+        gateway="$GITHUB_WORKSPACE/target/debug/mcp-gateway"
+        if [ ! -x "$gateway" ]; then
+          echo "::error::no gateway binary at $gateway: the int suite builds it, and the macOS preview's fetch rows start it as their helper"
+          exit 1
+        fi
+        npx=/opt/homebrew/bin/npx
+        [ -x "$npx" ] || brew install node
+        if [ ! -x "$npx" ]; then
+          echo "::error::no npx at $npx after installing Homebrew's node, which the macOS preview's fetch rows need"
+          exit 1
+        fi
+        {
+          echo "PREVIEW_SANDBOX_GATEWAY_BIN=$gateway"
+          echo "PREVIEW_ROWS_NPX=$npx"
+        } >> "$GITHUB_ENV"

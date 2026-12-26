@@ -28,6 +28,12 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
+    /// The preview root.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn root(&self) -> &Root {
+        &self.root
+    }
+
     /// This gateway run's folder: each preview's folder is made in it.
     pub(crate) fn folder(&self) -> &GatewayFolder {
         &self.folder

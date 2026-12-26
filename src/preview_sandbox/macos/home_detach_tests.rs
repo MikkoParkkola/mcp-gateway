@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use super::super::super::home::{ImageDisk, PreviewDir};
-use super::super::{Detached, Hdiutil, detach_disk, gone};
+use super::super::{Detached, Hdiutil, Plain, detach_disk, gone, plain_tries};
 use super::{calls, detaches, listing, logging, preview};
 
 /// A preview whose image is still attached with no mount (unmounted from
@@ -40,7 +40,7 @@ fn a_teardown_detach_refused_once_succeeds_on_a_later_plain_try() {
     let (_temp, dir, tool, log) = unmounted_detach(1);
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let volume = PathBuf::from("/dev/disk9876540s1");
-    let detached = detach_disk(&tool, &dir, &disk, Some(&volume));
+    let (detached, _) = detach_disk(&tool, &dir, &disk, Some(&volume));
     let tries = detaches(&log);
     assert_eq!(detached, Detached::Plain, "{:?}", calls(&log));
     assert_eq!(tries.len(), 2, "refused once, then free: {tries:?}");
@@ -53,7 +53,7 @@ fn a_teardown_detach_refused_every_time_fails_after_three_plain_tries() {
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let volume = PathBuf::from("/dev/disk9876540s1");
     let started = std::time::Instant::now();
-    let detached = detach_disk(&tool, &dir, &disk, Some(&volume));
+    let (detached, _) = detach_disk(&tool, &dir, &disk, Some(&volume));
     let elapsed = started.elapsed();
     let tries = detaches(&log);
     assert_eq!(detached, Detached::Failed, "{:?}", calls(&log));
@@ -65,6 +65,124 @@ fn a_teardown_detach_refused_every_time_fails_after_three_plain_tries() {
         "the tries share the one plain budget: {elapsed:?}"
     );
     assert!(dir.image_path().is_file(), "the image stays");
+}
+
+/// Kills "a detach that never started counts as refused": only a refused
+/// plain detach opens the way to the forced one, so a tool that is gone when
+/// its plain detach is due must count as not tried. The listing that
+/// authorizes the detach takes the tool away.
+#[test]
+fn a_plain_detach_that_cannot_start_is_not_a_refused_one() {
+    let (temp, dir, mut tool, log) = unmounted_detach(99);
+    let link = temp.path().join("tool");
+    std::os::unix::fs::symlink("/bin/sh", &link).expect("the tool");
+    let file = temp.path().join("vanishing.sh");
+    std::fs::write(
+        &file,
+        format!(
+            "[ \"$1\" = info ] && rm '{}'\nexec /bin/sh '{}' \"$@\"\n",
+            link.display(),
+            temp.path().join("fake.sh").display()
+        ),
+    )
+    .expect("write the fake tool");
+    tool.program = link;
+    tool.lead = vec![file.into_os_string()];
+    let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
+    let until = std::time::Instant::now() + tool.detach;
+    let (ended, _) = plain_tries(&tool, &dir, &disk, until);
+    assert_eq!(calls(&log), ["info -plist"], "one listing, no detach");
+    assert_eq!(ended, Plain::NotTried);
+}
+
+/// A preview and a fake whose `create` fails as `hdiutil` was measured to
+/// (macOS 26.7.3, 8 of 8 failed creates): "Resource busy", no image file, and
+/// the image it attached to format is still listed. `detach` is the detach
+/// step's shell text; `$LISTING` is the file `info` prints.
+fn failed_create(detach: &str) -> (tempfile::TempDir, PreviewDir, Hdiutil, PathBuf) {
+    let (temp, _root, dir) = preview();
+    std::fs::remove_file(dir.image_path()).expect("a failed create leaves no file");
+    std::fs::write(temp.path().join("empty.plist"), listing(&[])).expect("write");
+    let attached = listing(&[(&dir.image_path(), "/dev/disk987654", None)]);
+    let (mut tool, log) = logging(
+        temp.path(),
+        &attached,
+        &format!(
+            "LISTING='{base}/listing.plist'; EMPTY='{base}/empty.plist'\n\
+             if [ \"$1\" = create ]; then echo 'hdiutil: create failed - Resource busy' >&2; exit 1; fi\n\
+             if [ \"$1\" = detach ]; then {detach}; fi\nexit 0",
+            base = temp.path().display()
+        ),
+    );
+    tool.detach = Duration::from_secs(10);
+    (temp, dir, tool, log)
+}
+
+/// Kills "a create that failed attached nothing": what it left attached is
+/// found by our exact path, though the file is gone, and detached plainly.
+#[test]
+fn an_image_a_failed_create_left_attached_is_detached() {
+    let (_temp, dir, tool, log) = failed_create("cp \"$EMPTY\" \"$LISTING\"; exit 0");
+    let path = dir.path().to_path_buf();
+    let made = super::super::Image::make(&tool, dir);
+    assert!(made.is_err(), "the create failed");
+    assert_eq!(detaches(&log), ["detach -quiet /dev/disk987654"]);
+    assert!(!path.exists(), "then the folder goes: {:?}", calls(&log));
+}
+
+/// Kills "one listing without the image settles a failed create": the image
+/// it left attached can show up a moment later.
+#[test]
+fn an_image_a_failed_create_left_is_detached_when_listed_only_later() {
+    let (temp, dir, mut tool, log) = failed_create("cp \"$EMPTY\" \"$LISTING\"; exit 0");
+    let base = temp.path().display();
+    std::fs::rename(
+        temp.path().join("listing.plist"),
+        temp.path().join("ours.plist"),
+    )
+    .expect("not listed yet");
+    std::fs::write(temp.path().join("listing.plist"), listing(&[])).expect("write");
+    let file = temp.path().join("late.sh");
+    std::fs::write(
+        &file,
+        format!(
+            "[ \"$1\" = info ] && [ $(grep -c info '{log}') -eq 1 ] && \
+             cp '{base}/ours.plist' '{base}/listing.plist'\n\
+             exec /bin/sh '{base}/fake.sh' \"$@\"\n",
+            log = log.display(),
+        ),
+    )
+    .expect("write the fake tool");
+    tool.lead = vec![file.into_os_string()];
+    let path = dir.path().to_path_buf();
+    let made = super::super::Image::make(&tool, dir);
+    assert!(made.is_err(), "the create failed");
+    assert_eq!(detaches(&log), ["detach -quiet /dev/disk987654"]);
+    assert!(!path.exists(), "then the folder goes: {:?}", calls(&log));
+}
+
+/// When that detach is refused, the folder stays, so that the next gateway
+/// run finds it, and the warning says why.
+#[test]
+fn an_image_a_failed_create_left_attached_and_busy_is_kept_and_named() {
+    let (_temp, dir, tool, log) =
+        failed_create("echo 'hdiutil: detach failed - Resource busy' >&2; exit 16");
+    let path = dir.path().to_path_buf();
+    let (made, warnings) =
+        crate::test_log_capture::capture_warnings(|| super::super::Image::make(&tool, dir));
+    assert!(made.is_err(), "the create failed");
+    let tries = detaches(&log);
+    assert_eq!(tries.len(), 3, "three plain tries: {tries:?}");
+    assert!(tries.iter().all(|t| !t.contains("-force")), "never forced");
+    assert!(path.is_dir(), "the folder stays for the next run");
+    let line = warnings
+        .lines()
+        .find(|l| l.contains("may still be attached"))
+        .unwrap_or_else(|| panic!("a warning: {warnings}"));
+    let named = path.join("home.sparseimage").display().to_string();
+    for part in [named.as_str(), "Resource busy", "still lists the image"] {
+        assert!(line.contains(part), "{part} in {line}");
+    }
 }
 
 /// A preview, a fake tool whose `info` runs `info` (shell text: `$READS`
@@ -153,7 +271,7 @@ fn an_unreadable_listing_is_asked_again_before_any_detach() {
     let (_temp, dir, tool, log, _node) = scripted_info("[ $n = 1 ] && exit 1\nours");
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let volume = PathBuf::from("/dev/disk9876540s1");
-    let detached = detach_disk(&tool, &dir, &disk, Some(&volume));
+    let (detached, _) = detach_disk(&tool, &dir, &disk, Some(&volume));
     assert_eq!(detached, Detached::Plain, "{:?}", calls(&log));
     assert_eq!(
         calls(&log),

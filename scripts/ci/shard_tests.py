@@ -50,6 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lib_union  # noqa: E402  the one parser of the part count N
+from lib_union import logfile_records, logfile_results, logfile_twice  # noqa: E402
 
 SDK = "a_real_sdk_job_outlives_the_gateway_and_its_owner_reads_the_result"
 BURST = "mik_7479_full_burst"
@@ -61,6 +62,9 @@ SKIPS = {
     "macos": ["--skip", SDK, "--skip", BURST],
     "windows": ["--skip", BURST],
 }
+# Lib rows that start the gateway binary as their helper. The macOS int jobs have it, from their own suite; the solo
+# lib-b lane does not, so it leaves these rows out, counts them and says where they run. They stay in its part lists.
+NEED_GATEWAY = "preview_sandbox::macos::fetch::rows::"
 LIB_SPLIT = "gateway::"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LIB_BINARY = "lib-tests"
@@ -975,6 +979,7 @@ def built_parts_rows() -> None:
                     'for b in "$d"/p*/lib-tests-p*; do [ -e "$b" ] && { echo "left $b" >> "$LOG"; exit 7; }; done\n'
                     '[ "$(eval echo \\${FAIL_BUILD_$k:-})" = 1 ] && exit 5\n'
                     'mkdir -p "$d/p$k"; printf "m$k::a: test\\nm$k::b: test\\nm$k::' + SDK + ': test\\n" > "$d/p$k/list.txt"\n'
+                    '[ "$(eval echo \\${NEEDS_GATEWAY_$k:-})" = 1 ] && echo "' + NEED_GATEWAY + 'a: test" >> "$d/p$k/list.txt"\n'
                     '[ "$(eval echo \\${STALE_$k:-})" = 1 ] && printf "ok m$k::a\\nok m$k::b\\n" > "$d/p$k/results.log"\n'
                     'cat > "$d/p$k/lib-tests-p$k" <<EOF\n#!/bin/sh\nb=\\${BEHAVE_$k:-ok}\n'
                     'lf=/dev/null; while [ \\$# -gt 0 ]; do [ "\\$1" = --logfile ] && lf=\\$2; shift; done\n'
@@ -1052,6 +1057,10 @@ def built_parts_rows() -> None:
             # R5: the solo lane's lib-b builds every part.
             rc, steps = leg_run("lib-b", 10, MACOS_LIB_SOLO="true")
             assert (rc, steps) == (0, [f"build {k}" for k in range(1, part_count() + 1)]), (rc, steps)
+            # ...and leaves out the rows that need the gateway binary, which any other leg must run: the fake binary
+            # never runs the one listed here, so a leg that expects it fails.
+            assert leg_run("lib-b", 10, MACOS_LIB_SOLO="true", NEEDS_GATEWAY_5="1")[0] == 0, "solo expected a gateway row"
+            assert leg_run("int-lib", 2, NEEDS_GATEWAY_5="1")[0] == 1, "int-lib passed without its gateway row"
         finally:
             SHARDS["macos"].update(saved)
             PARTS["macos"].update(live)
@@ -1852,42 +1861,6 @@ def run_prebuilt_parts(os_kind: str, shard: str, directory: str) -> int:
 # not a libtest prefix (`diagnostic: test x ... ok`) never counts.
 RESULT_LINE = re.compile(r"^(?:test \S+(?: - should panic)? \.\.\. )*test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)\b")
 
-def logfile_results(path: str) -> dict[str, str]:
-    """Test name -> result (logfile_records as a mapping; a name reported twice keeps its last result, so the
-    exactly-once checks read logfile_twice too)."""
-    return dict(logfile_records(path))
-
-
-def logfile_twice(path: str) -> list[str]:
-    """The names libtest's logfile reports more than once: each test runs exactly once, so any is a failure."""
-    counts = collections.Counter(name for name, _ in logfile_records(path))
-    return sorted(name for name, n in counts.items() if n > 1)
-
-
-def logfile_records(path: str) -> list[tuple[str, str]]:
-    """(test name, result) per record, in order, from libtest's --logfile: one `<result> <name>` line per test (`ok`,
-    `failed`, `ignored`, or `ignored: <reason>`; the name is the last word). The part guard counts from this file, not
-    from the test binary's output, because a test that writes to the terminal directly can split libtest's `test <name>
-    ... ok` line there (`test b ... <stray>`, then `ok` alone), and a passing test then reads as never run. A file that
-    is missing or unreadable (the binary died before writing it) reports nothing, so the count check fails the part."""
-    try:
-        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
-    except OSError:
-        return []
-    # A record opens with a libtest result word; a multi-line `#[ignore = "..."]` reason continues on lines of its
-    # own, which join the record they follow, and the name ends the record. Every logfile line lands in some record,
-    # so no name is ever hidden. A reason line that itself opens with a result word splits its record and yields a
-    # name the part does not list: the count check then fails the part, never passes it.
-    records: list[list[str]] = []
-    for line in lines:
-        words = line.split()
-        if words and words[0].rstrip(":") in ("ok", "failed", "ignored"):
-            records.append(words)
-        elif records:
-            records[-1] += words
-    return [(w[-1], w[0].rstrip(":")) for w in records if len(w) >= 2]
-
-
 # The writer's rows that need root: #[ignore]d, so the part run above reports them as ignored. The part step runs
 # them once more as root, from the same binary, before it is deleted. PRIVILEGE is the prefix for that run; the
 # self-test swaps in a logging stand-in.
@@ -1928,8 +1901,9 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
     before the next part builds. Every part runs even after one fails; the floor applies to the sum."""
     ((step, _args, _test_args, floor),) = SHARDS[os_kind][leg]
     script = script or ("bash", os.path.join(ROOT, "scripts", "ci", "lib-parts.sh"))
-    patterns = [a for a in SKIPS[os_kind] if a != "--skip"]
     solo = os.environ.get("MACOS_LIB_SOLO") == "true"
+    skips = [*SKIPS[os_kind], *(["--skip", NEED_GATEWAY] if solo else [])]
+    patterns = [a for a in skips if a != "--skip"]
     env = {**os.environ, "CARGO_MANIFEST_DIR": ROOT}
     failed: list[str] = []
     total = 0
@@ -1945,6 +1919,10 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
                 continue
             listed_names = {x[: -len(": test")] for x in open(recorded).read().splitlines() if x.endswith(": test")}
             want = {n for n in listed_names if not any(p in n for p in patterns)}
+            left_out = sum(NEED_GATEWAY in n for n in listed_names) if solo else 0
+            if left_out:
+                print(f"::notice::{os_kind} {leg} part {k}: NOT RUN here: {left_out} macOS preview fetch rows, which need "
+                      "the gateway binary; they run in `macOS int` (label os-int) and in every train's int shard")
             os.chmod(binary, 0o755)
             part_lines: list[str] = []
             # A binary that writes no logfile must not be credited with an earlier run's. Whatever cannot be removed
@@ -1952,7 +1930,7 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
             with contextlib.suppress(OSError):
                 os.remove(results)
             with private_home(env, None) as home_env:
-                p = subprocess.Popen([binary, *SKIPS[os_kind], "--logfile", results], stdout=subprocess.PIPE,
+                p = subprocess.Popen([binary, *skips, "--logfile", results], stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, env=home_env, cwd=ROOT)
                 assert p.stdout is not None
                 for raw in p.stdout:

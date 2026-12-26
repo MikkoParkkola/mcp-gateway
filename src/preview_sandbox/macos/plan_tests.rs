@@ -7,7 +7,7 @@ use std::ffi::OsString;
 
 use serde_json::{Value, json};
 
-use super::parse;
+use super::{STDIN_CAP, parse, parse_from};
 
 fn good() -> Value {
     json!({
@@ -124,6 +124,88 @@ fn u2_limits_out_of_range_are_refused() {
     let mut most = good();
     most["processes"] = json!(1_000_000);
     assert_eq!(parsed(&most).unwrap().processes, 1_000_000);
+}
+
+/// The good plan as a fetch step's: the proxy's port and the trust folder,
+/// and a secret in its environment.
+fn fetching() -> Value {
+    let mut plan = good();
+    plan["profile"]["proxy"] = json!(8080);
+    plan["profile"]["trust"] = json!("/private/tmp/h/trust");
+    plan["env"] = json!([
+        ["PATH", "/bin"],
+        ["HTTPS_PROXY", "http://x:s3cret@127.0.0.1:8080"]
+    ]);
+    plan
+}
+
+/// The refusal of `text` read as a plan from standard input.
+fn refused_from(text: &[u8]) -> String {
+    parse_from(text).expect_err("refused")
+}
+
+/// Kills "a fetch's plan may come as an argument": its environment holds the
+/// proxy credential, and any user of the Mac can list arguments. The run's
+/// plan keeps coming as one, and never through standard input.
+#[test]
+fn a_fetchs_plan_comes_from_standard_input_only() {
+    let plan = parse_from(fetching().to_string().as_bytes()).expect("a fetch's plan");
+    assert_eq!(plan.profile.proxy, Some(8080));
+    assert_eq!(plan.profile.trust.as_deref(), Some("/private/tmp/h/trust"));
+    let shown = format!("{plan:?}");
+    assert!(!shown.contains("s3cret"), "a debug print shows it: {shown}");
+    let as_argument = parsed(&fetching()).expect_err("refused");
+    assert_eq!(
+        as_argument,
+        "checking the plan (a fetch's plan given as an argument)"
+    );
+    assert_eq!(
+        refused_from(good().to_string().as_bytes()),
+        "checking the plan (a plan on standard input that fetches nothing)"
+    );
+}
+
+/// Kills "a plan cut short, malformed or past the cap runs or is echoed":
+/// each refuses at reading the plan, and no refusal shows what it held.
+#[test]
+fn a_bad_plan_on_standard_input_refuses_without_showing_it() {
+    let whole = fetching().to_string();
+    let long = format!("{whole}{}", " ".repeat(STDIN_CAP));
+    let mut wrong = fetching();
+    wrong["cpu"] = json!("s3cret");
+    let wrong = wrong.to_string();
+    let table: [(&[u8], &str); 6] = [
+        (b"", "JSON that ends too early"),
+        (&whole.as_bytes()[..whole.len() - 1], "ends too early"),
+        (b"s3cret", "malformed JSON"),
+        (wrong.as_bytes(), "wrong type or value"),
+        (b"\"s3cret\xff\"", "not UTF-8"),
+        (long.as_bytes(), "over 64 KiB"),
+    ];
+    for (text, why) in table {
+        let said = refused_from(text);
+        assert!(said.starts_with("reading the plan ("), "{said}");
+        assert!(said.contains(why), "{said} lacks {why}");
+        assert!(!said.contains("s3cret"), "{said}");
+    }
+}
+
+/// Kills "a fetch without its trust folder" and "port 0".
+#[test]
+fn a_fetch_needs_its_port_and_its_trust_folder() {
+    for (field, value) in [
+        ("trust", json!(null)),
+        ("trust", json!("")),
+        ("proxy", json!(0)),
+    ] {
+        let mut plan = fetching();
+        plan["profile"][field] = value;
+        assert_eq!(
+            refused_from(plan.to_string().as_bytes()),
+            "checking the plan (a fetch without its port or its trust folder)",
+            "{field}"
+        );
+    }
 }
 
 #[test]

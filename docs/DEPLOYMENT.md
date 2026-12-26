@@ -447,6 +447,7 @@ Config merges from three sources (later overrides earlier):
 | `MCP_GATEWAY_PORT` | `39400` | Listen port |
 | `MCP_GATEWAY_LOG_LEVEL` | `info` | trace/debug/info/warn/error |
 | `MCP_GATEWAY_LOG_FORMAT` | `text` | `text` or `json` |
+| `SSL_CERT_FILE` | the system's bundle | Absolute path of the PEM file (at most 4 MiB) of certificates a command preview trusts while it downloads a package. It replaces the system's bundle, so behind a proxy that re-signs TLS, name a file that holds the proxy's root as well as the public ones |
 
 Nested values: `MCP_GATEWAY_<SECTION>__<KEY>` sets `<section>.<key>`; for example
 `MCP_GATEWAY_SERVER__CLEARTEXT_HTTP=host_local_publish` sets `server.cleartext_http`.

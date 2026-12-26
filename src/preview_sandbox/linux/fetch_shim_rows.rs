@@ -400,11 +400,15 @@ fi"#;
 /// L2, kills m-lo-skipped and a fetch child with a way out beside the
 /// relay: through the relay, with the credential, a CONNECT to the registry
 /// is established (positive control) and one to another name is refused,
-/// and a direct connect to the registry's address fails. L-proxy's fetch
-/// half: the proxy socket is there, a socket, during the fetch.
+/// and a direct connect fails to the registry's address, to a listener on
+/// the host's loopback (the one the proxy dials, so it is up) and to the
+/// cloud metadata address. L-proxy's fetch half: the proxy socket is there,
+/// a socket, during the fetch.
 #[cfg(tp4)]
 #[tokio::test]
 async fn l2_the_fetch_child_reaches_only_the_registry_through_the_relay() {
+    let upstream = std::net::TcpListener::bind("127.0.0.1:0").expect("upstream");
+    let host_port = upstream.local_addr().expect("addr").port();
     let hook = format!(
         r#"{PROBE}if [ "$step" = install ]; then
   port=$(sed -n 's/^npm_config_https_proxy=.*@127\.0\.0\.1:\([0-9]*\)$/\1/p' "$obs/install.env")
@@ -414,12 +418,12 @@ async fn l2_the_fetch_child_reaches_only_the_registry_through_the_relay() {
   echo "registry $(ask registry.npmjs.org:443)" >> "$obs/report"
   echo "other $(ask github.com:443)" >> "$obs/report"
   probe 104.16.0.10 443 direct-out >> "$obs/report"
+  probe 127.0.0.1 {host_port} direct-host >> "$obs/report"
+  probe 169.254.169.254 80 direct-metadata >> "$obs/report"
   test -S /tmp/proxy.sock && echo proxy-sock-socket >> "$obs/report"
 fi"#
     );
-    let upstream = std::net::TcpListener::bind("127.0.0.1:0").expect("upstream");
-    let port = upstream.local_addr().expect("addr").port();
-    let Some(ran) = Shim::new(&hook).npx_dialing(&[], GUARD, port).await else {
+    let Some(ran) = Shim::new(&hook).npx_dialing(&[], GUARD, host_port).await else {
         return;
     };
     let out = ran.expect("the fetch and the run succeeded");
@@ -427,6 +431,8 @@ fi"#
         "registry HTTP/1.1 200",
         "other HTTP/1.1 403",
         "direct-out-refused",
+        "direct-host-refused",
+        "direct-metadata-refused",
         "proxy-sock-socket",
     ];
     assert_eq!(record(&out, "report"), want, "{out}");

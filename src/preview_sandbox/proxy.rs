@@ -5,7 +5,11 @@
 //! fresh owner-only directory, one proxy per preview, and admits only the
 //! package registries, behind a fresh credential per fetch.
 #![cfg_attr(
-    all(not(test), not(target_os = "linux")),
+    not(any(
+        test,
+        target_os = "linux",
+        all(target_os = "macos", feature = "sandbox-fixtures")
+    )),
     expect(
         dead_code,
         reason = "only the Linux launcher calls the proxy; see staged_dark.tsv"
@@ -268,6 +272,11 @@ impl AllowlistProxy {
         })
     }
 
+    /// The proxy's socket, beside which the Linux launcher puts its own.
+    #[cfg_attr(
+        not(any(test, target_os = "linux")),
+        expect(dead_code, reason = "a macOS fetch comes through the front")
+    )]
     pub(crate) fn unix_path(&self) -> &Path {
         &self.unix_path
     }
@@ -673,7 +682,7 @@ where
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) struct System;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[async_trait]
 impl Resolve for System {
     async fn resolve(&self, host: &str) -> io::Result<Vec<IpAddr>> {
@@ -685,7 +694,7 @@ impl Resolve for System {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[async_trait]
 impl Connect for System {
     async fn connect(&self, addr: SocketAddr) -> io::Result<TcpStream> {
@@ -699,6 +708,8 @@ mod host_addresses;
 use host_addresses::within;
 #[cfg(any(target_os = "macos", test))]
 mod front;
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+pub(crate) use front::{Attached, FRONT, Front, Holder};
 #[cfg(any(target_os = "macos", test))]
 mod host_addresses_macos;
 

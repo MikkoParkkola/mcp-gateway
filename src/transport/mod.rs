@@ -49,7 +49,7 @@ pub(crate) use self::preview_pipe::{PipeFailure, PreviewPipe};
 // For src/preview_sandbox only: its macOS launcher reads these through here.
 #[cfg(target_os = "macos")]
 #[cfg_attr(
-    not(test),
+    not(any(test, feature = "sandbox-fixtures")),
     expect(unused_imports, reason = "the macOS launch path asks it once wired")
 )]
 pub(crate) use self::stdio::kill_available;

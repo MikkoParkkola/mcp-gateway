@@ -14,6 +14,7 @@ use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 
 use super::Busy;
 use crate::backend::PreviewListing;
+use crate::preview_sandbox::preview::Ended;
 use crate::preview_sandbox::{Preview, REFUSED, REFUSED_AT, Refusal, StartFailed, Started, Target};
 use crate::transport::{PipeFailure, PreviewPipe, Transport as _, preview_handshake};
 
@@ -35,7 +36,12 @@ pub(super) enum PreviewFailure {
     UnsupportedVersion,
     FrameOverCap,
     OverBudget,
+    /// The preview's end took longer than [`TEARDOWN`].
     TeardownOverdue,
+    /// The preview's end was over in time and is not confirmed.
+    EndUnconfirmed,
+    /// The macOS memory watchdog killed the preview, for this fixed reason.
+    Killed(&'static str),
     /// A listing the shared drain refused as unreadable (no JSON-RPC error
     /// and no pipe failure behind it).
     Malformed,
@@ -79,7 +85,7 @@ impl PreviewFailure {
     pub(super) fn status(self) -> StatusCode {
         match self {
             Self::Deadline => StatusCode::GATEWAY_TIMEOUT,
-            Self::TeardownOverdue => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::TeardownOverdue | Self::EndUnconfirmed => StatusCode::INTERNAL_SERVER_ERROR,
             _ => StatusCode::BAD_GATEWAY,
         }
     }
@@ -113,11 +119,13 @@ impl std::fmt::Display for PreviewFailure {
             }
             Self::FrameOverCap => PipeFailure::FrameOverCap.fmt(f),
             Self::OverBudget => PipeFailure::OverBudget.fmt(f),
+            Self::Killed(cause) => write!(f, "the preview was killed: {cause}"),
             Self::TeardownOverdue => write!(
                 f,
                 "the preview did not finish tearing down within {} s",
                 TEARDOWN.as_secs()
             ),
+            Self::EndUnconfirmed => f.write_str("the preview's end could not be confirmed"),
             Self::Malformed => f.write_str("the server's tools/list result is malformed"),
             Self::Protocol => f.write_str("the server broke the MCP protocol"),
         }
@@ -276,20 +284,43 @@ impl Job {
         // sandbox and everything in it; the reaper holds Busy until the reap.
         let _ = preview.kill();
         let closing = tokio::time::Instant::now();
+        let known = preview.known();
         let reaper = spawn_reaper(preview, busy);
         // Only a reap the reaper confirmed counts: a failed wait, a panicked
-        // reaper or the cap passing is a teardown not known to be done.
-        let confirmed = matches!(tokio::time::timeout(TEARDOWN, reaper).await, Ok(Ok(true)));
-        if !confirmed {
-            return PreviewFailure::TeardownOverdue.answer();
+        // reaper or the cap passing is a teardown not known to be done, and
+        // the answer says what the end had told by then. Only the last of them
+        // is a matter of time.
+        let (ended, open) = match tokio::time::timeout(TEARDOWN, reaper).await {
+            Ok(Ok(ended)) if ended.clean => (ended, None),
+            Ok(Ok(ended)) => (ended, Some(PreviewFailure::EndUnconfirmed)),
+            Ok(Err(_)) => (known.so_far(), Some(PreviewFailure::EndUnconfirmed)),
+            Err(_) => (known.so_far(), Some(PreviewFailure::TeardownOverdue)),
+        };
+        if let Some(failure) = open {
+            return with_end(failure, ended.cause, &ended);
         }
         let teardown = closing.elapsed();
         match listed {
-            Err(failure) => failure.answer(),
+            // The watchdog's reason says more than the exit or closed pipe the
+            // route saw. A finished listing stands, as after any later exit,
+            // and carries the reason.
+            Err(failure) => match ended.cause {
+                Some(cause) => with_end(PreviewFailure::Killed(cause), None, &ended),
+                None => failure.answer(),
+            },
             Ok(listing) => {
                 let mut body = super::listed_body(&listing, self.described, self.began.elapsed());
                 body["preview"]["isolation"] = serde_json::to_value(&isolation).unwrap_or_default();
                 body["preview"]["teardown"] = serde_json::json!({"ms": super::millis(teardown)});
+                if let Some(cause) = ended.cause {
+                    body["preview"]["teardown"]["cause"] = cause.into();
+                }
+                if let Some(group) = ended.group {
+                    body["preview"]["teardown"]["group"] = group.pid.into();
+                }
+                if !ended.killed.is_empty() {
+                    body["preview"]["teardown"]["killed"] = serde_json::json!(ended.killed);
+                }
                 axum::Json(body).into_response()
             }
         }
@@ -457,6 +488,15 @@ async fn classify(pipe: &PreviewPipe, phase: Phase, preview: &mut Preview) -> Pr
     }
 }
 
+/// `failure` as the answer, then `cause`, why the watchdog killed the preview
+/// when `failure` does not say it, then what the end says of the processes.
+fn with_end(failure: PreviewFailure, cause: Option<&str>, ended: &Ended) -> Response {
+    let mut parts = vec![failure.to_string()];
+    parts.extend(cause.map(ToOwned::to_owned));
+    parts.extend(ended.unconfirmed());
+    super::flat_error(failure.status(), parts.join("; ")).into_response()
+}
+
 /// The sandbox's start, or the row's scripted one.
 async fn start(
     target: &Target,
@@ -471,12 +511,12 @@ async fn start(
 }
 
 /// Ends the preview: its kill and the reap, so the kill cannot reach a reused
-/// pid. Whether the reap was confirmed.
-async fn reap(preview: Preview) -> bool {
+/// pid. How that end went.
+async fn reap(preview: Preview) -> Ended {
     #[cfg(all(test, unix))]
     return seam::reap(preview).await;
     #[cfg(not(all(test, unix)))]
-    preview.end().await
+    preview.finish().await
 }
 
 /// Busy as the reaper holds it: let go only by [`ReapGuard::release`] after a
@@ -505,17 +545,17 @@ impl Drop for ReapGuard {
 
 /// Starts a task that ends `preview` and then lets `busy` go, so no next
 /// preview starts while this one's process exists (D4). Only a confirmed
-/// reap releases it; the task answers whether the reap was confirmed. The
-/// guard exists before the task does, so a task aborted before its first
-/// poll drops the guard, never a bare Busy.
-fn spawn_reaper(preview: Preview, busy: Busy) -> tokio::task::JoinHandle<bool> {
+/// reap releases it; the task answers how the end went. The guard exists
+/// before the task does, so a task aborted before its first poll drops the
+/// guard, never a bare Busy.
+fn spawn_reaper(preview: Preview, busy: Busy) -> tokio::task::JoinHandle<Ended> {
     let guard = ReapGuard(Some(busy));
     tokio::spawn(async move {
-        let reaped = reap(preview).await;
-        if reaped {
+        let ended = reap(preview).await;
+        if ended.clean {
             guard.release();
         }
-        reaped
+        ended
     })
 }
 

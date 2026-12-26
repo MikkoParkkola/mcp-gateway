@@ -196,8 +196,8 @@ async fn r47_the_real_prepare_binds_inside_the_blocking_closure() {
         args: vec!["mcp-fake".into()],
     };
     let phase = launcher::Phase::Fetch {
-        resolve: Arc::new(super::fetch_rows::TestResolve),
-        connect: Arc::new(super::fetch_rows::TestDialer(0)),
+        resolve: Arc::new(super::fetch_registry::TestResolve),
+        connect: Arc::new(super::fetch_registry::TestDialer(0)),
     };
     let fetch = prepared(npx, phase).await;
     assert_control_bound(&fetch);

@@ -387,7 +387,7 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "the macOS preview root's per-run lock files: an empty one made 0600 with no link followed, and existing ones opened read-only with no link followed, only to be locked; no content is read or written, no secret",
     ),
     (
-        "src/preview_sandbox/linux/ca_bundle.rs",
+        "src/preview_sandbox/ca_bundle.rs",
         "the preview fetch's CA bundle: public CA certificates read from one descriptor, and their snapshot written 0444; no secret",
     ),
     (

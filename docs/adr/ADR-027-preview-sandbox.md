@@ -285,10 +285,22 @@ binds (so `subprocess.DEVNULL` and the like work); no `mach-lookup` of the keych
 (checked on macOS 27.0.1: a deny after an allow denies, the same deny before the allow does not): `deny file-read*` and
 `deny file-write*` on `/usr/local`, as Linux masks it, on all of `/Users`, and on all of `/System/Volumes`
 (the data volume's own spelling of `/Users` and `/usr/local`, which the `/System` allow would otherwise
-reopen; nothing a preview needs lives only there); then allow reads of the command
-interpreter's binary directory plus the library directories it needs (never a whole Homebrew prefix, and an
-NVM `node` under the user's own home is allowed back here, after the home deny), and reads and writes of the
-preview home, whose disk image is attached outside every denied path; right after that allow, denies of
+reopen; nothing a preview needs lives only there); then the node the command runs, by a closed table matched on
+node's canonical path (every other program outside the system roots, and every Python, is refused by name before
+any process starts): Homebrew's `/opt/homebrew/Cellar/node[@digits]/<v>/bin/node` gets all of `Cellar` and `opt`
+read only (node links its dependency kegs through `opt`, and one keg alone exits at load; the store holds public
+software and no user files), npm's package `lib/node_modules/npm` and nothing else under the prefix, then `etc` and
+`var` denied again and the one file `^/opt/homebrew/etc/openssl@[0-9.]+/openssl\.cnf$` reopened (Homebrew
+OpenSSL reads its default configuration at start); nvm's `<user home>/.nvm/versions/node/<v>/bin/node` and the
+node.org installer's `/usr/local/bin/node` get that file and their npm package only, never the global packages
+beside it. Every allowed path's ancestors, and the preview home's, are readable as metadata only (node resolves
+real paths through each). Both profiles also allow six named sysctl reads, `hw.pagesize_compat` and the five
+`uname()` reads, without which node aborts (measured on macOS 15.8.3; nothing else of the kind, no mach
+service), so a previewed package can read the Mac's host name, and with no network in the run phase it can show
+it only in its own answers. Then reads and writes of the
+preview home, whose disk image is attached outside every denied path and outside every tree the profile makes
+readable, where one preview could read another's home (the launch checks both before it makes anything, and
+refuses by name); right after that allow, denies of
 `file-write-mode`, `file-write-flags`, `file-write-acl` and `file-write-owner` on the home's own entry, so the home keeps its mode,
 flags, ACL, owner and group (measured on macOS 27.2: a raw `acl_set_file` on the home entry, with the qualifier UUID already
 in hand, passes the mode and flags denies, and a `chgrp` to another of the user's groups by number passes all three; only the
@@ -347,7 +359,14 @@ start and the reuse, and the reuse itself to land in the milliseconds between th
 `exec`s itself with an empty environment, or drops the marker by an exec while a marked child lives on, is not found;
 it is still sandboxed with no network. The scan runs after the fetch phase as well as after the run phase. No text
 on macOS says the processes are "gone" or "stopped"; it reports the group
-kill and the scan.
+kill and the scan. The answer names processes by pid only: after a clean end, the group killed (`teardown.group`)
+and the processes killed outside it (`teardown.killed`), each left out when there is none; in the 500, the group,
+"killed" or "not killed", then the processes "killed" ("killed, end not confirmed" when the scan did not settle) and
+those "found, not killed"; a scan that did not settle and found nobody to name there says it is not known which
+processes are left. Two limits: a teardown that passes its cap before it has pids to give says the same, and a server
+that failed by itself is answered with that failure alone. A preview the memory watchdog killed before
+it answered gets the watchdog's reason, as a 502 like any server that died early, or within the 500; a listing
+finished before the kill is still answered, with the reason as `teardown.cause`, which the page shows.
 
 **The home's teardown removes one file and two empty directories, never a tree** (amended 2026-12-20). Each
 preview's directory, `<temp>/mcp-gateway-previews/<gateway>/<preview>/` (mode 0700, held open from creation),
@@ -373,7 +392,10 @@ counts as done, so an interrupted teardown can run again. Each path-named `hdiut
 detach) first checks that the preview directory is still the one made. Why: an earlier design removed the
 preview directory recursively, and three review rounds each found a new way for that walk to reach the wrong
 place (a mount appearing between scan and open, a swapped folder). Removing the walk removes that class of
-fault. The image is unlinked only with evidence that no device holds it; the evidence rule, as amended
+fault. A plain folder instead of the image was measured on 2026-12-25 and rejected: its size can only be added up,
+which took up to 32 s beside a busy writer and missed folders the preview had closed to reading. Two facts from
+that run hold for any teardown: leftover writers must be killed before the home is removed (one that was not made
+the home again), and a deleted file that a process still holds open keeps its space until that process ends. The image is unlinked only with evidence that no device holds it; the evidence rule, as amended
 on 2026-12-23 below, is the one teardown rule. Each piece of evidence belongs to one directory. Lacking
 it, cleanup removes nothing, detaches only what the binding ties to our image, and logs what stays at
 WARN with its path.
@@ -396,22 +418,28 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   attach (macOS 26.7.3, five images coming and going at once: 7 of 297 reads, none 0.3 s later), so a read
   that shows no entry of ours, or is unknown, is taken again until the listing's own 10 s are up. Every plain detach first takes a fresh read that
   must list our image exactly once with that disk, mounted at our mount point or attached with no
-  mount. A forced detach comes only after at least one plain detach was tried and refused, and needs a
-  fresh read as strict as the attach's, plus our volume still mounted here. It runs once. Refused, it can
-  still have unmounted the volume and left the disk busy for up to about 3 s (macOS 26.7.3 under load: 8 of
-  320 forced detaches, each finished by a later detach), so the plain tries go on after it, each behind its
-  own fresh read, until the forced detach's own 5 s are up. An unknown read says nothing about our image,
-  so the plain tries read again within their own time. When no read authorized a
-  plain detach, the teardown fails and can be called again. This closes the reused-disk-number
+  mount. A forced detach comes only after at least one plain detach started and then failed or ran out of
+  time, and needs a fresh read as strict as the attach's, plus our volume still mounted here. It runs once.
+  Refused, it can still have unmounted the volume and left the disk busy for up to about 3 s (macOS 26.7.3
+  under load: 8 of 320 forced detaches, each finished by a later detach), so the plain tries go on after it,
+  each behind its own fresh read, until the forced detach's own 5 s are up. An unknown read says nothing
+  about our image, so the plain tries read again within their own time; with an `hdiutil` that cannot start
+  at all, a teardown therefore takes up to 20 s to report the image as left. When no
+  plain detach ran (no read authorized one, or the tool could not start), force is ruled out; the
+  teardown still goes on when a fresh check proves the image already detached, and otherwise fails and
+  can be called again. This closes the reused-disk-number
   residual. What remains is the short gap between that read and the detach itself.
   *The teardown rule.* The image file and its folder are removed only with evidence, and evidence has
   three forms: no attach was ever tried in this folder; or, after an attach whose disk we know, nothing
   is mounted at the mount point, the image's disk node is gone, and a fresh read lists our image
   nowhere (the node can stay for a moment after a detach that succeeded: on macOS 26.7.3 under load 16
   of 298, 15 of them gone within 2.3 s and one still there after 10 s; so while only the node is left,
-  or a read is unknown, both are looked at again for up to 10 s); or, for a folder a dead gateway run left with no disk on record and no entry of ours to
-  detach, nothing is mounted at the mount point and either the image file is already gone (it is only
-  ever unlinked with evidence) or a fresh, complete read lists our image nowhere. A failed
+  or a read is unknown, both are looked at again for up to 10 s); or, for a folder a dead gateway run or a failed create left with no disk on record and no entry of ours to
+  detach, nothing is mounted at the mount point and a fresh, complete read lists our image nowhere. A
+  missing image file is no evidence: `hdiutil create` attaches the image itself to format it, and when it
+  fails with "Resource busy" it removes the file and leaves the disk attached (macOS 26.7.3: 8 of 3,599
+  creates on two idle Macs, all 8 left attached). Our entry is therefore found by our exact path even
+  when the file is gone. A failed create or
   attach (it erred, timed out or was refused) reads the binding again, and only our one entry, at our
   mount point or attached with no mount, is detached, plainly: up to three tries, each behind its own
   fresh read. The reads and
@@ -423,6 +451,9 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   *Known limit.* macOS can refuse to detach an image nothing uses (macOS 26.7.3 under load: 1 of 299
   was still refused after ten plain tries a second apart, cause unknown), and a disk number another
   image took over looks like a node that stays. Both end as above: the image stays and is named.
+  Once, a Mac (macOS 26.7.3) stopped listing newly attached images for at least 30 minutes; the cause is
+  unknown. While that lasts a new preview is refused, and an image that can no longer be tied to its
+  folder is left attached and named in a warning.
 - *ACL (prerequisite 3).* What mode 0000 gives: no permission bit for anyone, so without an ACL entry
   nothing can be created in the bare mount point. Its owner can still change the mode (prerequisite 1
   closes that), and an inherited ACL entry could grant writes whatever the mode. An entry is inherited
@@ -456,9 +487,16 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   file are still the ones it made, and runs `prepare_root`'s whole order again when either is gone. A
   folder that lost only its lock file is not used again, and nothing unsafe follows: a folder with no
   lock file beside it is never touched, so at worst what is in it stays behind for the user to delete.
+- *Clearing during an unfinished attach (known limit).* A left folder with no entry in the listing is
+  cleared on the listing and the empty mount point alone, since no disk is known to check. The listing is
+  read again for up to 10 s, and an entry that shows up is detached first. This can still be wrong when
+  three things meet: a gateway died during an attach and its `hdiutil` was killed too, so the lock is
+  free; the system still finishes that attach; and it takes longer than those 10 s. The image file is then removed while its disk is
+  attached. It holds only a preview's throwaway home; the idle disk stays until it is detached or the Mac
+  restarts.
 
 **Probe and refusal (SBX.5).** At gateway start the launcher creates a canary file under the gateway's data
-dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`, then runs `<interpreter> --version` under the same profile with the real preview home and requires success ("Operation not permitted"); any
+dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`; any
 other result, `sandbox-exec` missing included, refuses every command preview with the reason. ENOENT never
 counts as a working sandbox.
 
@@ -480,11 +518,12 @@ or looping link) refuses. The limit
 is small: everything under `/Users` is denied except the interpreter folders the profile reopens, so it concerns
 only a gateway folder outside `/Users`, or inside a reopened interpreter folder, that is created while a preview runs.
 
-Before the macOS switch-on, the probe also checks that the kernel can kill by identity (previews are promised on macOS 15 or later;
-the function lookup decides, so 14.4 to 14.8 get previews untested and unpromised; the scan's call), and refuses a system without it with that one reason, saying "macOS 15 or later"; the switch-on passes the probe the
+The launch first checks that the kernel can kill by identity (previews are promised on macOS 15 or later;
+the function lookup decides, so 14.4 to 14.8 get previews untested and unpromised; the scan's call), and refuses a system without it with that one reason, saying "macOS 15 or later"; the switch-on makes the probe ask the same, and passes the probe the
 same extra protected paths the launch gets (the loaded config file's folder, `protected_dir`), through the one
-argument both take; and the interpreter check (`<interpreter> --version` under the run profile) comes with
-the interpreter work, not with this probe.
+argument both take. The probe has no interpreter leg: before each preview the helper runs `<node> --version`
+under that preview's own run profile, and a node that does not start there is that preview's refusal, named, before
+the command runs.
 
 ### Windows
 
@@ -503,6 +542,12 @@ run phase. No unlisted process holds the fetch profile's network rule unless npm
 which is outside this ADR's threat model as for any trusted tool. The
 202 confirmation and the preview response render only from it; nothing is filled in from a constant, and a
 refused host has no `Isolation`, only the refusal.
+
+Amended 2026-12-25, for macOS: this record is made before the server starts, so it cannot count escapees, and its
+`cleanup` states only what teardown does, and that an escapee it misses is still confined. Which processes an end killed or left is said beside the record, in the
+answer itself (see Cleanup). Two fields are added. `listed_only` is the root `/`: a preview may list the names in it, which opens
+nothing there. `stat_only` is the parent folders of node and of the home, where a preview may stat the folder
+but neither list it nor open what is inside. An empty list is omitted, so Linux answers keep their shape.
 
 ## Explicitly out of scope
 
@@ -540,7 +585,8 @@ refused host has no `Isolation`, only the refusal.
 | helper refusals (Linux) | a descriptor inherited without close-on-exec makes the preview refuse; a helper started outside fresh namespaces refuses before any mount; from inside, reading `/proc/1/environ` and `/proc/1/fd` of the helper fails and `/proc/1/cmdline` holds no credential; the run phase finds the fetch's install in the home, the proxy socket path does not exist, and a process the fetch left behind is gone before the run starts (including one forked during the first sweep); the applied filter's first instructions equal the published preamble tuples for the host's architecture, value for value, and `keyctl` and `ptrace` called by their x32 numbers each end the child with `SIGSYS`; a refusal at the 2 s sweep deadline leaves the fetch's credential refused by the proxy; an interpreter under `/usr/local` starts (the bind-back mountpoint exists) while another `/usr/local` file stays unreadable; a canary under `/etc/ssl/private` is unreadable inside | a descriptor inherited without close-on-exec makes the preview refuse |
 | macOS limits | n/a | writing past 1 GiB in the preview home fails; an escapee from one fetch cannot use the proxy during the next (its credential is refused); a fetch-phase connect to a second localhost port is refused; a canary under `/usr/local` outside the interpreter directory is unreadable; a canary in the gateway user's own home outside the interpreter directory is unreadable while an NVM `node` in that home starts; a child writes to `/dev/null` and reads `/dev/urandom`; a canary read through `/System/Volumes/Data/Users/<user>/` fails; a scan seam returning an unreadable environment refuses the run; open tunnels close when the credential expires; a profile path holding `"` or `\` is quoted and one holding a newline refuses; a fetch survivor the scan cannot kill refuses the run phase |
 | tool versions | the probe records `npm --version` and `uv --version`; npm older than 9 or uv older than 0.4 refuses the fetch; CI runs the fetch fixtures against the pinned versions | same |
-| positive controls | a cold fetch and an offline start succeed for an `npx` and a `uvx` server, with `node` from a Homebrew and an NVM prefix and Python from the system and Homebrew | same |
+| node layouts (macOS) | n/a | lib rows: each of the three layouts gets exactly its rules (store, npm's package, etc and var denied, the openssl file reopened; node's file and npm's package for nvm and the installer), every other program and every Python is refused by name, a system tool is one the profile's table reads; on a fake nvm tree under the real profile node's file and npm's package read while a neighbour package and a file beside node do not, and a write beside node is refused while the home takes it; through the helper's entry a node whose version call fails is refused at the interpreter step and the target never runs. Before each release, by dispatch: Homebrew node, an nvm tree and the node.org installer each answer an MCP request, spawn `node` by name and start a `#!/usr/bin/env node` script under both profiles, with the openssl.cnf, npmrc and neighbour-package canaries |
+| positive controls | a cold fetch and an offline start succeed for an `npx` and a `uvx` server, with `node` from a Homebrew and an NVM prefix and Python from the system and Homebrew | a cold fetch and an offline start succeed for an `npx` server with `node` from Homebrew, nvm and the node.org installer; no Python in 4.0 |
 | Ubuntu AppArmor step | a CI job loads the documented profile with `apparmor_restrict_unprivileged_userns` still on, and the sandbox tests pass | n/a |
 
 ## References
