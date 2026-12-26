@@ -271,9 +271,10 @@ except that a docs-only one skips the image build.
 A **docs-only** pull request (every changed file under `docs/`, or a Markdown or text file at
 the repository root, with no root file deleted; `scripts/ci/changed-scope.sh`) skips clippy, feature combinations, Kani,
 formatting, audit, Helm/kind, the upgrade rehearsal and the smoke jobs. Every job that runs tests
-still runs (tests read the docs), but for the Windows test shards on a pull request into the
-release branch, as do hygiene, the secret scans, public claims, the release
-ledger and the file-size check. If that decision fails, everything runs.
+still runs (tests read the docs), as do hygiene, the secret scans, public claims, the release
+ledger and the file-size check. The one exception is the Windows test shards: on a pull request
+into the release branch they follow their own decision (**Heavy checks on pull requests** below).
+If the docs-only decision fails, everything runs.
 Maintainer `throwaway/` branches (red-first and mutation-proof runs, never merged) run only the
 test suite (`Tests (throwaway)`), on a hosted runner until the project's own arm64 runner is
 registered, then on that runner; see `scripts/ci/trusted-runner/`.

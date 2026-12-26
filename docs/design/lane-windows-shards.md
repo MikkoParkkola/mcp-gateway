@@ -65,8 +65,8 @@ matches rules 1, 3 and 4.
   fork. A decision that failed, was skipped or never came runs the shards. The two jobs
   share one anchored expression, which also keeps today's guard, so throwaway heads and
   release-line pushes keep skipping.
-- The anchors the two jobs share today move to the jobs that stay: `windows-lib-build` and
-  `linux-lib-union`. Neither job's condition changes.
+- `windows-lib-build` and `linux-lib-union`, which shared an anchor with the two jobs, spell
+  their conditions out. Neither job's condition changes.
 - `Windows check` needs `scope`, lists it in `ROLLUP_EXPECTS`, and accepts skipped shards
   through the existing `--allow-skipped` under the same three conditions. Clippy and the
   exe build have no such allowance.
