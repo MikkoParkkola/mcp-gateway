@@ -288,7 +288,7 @@ async fn watch<T, E: Into<BoxError>>(
             (error, cause)
         }
         None => {
-            let cause = "no answer in 3 seconds";
+            let cause = "handshake not finished in 3 seconds";
             let error = io::Error::new(io::ErrorKind::TimedOut, cause);
             (error.into(), cause.to_owned())
         }
