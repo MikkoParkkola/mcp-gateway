@@ -29,10 +29,12 @@ static AUTH_SCHEME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)\b(bearer|basic)\s+[^\s"',;]+"#).expect("valid"));
 /// A secret-named key's value, in env (`K=v`), YAML (`k: v`) and JSON
 /// (`"k": "v"`, `{'k': 'v'}`) forms. A quoted value runs to its unescaped
-/// closing quote.
+/// closing quote. Two words are left out on purpose. `private`: `key` already
+/// covers `PRIVATE_KEY`, so it would mostly hide lines like `private: true`.
+/// `cert`: a certificate is public, and it would hide why one was refused.
 static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)([a-z0-9_.-]*(?:key|secret|token|passw(?:or)?d|passphrase|pwd|credential|auth|seed)[a-z0-9_.-]*)(["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;}&]+)"#,
+        r#"(?i)([a-z0-9_.-]*(?:key|secret|token|passw(?:or)?d|passphrase|pwd|credential|auth|seed|salt)[a-z0-9_.-]*)(["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;}&]+)"#,
     )
     .expect("valid")
 });
@@ -48,6 +50,14 @@ static LONG_TOKEN: LazyLock<Regex> =
 /// by [`captured_line`].
 static BASE64_RUN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/]{40,}={0,2}").expect("valid"));
+/// A padded run in either base64 alphabet, which needs no digit:
+/// [`mask_padded`] decides. The alphabets stay apart, so a URL's slashes never
+/// join a URL-safe key. Without padding a digit stays required, since a long
+/// class name looks the same.
+static PADDED_RUN: LazyLock<Regex> = LazyLock::new(|| {
+    // invariant: a constant pattern of plain character classes always compiles.
+    Regex::new(r"[A-Za-z0-9+/]{38,}={1,2}|[A-Za-z0-9_-]{38,}={1,2}").expect("valid")
+});
 #[cfg(feature = "firewall")]
 static REDACTOR: LazyLock<crate::security::firewall::redactor::Redactor> =
     LazyLock::new(crate::security::firewall::redactor::Redactor::new);
@@ -108,6 +118,11 @@ fn mask(line: &str) -> String {
     let line = URL_USERINFO.replace_all(&line, format!("${{1}}{MASK}@"));
     let line = AUTH_SCHEME.replace_all(&line, format!("${{1}} {MASK}"));
     let line = SECRET_VALUE.replace_all(&line, format!("${{1}}${{2}}{MASK}"));
+    let line = PADDED_RUN.replace_all(&line, |run: &regex::Captures<'_>| {
+        run.get(0).map_or_else(String::new, |run| {
+            mask_padded(run.as_str(), &line[run.end()..])
+        })
+    });
     let line = BASE64_RUN.replace_all(&line, |run: &regex::Captures<'_>| {
         let run = &run[0];
         let cue = run.contains('+') || run.ends_with('=');
@@ -120,6 +135,37 @@ fn mask(line: &str) -> String {
     LONG_TOKEN
         .replace_all(&line, |run: &regex::Captures<'_>| mask_mixed(&run[0]))
         .into_owned()
+}
+
+/// `run` with its padded key masked, `rest` being the line after it. A `/`
+/// belongs to standard base64 and to a URL path alike, so the key is the
+/// longest part from the start or after a slash that has a key's length.
+fn mask_padded(run: &str, rest: &str) -> String {
+    let key = std::iter::once(0)
+        .chain(run.match_indices('/').map(|(slash, _)| slash + 1))
+        .find(|&start| is_padded_key(&run[start..]));
+    match key {
+        Some(start) if token_ends(rest) => format!("{}{MASK}", &run[..start]),
+        _ => run.to_string(),
+    }
+}
+
+/// Whether a token is over where `rest` begins, past any quote or sentence
+/// mark. If not, the `=` before `rest` led to a value and is no padding.
+fn token_ends(rest: &str) -> bool {
+    rest.trim_start_matches(['"', '\'', '`', '\\', '.', ':'])
+        .chars()
+        .next()
+        .is_none_or(|c| c.is_whitespace() || ",;)]}<>&|".contains(c))
+}
+
+/// Whether a padded run is whole base64 of 40 characters or more. Both cases
+/// are asked for, so a long variable name before its `=` stays readable.
+fn is_padded_key(run: &str) -> bool {
+    run.len() >= 40
+        && run.len().is_multiple_of(4)
+        && run.bytes().any(|b| b.is_ascii_uppercase())
+        && run.bytes().any(|b| b.is_ascii_lowercase())
 }
 
 /// Only a run holding both a letter and a digit is masked.
