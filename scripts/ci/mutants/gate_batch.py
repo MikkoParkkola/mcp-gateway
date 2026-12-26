@@ -37,7 +37,7 @@ import run_mutants as rm
 
 GATE_RE = re.compile(r"^refs/heads/throwaway/mutants-gate-(trial-)?[0-9]+$")
 RESULT_RE = re.compile(r"^gate-s[0-9]+-a[0-9]+$")
-# Rows per job: about 28 min each on a hosted runner (2026-11-26), under the 360-minute job limit.
+# Rows per job: 3 to 5 min per build on a hosted runner (run 51995165273, two rows); the job limit is 360 min.
 SHARD_ROWS = 6
 # judge's exit when every row is RED but the run is not on its first attempt: no pass until the earlier logs are read.
 READ_LOGS = 3
