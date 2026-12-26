@@ -5,7 +5,7 @@
 
 use tokio_util::sync::CancellationToken;
 
-use super::fixture::{Rig, Server, approve, opening};
+use super::fixture::{GOOGLE, Rig, Server, approve, opening};
 
 type Login = tokio::task::JoinHandle<crate::Result<String>>;
 
@@ -50,6 +50,38 @@ async fn a_first_sign_in_open_during_removal_saves_nothing() {
     let server = Server::new("late-first").await;
     assert!(server.stored().is_none());
     removed_under_an_open_sign_in(&server).await;
+}
+
+/// A terminal login cannot know what else uses Google, so it asks nothing and
+/// says so to the person who just signed in.
+#[tokio::test]
+async fn a_google_sign_in_that_ends_after_removal_tells_the_person_at_the_terminal() {
+    let server = Server::google("late-google", "client-one").await;
+    let rig = Rig::new(&[&server]).await;
+    let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let (client, mut links) = opening(server.client());
+    let client = client.with_tell(move |sentence: &str| {
+        let _ = tell.send(sentence.to_owned());
+    });
+    let login = tokio::spawn(async move {
+        client
+            .authorize_until(&CancellationToken::new(), None)
+            .await
+    });
+    let link = links.recv().await.expect("a link opens");
+    rig.delete(server.name).await.assert_removed();
+    approve(&link, GOOGLE).await;
+    let ended = login.await.expect("the sign-in ends");
+    assert!(ended.is_err(), "the late sign-in reported success");
+    assert!(server.stored().is_none(), "the late sign-in was saved");
+    assert!(server.provider.revoked().is_empty(), "Google was asked");
+    let sentence = told.recv().await.expect("the person is told");
+    assert!(sentence.contains("Google was not asked"), "{sentence}");
+    assert!(
+        sentence.contains("myaccount.google.com/connections"),
+        "{sentence}"
+    );
+    assert!(told.recv().await.is_none(), "told more than once");
 }
 
 /// The dashboard's own sign-in, its tokens bought and waiting for the

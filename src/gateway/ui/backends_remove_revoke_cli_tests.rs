@@ -29,7 +29,8 @@ async fn remove(server: &Server, path: &std::path::Path, mode: RewriteMode) {
         CommentLoss::Refuse,
         Consent::Given,
         mode,
-    );
+    )
+    .await;
     assert_eq!(code, ExitCode::SUCCESS, "remove should succeed");
     let left = std::fs::read_to_string(path).expect("config reads");
     let named = left.contains(server.name);
