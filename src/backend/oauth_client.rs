@@ -182,6 +182,10 @@ impl Backend {
         if let Some(client) = self.sign_in.installed_client.lock().clone() {
             return Ok(client);
         }
+        #[cfg(test)]
+        if let Some(client) = CLIENT_BY_NAME.lock().get(&self.name).cloned() {
+            return Ok(client);
+        }
         let crate::config::TransportConfig::Http { http_url, .. } = &self.config.transport else {
             return Err(Error::Config(format!(
                 "backend '{}' has no HTTP endpoint to sign in to",
@@ -207,8 +211,22 @@ impl Backend {
     }
 }
 
+/// Test-only: the client a server of this name signs in with, for a row whose
+/// command builds its own [`Backend`].
+#[cfg(all(test, feature = "webui"))]
+static CLIENT_BY_NAME: parking_lot::Mutex<std::collections::BTreeMap<String, Arc<OAuthClient>>> =
+    parking_lot::Mutex::new(std::collections::BTreeMap::new());
+
 #[cfg(all(test, feature = "webui"))]
 impl Backend {
+    /// Test-only: as [`Self::install_oauth_client_for_test`], for any later
+    /// backend called `name`; names are unique to a row.
+    pub(crate) fn install_named_client_for_test(name: &str, client: OAuthClient) {
+        CLIENT_BY_NAME
+            .lock()
+            .insert(name.to_owned(), Arc::new(client));
+    }
+
     /// Test-only: the OAuth client the sign-in flow uses, in place of the one
     /// a start would build.
     pub(crate) fn install_oauth_client_for_test(&self, client: OAuthClient) {

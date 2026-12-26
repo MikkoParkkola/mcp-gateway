@@ -1,0 +1,378 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Removing a server ends its sign-in: the token file is deleted and the
+//! provider is asked to end the access, refresh token first. Every row goes
+//! through `DELETE /ui/api/backends/{name}`.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+#[path = "backends_remove_revoke_cli_tests.rs"]
+mod cli_tests;
+#[path = "backends_remove_revoke_fixture.rs"]
+mod fixture;
+#[path = "backends_remove_revoke_google_tests.rs"]
+mod google_tests;
+#[path = "backends_remove_revoke_signin_tests.rs"]
+mod signin_tests;
+
+use fixture::{ACCESS, Answer, CLIENT, REFRESH, Rig, Server, opening, store};
+
+/// What the answer says when the token file could not be deleted or found.
+const STILL_HERE: &str = "The token is still on the gateway's machine";
+
+fn both() -> Vec<String> {
+    vec![REFRESH.to_owned(), ACCESS.to_owned()]
+}
+
+/// `row` on a runtime of its own, with everything it logs.
+fn logged<T>(row: impl std::future::Future<Output = T>) -> (T, String) {
+    crate::test_log_capture::capture_at(tracing::Level::INFO, || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(row)
+    })
+}
+
+#[tokio::test]
+async fn removing_a_server_deletes_its_token_file() {
+    let server = Server::new("rm-deletes").await;
+    server.sign_in();
+    let rig = Rig::new(&[&server]).await;
+    let reply = rig.delete(server.name).await;
+    reply.assert_removed();
+    assert!(!rig.configured(server.name));
+    assert!(!server.token_path().exists(), "the token file stayed");
+}
+
+#[tokio::test]
+async fn removing_a_server_revokes_refresh_then_access() {
+    let server = Server::new("rm-revokes").await;
+    server.sign_in();
+    let rig = Rig::new(&[&server]).await;
+    let reply = rig.delete(server.name).await;
+    reply.assert_removed();
+    assert_eq!(server.provider.tokens(), both());
+    let forms = server.provider.revoked();
+    assert_eq!(forms[0]["token_type_hint"], "refresh_token");
+    assert_eq!(forms[1]["token_type_hint"], "access_token");
+    assert_eq!(forms[0]["client_id"], CLIENT);
+    assert!(!forms[0].contains_key("grant_type") && !forms[0].contains_key("resource"));
+    assert!(
+        reply.note().contains("access at the provider has ended"),
+        "{}",
+        reply.body
+    );
+}
+
+#[tokio::test]
+async fn a_failed_revoke_still_removes_the_token() {
+    let server = Server::new("rm-refused").await;
+    server.sign_in();
+    server.provider.answer(Answer::Refuse);
+    let rig = Rig::new(&[&server]).await;
+    let reply = rig.delete(server.name).await;
+    reply.assert_removed();
+    assert_eq!(server.provider.tokens(), both(), "both tokens are tried");
+    assert!(!server.token_path().exists(), "the token file stayed");
+    assert!(reply.note().contains("did not confirm"), "{}", reply.body);
+}
+
+#[test]
+fn a_server_without_revocation_is_removed_and_logged() {
+    let ((), log) = logged(async {
+        let server = Server::new("rm-unsupported").await;
+        server.sign_in();
+        server.provider.advertise(None);
+        let rig = Rig::new(&[&server]).await;
+        rig.delete(server.name).await.assert_removed();
+        assert!(!server.token_path().exists(), "the token file stayed");
+        assert!(server.provider.revoked().is_empty());
+    });
+    assert!(log.contains("no revocation endpoint"), "{log}");
+}
+
+#[tokio::test]
+async fn a_revoke_redirect_is_not_followed() {
+    let server = Server::new("rm-redirect").await;
+    server.sign_in();
+    server.provider.answer(Answer::Redirect);
+    let rig = Rig::new(&[&server]).await;
+    let reply = rig.delete(server.name).await;
+    reply.assert_removed();
+    assert_eq!(server.provider.tokens(), both());
+    assert_eq!(server.provider.redirected(), 0, "the redirect was followed");
+    assert!(reply.note().contains("did not confirm"), "{}", reply.body);
+}
+
+/// Wait for revocation request `n`; an answer that comes first is a failure.
+async fn revoke_before_answer(
+    server: &Server,
+    n: usize,
+    removal: &mut tokio::task::JoinHandle<fixture::Reply>,
+) {
+    tokio::select! {
+        biased;
+        () = server.provider.saw_revokes(n) => {}
+        reply = removal => panic!("answered before revocation request {n}: {reply:?}"),
+    }
+}
+
+/// Each request gives up 10 s after it was sent, so two steps of 10 s end
+/// the removal, and the second token is still tried after the first timeout.
+#[tokio::test]
+async fn a_revoke_that_never_answers_does_not_block_removal() {
+    let server = Server::new("rm-never").await;
+    server.sign_in();
+    server.provider.answer(Answer::Never);
+    let rig = Rig::new(&[&server]).await;
+    let mut removal = tokio::spawn(rig.delete(server.name));
+    for n in [1, 2] {
+        revoke_before_answer(&server, n, &mut removal).await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(10)).await;
+        tokio::time::resume();
+    }
+    let reply = removal.await.expect("the removal answers");
+    reply.assert_removed();
+    assert_eq!(server.provider.tokens(), both());
+    assert!(!server.token_path().exists());
+}
+
+/// The provider double is a private host; its revocation endpoint shares the
+/// token endpoint's host, which already receives the refresh token.
+#[tokio::test]
+async fn a_private_revocation_host_that_is_the_token_host_is_used() {
+    let server = Server::new("rm-same-host").await;
+    server.sign_in();
+    let rig = Rig::new(&[&server]).await;
+    rig.delete(server.name).await.assert_removed();
+    assert_eq!(server.provider.tokens(), both());
+}
+
+#[test]
+fn a_private_revocation_host_that_is_not_the_token_host_is_skipped_and_logged() {
+    let ((), log) = logged(async {
+        let server = Server::new("rm-other-host").await;
+        server.sign_in();
+        let elsewhere = server.provider.base.replace("127.0.0.1", "localhost");
+        server
+            .provider
+            .advertise(Some(&format!("{elsewhere}/revoke")));
+        let rig = Rig::new(&[&server]).await;
+        rig.delete(server.name).await.assert_removed();
+        assert!(!server.token_path().exists(), "the token file stayed");
+        assert!(server.provider.revoked().is_empty(), "a token was sent");
+    });
+    assert!(log.contains("revocation skipped"), "{log}");
+}
+
+/// The credential is held elsewhere until the browser is gone, so the drop
+/// lands after the config write and before the delete.
+#[tokio::test]
+async fn a_request_dropped_after_the_config_write_still_deletes_the_token_file() {
+    let server = Server::new("rm-dropped").await;
+    server.sign_in();
+    let rig = Rig::new(&[&server]).await;
+    let held = server.hold_lock().await;
+    let removal = tokio::spawn(rig.delete(server.name));
+    let gone = crate::test_wait::HANG_BOUND;
+    tokio::time::timeout(gone, async {
+        while rig.configured(server.name) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the config write lands");
+    removal.abort();
+    let _ = removal.await;
+    drop(held);
+    tokio::time::pause();
+    let deleted = tokio::time::timeout(Duration::from_secs(90), async {
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        while server.token_path().exists() {
+            tick.tick().await;
+        }
+    })
+    .await;
+    assert!(deleted.is_ok(), "the token file stayed");
+}
+
+#[test]
+fn no_token_in_logs_or_answer() {
+    const SECRET: &str = "client-secret-41f0";
+    for answer in [Answer::Ok, Answer::Refuse] {
+        let (reply, log) = logged(async {
+            let server = Server::new("rm-secrecy").await.with_secret(SECRET);
+            server.sign_in();
+            server.provider.answer(answer);
+            let rig = Rig::new(&[&server]).await;
+            let reply = rig.delete(server.name).await;
+            reply.assert_removed();
+            assert_eq!(server.provider.tokens(), both());
+            reply
+        });
+        for secret in [REFRESH, ACCESS, SECRET, "body-never-logged"] {
+            assert!(!log.contains(secret), "{secret} in the log");
+            assert!(!reply.body.contains(secret), "{secret} in the answer");
+        }
+    }
+}
+
+/// Discovery fails, so the file's name cannot be worked out.
+#[tokio::test]
+async fn removal_says_when_the_token_could_not_be_found() {
+    let mut server = Server::new("rm-not-found").await;
+    // A port nobody listens on: bound, read, and closed again.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    server.provider.base = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    server.sign_in();
+    let kept = server.token_path();
+    let rig = Rig::new(&[&server]).await;
+    let reply = rig.delete(server.name).await;
+    reply.assert_removed();
+    assert!(kept.exists());
+    assert!(
+        reply.note().contains("could not be found") && reply.note().contains(STILL_HERE),
+        "{}",
+        reply.body
+    );
+}
+
+#[tokio::test]
+async fn removing_a_disabled_server_deletes_and_revokes() {
+    let server = Server::new("rm-disabled").await.disabled();
+    server.sign_in();
+    let rig = Rig::new(&[&server]).await;
+    rig.delete(server.name).await.assert_removed();
+    assert!(!server.token_path().exists(), "the token file stayed");
+    assert_eq!(server.provider.tokens(), both());
+}
+
+#[tokio::test]
+async fn the_revoke_carries_the_configured_client_secret() {
+    let server = Server::new("rm-secret").await.with_secret("s3-configured");
+    server.sign_in();
+    let rig = Rig::new(&[&server]).await;
+    rig.delete(server.name).await.assert_removed();
+    let forms = server.provider.revoked();
+    assert_eq!(forms.len(), 2, "both tokens are sent");
+    for form in forms {
+        assert_eq!(form["client_id"], CLIENT);
+        assert_eq!(form["client_secret"], "s3-configured");
+    }
+}
+
+#[tokio::test]
+async fn the_revoke_of_a_registered_client_sends_its_stored_id_and_no_secret() {
+    let server = Server::new("rm-registered").await.registered_client();
+    server.sign_in();
+    store()
+        .save_client_id(&server.key(), &server.resource(), "registered-77")
+        .expect("the id saves");
+    let rig = Rig::new(&[&server]).await;
+    rig.delete(server.name).await.assert_removed();
+    let forms = server.provider.revoked();
+    assert_eq!(forms.len(), 2, "both tokens are sent");
+    for form in forms {
+        assert_eq!(form["client_id"], "registered-77");
+        assert!(!form.contains_key("client_secret"));
+    }
+}
+
+/// A client that already holds the token in memory rereads the file at its
+/// next use, so it has nothing left to send.
+#[tokio::test]
+async fn a_removed_server_stops_using_its_cached_token() {
+    let server = Server::new("rm-cached").await;
+    server.sign_in();
+    let rig = Rig::new(&[&server]).await;
+    let running = rig.backend(server.name).sign_in_client().await;
+    let running = Arc::into_inner(running.expect("a running client")).expect("held once");
+    let (running, mut links) = opening(running);
+    assert_eq!(running.get_token().await.expect("held"), ACCESS);
+    rig.delete(server.name).await.assert_removed();
+    // With nothing held it asks for a sign-in instead of answering.
+    tokio::select! {
+        biased;
+        token = running.get_token() => {
+            panic!("the removed server still answers: {:?}", token.is_ok())
+        }
+        link = links.recv() => assert!(link.is_some()),
+    }
+}
+
+#[tokio::test]
+async fn removal_waits_for_a_running_refresh_and_revokes_the_new_token() {
+    let server = Server::new("rm-refreshing").await;
+    server.sign_in();
+    let mut expired = server.stored().expect("saved");
+    expired.expires_at = Some(1);
+    store()
+        .save(&server.key(), &server.resource(), &expired)
+        .expect("the expired token saves");
+    let rig = Rig::new(&[&server]).await;
+    let running = rig.backend(server.name).sign_in_client().await;
+    let running = running.expect("a running client");
+    let open = server.provider.hold_tokens().await;
+    let refresh = tokio::spawn(async move { running.get_token().await });
+    server.provider.saw_exchange().await;
+    let removal = tokio::spawn(rig.delete(server.name));
+    tokio::time::timeout(crate::test_wait::HANG_BOUND, async {
+        while rig.configured(server.name) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the config write lands");
+    drop(open);
+    let _ = refresh.await.expect("the refresh ends");
+    removal.await.expect("it answers").assert_removed();
+    assert!(server.stored().is_none(), "the token file stayed");
+    assert_eq!(server.provider.tokens(), ["refresh-fresh", "access-fresh"]);
+}
+
+/// The credential stays held past the lock limit: the file stays, and the
+/// answer says so.
+#[tokio::test]
+async fn removal_says_when_the_lock_stayed_busy() {
+    let server = Server::google("rm-busy", "busy-client").await;
+    server.sign_in();
+    let rig = Rig::new(&[&server]).await;
+    let _held = server.hold_lock().await;
+    tokio::time::pause();
+    let reply = rig.delete(server.name).await;
+    reply.assert_removed();
+    assert!(server.token_path().exists());
+    assert!(reply.note().contains(STILL_HERE), "{}", reply.body);
+    assert!(server.provider.revoked().is_empty());
+}
+
+/// Guard: a removal that is refused changes nothing.
+#[tokio::test]
+async fn a_refused_removal_keeps_the_token() {
+    let server = Server::new("rm-kept").await;
+    server.sign_in();
+    let rig = Rig::new(&[&server]).await;
+    let reply = rig.delete("rm-no-such-server").await;
+    assert_eq!(reply.status, axum::http::StatusCode::NOT_FOUND);
+    assert!(server.stored().is_some());
+    assert!(server.provider.revoked().is_empty());
+}
+
+/// Guard: a server dropped by editing the file keeps its sign-in, since a
+/// typo or a short disable must not cost one.
+#[tokio::test]
+async fn a_reload_that_drops_a_server_keeps_its_token() {
+    let server = Server::new("rm-reload").await;
+    server.sign_in();
+    let rig = Rig::new(&[&server]).await;
+    rig.write_config("secrets:\n  store: files\nbackends: {}\n");
+    rig.ctx.reload().await.expect("the reload applies");
+    assert!(!rig.running(server.name));
+    assert!(server.stored().is_some());
+    assert!(server.provider.revoked().is_empty());
+}

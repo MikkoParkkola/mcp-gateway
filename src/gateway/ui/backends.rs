@@ -514,6 +514,11 @@ mod audit_tests;
 
 #[cfg(tp3)]
 #[cfg(test)]
+#[path = "backends_remove_revoke_tests.rs"]
+mod remove_revoke_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
 #[path = "backends_secret_slot_tests.rs"]
 pub(super) mod secret_slot_tests;
 

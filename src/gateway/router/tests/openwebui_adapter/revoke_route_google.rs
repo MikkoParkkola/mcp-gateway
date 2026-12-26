@@ -93,9 +93,42 @@ async fn two_owners(bob: Seed) -> Gateway {
     .await
 }
 
-/// A disconnect that left Google alone says so, whatever the reason.
-fn not_sent_body() -> Value {
-    revoked_body("not_sent")
+/// A disconnect that left Google alone says so, whatever the reason, and
+/// names the place where the person can end the access.
+fn assert_not_sent(status: StatusCode, mut body: Value) {
+    let note = body
+        .as_object_mut()
+        .and_then(|fields| fields.remove("note"));
+    assert_eq!((status, body), (StatusCode::OK, revoked_body("not_sent")));
+    let note = note.as_ref().and_then(Value::as_str).unwrap_or_default();
+    assert!(note.contains("Google was not asked"), "note: {note:?}");
+    assert!(note.contains("myaccount.google.com/connections"), "{note}");
+}
+
+/// A server that signs in with OAuth may be Google's until its provider has
+/// been read, so the only Google account is not revoked beside it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_is_not_revoked_while_a_google_server_is_configured() {
+    // GIVEN
+    let seeds = [(gkey("alice"), grant("alice"), Seed::Connected)];
+    let gw = google_gateway(GOOGLE_ISSUER, &seeds).await;
+    let config = serde_json::json!({
+        "http_url": "https://mail.fixture.test/mcp",
+        "oauth": {"enabled": true},
+    });
+    let server = crate::backend::Backend::new(
+        "google-server",
+        serde_json::from_value(config).expect("a server config"),
+        &crate::config::FailsafeConfig::default(),
+        std::time::Duration::from_secs(60),
+    );
+    assert!(gw.state.backends.register(Arc::new(server)));
+    // WHEN
+    let (status, body) = delete(&gw, Some("alice"), ACCOUNT).await;
+    // THEN
+    assert_not_sent(status, body);
+    assert!(gw.fixture.received().is_empty(), "no request to /revoke");
+    assert_eq!(gw.fixture.state(&gkey("alice")).await, "revoked");
 }
 
 /// Another owner is connected: Alice's tokens are removed here and Google is
@@ -107,7 +140,7 @@ async fn google_disconnect_with_another_owner_connected_sends_nothing() {
     // WHEN
     let (status, body) = delete(&gw, Some("alice"), ACCOUNT).await;
     // THEN
-    assert_eq!((status, body), (StatusCode::OK, not_sent_body()));
+    assert_not_sent(status, body);
     assert!(gw.fixture.received().is_empty(), "no request to /revoke");
     assert_eq!(gw.fixture.state(&gkey("alice")).await, "revoked");
     assert_eq!(gw.fixture.state(&gkey("bob")).await, "connected");
@@ -121,7 +154,7 @@ async fn google_disconnect_with_a_reconnect_required_sibling_sends_nothing() {
     // WHEN
     let (status, body) = delete(&gw, Some("alice"), ACCOUNT).await;
     // THEN
-    assert_eq!((status, body), (StatusCode::OK, not_sent_body()));
+    assert_not_sent(status, body);
     assert!(gw.fixture.received().is_empty(), "no request to /revoke");
 }
 
@@ -199,7 +232,7 @@ async fn google_issuer_under_another_label_still_withholds_beside_another_owner(
     // WHEN
     let (status, body) = delete(&gw, Some("alice"), ACCOUNT).await;
     // THEN
-    assert_eq!((status, body), (StatusCode::OK, not_sent_body()));
+    assert_not_sent(status, body);
     assert!(gw.fixture.received().is_empty(), "no request to /revoke");
 }
 

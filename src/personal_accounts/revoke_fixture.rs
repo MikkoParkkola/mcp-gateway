@@ -133,7 +133,8 @@ impl SecretSource for FixedSecret {
     }
 }
 
-/// Whether the managed descriptor configures a `revocation_endpoint`.
+/// Whether the provider has a revocation endpoint: the metadata names it and
+/// the managed descriptor configures it, or neither does.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RevocationEndpoint {
     Configured,
@@ -407,9 +408,13 @@ impl RevokeFixture {
         };
         let method = flavour.pkce_method();
         let named = flavour.issuer();
+        let advertised = match endpoint {
+            RevocationEndpoint::Configured => format!(r#""revocation_endpoint":"{REVOKE_URL}","#),
+            RevocationEndpoint::Absent => String::new(),
+        };
         let metadata = format!(
             r#"{{"issuer":"{named}","authorization_endpoint":"{ISSUER}/authorize",
-                "token_endpoint":"{ISSUER}/token","revocation_endpoint":"{REVOKE_URL}",
+                "token_endpoint":"{ISSUER}/token",{advertised}
                 "code_challenge_methods_supported":["{method}"]{jwks_field}}}"#
         );
         let descriptors: BTreeMap<String, AccountDescriptor> = account_ids

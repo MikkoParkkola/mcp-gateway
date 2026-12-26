@@ -579,14 +579,33 @@ async fn a_failed_revocation_request_logs_no_request_material() {
     }
 }
 
-/// A revocation endpoint the operator did not configure was never bound at
-/// bootstrap, so even when the metadata advertises one it receives neither the
-/// token nor the client secret.
+/// The endpoint the issuer's own metadata lists is used when the operator
+/// configured none.
 #[tokio::test]
-async fn revoke_without_a_configured_endpoint_is_unsupported_and_sends_nothing() {
+async fn revoke_uses_an_advertised_endpoint_the_operator_did_not_configure() {
     let mut d = descriptor(GOOGLE_ISSUER, RESOURCE, false);
     d.revocation_endpoint = None;
     let http = TraceHttp::new(vec![(GOOGLE_RFC8414, ok(&google_doc()))], ok(""));
+    let (trace, provider) = expect_bootstrap(vec![("workspace", d)], http, NOW).await;
+
+    let revoked = provider
+        .revoke_token("workspace", REFRESH_TOKEN, TokenTypeHint::RefreshToken)
+        .await;
+
+    assert_eq!(revoked, ProviderRevocation::Confirmed);
+    let calls = trace.token_calls();
+    assert_eq!(calls.len(), 1, "one request");
+    assert_eq!(calls[0].0, GOOGLE_REVOKE);
+}
+
+/// With no endpoint configured or listed, nothing is sent and no client
+/// secret is read.
+#[tokio::test]
+async fn revoke_without_an_advertised_endpoint_is_unsupported_and_sends_nothing() {
+    let mut d = descriptor(GOOGLE_ISSUER, RESOURCE, false);
+    d.revocation_endpoint = None;
+    let unlisted = google_doc().replace("\"revocation_endpoint\"", "\"other_endpoint\"");
+    let http = TraceHttp::new(vec![(GOOGLE_RFC8414, ok(&unlisted))], ok(""));
     let (trace, provider) = expect_bootstrap(vec![("workspace", d)], http, NOW).await;
 
     let revoked = provider
