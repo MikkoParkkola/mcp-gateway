@@ -43,6 +43,17 @@ jobs:
             done
             return 1
           }
+          # one real call to a server that the service starts with npx
+          memory() {
+            local reply
+            for _ in {1..30}; do
+              reply=$(curl -s localhost:39400/mcp -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"gateway_invoke","arguments":{"server":"memory","tool":"read_graph","arguments":{}}}}' || true)
+              if grep -q entities <<< "$reply" && ! grep -q '"isError":true' <<< "$reply"; then echo "RESULT memory answers"; return 0; fi
+              sleep 2
+            done
+            echo "RESULT memory does not answer: $reply"
+            return 1
+          }
           ids() { sudo stat -c '%i %a %U %n' $home $home/.mcp-gateway/tasks $home/control-plane/audit.jsonl; }
 
           fence ini 1 | tail -n +2 | diff - deploy/single-node/mcp-gateway.service
@@ -54,6 +65,7 @@ jobs:
           sudo ls -lAR /etc/mcp-gateway
           sudo ls -lA $home
           up
+          memory
           sudo test -d /etc/mcp-gateway/capabilities
           if sudo grep store_dir /etc/mcp-gateway/gateway.yaml; then exit 1; fi
           old=$(ids)
@@ -70,6 +82,8 @@ jobs:
           bash -ex second.sh
           up
           [[ $(ids) == "$old" && ~mcp-gateway == "$home" ]]
+          memory
+          sudo journalctl -u mcp-gateway --no-pager | grep -E 'exited before initialize|Failed to watch|Warm-started' || true
 
       # Reports only: which commands, run once by hand, stop the next service start?
       - name: Commands by hand before a start
@@ -99,6 +113,7 @@ jobs:
           after mcp-gateway $gw doctor --config $conf
           after root $gw doctor --config $conf
           after mcp-gateway $gw --config $conf
+          after mcp-gateway env -C /etc/mcp-gateway $gw --config $conf
           after root $gw --config $conf
           after mcp-gateway $gw add probe --url https://example.com/mcp --config $conf
           after root $gw add probe2 --url https://example.com/mcp --config $conf
