@@ -54,6 +54,7 @@ use super::{
 };
 use crate::gateway::oauth::GatewayKeyPair;
 use crate::key_server::oidc::VerifiedIdentity;
+use crate::outgoing_tls::{OutgoingTls, Roots};
 use crate::security::safe_reqwest_message;
 
 /// RFC 8693 §2.1 grant type identifier.
@@ -395,12 +396,17 @@ impl TokenExchangeStrategy {
 ///
 /// It follows no redirect: see [`token_exchange_redirect_policy`].
 fn default_http_client() -> reqwest::Client {
-    crate::debug_trust_roots::extra_roots(reqwest::Client::builder())
-        .https_only(true)
-        .timeout(std::time::Duration::from_secs(10))
-        .redirect(token_exchange_redirect_policy())
-        .build()
-        .expect("failed to build HTTPS-only token-exchange HTTP client (TLS backend init)")
+    crate::outgoing_tls::client_builder(OutgoingTls {
+        roots: Roots::SystemPlus(crate::debug_trust_roots::extra_roots()),
+        client_identity: None,
+    })
+    // invariant: only TLS backend initialisation, or a debug build's unusable test root, can fail this
+    .expect("failed to set up TLS for the token-exchange HTTP client")
+    .https_only(true)
+    .timeout(std::time::Duration::from_secs(10))
+    .redirect(token_exchange_redirect_policy())
+    .build()
+    .expect("failed to build HTTPS-only token-exchange HTTP client (TLS backend init)")
 }
 
 /// A token endpoint has no reason to redirect, and following a 307/308 would

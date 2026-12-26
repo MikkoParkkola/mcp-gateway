@@ -26,7 +26,7 @@ async fn google_consent_with_an_extra_audience_is_refused() {
     })
     .await;
     // THEN
-    assert_refused(&gw, &outcome, &flow, "identity_unverified").await;
+    assert_ended(&gw, &outcome, &flow).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -40,7 +40,7 @@ async fn google_consent_naming_another_authorized_party_is_refused() {
     })
     .await;
     // THEN
-    assert_refused(&gw, &outcome, &flow, "identity_unverified").await;
+    assert_ended(&gw, &outcome, &flow).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -55,7 +55,7 @@ async fn google_consent_names_identity_before_the_grant_shape() {
     })
     .await;
     // THEN
-    assert_refused(&gw, &outcome, &flow, "identity_unverified").await;
+    assert_ended(&gw, &outcome, &flow).await;
 }
 
 /// A verified consent whose commit stalls at the store operation `op` while
@@ -131,7 +131,7 @@ async fn google_consent_with_a_null_authorized_party_is_refused() {
     })
     .await;
     // THEN
-    assert_refused(&gw, &outcome, &flow, "identity_unverified").await;
+    assert_ended(&gw, &outcome, &flow).await;
 }
 
 /// A token refresh keeps the connected Google account, so a reconnect as

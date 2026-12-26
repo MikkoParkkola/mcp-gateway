@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use super::provider::{Clock, PersonalOAuthRefresh, ProviderHttp, SecretSource};
-use super::provider::{ProviderRevocation, TokenTypeHint};
+use super::provider::{ProviderRevocation, TokenTypeHint, post_form, revoke_tokens};
 use super::service::{AccountServiceError, CredentialReleaseObserver};
 use super::worker::{CustodyError, CustodyHandle};
 use super::{
@@ -45,17 +45,44 @@ impl std::fmt::Debug for RevocationMaterial {
     }
 }
 
+/// Whether another account or server of this gateway may depend on the same
+/// Google grant. Google ends a person's grant for every client of a Cloud
+/// project at once, so `Possible` holds a Google revoke back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GoogleElsewhere {
+    None,
+    Possible,
+}
+
+impl GoogleElsewhere {
+    pub(crate) fn possible_if(held: bool) -> Self {
+        if held { Self::Possible } else { Self::None }
+    }
+}
+
+/// What a person reads when a Google revoke was held back: one sentence for
+/// accounts, servers and the callback page.
+pub(crate) const GOOGLE_NOT_ASKED: &str = "Google was not asked to end this access, because Google \
+     would end it for every account and server here that uses the same Google project. The access \
+     may still be active. To end it, open myaccount.google.com/connections and remove this app; \
+     anything else here that uses it then has to sign in again.";
+
 impl RevocationMaterial {
     /// Moves the tokens out; the record's own copies are left empty.
     fn take_from(mut record: GrantRecord) -> Option<Self> {
+        let access = std::mem::take(&mut record.access_token);
+        Self::of_tokens(record.refresh_token.take(), access)
+    }
+
+    /// The tokens of one grant, refresh first; `None` when there are none.
+    pub(crate) fn of_tokens(refresh: Option<String>, access: String) -> Option<Self> {
         let mut tokens = Vec::with_capacity(2);
-        if let Some(refresh) = record.refresh_token.take().filter(|t| !t.is_empty()) {
+        if let Some(refresh) = refresh.filter(|t| !t.is_empty()) {
             tokens.push((
                 WipedBytes::new(refresh.into_bytes()),
                 TokenTypeHint::RefreshToken,
             ));
         }
-        let access = std::mem::take(&mut record.access_token);
         if !access.is_empty() {
             tokens.push((
                 WipedBytes::new(access.into_bytes()),
@@ -66,6 +93,69 @@ impl RevocationMaterial {
             tokens,
             sending: Sending::Send,
         })
+    }
+
+    /// This disconnect as `elsewhere` allows it: a Google revoke is held back
+    /// while a server of this gateway may use the same grant.
+    pub(crate) fn unless_google(self, family: ProviderFamily, elsewhere: GoogleElsewhere) -> Self {
+        if family == ProviderFamily::Google && elsewhere == GoogleElsewhere::Possible {
+            return Self::withheld(Some(self));
+        }
+        self
+    }
+
+    /// Each token and its hint, in send order. Their bytes are UTF-8 by
+    /// construction.
+    fn as_sent(&self) -> Vec<(&str, TokenTypeHint)> {
+        self.tokens
+            .iter()
+            .map(|(token, hint)| {
+                let token = std::str::from_utf8(token.expose_bytes()).unwrap_or_default();
+                (token, *hint)
+            })
+            .collect()
+    }
+
+    /// End an account's grant through `provider`; `None` when custody no longer
+    /// has one.
+    pub(super) async fn revoke_for_account<H: ProviderHttp, C: Clock, S: SecretSource>(
+        &self,
+        provider: Option<&PersonalOAuthRefresh<H, C, S>>,
+        account_id: &str,
+    ) -> ProviderOutcome {
+        if self.sending == Sending::Withhold {
+            return ProviderOutcome::NotSent;
+        }
+        let Some(provider) = provider else {
+            return ProviderOutcome::Failed;
+        };
+        provider
+            .revoke_each(account_id, &self.as_sent())
+            .await
+            .into()
+    }
+
+    /// End a server's grant at `endpoint` through the server's own `client`,
+    /// whose redirects are off.
+    pub(crate) async fn revoke_for_server(
+        &self,
+        name: &str,
+        client: &reqwest::Client,
+        endpoint: &str,
+        credentials: &[(String, String)],
+    ) -> ProviderOutcome {
+        if self.sending == Sending::Withhold {
+            tracing::info!(
+                name,
+                "provider revocation withheld: another account or server may hold a grant at the same Google project"
+            );
+            return ProviderOutcome::NotSent;
+        }
+        let post =
+            |form: Vec<(String, String)>| async move { post_form(client, endpoint, &form).await };
+        revoke_tokens(name, &self.as_sent(), credentials, post)
+            .await
+            .into()
     }
 
     /// The same disconnect with the provider left out: `held` is wiped now and
@@ -112,6 +202,16 @@ pub(crate) enum ProviderOutcome {
     /// The tokens are gone here and the provider was deliberately not asked,
     /// because another entry may depend on the provider's grant.
     NotSent,
+}
+
+impl From<ProviderRevocation> for ProviderOutcome {
+    fn from(answer: ProviderRevocation) -> Self {
+        match answer {
+            ProviderRevocation::Confirmed => Self::Confirmed,
+            ProviderRevocation::Failed => Self::Failed,
+            ProviderRevocation::Unsupported => Self::Unsupported,
+        }
+    }
 }
 
 impl ProviderOutcome {
@@ -278,23 +378,9 @@ where
         let Some(material) = material else {
             return ProviderOutcome::NotApplicable;
         };
-        if material.sending == Sending::Withhold {
-            return ProviderOutcome::NotSent;
-        }
-        let Ok(provider) = self.provider() else {
-            return ProviderOutcome::Failed;
-        };
-        let mut outcome = ProviderOutcome::Confirmed;
-        // Every token is attempted even after a failure: a dead refresh token
-        // says nothing about whether the access token is still live (R3-3).
-        for (token, hint) in &material.tokens {
-            let token = std::str::from_utf8(token.expose_bytes()).unwrap_or_default();
-            match provider.revoke_token(account_id, token, *hint).await {
-                ProviderRevocation::Confirmed => {}
-                ProviderRevocation::Unsupported => return ProviderOutcome::Unsupported,
-                ProviderRevocation::Failed => outcome = ProviderOutcome::Failed,
-            }
-        }
-        outcome
+        let provider = self.provider().ok();
+        material
+            .revoke_for_account(provider.as_deref(), account_id)
+            .await
     }
 }

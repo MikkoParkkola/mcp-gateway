@@ -496,6 +496,7 @@ async fn a_refused_candidate_ends_discovery_under_the_production_client() {
     let mut client = OAuthClient::with_destination(
         policy,
         crate::security::ssrf::pinned_client_builder_for(policy)
+            .unwrap()
             .build()
             .unwrap(),
         "prm-discovery".to_string(),

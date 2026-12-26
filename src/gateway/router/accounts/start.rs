@@ -15,6 +15,7 @@ use axum::response::{Html, IntoResponse, Response};
 use super::super::AppState;
 use super::bridge::{OwuiSessionBridge, Session};
 use crate::config::Config;
+use crate::key_server::email_trust::GoogleDomains;
 use crate::personal_accounts::{
     JourneyError, JourneyLimits, JourneyRefusal, JourneyService, JourneyStarted,
 };
@@ -114,7 +115,8 @@ pub(super) async fn start(
     let Ok((owner, _)) = super::own_key(&config, &identity, &account) else {
         return Page::Expired.into_response();
     };
-    match journeys.start(limits, id.clone(), owner).await {
+    let domains = GoogleDomains::of(&config.key_server);
+    match journeys.start(limits, id.clone(), owner, domains).await {
         Ok(Ok(started)) => redirect(&id, &started),
         Ok(Err(error)) => page_for(error).into_response(),
         Err(_) => Page::Unavailable.into_response(),

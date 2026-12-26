@@ -143,6 +143,7 @@ pub struct Registry {
 /// Pinned HTTP client for registry downloads with the SSRF redirect policy. (MIK-8660 seam)
 fn registry_client() -> crate::Result<reqwest::Client> {
     crate::security::ssrf::pinned_client_builder()
+        .map_err(|e| Error::Config(format!("Failed to build HTTP client: {e}")))?
         .timeout(std::time::Duration::from_secs(30))
         .redirect(crate::security::ssrf::ssrf_redirect_policy())
         .build()
