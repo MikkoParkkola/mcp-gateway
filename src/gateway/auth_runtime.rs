@@ -37,6 +37,8 @@ pub(crate) struct AuthRuntime {
     // ponytail: one entry per principal ever matched since start; a derived
     // principal adds one per rotation. Prune to the current table if it grows.
     last_used: DashMap<String, i64>,
+    /// The failed-login limit, so a reload never clears it either.
+    pub(super) failures: super::failure_limit::FailureLimit,
     /// The buckets' time origin. Without tokio's `test-util` feature (a
     /// dev-dependency only), `tokio::time::Instant::now()` is
     /// `std::time::Instant::now()` on every thread, so a deployment counts in
@@ -52,6 +54,7 @@ impl Default for AuthRuntime {
             buckets: DashMap::new(),
             breakers: DashMap::new(),
             last_used: DashMap::new(),
+            failures: super::failure_limit::FailureLimit::default(),
             anchor: Instant::now(),
         }
     }
