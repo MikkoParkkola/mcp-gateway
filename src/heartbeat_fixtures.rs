@@ -179,7 +179,10 @@ pub(crate) fn with(name: &str, value: &str) -> Snapshot {
 }
 
 pub(crate) fn test_client() -> reqwest::Client {
-    base_builder().build().expect("a test client")
+    base_builder(crate::outgoing_tls::OutgoingTls::system())
+        .expect("TLS")
+        .build()
+        .expect("a test client")
 }
 
 /// The runtime string for this host, written out (not built from the code's

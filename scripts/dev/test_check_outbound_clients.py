@@ -18,7 +18,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 SCRIPT = Path(__file__).resolve().parent / "check-outbound-clients.py"
-CLIENT = "fn get() { let _c = reqwest::Client::builder(); }\n"
+CLIENT = "fn get() { let _c = crate::outgoing_tls::client_builder(tls); }\n"
 
 
 def load(root: Path):
@@ -49,19 +49,23 @@ BASE = {
     "src/lib.rs": "mod fetch;\n#[cfg(test)]\nmod fetch_tests;\n",
     "src/fetch.rs": CLIENT,
     "src/fetch_tests.rs": CLIENT,
-    "scripts/dev/outbound-sites.tsv": listing({"src/fetch.rs": "Client::builder=1"}),
+    "scripts/dev/outbound-sites.tsv": listing({"src/fetch.rs": "client_builder=1"}),
     "docs/PRIVACY.md": privacy("src/fetch.rs"),
 }
 
 
 class Sites(unittest.TestCase):
-    def run_check(self, files: dict[str, str]) -> tuple[int, str]:
+    def run_check(self, files: dict[str, str], without: str | None = None) -> tuple[int, str]:
+        """The gate's exit code and errors on `files`, with the refusal of
+        `without` taken out."""
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             tree(root, files)
             err = io.StringIO()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
-                code = load(root).main([])
+                gate = load(root)
+                gate.REFUSED = tuple(needle for needle in gate.REFUSED if needle != without)
+                code = gate.main([])
             return code, err.getvalue()
 
     def test_the_listed_tree_passes(self):
@@ -105,9 +109,7 @@ class Sites(unittest.TestCase):
 
     def test_every_constructor_shape_counts(self):
         for shape in (
-            "reqwest::Client::new()",
-            "reqwest::ClientBuilder::new()",
-            "Client::builder()",
+            "client_builder(OutgoingTls::system())",
             "tokio::net::TcpStream::connect(a)",
             "std::net::UdpSocket::bind(a)",
             "tokio_tungstenite::connect_async(r)",
@@ -117,6 +119,61 @@ class Sites(unittest.TestCase):
                 code, err = self.run_check({**BASE, "src/fetch.rs": CLIENT + f"fn more() {{ let _ = {shape}; }}\n"})
                 self.assertEqual(code, 1, shape)
                 self.assertIn("src/fetch.rs: 2 sites, listed 1", err)
+
+    def test_only_the_shared_builder_starts_a_client_or_picks_its_tls(self):
+        planted = (
+            ("drop(reqwest::Client::new());", "Client::new"),
+            ("let _ = Client::builder();", "Client::builder"),
+            ("let _ = Client::default();", "Client::default"),
+            ("drop(reqwest::ClientBuilder::new());", "ClientBuilder::new"),
+            ("drop(reqwest::ClientBuilder::default());", "ClientBuilder::default"),
+            ("let _ = reqwest::get(u);", "reqwest::get"),
+            ("use reqwest::blocking;", "reqwest::blocking"),
+            ("use reqwest::{Client as C, header};", "Client as "),
+            ("use reqwest::ClientBuilder as B;", "ClientBuilder as "),
+            ("use reqwest as r;", "reqwest as "),
+            ("type C = reqwest::Client;", "= reqwest::Client"),
+            ("use reqwest::*;", "reqwest::*"),
+            ("use reqwest::{*, header::HeaderMap};", "reqwest::{*"),
+            ("use reqwest::{\n    header::{HeaderMap, HeaderName},\n    *,\n};", "reqwest::{*"),
+            ("use reqwest::{header, get};", "reqwest::{get"),
+            ("use reqwest::{\n    header,\n    get as fetch,\n};", "reqwest::{get"),
+            ("use reqwest::{header, blocking::Client};", "reqwest::{blocking"),
+            ("use reqwest::{header, self as r};", "reqwest::{self as "),
+            ("let _ = b.tls_backend_native();", "tls_backend_"),
+            ("let _ = b.tls_built_in_root_certs(true);", "tls_built_in_"),
+            ("let _ = b.use_native_tls();", "use_native_tls"),
+            ("let _ = b.http2_prior_knowledge();", "http2_prior_knowledge"),
+        )
+        self.assertEqual({name for _, name in planted}, set(load(SCRIPT.parents[2]).REFUSED), "a case for each refusal")
+        for shape, name in planted:
+            source = f"fn more() {{ {shape} }}\n"
+            # Listing the site does not excuse it.
+            rows = listing({"src/fetch.rs": "client_builder=1 Client::builder=1"}) if "Client::builder" in shape else BASE["scripts/dev/outbound-sites.tsv"]
+            with self.subTest(shape=shape):
+                files = {**BASE, "src/fetch.rs": CLIENT + source, "scripts/dev/outbound-sites.tsv": rows}
+                self.assertEqual(self.run_check(files, without=name), (0, ""), "only this refusal catches it")
+                code, err = self.run_check(files)
+                self.assertEqual((code, err.splitlines()[0]), (1, f"outbound clients: src/fetch.rs: {name.rstrip()}=1: start the client with crate::outgoing_tls::client_builder"))
+                self.assertEqual(self.run_check({**BASE, "src/fetch_tests.rs": source}), (0, ""), "test code may")
+
+    def test_the_shared_builder_itself_may(self):
+        files = {
+            **BASE,
+            "src/lib.rs": BASE["src/lib.rs"] + "mod outgoing_tls;\n",
+            "src/outgoing_tls.rs": "fn client_builder(t: T) { let _ = Client::builder().tls_backend_preconfigured(t); }\n",
+            "scripts/dev/outbound-sites.tsv": listing({"src/fetch.rs": "client_builder=1", "src/outgoing_tls.rs": "Client::builder=1"}),
+            "docs/PRIVACY.md": privacy("src/fetch.rs", "src/outgoing_tls.rs"),
+        }
+        self.assertEqual(self.run_check(files), (0, ""))
+
+    def test_an_ordinary_braced_import_is_not_refused(self):
+        source = CLIENT + "use reqwest::{self, Client, header::{self, *}};\nuse axum::routing::{get, post};\n"
+        self.assertEqual(self.run_check({**BASE, "src/fetch.rs": source}), (0, ""))
+
+    def test_another_type_named_like_a_client_is_not_refused(self):
+        source = CLIENT + "fn more() { let _ = (HttpClient::new(), McpClient::default()); }\n"
+        self.assertEqual(self.run_check({**BASE, "src/fetch.rs": source}), (0, ""))
 
 
 if __name__ == "__main__":
