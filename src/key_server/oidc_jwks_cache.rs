@@ -235,11 +235,8 @@ impl JwksCache {
         let client = self
             .client_for(discovery_url)
             .map_err(DiscoveryError::Refused)?;
-        debug!(
-            issuer = %diagnostic_url(issuer),
-            "Fetching OIDC discovery from {}",
-            diagnostic_url(discovery_url)
-        );
+        let (from, address) = (diagnostic_url(issuer), diagnostic_url(discovery_url));
+        debug!(issuer = %from, "Fetching OIDC discovery from {address}");
         let unreachable = |e: reqwest::Error| DiscoveryError::Unreachable(e.into());
         let resp = client
             .get(discovery_url)
