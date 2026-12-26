@@ -21,6 +21,8 @@ const ALLOWED: &[&str] = &[
 /// in single-threaded test binaries), recorded so a new one is a decision.
 const TEST_EXEMPT: &[&str] = &[
     "tests/agent_key_env_tests.rs",
+    // A counting allocator, as in redact_memory_peak.rs below.
+    "tests/cache_memory.rs",
     "tests/capability_default_directories.rs",
     "tests/capability_egress_env_proxy.rs",
     "tests/capability_egress_proxy_opt_in.rs",

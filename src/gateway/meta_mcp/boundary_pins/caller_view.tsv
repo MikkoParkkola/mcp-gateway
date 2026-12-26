@@ -1,5 +1,5 @@
 # file	calls	class	reason
-src/gateway/meta_mcp/accessors.rs	2	by-design	get_capabilities() defined, and caller_capabilities() reading it: the one filter every call path reads through
+src/gateway/meta_mcp/accessors.rs	3	by-design	get_capabilities() defined, and caller_capabilities() reading it: the one filter every call path reads through; drop_expired_answers() reads it on the 60 s sweep to free expired answers for everyone, and returns nothing to a caller
 src/gateway/meta_mcp/hiding.rs	1	by-design	the hiding judgment's own catalogue read: it judges the provider, so it cannot read the view it feeds
 src/gateway/router/caller_hiding.rs	1	by-design	the hiding judgment's registration check: a hidden provider is still registered
 src/gateway/meta_mcp/scoped_backends.rs	1	by-design	the scoped view's registration name: absence() and scoped_get() judge hiding after it

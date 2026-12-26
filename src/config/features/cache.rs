@@ -21,7 +21,9 @@ pub struct CacheConfig {
     /// Default TTL for cached responses.
     #[serde(with = "crate::config::humantime_serde")]
     pub default_ttl: Duration,
-    /// Maximum number of entries before eviction.
+    /// Maximum number of entries before eviction (`0`: no limit on the count).
+    /// Whatever it says, this cache holds at most about 64 MiB. The
+    /// capabilities' own cache has the same limit: about 128 MiB together.
     pub max_entries: usize,
 }
 

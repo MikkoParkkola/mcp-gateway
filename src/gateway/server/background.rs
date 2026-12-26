@@ -9,6 +9,7 @@ use tracing::{debug, info, warn};
 use super::expand_home_path;
 use crate::backend::BackendRegistry;
 use crate::config::Config;
+use crate::gateway::meta_mcp::MetaMcp;
 use crate::oauth::client::is_credential_lock_busy;
 
 /// Spawn the SIEM evidence-export background task (MIK-6703).
@@ -154,7 +155,8 @@ pub(super) async fn poll_export_source(
 
 /// Spawn the backend idle reaper.
 ///
-/// Two jobs on one 60s tick: evict per-user transport slots idle past a fixed TTL
+/// Every tick first frees cached answers whose lifetime is over; then the
+/// two jobs for backends, on one 60s tick: evict per-user transport slots idle past a fixed TTL
 /// (MIK-6735), and stop backends that opted into `stop_when_idle_for`.
 ///
 /// Called from BOTH the HTTP serve path and `run_stdio`. Living only in the
@@ -272,7 +274,8 @@ pub(super) fn spawn_health_loop(
 }
 
 pub(super) fn spawn_idle_reaper(
-    backends: Arc<BackendRegistry>,
+    backends: &Arc<BackendRegistry>,
+    meta_mcp: &Arc<MetaMcp>,
     shutdown: Option<tokio::sync::broadcast::Receiver<()>>,
 ) -> tokio::task::JoinHandle<()> {
     /// Per-user slots keep their own fixed TTL. Pointing them at
@@ -282,6 +285,7 @@ pub(super) fn spawn_idle_reaper(
     const PER_USER_IDLE_TTL: std::time::Duration = std::time::Duration::from_secs(300);
     const SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
+    let (backends, meta_mcp) = (Arc::clone(backends), Arc::clone(meta_mcp));
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(SWEEP_INTERVAL);
         let mut shutdown = shutdown;
@@ -294,6 +298,14 @@ pub(super) fn spawn_idle_reaper(
                 }
             } else {
                 tick.await;
+            }
+
+            // Before the backends: stopping one can take a while. Off the
+            // workers that serve calls: freeing a full cache takes about 16 ms.
+            let meta_mcp = Arc::clone(&meta_mcp);
+            let freed = tokio::task::spawn_blocking(move || meta_mcp.drop_expired_answers());
+            if let Err(error) = freed.await {
+                warn!(%error, "Freeing expired cached answers failed");
             }
 
             #[allow(
@@ -323,6 +335,10 @@ pub(super) fn spawn_idle_reaper(
     })
 }
 
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "background_answer_sweep_tests.rs"]
+mod answer_sweep_tests;
 #[cfg(tp4)]
 #[cfg(all(test, unix))]
 #[path = "background_export_secret_tests.rs"]
