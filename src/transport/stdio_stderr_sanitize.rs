@@ -29,10 +29,12 @@ static AUTH_SCHEME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)\b(bearer|basic)\s+[^\s"',;]+"#).expect("valid"));
 /// A secret-named key's value, in env (`K=v`), YAML (`k: v`) and JSON
 /// (`"k": "v"`, `{'k': 'v'}`) forms. A quoted value runs to its unescaped
-/// closing quote.
+/// closing quote. Two words are left out on purpose. `private`: `key` already
+/// covers `PRIVATE_KEY`, so it would mostly hide lines like `private: true`.
+/// `cert`: a certificate is public, and it would hide why one was refused.
 static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)([a-z0-9_.-]*(?:key|secret|token|passw(?:or)?d|passphrase|pwd|credential|auth|seed)[a-z0-9_.-]*)(["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;}&]+)"#,
+        r#"(?i)([a-z0-9_.-]*(?:key|secret|token|passw(?:or)?d|passphrase|pwd|credential|auth|seed|salt)[a-z0-9_.-]*)(["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;}&]+)"#,
     )
     .expect("valid")
 });
@@ -48,6 +50,13 @@ static LONG_TOKEN: LazyLock<Regex> =
 /// by [`captured_line`].
 static BASE64_RUN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/]{40,}={0,2}").expect("valid"));
+/// A padded run in either base64 alphabet, which needs no digit:
+/// [`mask_padded`] decides. The alphabets stay apart, so a URL's slashes never
+/// join a URL-safe key. Without padding a digit stays required, since a long
+/// class name looks the same.
+static PADDED_RUN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[A-Za-z0-9+/]{38,}={1,2}|[A-Za-z0-9_-]{38,}={1,2}").expect("valid")
+});
 #[cfg(feature = "firewall")]
 static REDACTOR: LazyLock<crate::security::firewall::redactor::Redactor> =
     LazyLock::new(crate::security::firewall::redactor::Redactor::new);
@@ -108,6 +117,11 @@ fn mask(line: &str) -> String {
     let line = URL_USERINFO.replace_all(&line, format!("${{1}}{MASK}@"));
     let line = AUTH_SCHEME.replace_all(&line, format!("${{1}} {MASK}"));
     let line = SECRET_VALUE.replace_all(&line, format!("${{1}}${{2}}{MASK}"));
+    let line = PADDED_RUN.replace_all(&line, |run: &regex::Captures<'_>| {
+        run.get(0).map_or_else(String::new, |run| {
+            mask_padded(run.as_str(), &line[run.end()..])
+        })
+    });
     let line = BASE64_RUN.replace_all(&line, |run: &regex::Captures<'_>| {
         let run = &run[0];
         let cue = run.contains('+') || run.ends_with('=');
@@ -120,6 +134,37 @@ fn mask(line: &str) -> String {
     LONG_TOKEN
         .replace_all(&line, |run: &regex::Captures<'_>| mask_mixed(&run[0]))
         .into_owned()
+}
+
+/// `run` with its padded key masked, `rest` being the line after it. A `/`
+/// belongs to standard base64 and to a URL path alike, so the key is the
+/// longest part from the start or after a slash that has a key's length.
+fn mask_padded(run: &str, rest: &str) -> String {
+    let key = std::iter::once(0)
+        .chain(run.match_indices('/').map(|(slash, _)| slash + 1))
+        .find(|&start| is_padded_key(&run[start..]));
+    match key {
+        Some(start) if token_ends(rest) => format!("{}{MASK}", &run[..start]),
+        _ => run.to_string(),
+    }
+}
+
+/// Whether a token is over where `rest` begins, past any quote or sentence
+/// mark. If not, the `=` before `rest` led to a value and is no padding.
+fn token_ends(rest: &str) -> bool {
+    rest.trim_start_matches(['"', '\'', '`', '\\', '.', ':'])
+        .chars()
+        .next()
+        .is_none_or(|c| c.is_whitespace() || ",;)]}<>&|".contains(c))
+}
+
+/// Whether a padded run is whole base64 of 40 characters or more. Both cases
+/// are asked for, so a long variable name before its `=` stays readable.
+fn is_padded_key(run: &str) -> bool {
+    run.len() >= 40
+        && run.len().is_multiple_of(4)
+        && run.bytes().any(|b| b.is_ascii_uppercase())
+        && run.bytes().any(|b| b.is_ascii_lowercase())
 }
 
 /// Only a run holding both a letter and a digit is masked.
@@ -291,6 +336,82 @@ mod tests {
             "/usr/lib/python3/dist/packages/mcp/server/filesystem",
         ] {
             assert_eq!(one(path), path, "a path stays readable");
+        }
+    }
+
+    /// An encoded key can come out without a digit; its padding and its mixed
+    /// case still give it away under a name no list holds.
+    #[test]
+    fn a_padded_key_without_a_digit_is_masked() {
+        for key in [
+            "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+            "Bw-HBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw_=",
+        ] {
+            assert_eq!(
+                one(&format!("UNLISTED_NAME={key}")),
+                "UNLISTED_NAME=[masked]"
+            );
+        }
+    }
+
+    #[test]
+    fn a_padded_key_in_a_url_or_before_a_closing_mark_is_masked() {
+        for key in [
+            "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+            "Bw-HBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw_=",
+        ] {
+            for line in [
+                "post https://example.invalid/hooks/KEY failed",
+                "post https://example.invalid/hooks/KEY",
+                r#"{"unlisted": "KEY", "port": 3}"#,
+                "got 'KEY'.",
+                "bad value KEY: refused",
+            ] {
+                assert_eq!(one(&line.replace("KEY", key)), line.replace("KEY", MASK));
+            }
+        }
+    }
+
+    /// The `=` after a long name is not padding, even where the name is as
+    /// long as a key; a name whose value was masked stays too.
+    #[test]
+    fn a_long_name_before_its_value_stays_readable() {
+        for line in [
+            "Some_Long_Variable_Name_For_The_Listeners_A=on",
+            "Some_Long_Variable_Name_For_The_Listeners_A=\"on\"",
+            "Some_Long_Variable_Name_For_The_Listeners_A==",
+            "Some_Long_Variable_Names_For_The_Listeners==on",
+        ] {
+            assert_eq!(one(line), line);
+        }
+        assert_eq!(
+            one("Some_Long_Variable_Database_Password_Name_A=pinch"),
+            "Some_Long_Variable_Database_Password_Name_A=[masked]"
+        );
+    }
+
+    #[test]
+    fn salt_named_values_are_masked() {
+        for (line, expected) in [
+            ("SALT=pinch", "SALT=[masked]"),
+            ("password_salt: pinch", "password_salt: [masked]"),
+            ("HASH_SALT=pinch", "HASH_SALT=[masked]"),
+        ] {
+            assert_eq!(one(line), expected);
+        }
+    }
+
+    #[test]
+    fn lines_that_only_look_like_secrets_stay_readable() {
+        for line in [
+            "certificate: unable to get local issuer",
+            "private: true",
+            "Error: connect ECONNREFUSED 127.0.0.1:5432",
+            "SOME_LONG_VARIABLE_NAME_FOR_THE_LISTENERS_A=on",
+            "/Users/Example/Projects/SomeServer/build/output/main",
+            "at web.AbstractAnnotationConfigDispatcherServletInitializer.onStartup(Main.java:142)",
+        ] {
+            assert_eq!(one(line), line);
         }
     }
 
