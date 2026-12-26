@@ -678,7 +678,11 @@ providers:
         "calendar_read",
         &json!({}),
         &crate::projection::projection_key_suffix(meta.projection_mode, Some("session-1")),
-        (&staged_principal, cache.writes_seen("personal_caps")),
+        (
+            &staged_principal,
+            cache.writes_seen("personal_caps"),
+            crate::transport::form_approval::FormApproval::Undeclared,
+        ),
         &crate::protocol::mrtr::NO_RETRY,
         crate::cache::KeyContext {
             routing_profile: &profile.name,

@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::gateway::meta_mcp::invoke::DirectPermit;
 use crate::protocol::{JsonRpcResponse, RequestId};
+use crate::transport::form_approval::{FormApproval, with_form_approval};
 
 /// A method that is not `tools/call`, in any letter case.
 #[derive(Clone, Copy)]
@@ -27,23 +28,23 @@ impl<'a> NonToolMethod<'a> {
 }
 
 /// Send one `tools/call`, on the strength of the permit the chokepoint minted
-/// for exactly these bytes.
+/// for exactly these bytes, declaring `form` to the backend.
 pub(super) async fn dispatch_tool_call(
-    _permit: DirectPermit,
+    (_permit, form): (DirectPermit, FormApproval),
     backend: &crate::backend::Backend,
     id: &RequestId,
     params: Option<Value>,
     (propagated_headers, identity_key): (crate::transport::LentCredential, Option<&str>),
 ) -> crate::Result<JsonRpcResponse> {
-    send_in_scope(
+    let send = send_in_scope(
         backend,
         "tools/call",
         id,
         params,
         propagated_headers,
         identity_key,
-    )
-    .await
+    );
+    with_form_approval(form, send).await
 }
 
 /// Send any method but `tools/call`.

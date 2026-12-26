@@ -23,6 +23,7 @@ use crate::gateway::meta_mcp::{MetaMcp, MetaMcpCallerContext};
 use crate::idempotency::{IdempotencyReservation, derive_key};
 use crate::key_server::oidc::VerifiedIdentity;
 use crate::routing_profile::RoutingProfile;
+use crate::transport::form_approval::FormApproval;
 use crate::trust::ClientClaim;
 
 /// S4's input: exactly what the key admission reads.
@@ -70,12 +71,14 @@ pub(super) struct PreSendIn<'a, 'c> {
 }
 
 /// S5's output: whether the call may be served from the cache, and the
-/// backend's write count the cache was read under (the store reuses it).
+/// backend's write count and form mark the cache was read under (the store and
+/// the send reuse them).
 pub(super) struct Cacheable {
     pub(super) protocol_revision: Option<&'static str>,
     pub(super) chained: bool,
     pub(super) read_only: bool,
     pub(super) writes: u64,
+    pub(super) form: FormApproval,
 }
 
 impl MetaMcp {
@@ -256,6 +259,8 @@ impl MetaMcp {
         let read_only = self.cache_admits((server, tool), be, bind);
         self.note_declared_effect((server, tool), be, bind);
         note_dispatch_slot(caller.execution, be, bind);
+        // Decided once: the cache read, the send and the store use this value.
+        let form = caller.form_approval(session_id, bind);
         // U12: a web UI call runs only as the call the route checked, and a
         // tool this slot did not declare read-only only when confirmed. Here
         // the backend instance and the caller's binding are the dispatched
@@ -285,7 +290,7 @@ impl MetaMcp {
                 (want_full, chained),
                 protocol_revision,
                 arguments,
-                (projection_key_suffix, caller_principal, writes),
+                (projection_key_suffix, caller_principal, writes, form),
                 (&profile.name, policy_epoch),
                 (arm_key, tool_key),
                 api_key_name,
@@ -304,6 +309,7 @@ impl MetaMcp {
             chained,
             read_only,
             writes,
+            form,
         }))
     }
 }

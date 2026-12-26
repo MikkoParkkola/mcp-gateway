@@ -5,7 +5,7 @@
 
 use super::internal_invoke_args;
 use super::strip_backend_provenance;
-use super::{Authentication, CachePrincipal, caller_cache_principal};
+use super::{Authentication, CachePrincipal, FormApproval, caller_cache_principal};
 use serde_json::json;
 
 /// The retry suffix for an anonymous caller with these identities, through
@@ -277,7 +277,7 @@ fn response_cache_key_separates_two_answers_to_one_gate() {
             "book",
             &args,
             "",
-            (&CachePrincipal::Anonymous, 0),
+            (&CachePrincipal::Anonymous, 0, FormApproval::Undeclared),
             &retry,
             crate::cache::KeyContext::default(),
         )
@@ -301,7 +301,7 @@ fn response_cache_key_for_an_ordinary_call_adds_only_the_write_count() {
         "tool",
         &args,
         "|proj",
-        (&caller("actor-1"), 0),
+        (&caller("actor-1"), 0, FormApproval::Undeclared),
         &crate::protocol::mrtr::NO_RETRY,
         crate::cache::KeyContext::default(),
     );
@@ -329,7 +329,7 @@ fn response_cache_key_separates_two_principals() {
             "tool",
             &args,
             "",
-            (&caller(p), 0),
+            (&caller(p), 0, FormApproval::Undeclared),
             &crate::protocol::mrtr::NO_RETRY,
             crate::cache::KeyContext::default(),
         )
