@@ -240,6 +240,18 @@ impl Flavour {
     }
 }
 
+fn store_config(base: &std::path::Path) -> StoreConfig {
+    StoreConfig {
+        instance_id: "revoke-fixture".into(),
+        store_dir: base.join("records"),
+        authority_dir: base.join("authority"),
+        current_key_id: "current".into(),
+        keys: BTreeMap::from([("current".into(), vec![7_u8; 32])]),
+        max_entries: 64,
+        max_authority_bytes: 1 << 20,
+    }
+}
+
 fn seed(store: &PersonalAccountStore, key: &AccountKey, record: &GrantRecord, how: Seed) {
     store.commit_grant(key, record).unwrap();
     let version = GrantVersion {
@@ -364,15 +376,7 @@ impl RevokeFixture {
         let clock = FixtureClock::default();
         let root = tempfile::tempdir().unwrap();
         let base = root.path().canonicalize().unwrap();
-        let config = StoreConfig {
-            instance_id: "revoke-fixture".into(),
-            store_dir: base.join("records"),
-            authority_dir: base.join("authority"),
-            current_key_id: "current".into(),
-            keys: BTreeMap::from([("current".into(), vec![7_u8; 32])]),
-            max_entries: 64,
-            max_authority_bytes: 1 << 20,
-        };
+        let config = store_config(&base);
         let store = PersonalAccountStore::initialize(config.clone()).unwrap();
         for (key, record, how) in seeds {
             seed(&store, key, record, *how);
