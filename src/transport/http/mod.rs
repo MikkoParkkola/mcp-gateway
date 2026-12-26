@@ -701,7 +701,6 @@ impl Drop for HttpTransport {
 mod budget;
 mod cancel_guard;
 mod client;
-pub(crate) use budget::ByteBudget;
 #[cfg(any(test, feature = "webui"))]
 pub(crate) use budget::is_budget_refusal;
 pub(crate) use budget::{ByteBudget, FILE_LIMIT, ReadFailure, read_within};
