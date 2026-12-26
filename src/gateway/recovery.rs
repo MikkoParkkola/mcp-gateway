@@ -332,8 +332,8 @@ pub(crate) fn recovery_for_surface(
             ),
             suggest: "Ask for less: a narrower query, fewer items or a smaller page. \
                       The same request gets the same answer, so do not retry it as is. \
-                      If answers this large are expected, an operator can raise \
-                      backends.<name>.max_frame_bytes."
+                      If answers this large are expected, an operator can raise a backend's \
+                      limit with backends.<name>.max_frame_bytes; a capability's limit is fixed."
                 .to_string(),
             fix_example: None,
             related_tools: ctx.related_tools,

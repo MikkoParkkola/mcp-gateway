@@ -62,6 +62,9 @@ CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
     ("scripts/ci/os_sensitive_diff.py", ("--base", "HEAD^1", "--head", "HEAD", "--pr", "$PR_NUMBER", "--labels", "$LABELS",
                                          "--expect-second-parent", "$PR_HEAD_SHA")):
         "ci-env: reads the pull request number, labels and head sha from the event payload",
+    ("scripts/ci/os_sensitive_diff.py", ("--windows-shards", "--base", "HEAD^1", "--head", "HEAD", "--labels", "$LABELS",
+                                         "--expect-second-parent", "$PR_HEAD_SHA")):
+        "ci-env: reads the pull request's labels and head sha from the event payload",
     ("scripts/ci/shard_tests.py", ("run-prebuilt-parts", "linux", "${{matrix.shard}}", "<TMP>/lib-bin")):
         "artifact: runs the lib test part binaries linux-lib-build built",
     # The shadow selection needs CI's own inputs: the event payload, the merge commit and the restored map.

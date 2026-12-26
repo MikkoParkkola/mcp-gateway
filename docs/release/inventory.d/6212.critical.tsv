@@ -1,0 +1,1 @@
+src/transport/http/budget.rs	read_or	1	critical	d	ByteBudget::read_or	Reads every whole answer body, an HTTP backend's or a capability provider's, chunk by chunk through metered and stops at the first refusal; a mistake would hold an oversized answer in memory.
