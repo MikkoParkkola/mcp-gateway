@@ -13,11 +13,6 @@ src/capability/executor/graphql.rs	.expect("static content-type is valid"),	1
 src/capability/executor/jsonrpc.rs	.expect("static content-type is valid"),	1
 src/config/secret_ref.rs	Regex::new(r"\$\{([A-Z_][A-Z0-9_]*)(?::-([^}]*))?\}").expect("constant template pattern")	1
 src/config/secret_ref.rs	let whole = caps.get(0).expect("group 0 always matches");	1
-src/context_integrity/kernel.rs	.expect("destructive action patterns must compile")	1
-src/context_integrity/kernel.rs	.expect("exfiltration patterns must compile")	1
-src/context_integrity/kernel.rs	.expect("financial data patterns must compile")	1
-src/context_integrity/kernel.rs	.expect("personal data patterns must compile")	1
-src/context_integrity/kernel.rs	.expect("tool access escalation patterns must compile")	1
 src/control_plane/export.rs	self.entries.lock().expect("collecting sink mutex").clone()	1
 src/discovery/client_entry.rs	LazyLock::new(|| Regex::new(r"\$\{env:([^}]*)\}").expect("constant pattern"));	1
 src/duration_bound.rs	None => panic!(	1

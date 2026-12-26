@@ -81,7 +81,7 @@ run_rep() {
   local gwhome="$RUNROOT/home-$label"
   rm -rf "$gwhome"; mkdir -p "$gwhome"
   WORKLOAD_FIXTURE="$HARNESS/mcp_backend.py" \
-  HOME="$gwhome" RUST_LOG=error \
+  HOME="$gwhome" RUST_LOG=error DO_NOT_TRACK=1 \
     "$bin" --config "$CONFIG" --port "$PORT" \
     > "$RUNROOT/$label.gateway.stdout" 2> "$RUNROOT/$label.gateway.stderr" &
   GW_PID=$!
