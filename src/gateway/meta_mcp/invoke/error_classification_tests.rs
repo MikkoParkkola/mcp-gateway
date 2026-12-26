@@ -167,4 +167,9 @@ fn an_answer_over_the_limit_is_too_large_and_not_retried() {
     let hint = recovery_for(category, RecoveryContext::default());
     assert_eq!(hint.error_code, "RESPONSE_TOO_LARGE");
     assert!(!hint.retry, "the same request gets the same answer");
+    let suggest = hint.suggest;
+    assert!(
+        suggest.contains("a capability's limit is fixed"),
+        "{suggest}"
+    );
 }
