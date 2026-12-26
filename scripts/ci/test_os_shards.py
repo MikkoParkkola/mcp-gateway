@@ -26,15 +26,19 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gating_ctx import SHARDS_UNNEEDED  # noqa: E402
-
+# Standard library and yaml only, never a sibling script: the merge-train tooling copies the base version of this one
+# file into an empty folder and loads matrix_lists from it. An import that fails there turns every train's macOS
+# matrix red (loads_alone).
 ROOT = Path(__file__).resolve().parents[2]
 JOBS = {  # os: (shard job, aggregate job, aggregate name, shard name prefix)
     "linux": ("test-shards", "test", "Tests", "Linux shard "),
@@ -61,6 +65,11 @@ SHARED_CALL = {
 }
 # On top of their guard the Windows shards skip on a lane whose diff cannot matter there; `Windows check` then allows
 # those two skips and no other, and needs scope to know.
+# test_gating_routes.py holds this text equal to gating_ctx.py's.
+SHARDS_UNNEEDED = ("github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line'"
+                   " && github.event.pull_request.head.repo.full_name == github.repository"
+                   " && !startsWith(github.head_ref, 'train/') && !startsWith(github.head_ref, 'throwaway/')"
+                   " && needs.scope.result == 'success' && needs.scope.outputs.windows_shards == 'false'")
 SHARD_SKIP = {"windows": f" && !({SHARDS_UNNEEDED})"}
 VERDICT_NEEDS = {"windows-check": ["scope"]}
 VERDICT = {"windows-check": 'skippable=() if [ "$SHARDS_UNNEEDED" = true ]; then skippable=(--allow-skipped '
@@ -257,6 +266,9 @@ def workflow_problems(jobs: dict, st) -> list[str]:
             out.append(f"{agg_key}: name {agg.get('name')!r} must stay {agg_name!r}")
         needs = agg.get("needs") or []
         needs = [needs] if isinstance(needs, str) else needs
+        for job in VERDICT_NEEDS.get(agg_key, []):
+            if job not in needs:
+                out.append(f"{agg_key}: must need {job}, whose decision its verdict reads")
         # scope: the macOS jobs read its line_push_docs_only; it is a routing input, not a shard.
         needs = [n for n in needs if n != "scope"]
         want = [shard_key, *EXTRA_NEEDS.get(agg_key, [])]
@@ -330,6 +342,8 @@ def self_test(jobs: dict, st) -> None:
             "if", str(j["test"]["if"]).replace("!cancelled()", "always()")),
         "no !cancelled()": lambda j: j["macos-check"].__setitem__("if", j["macos-shards"]["if"]),
         "dropped need": lambda j: j["windows-check"].__setitem__("needs", ["windows-shards"]),
+        "Windows check without scope": lambda j: j["windows-check"].__setitem__(
+            "needs", [n for n in j["windows-check"]["needs"] if n != "scope"]),
         "renamed aggregate": lambda j: j["test"].__setitem__("name", "Tests (all)"),
         "shard named like the check": lambda j: j["macos-shards"].__setitem__("name", "macOS check"),
         "macOS shard without prefix": lambda j: j["macos-shards"].__setitem__("name", "mac shard x"),
@@ -474,6 +488,21 @@ def cascade_rows() -> None:
         assert not lib_cascade(filters), f"cascade rule accepted a broken split: {name}"
 
 
+def loads_alone(value) -> None:
+    """matrix_lists answers for the macOS matrix `value` from a copy of this file with nothing beside it. In a process
+    of its own: this one already has scripts/ci on its path, where an import of a sibling would work."""
+    code = ("import importlib.util, json, sys\n"
+            "spec = importlib.util.spec_from_file_location('alone', sys.argv[1])\n"
+            "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+            "print(json.dumps(m.matrix_lists(json.loads(sys.argv[2]))))")
+    with tempfile.TemporaryDirectory() as tmp:
+        alone = shutil.copy(__file__, tmp)
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        r = subprocess.run([sys.executable, "-c", code, alone, json.dumps(value)], cwd=tmp, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, f"this file does not load alone, as the merge-train tooling loads it: {r.stderr.strip()[-300:]}"
+    assert json.loads(r.stdout) == list(matrix_lists(value)) and matrix_lists(value)[0], f"alone, matrix_lists gives {r.stdout}"
+
+
 def main() -> int:
     st = runner()
     jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())["jobs"]
@@ -483,6 +512,7 @@ def main() -> int:
     if problems:
         return 1
     self_test(jobs, st)
+    loads_alone(jobs["macos-shards"]["strategy"]["matrix"]["shard"])
     cascade_rows()
     print(f"os-shards: {sum(len(s) for s in st.SHARDS.values())} shards on 3 OSes are complete; wiring holds")
     return 0

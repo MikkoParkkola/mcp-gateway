@@ -23,10 +23,11 @@ import cache_writers  # noqa: E402
 from gating_ctx import (  # noqa: E402,F401
     AGGREGATES, BINARY_STEPS, HEAVY_GATE, HEAVY_JUDGED, INLINE, INLINE_DECISION, KEPT, LANE_LABEL,
     MACOS_TRAIN, NOT_ON_PRS, POST_MERGE_PUSH, POST_MERGE_SKIPPED, PUSH_ONLY_WORKFLOWS, RELEASE_PRS,
-    LANE, SAVE_FLAGS, SAVING_PUSHES, SKIPPED, WINDOWS_SHARD_JOBS, as_train, ctx, runs, simulate, step_runs, with_needs,
+    LANE, SAVE_FLAGS, SAVING_PUSHES, SHARDS_UNNEEDED, SKIPPED, WINDOWS_SHARD_JOBS, as_train, ctx, runs, simulate, step_runs, with_needs,
     with_scope,
 )
 from test_heavy_train_gating import SHARD_SKIP_LANES, contexts as routes  # noqa: E402
+import test_os_shards  # noqa: E402
 
 
 def release_pr_errors(jobs: dict) -> list[str]:
@@ -370,6 +371,9 @@ def main() -> int:
     errors += lane_label_errors(jobs) + label_exists_errors(jobs) + windows_decision_errors(jobs)
     errors += post_merge_errors(jobs)
     errors += dead_save_errors(jobs)
+    # test_os_shards.py must load alone, so it spells the condition out instead of importing it.
+    if test_os_shards.SHARDS_UNNEEDED != SHARDS_UNNEEDED:
+        errors.append("test_os_shards.py's SHARDS_UNNEEDED differs from gating_ctx.py's")
     # The Windows decision's checks must be able to fail: each mutant is caught by the row named beside it.
     def step_unlaned(j: dict) -> None:
         for st in j["scope"]["steps"]:

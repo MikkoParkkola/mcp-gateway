@@ -89,6 +89,15 @@ def windows_rows(row, make_pr) -> None:
     fn = b"fn f() {}\n"
     plain = make_pr({"b.rs": fn, "README.md": b"windows\n"})
     row("a plain change prints false", decide(*plain), no)
+    # scope's checkout: a shallow clone of the merge commit. Two commits deep holds both parents; one deep gives no answer.
+    with tempfile.TemporaryDirectory() as tmp:
+        for depth, want in (("2", no), ("1", (False, ""))):
+            subprocess.run(["git", "clone", "-q", "--depth", depth, f"file://{plain[0]}", f"{tmp}/{depth}"], check=True)
+            row(f"a clone {depth} deep", decide(f"{tmp}/{depth}", plain[1]), want)
+    ci = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    scope = re.search(r"^  scope:\n(.*?)(?=^  [\w-]+:\n)", ci, re.S | re.M)
+    row("scope's checkout is 2 deep, or whole (0)",
+        re.findall(r"^          fetch-depth: (\d+)$", scope.group(1) if scope else "", re.M) in (["2"], ["0"]), True)
     row("a label prints true", decide(*plain, labels='["windows-shards"]'), yes)
     row("a removed line counts", decide(*make_pr({"b.rs": fn}, base={"b.rs": b"#[cfg(unix)]\n" + fn})), yes)
     # What only the name list sees: git shows no changed line for the first three.
