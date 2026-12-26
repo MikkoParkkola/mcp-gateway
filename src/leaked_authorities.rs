@@ -299,8 +299,15 @@ pub(crate) fn by_path(
     signatures: &WebPkiSupportedAlgorithms,
 ) -> Result<(), Refusal> {
     // Installed as a root itself, as a self-signed certificate is: no path to find.
+    // webpki does not get to see it, so its key is compared here.
     if stores.roots.iter().any(|root| root.der == *server) {
-        return Ok(());
+        let leaked = X509Certificate::from_der(server)
+            .is_ok_and(|(_, own)| LEAKED.keys.contains(&own.public_key().raw));
+        return if leaked {
+            Err(Refusal::LeakedAuthority)
+        } else {
+            Ok(())
+        };
     }
     let mut roots = RootCertStore::empty();
     roots.add_parsable_certificates(
@@ -326,7 +333,11 @@ pub(crate) fn by_path(
                 Refusal::NoCompletePath
             }
             rustls::Error::InvalidCertificate(CertificateError::Other(OtherError(why))) => {
-                Refusal::OwnCheck(why.to_string())
+                match why.downcast_ref::<webpki::Error>() {
+                    // webpki's list of distrusted keys is these eight.
+                    Some(webpki::Error::CertDistrusted) => Refusal::LeakedAuthority,
+                    _ => Refusal::OwnCheck(why.to_string()),
+                }
             }
             other => Refusal::OwnCheck(other.to_string()),
         })
