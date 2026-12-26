@@ -88,6 +88,36 @@ async fn a_reloaded_firewall_rule_decides_the_next_invoke() {
     );
 }
 
+/// A deny written in another spelling than the tool's refuses the call on the
+/// direct route and through `gateway_invoke`, and the backend sees neither.
+#[tokio::test]
+async fn a_deny_in_another_spelling_reaches_no_backend_on_either_route() {
+    use std::sync::atomic::Ordering;
+    let args = || json!({"cmd": "x"});
+    for direct in [true, false] {
+        let fx = fixture_firewalled_with(Answer::Ok, None, false).await;
+        let call = async || {
+            if direct {
+                post_direct(&fx, "alpha", "k-std", "read", args(), None, None).await
+            } else {
+                post_meta_invoke(&fx, "k-std", "alpha", "read", args(), None, None).await
+            }
+        };
+        let (_, body) = call().await;
+        assert!(!refused(&body), "premise, direct={direct}: {body}");
+        let before = fx.calls.load(Ordering::SeqCst);
+        assert_eq!(before, 1, "premise, direct={direct}: one backend call");
+
+        reload(&fx, |c| {
+            c.security.tool_policy.enabled = true;
+            c.security.tool_policy.deny = vec!["alpha:Re_ad".to_string()];
+        });
+        let (_, body) = call().await;
+        assert!(refused(&body), "direct={direct}: {body}");
+        assert_eq!(fx.calls.load(Ordering::SeqCst), before, "direct={direct}");
+    }
+}
+
 /// POLICY.3 (tool policy): a reload that denies `alpha:read` refuses the next
 /// direct call to it; one that lifts the deny passes it again.
 #[tokio::test]
