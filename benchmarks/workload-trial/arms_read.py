@@ -24,8 +24,11 @@ against 3.5.0 on the slow kind of machine? Fixed before the run:
    median P50 below 0.25 ms is the fast kind. (Seen before: at most 0.119 on
    the fast kind, at least 0.315 on the slow.) That step then fails as "wrong
    machine", before any round.
-6. A job is repeated only when that step failed it. The other steps print no
-   time, so nothing is seen before the verdict."""
+6. A job is repeated only when that step failed it, or when it was lost before
+   uploading any times and the reason is the machine or GitHub. Every repeat is
+   reported with run, job and reason. A failure of our own script is fixed and
+   the whole run started again, with nothing kept. No step prints an arm's time
+   before the verdict."""
 import importlib.util
 import json
 import pathlib
