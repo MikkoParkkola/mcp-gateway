@@ -882,7 +882,21 @@ def part_table() -> tuple[list[tuple[str, int]], int]:
 
 
 def guess_part(test: str, table: list[tuple[str, int]]) -> int | None:
-    """The part of the nearest table row at or above the test's module path (src/ + its module segments)."""
+    """The part of the `#[cfg(tpK)]` tag on the way from src/lib.rs down to the test. With no tag found (a short name,
+    a module a macro makes): the nearest table row at or above the test's module path."""
+    file, home = Path("src/lib.rs"), Path("src")  # `home`: where the modules declared next are looked for
+    for name in test.split("::"):
+        item = re.search(rf"^((?:[ \t]*(?:#\[|//).*\n)*)[ \t]*(?:pub.*? )?(?:async )?(?:mod|fn) {re.escape(name)}\b(;?)",
+                         file.read_text(encoding="utf-8") if file.is_file() else "", re.M)
+        if not item:
+            break
+        if tag := re.search(r"#\[cfg\(tp(\d+)\)\]", item[1]):
+            return int(tag[1])
+        home /= name
+        if moved := re.search(r'#\[path = "(.+)"\]', item[1]):
+            home = (file := file.parent / moved[1]).parent
+        elif item[2]:
+            file = home / "mod.rs" if (home / "mod.rs").is_file() else home.with_suffix(".rs")
     known = dict(table)
     segments = test.split("::")[:-1]
     for n in range(len(segments), -1, -1):

@@ -590,6 +590,22 @@ class KillerOnly(unittest.TestCase):
                 self.assertEqual(self.results([args], {2: ["two::kills"]}, {"acs": ["kills"]}), [("VOID", "killer-args")])
                 self.assertEqual(self.cargo.builds, [])
 
+    def test_the_first_guess_is_the_part_tag_above_the_killer(self) -> None:
+        """The table goes by the directory of the file the tag is in, which the test's module path need not name."""
+        files = {"lib.rs": "mod router;\n#[path = \"store/mod.rs\"]\npub(super) mod moved;\nmod plain;\n",
+                 "router/mod.rs": "#[cfg(test)]\nmod tests;\n",
+                 "router/tests.rs": "#[cfg(tp1)]\n#[cfg(unix)]\n// why\nmod hosted;\nmod inline {\n    #[cfg(tp3)]\n    mod deep;\n}\n",
+                 "store/mod.rs": "#[cfg(tp4)]\n#[cfg(test)]\n#[path = \"t.rs\"]\nmod tests;\n"}
+        table = [("src", 2), ("src/router/tests", 5)]
+        with tempfile.TemporaryDirectory() as scratch, contextlib.chdir(scratch):
+            for name, text in files.items():
+                (Path("src") / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path("src") / name).write_text(text)
+            for test, part in (("router::tests::hosted::refused", 1), ("router::tests::inline::deep::x", 3),
+                               ("moved::tests::x", 4), ("plain::x", 2), ("router::tests::made_by_a_macro::x", 5)):
+                with self.subTest(test):
+                    self.assertEqual(rm.guess_part(test, table), part)
+
     def test_rows_that_need_the_same_build_share_a_job(self) -> None:
         rows = [rm.Row(f"R{n}", "linux", "p", ["--lib", "two::a"] if n % 2 else ["--test", "acs", "b"]) for n in range(12)]
         with unittest.mock.patch.object(rm, "part_table", lambda: ([("src/two", 2)], 3)):
