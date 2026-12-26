@@ -28,4 +28,4 @@ jobs:
         with:
           toolchain: 1.99.1
       - name: The mtls rows of the library
-        run: cargo test --locked --lib --no-fail-fast -- mtls::
+        run: "cargo test --locked --lib --no-fail-fast -- mtls::"
