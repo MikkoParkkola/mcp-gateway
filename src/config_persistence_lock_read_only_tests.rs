@@ -300,10 +300,11 @@ async fn a_read_only_mount_with_a_lock_file_starts_and_reloads() {
         .args(["--user", "--map-root-user", "--mount"])
         .args(["sh", "-c", MOUNT, "sh"])
         .arg(folder.0.path())
-        .arg(std::env::current_exe().expect("this test binary"))
+        .arg(crate::test_home::test_binary().get_program())
         .arg(format!(
             "{module}::a_read_only_mount_with_a_lock_file_starts_and_reloads"
         ))
+        .envs(crate::test_home::child_env())
         .env(DIR, folder.0.path())
         .output();
     let (ok, stdout, stderr) = match out {
