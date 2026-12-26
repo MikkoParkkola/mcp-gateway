@@ -242,6 +242,8 @@ fn plain_detach(tool: &Hdiutil, disk: &ImageDisk, until: Instant) -> (Ran, Strin
 fn said(tool: &Hdiutil, args: &[&std::ffi::OsStr], until: Instant) -> (Ran, String) {
     let began = Instant::now();
     let (ran, errors) = tool.run_program(&tool.program, args, until, Output::Errors);
+    let raw = String::from_utf8_lossy(&errors.bytes);
+    eprintln!("DIAG detach {args:?}: {}, raw {raw:?}", ran.told(began));
     let words = without_disk_names(&String::from_utf8_lossy(&errors.bytes));
     if ran != Ran::Ok {
         let seconds = began.elapsed().as_secs_f32();
