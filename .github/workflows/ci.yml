@@ -102,6 +102,15 @@ jobs:
           after mcp-gateway $gw add probe --url https://example.com/mcp --config $conf
           after root $gw add probe2 --url https://example.com/mcp --config $conf
 
+          # a start as root, its lock file kept: can the service account still add a server?
+          sudo systemctl stop mcp-gateway
+          sudo rm -f $lock
+          sudo -H DO_NOT_TRACK=1 timeout 15 $gw --config $conf || true
+          left=$(sudo stat -c '%a %U' $lock || echo none)
+          can=fails
+          if sudo -H -u mcp-gateway DO_NOT_TRACK=1 timeout 60 $gw add probe3 --url https://example.com/mcp --config $conf; then can=works; fi
+          echo "RESULT lock file: $left | add as mcp-gateway $can | after: a start as root"
+
       - name: Service log
         if: always()
         run: sudo journalctl -u mcp-gateway --no-pager -n 150
