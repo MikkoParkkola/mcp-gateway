@@ -153,8 +153,35 @@ async fn a_declaration_does_not_reach_another_call_on_the_same_connection() {
     gateway
         .call("/mcp", Era::Modern, plain(READ, "after"))
         .await;
+    assert_eq!(
+        gateway.fake.overlapped(),
+        2,
+        "premise: the calls overlapped"
+    );
     for who in ["before", "during", "after"] {
         assert_eq!(gateway.fake.declared(who), [json!({})], "{who}");
     }
     assert_eq!(gateway.fake.declared("asker"), [form()]);
+}
+
+/// Equal calls in flight together are not joined when only one declares.
+#[tokio::test]
+async fn equal_calls_in_flight_stay_apart_when_only_one_declares() {
+    let gateway = Gateway::keyed().await;
+    let call = |capabilities: &Value| {
+        let params = declaring(invoke(PAIR, "equal"), capabilities);
+        gateway.call("/mcp", Era::Modern, params)
+    };
+    let (asker, plain) = tokio::join!(call(&form()), call(&json!({})));
+    let declared = gateway.fake.declared("equal");
+    assert_eq!(declared.len(), 2, "{asker} and {plain}");
+    assert_eq!(
+        gateway.fake.overlapped(),
+        2,
+        "premise: the calls overlapped"
+    );
+    assert!(declared.contains(&form()), "{declared:?}");
+    assert!(declared.contains(&json!({})), "{declared:?}");
+    assert!(asker.to_string().contains("full list"), "{asker}");
+    assert!(plain.to_string().contains("short list"), "{plain}");
 }

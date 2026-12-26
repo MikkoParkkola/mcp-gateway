@@ -120,8 +120,11 @@ speak fails with a protocol error that names that revision
   and its answer back. A call made inside a chain, a playbook or a background
   task, or by an HTTP caller the gateway cannot name, does not say so, and the
   client gets the backend's refusal. Make a call that needs approval directly.
-  After a refusal, repeat the call with a new idempotency key: the old key
-  returns the stored refusal (`tests/form_approval_declaration.rs`).
+  A call refused because the form was not declared stays refused under its
+  idempotency key: the key returns the stored refusal
+  (`tests/form_approval_declaration.rs`). Repeat it with a new key only when you
+  know that the first call did not run. A new key starts a new call, so it can
+  do the same work twice.
 - **Legacy clients over HTTP.** The bridge is tested end to end with a legacy
   client on stdio. A legacy HTTP client receiving the relayed request on its
   SSE stream has no end-to-end test yet.

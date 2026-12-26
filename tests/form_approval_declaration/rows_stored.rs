@@ -67,8 +67,21 @@ async fn a_blocked_call_is_repeated_only_under_a_new_idempotency_key() {
         params["_meta"][KEY] = json!(key);
         params
     };
-    client.call(keyed(&json!({}), "one")).await;
+    // The server's own refusal, not the gateway's answer to a misused key.
+    let form_missing = |reply: &Value| {
+        let text = reply.pointer("/result/content/0/text");
+        let text = text.and_then(Value::as_str).unwrap_or_default();
+        reply.get("error").is_none()
+            && text.contains("-32021")
+            && text.contains("this call needs form elicitation")
+    };
+    let first = client.call(keyed(&json!({}), "one")).await;
+    assert!(
+        form_missing(&first),
+        "premise: refused for the form: {first}"
+    );
     let repeated = client.call(keyed(&form(), "one")).await;
+    assert!(form_missing(&repeated), "the stored refusal: {repeated}");
     assert_eq!(
         client.fake.declared("keyed"),
         [json!({})],

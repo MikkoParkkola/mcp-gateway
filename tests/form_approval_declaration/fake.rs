@@ -3,6 +3,7 @@
 //! A 2026-07-28 server that blocks a call needing approval unless the request
 //! itself declares form elicitation, and records every request it receives.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,6 +22,7 @@ const CAPABILITIES: &str = "/params/_meta/io.modelcontextprotocol~1clientCapabil
 pub struct Fake {
     pub url: String,
     seen: Arc<Mutex<Vec<Value>>>,
+    met: Arc<AtomicUsize>,
 }
 
 impl Fake {
@@ -28,16 +30,22 @@ impl Fake {
         let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
         let sink = Arc::clone(&seen);
         let both = Arc::new(Barrier::new(2));
+        let met: Arc<AtomicUsize> = Arc::default();
+        let overlapped = Arc::clone(&met);
         let app = axum::Router::new().route(
             "/",
             axum::routing::post(move |axum::Json(request): axum::Json<Value>| {
                 let (sink, both) = (Arc::clone(&sink), Arc::clone(&both));
+                let overlapped = Arc::clone(&overlapped);
                 async move {
                     sink.lock().expect("sink").push(request.clone());
                     if request["method"] == "tools/call" && request["params"]["name"] == PAIR {
                         // Bounded, so a missing partner fails the row's
-                        // assertion instead of hanging it.
-                        let _ = tokio::time::timeout(Duration::from_secs(10), both.wait()).await;
+                        // assertion on `overlapped` instead of hanging it.
+                        let limit = Duration::from_secs(10);
+                        if tokio::time::timeout(limit, both.wait()).await.is_ok() {
+                            overlapped.fetch_add(1, Ordering::SeqCst);
+                        }
                     }
                     axum::Json(answer(&request))
                 }
@@ -53,7 +61,13 @@ impl Fake {
         Self {
             url: format!("http://{address}/"),
             seen,
+            met,
         }
+    }
+
+    /// How many [`PAIR`] calls were in flight together with their partner.
+    pub fn overlapped(&self) -> usize {
+        self.met.load(Ordering::SeqCst)
     }
 
     pub fn seen(&self) -> Vec<Value> {
