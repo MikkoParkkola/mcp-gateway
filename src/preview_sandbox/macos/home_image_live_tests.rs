@@ -145,7 +145,7 @@ fn a_recorded_device_not_mounted_here_gets_a_plain_detach_and_never_a_forced_one
     }
     assert!(unmounted, "diskutil unmounts the volume");
     assert_eq!(refused, Detached::Failed);
-    assert_eq!(calls.lines().count(), 3, "three plain tries: {calls:?}");
+    assert!(calls.lines().count() > 3, "the whole budget: {calls:?}");
     assert!(!calls.contains("-force"), "never forced: {calls:?}");
     let warned = warnings
         .lines()
@@ -553,11 +553,8 @@ fn a_mounted_volume_whose_plain_tries_are_refused_is_forced_inside_the_bound() {
     let tries = std::fs::read_to_string(&log).unwrap_or_default();
     let (before, forced) = forced_in(&tries);
     assert_eq!(detached, Detached::Forced, "{tries}");
-    assert_eq!(
-        (before, forced),
-        (3, 1),
-        "three plain tries, then one forced: {tries}"
-    );
+    assert!(before > 3, "plain tries for the whole budget: {tries}");
+    assert_eq!(forced, 1, "then one forced: {tries}");
     assert!(
         elapsed < Duration::from_secs(22),
         "inside the teardown's bound: {elapsed:?}"
@@ -679,7 +676,7 @@ fn a_forced_detach_that_leaves_the_disk_is_finished_by_a_plain_one() {
         }
         assert_eq!(left, HALF_DONE, "{later:?}: the case");
         assert_eq!(detached, Detached::Forced, "{later:?}: {tries}");
-        assert_eq!(forced_in(&tries), (3, 1), "forced once only: {tries}");
+        assert_eq!(forced_in(&tries).1, 1, "forced once only: {tries}");
         assert!(
             !warnings.contains("may still be attached"),
             "no warning: {warnings}"
@@ -711,9 +708,10 @@ fn a_disk_no_detach_frees_is_kept_inside_the_bound() {
     }
     assert_eq!(left, HALF_DONE, "the case");
     assert_eq!(detached, Detached::Failed, "{tries}");
-    assert_eq!(forced_in(&tries), (3, 1), "never forced again: {tries}");
+    let (before, forced) = forced_in(&tries);
+    assert_eq!(forced, 1, "never forced again: {tries}");
     assert!(
-        tries.lines().count() > 4,
+        tries.lines().count() > before + 1,
         "a plain detach follows the refused forced one: {tries}"
     );
     assert!(kept, "the image stays");

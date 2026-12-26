@@ -111,7 +111,8 @@ const UNCLEAN_TEXT: &str = "the preview's end could not be confirmed";
 async fn unreported(response: Response, sentence: &str) {
     let unknown = if cfg!(target_os = "macos") {
         "; it is not known which processes are left; \
-         the cleanup of its home image was not confirmed"
+         the cleanup of its home image was not confirmed. \
+         Restart the gateway; its next preview tries to clear it."
     } else {
         ""
     };
@@ -119,7 +120,7 @@ async fn unreported(response: Response, sentence: &str) {
 }
 
 /// R9b: a reap a second past the system's teardown bound (`TEARDOWN`: 5 s
-/// on Linux, 22 s on macOS) answers 500 at the cap and keeps Busy until the
+/// on Linux, 52 s on macOS) answers 500 at the cap and keeps Busy until the
 /// wait returns; one at nine tenths of it answers the usual 200. The
 /// listing runs on the wall clock; the reap seam pauses tokio's clock once
 /// the real wait returned, so the cap and the delay are exact and cost no

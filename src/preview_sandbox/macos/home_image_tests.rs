@@ -104,7 +104,7 @@ fn the_system_tool_is_hdiutil_by_absolute_path_with_fixed_deadlines() {
             tool.forced,
             tool.info
         ],
-        [30, 30, 10, 5, 10].map(Duration::from_secs)
+        [30, 30, 20, 5, 10].map(Duration::from_secs)
     );
     assert_eq!(tool.chmod, Path::new("/bin/chmod"));
     assert_eq!(tool.ls, Path::new("/bin/ls"));
@@ -287,8 +287,8 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
     );
     tool.create = Duration::from_secs(30);
     tool.attach = Duration::from_secs(10);
-    // The system's detach deadline: the plain tries share it.
-    tool.detach = Duration::from_secs(10);
+    // The plain tries share it.
+    tool.detach = Duration::from_secs(20);
     let home = path.join("home");
     let image = path.join("home.sparseimage");
     let late = {
@@ -340,11 +340,11 @@ fn a_timed_out_attach_that_did_mount_is_not_detached_or_removed() {
         .lines()
         .map(|line| line.split_whitespace().next().unwrap_or(""))
         .collect();
-    // After the timeout: a read that finds our one entry here, then up to
-    // three plain tries, each right after a fresh read.
+    // After the timeout: a read that finds our one entry here, then the
+    // plain tries, each right after a fresh read.
     assert_eq!(steps[..2], ["create", "attach"], "{calls:?}");
     let detaches = steps.iter().filter(|s| **s == "detach").count();
-    assert!((1..=3).contains(&detaches), "plain tries: {calls:?}");
+    assert!(detaches >= 1, "plain tries: {calls:?}");
     assert!(
         steps
             .windows(2)
