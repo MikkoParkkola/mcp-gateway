@@ -56,7 +56,7 @@ the other side supports.
 
 | Connection | Post-quantum? |
 |---|---|
-| Outgoing HTTPS and secure WebSocket: backends, REST capabilities, agent-to-agent, sign-in, event callbacks | Yes, when the other server supports X25519MLKEM768, even if it prefers a classical key exchange. The fallback for older servers is described below |
+| Outgoing HTTPS and secure WebSocket: backends, REST capabilities, agent-to-agent, sign-in, event callbacks | Yes, when the other server supports it, even if it prefers a classical key exchange. The fallback for older servers is described below |
 | Incoming connections with `mtls.enabled: true` | Yes, when the client supports X25519MLKEM768, wherever it lists it |
 | Incoming connections through a reverse proxy | Decided by the proxy and the client |
 | Plain HTTP, such as the default loopback listener | Not encrypted at all |
