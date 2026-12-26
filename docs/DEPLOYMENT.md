@@ -753,15 +753,19 @@ gateway answers on this machine only, and starts a new, empty store.
 ```bash
 sudo useradd -r -d /var/lib/mcp-gateway -s /usr/sbin/nologin mcp-gateway
 sudo cp target/release/mcp-gateway /usr/local/bin/
-sudo mkdir -p /etc/mcp-gateway
-# Owner-only: the gateway refuses a config other users can read.
-sudo install -m 600 gateway.yaml /etc/mcp-gateway/gateway.yaml
-sudo cp -R capabilities /etc/mcp-gateway/
-sudo chown -R mcp-gateway:mcp-gateway /etc/mcp-gateway
+sudo install -d -m 700 -o mcp-gateway -g mcp-gateway /etc/mcp-gateway /var/lib/mcp-gateway
+# As the service user, so that it can read the config and the admin token file.
+sudo -H -u mcp-gateway /usr/local/bin/mcp-gateway init --profile local \
+  --output /etc/mcp-gateway/gateway.yaml
 sudo cp deploy/single-node/mcp-gateway.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now mcp-gateway
 ```
+
+To use a `gateway.yaml` you already have, skip `init` and copy the file with its token file and
+`capabilities/`. `init` writes the token's full path into the config, so the copy must name the
+new place: see
+[Single-Node Deployment Templates](../deploy/single-node/README.md).
 
 The gateway keeps its OAuth tokens, tasks and cost records under the service user's
 home folder. The unit makes the rest of the file system read-only, so that home must be
