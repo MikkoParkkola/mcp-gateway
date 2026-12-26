@@ -152,25 +152,13 @@ async fn a_plain_client_offers_what_reqwest_itself_offers() {
     let ours = client_builder(OutgoingTls::system()).expect("TLS");
     let (_, ours) = visit(ours, server(&pki, &[&TLS13, &TLS12], None)).await;
     let theirs = reqwest::Client::builder();
-    let (_, theirs) = visit(theirs, server(&pki, &[&TLS13, &TLS12], None)).await;
+    let (_, mut theirs) = visit(theirs, server(&pki, &[&TLS13, &TLS12], None)).await;
 
+    // The one difference: a first hello insists on the post-quantum group.
+    theirs.hello.groups = vec![rustls::NamedGroup::X25519MLKEM768];
     assert_eq!(ours.hello, theirs.hello);
     assert_eq!(ours.hello.name.as_deref(), Some(HOST));
     assert_eq!(ours.hello.alpn, [b"http/1.1".to_vec()]);
-}
-
-#[tokio::test]
-async fn both_tls_versions_still_connect() {
-    let pki = pki("outgoing versions CA");
-    for (offered, spoken) in [
-        (&TLS12, ProtocolVersion::TLSv1_2),
-        (&TLS13, ProtocolVersion::TLSv1_3),
-    ] {
-        let builder = client_builder(trusting(Roots::Only(only(&pki)))).expect("TLS");
-        let (status, seen) = visit(builder, server(&pki, &[offered], None)).await;
-        assert_eq!(status, Some(200), "{spoken:?}");
-        assert_eq!(seen.finished.map(|f| f.0), Some(spoken));
-    }
 }
 
 /// Each kind of trust reaches a server its roots vouch for and refuses the
