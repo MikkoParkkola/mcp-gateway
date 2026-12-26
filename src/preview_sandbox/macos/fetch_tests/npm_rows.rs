@@ -8,7 +8,7 @@
 //! each supported layout this Mac has. The first serves every row, and the
 //! cold fetch runs with each. On CI an empty list fails the rows.
 
-use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
+use tokio::io::{AsyncBufReadExt as _, BufReader};
 
 use super::super::super::fetch_registry::{
     GIT_SOURCE, Package, Registry, depending_on, lifecycle_scripts, script_package,
