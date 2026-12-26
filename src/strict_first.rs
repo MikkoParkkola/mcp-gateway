@@ -254,7 +254,6 @@ async fn watch<T, E: Into<BoxError>>(
     };
     let mut connecting = pin!(connecting);
     let mut silence = pin!(tokio::time::sleep(hosts.answer_within));
-    let mut timed = None;
     let outcome = poll_fn(|cx| {
         if let Poll::Ready(outcome) = connecting.as_mut().poll(cx) {
             return Poll::Ready(Some(outcome));
@@ -265,14 +264,7 @@ async fn watch<T, E: Into<BoxError>>(
         };
         let waited = hosts.now() - handshake.started;
         let left = hosts.answer_within.saturating_sub(waited);
-        if left.is_zero() {
-            return Poll::Ready(None);
-        }
-        // Once per handshake: a timer that is set again on each poll never ends.
-        if timed != Some(handshake.started) {
-            timed = Some(handshake.started);
-            silence.as_mut().reset(tokio::time::Instant::now() + left);
-        }
+        silence.as_mut().reset(tokio::time::Instant::now() + left);
         silence.as_mut().poll(cx).map(|()| None)
     })
     .await;
