@@ -63,7 +63,10 @@ async fn started_key_server(dir: &tempfile::TempDir) -> Harness {
     let jwks = Router::new()
         .route("/.well-known/jwks.json", get(jwks_handler))
         .with_state(std::sync::Arc::clone(&key));
-    let app = key_server_routes(std::sync::Arc::clone(&ks)).merge(jwks);
+    let live = std::sync::Arc::new(crate::config_reload::LiveConfig::new(
+        crate::config::Config::default(),
+    ));
+    let app = key_server_routes(std::sync::Arc::clone(&ks), live).merge(jwks);
     tokio::spawn(async move {
         axum::serve(listener, app).await.expect("serve");
     });

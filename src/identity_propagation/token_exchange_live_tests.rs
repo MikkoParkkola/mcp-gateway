@@ -104,7 +104,10 @@ impl LiveServer {
         let jwks_router = Router::new()
             .route("/.well-known/jwks.json", get(jwks_handler))
             .with_state(Arc::clone(key));
-        let app = key_server_routes(Arc::clone(&key_server)).merge(jwks_router);
+        let live = Arc::new(crate::config_reload::LiveConfig::new(
+            crate::config::Config::default(),
+        ));
+        let app = key_server_routes(Arc::clone(&key_server), live).merge(jwks_router);
 
         let server = tokio::spawn(async move {
             axum::serve(listener, app)
