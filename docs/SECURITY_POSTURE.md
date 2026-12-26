@@ -43,6 +43,39 @@ with source files, is in the [OWASP Agentic AI self-assessment](OWASP_AGENTIC_AI
 
 To turn CLI capabilities off entirely, set `capabilities.process_execution: disabled`.
 
+## What is post-quantum and what is not
+
+A large quantum computer could one day break today's public-key cryptography. Traffic recorded
+now could then be decrypted, so key exchange matters first. Signatures matter once such a machine
+exists, because it could then forge them. There is nothing to turn on: the gateway uses what the
+other side supports.
+
+### Connections
+
+| Connection | Post-quantum? |
+|---|---|
+| Outgoing HTTPS and secure WebSocket: backends, REST capabilities, agent-to-agent, sign-in, event callbacks | Yes, when the other server supports it. The gateway asks for X25519MLKEM768 first and falls back to a classical key exchange |
+| Incoming connections with `mtls.enabled: true` | When the client asks for it first. The gateway supports X25519MLKEM768 but follows the client's order |
+| Incoming connections through a reverse proxy | Decided by the proxy and the client |
+| Plain HTTP, such as the default loopback listener | Not encrypted at all |
+| Stdio backends such as `npx` and `uvx` servers | Decided by that program for its own connections |
+
+The certificates that prove who is at the other end still use classical signatures (RSA or
+ECDSA), on every connection.
+
+### Signatures and keys
+
+| What | Algorithm | Post-quantum? |
+|---|---|---|
+| Message signing, signed audit log entries, attestation tokens, the receipt's own seal, webhook signatures | HMAC-SHA256 | Yes, with a random secret of 32 bytes or more |
+| Stored account tokens | AES-256-GCM | Yes |
+| Agent tokens signed with a shared secret | HS256 | Yes, with a random secret of 32 bytes or more |
+| Agent tokens signed with a key pair | RS256 | No. The gateway warns when it accepts one; use HS256 |
+| Public signature on receipts, Activity exports, signature chain, remote backend provenance | Ed25519 | No |
+| Identity assertions the gateway sends to backends | ES256 | No |
+| Sign-in tokens from an identity provider | RSA or ECDSA, chosen by the provider | No |
+| Certificates from `mcp-gateway tls` | ECDSA P-384 | No |
+
 ## Known limits
 
 - **The starter config leaves tools open.** `mcp-gateway init` turns auth on for the dashboard
