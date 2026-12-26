@@ -11,7 +11,7 @@
 # first measurement; after that commit only TIP below may change.
 set -euo pipefail
 
-TIP="unset" # the line after batch 7
+TIP="3219420bf713bd115214faf3a274705a42ed4601" # the line after batch 7
 
 HERE="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MODE="${1:?proof, rest or musl}"; OUT="${2:?output dir required}"; mkdir -p "$OUT/raw"
