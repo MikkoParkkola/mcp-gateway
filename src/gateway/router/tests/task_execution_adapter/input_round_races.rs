@@ -155,6 +155,9 @@ async fn two_completing_updates_make_one_resume_and_the_winner_stays_cancellable
     let (mock, mut gate) =
         MockBackend::holding(Answer::Sequence(vec![ask("confirm", STATE_1), done()]));
     let (state, _store) = state_with(&mock).await;
+    state
+        .task_executor
+        .stretch_produce_seam_wait_for_test(STRETCHED_WAIT);
     let mut producer = hold_producer(&state);
     let id = task_id(&post(&state, "key-a", create(1, "race-two")).await);
     gate.wait_for_dispatch().await;
@@ -169,11 +172,13 @@ async fn two_completing_updates_make_one_resume_and_the_winner_stays_cancellable
     tokio::time::sleep(Duration::from_millis(100)).await;
     producer.let_go();
 
-    // The winner's resume reaches the backend and is held there past the
-    // 1 s produce-seam wait.
+    // The winner's resume is held at the backend, so only its commit can wake
+    // the loser: one that waited out the stretched wait misses the guard.
     gate.wait_for_dispatch().await;
-    tokio::time::sleep(Duration::from_millis(1_200)).await;
-    let answers = [first.await.expect("joins"), second.await.expect("joins")];
+    let both = async { [first.await.expect("joins"), second.await.expect("joins")] };
+    let answers = timeout(HANG_GUARD, both)
+        .await
+        .expect("both updates answer while the resume is held");
     let accepted = answers.iter().filter(|a| a.get("error").is_none()).count();
     let refused: Vec<_> = answers.iter().filter_map(error_code).collect();
     std::assert_eq!(accepted, 1, "exactly one update resumes: {answers:?}");

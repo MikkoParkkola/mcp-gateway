@@ -817,6 +817,19 @@ class Screen {
     expect(this.sent.length, `${what}: list requests sent`).toBe(n);
   }
 
+  /**
+   * Send one activity frame and return once the open list has taken it: a frame still on its way when the
+   * next answer lands asks for a refresh too late. The listener is added after the list's, so it runs after it.
+   */
+  async frameTaken(stream, tool) {
+    await this.page.evaluate(() => {
+      window.__taken = false;
+      addEventListener('gateway-activity', () => { window.__taken = true; }, { once: true });
+    });
+    await stream.send(activityFrame(callRow(tool)));
+    await expect.poll(() => this.page.evaluate(() => window.__taken), { message: `the list takes the frame ${tool}`, timeout: 5_000 }).toBe(true);
+  }
+
   /** The request ended aborted on the wire. */
   async aborted(req, what) {
     await expect.poll(() => this.failed.get(req.href) ?? 'not failed', { message: `${what}: aborted on the wire`, timeout: 5_000 }).toBe('net::ERR_ABORTED');
@@ -992,7 +1005,7 @@ test.describe('LE list screen', () => {
     await screen.open(stream);
     const p1 = await screen.request(0, 'LE5 trailing: page 1');
     // A frame while page 1 is out: one live refresh follows its answer.
-    await stream.send(activityFrame(callRow('a.live')));
+    await screen.frameTaken(stream, 'a.live');
     await p1.answer({ rows: rowsOf('a', 1), next_cursor: 'c2' });
     const live = await screen.request(1, 'LE5 trailing: the live refresh');
     expect(live.params.cursor ?? null, 'LE5 trailing: premise, a page 1 refresh').toBeNull();
@@ -1008,11 +1021,12 @@ test.describe('LE list screen', () => {
     const { screen, stream } = await screenFor(page, request, testInfo);
     await screen.open(stream);
     const p1 = await screen.request(0, 'LE5 busy: page 1');
-    await stream.send(activityFrame(callRow('a.live1')));
+    await screen.frameTaken(stream, 'a.live1');
     await p1.answer({ rows: rowsOf('a', 1), next_cursor: 'c2' });
     const first = await screen.request(1, 'LE5 busy: the first live refresh');
+    expect(first.params.cursor ?? null, 'LE5 busy: premise, a page 1 refresh').toBeNull();
     // One more frame while it is out, so another refresh starts the moment it lands.
-    await stream.send(activityFrame(callRow('a.live2')));
+    await screen.frameTaken(stream, 'a.live2');
     await screen.quiet(2, 'LE5 busy: waiting on the first refresh');
     const fresh = rowsOf('b', 1);
     await first.answer({ rows: fresh, next_cursor: 'c2' });
@@ -1027,7 +1041,7 @@ test.describe('LE list screen', () => {
     await (await screen.request(0, 'LE5 shorten: page 1')).answer({ rows: rowsOf('a', 1, 60), next_cursor: 'c2' });
     await stream.send(activityFrame(callRow('a.live1')));
     const first = await screen.request(1, 'LE5 shorten: the first live refresh');
-    await stream.send(activityFrame(callRow('a.live2')));
+    await screen.frameTaken(stream, 'a.live2');
     // A one-page answer: the list end comes into view by layout alone, nobody scrolls.
     await first.answer({ rows: rowsOf('b', 1), next_cursor: 'c2' });
     const second = await screen.request(2, 'LE5 shorten: the trailing refresh');
@@ -1049,7 +1063,7 @@ test.describe('LE list screen', () => {
     expect(await endInView(), 'LE5 back: premise, mid-list the end is out of view').toBe(false);
     await stream.send(activityFrame(callRow('a.live1')));
     const first = await screen.request(1, 'LE5 back: the first live refresh');
-    await stream.send(activityFrame(callRow('a.live2')));
+    await screen.frameTaken(stream, 'a.live2');
     // Shorter than page 1: the end comes into view by layout while the trailing refresh is out.
     await first.answer({ rows: rowsOf('b', 1, 34), next_cursor: 'c2' });
     const second = await screen.request(2, 'LE5 back: the trailing refresh');
@@ -1114,12 +1128,12 @@ test.describe('LE list screen', () => {
     await screen.open(stream);
     const { second, endInView } = await drawMadeWait(screen, stream);
     await observed.hold();
-    await stream.send(activityFrame(callRow('a.live3')));
+    await screen.frameTaken(stream, 'a.live3');
     // Sixty rows: the list grows past the window, so a draw takes the end out of view; nobody scrolls.
     await second.answer({ rows: rowsOf('c', 1, 60), next_cursor: 'c2' });
     const third = await screen.request(3, 'LE5 replay draws: the next trailing refresh');
     await expect.poll(observed.held, { message: 'LE5 replay draws: the draw\'s exit is held' }).toEqual([false]);
-    await stream.send(activityFrame(callRow('a.live4')));
+    await screen.frameTaken(stream, 'a.live4');
     // Thirty-four rows again: a draw brings the end back, and the trailing refresh begins a new wait.
     await third.answer({ rows: rowsOf('d', 1, 34), next_cursor: 'c2' });
     const fourth = await screen.request(4, 'LE5 replay draws: the last trailing refresh');
