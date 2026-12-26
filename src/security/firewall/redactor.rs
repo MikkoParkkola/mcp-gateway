@@ -24,7 +24,7 @@
 //! spans. The excerpt never reaches the audit log at all: audit rows hold a
 //! finding's kind, severity and location only (MIK-8236).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use regex::{Regex, RegexSet};
 use serde_json::{Map, Value};
@@ -105,6 +105,10 @@ const API_KEY_DESCRIPTION: &str = "Generic API Key in key=value";
 /// presigned link's credential parameter is exempt from at value sites
 /// ([`crate::security::aws_key_id`]). A test pins the description.
 const AWS_ACCESS_KEY_RULE: usize = 0;
+
+/// The index of the generic API-key rule in [`CREDENTIAL_PATTERNS`]. A test
+/// pins the description.
+const API_KEY_RULE: usize = 6;
 
 /// Whether a match starting at `at` starts inside a VALUE literal: a key never
 /// takes the presigned-link exemption.
@@ -375,7 +379,7 @@ impl Redactor {
     /// does, so no entry is lost (MIK-8772). `None` leaves the leaf to
     /// [`Self::redact_text`]: not a document, over the size cap, or a span
     /// that starts outside every literal.
-    fn redact_json_text(
+    fn walk_json_text(
         &self,
         text: &str,
         exempt: &dyn Fn(&str) -> bool,
@@ -578,6 +582,11 @@ impl Redactor {
                 })
     }
 
+    /// How a finding of pattern `idx` in a value reads.
+    fn finding_description(&self, idx: usize) -> String {
+        format!("Credential detected: {}", self.descriptions[idx])
+    }
+
     /// One finding per matched pattern, showing `redacted`.
     fn record_findings(
         &self,
@@ -596,7 +605,7 @@ impl Redactor {
             findings.push(Finding {
                 scan_type: ScanType::Credentials,
                 severity: Severity::High,
-                description: format!("Credential detected: {}{suffix}", self.descriptions[idx]),
+                description: format!("{}{suffix}", self.finding_description(idx)),
                 // Truncate so the actual secret is not propagated.
                 matched: truncate(redacted, Budget::Bytes(40), "...", Suffix::After),
                 location: FindingLocation::ResponseContent,
@@ -672,46 +681,6 @@ impl Redactor {
     }
 }
 
-/// The names one object's keys hold, for giving a redacted key a free name.
-/// A per-name counter keeps n colliding keys linear rather than re-probing
-/// from `#2`.
-#[derive(Default)]
-struct KeyNames {
-    taken: HashSet<String>,
-    /// Per candidate and spacing: the two spellings of a suffix never
-    /// collide, so each keeps its own first free `n`.
-    next: HashMap<(String, bool), usize>,
-}
-
-impl KeyNames {
-    /// The clean keys' names, reserved before any redacted key is named.
-    fn reserving(clean: impl Iterator<Item = String>) -> Self {
-        Self {
-            taken: clean.collect(),
-            next: HashMap::new(),
-        }
-    }
-
-    /// Claim `candidate`, or else the first free `<candidate><suffix>`, the
-    /// suffix [`collision_suffix`] writes for `spaced`: `None` when
-    /// `candidate` itself was free, else the `n`.
-    fn claim(&mut self, candidate: &str, spaced: bool) -> Option<usize> {
-        if self.taken.insert(candidate.to_owned()) {
-            return None;
-        }
-        let n = self.next.entry((candidate.to_owned(), spaced)).or_insert(1);
-        loop {
-            *n += 1;
-            if self
-                .taken
-                .insert(format!("{candidate}{}", collision_suffix(*n, spaced)))
-            {
-                return Some(*n);
-            }
-        }
-    }
-}
-
 /// Where a scanned string sits in the JSON tree.
 #[derive(Clone, Copy)]
 enum Site {
@@ -778,7 +747,7 @@ fn overlapping_by(text: &str, mut next: impl FnMut(usize) -> Option<(usize, usiz
 
 #[path = "redactor_rewrite.rs"]
 mod rewrite;
-use rewrite::{project, rename_keys, replace_spans};
+use rewrite::{KeyNames, project, rename_keys, replace_spans};
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
@@ -791,6 +760,9 @@ mod large;
 
 #[path = "redactor_awssk.rs"]
 mod awssk;
+
+#[path = "redactor_quoted.rs"]
+mod quoted;
 
 #[cfg(test)]
 #[path = "redactor_write_check_tests.rs"]

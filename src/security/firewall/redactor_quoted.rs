@@ -1,0 +1,203 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Labelled secrets behind JSON escapes. The walks match the raw text, where a
+//! logged `key="value"` has a backslash before each quote and no rule fits.
+//! This pass reads every literal decoded, layer by layer, and replaces the raw
+//! bytes each hit came from. It runs on what a walk returned, so it can only
+//! redact more.
+
+use super::{
+    API_KEY_RULE, AWSSK, JsonText, Redactor, Site, merge_spans, rename_keys, replace_spans,
+};
+use crate::security::firewall::Finding;
+use crate::security::firewall::json_literal::{self, decoded, escape_at};
+
+/// Layers of escapes read. Without a bound, a run of 2^k backslashes would
+/// have the text read k times.
+const DEPTH: usize = 3;
+
+/// The rules read in decoded text.
+pub(super) const RULES: [usize; 2] = [API_KEY_RULE, AWSSK];
+
+/// One match, in bytes of the text it is read from.
+struct Hit {
+    start: usize,
+    end: usize,
+    rule: usize,
+}
+
+impl Redactor {
+    /// `text` redacted when it is a JSON document: walked raw first, then
+    /// what the walk left read decoded.
+    pub(super) fn redact_json_text(
+        &self,
+        text: &str,
+        exempt: &dyn Fn(&str) -> bool,
+        findings: &mut Vec<Finding>,
+    ) -> JsonText {
+        let leaf_from = findings.len();
+        let walked = self.walk_json_text(text, exempt, findings);
+        let left = match &walked {
+            JsonText::NotJson => return JsonText::NotJson,
+            JsonText::Kept => text,
+            JsonText::Redacted(redacted) => redacted,
+        };
+        match self.redact_quoted(left, exempt, leaf_from, findings) {
+            Some(redacted) => JsonText::Redacted(redacted),
+            None => walked,
+        }
+    }
+
+    /// `text`, a JSON document, with the secrets behind escapes redacted;
+    /// `None` when there are none. A rule already in `findings` from
+    /// `leaf_from` on was reported for this leaf and is not reported again.
+    fn redact_quoted(
+        &self,
+        text: &str,
+        exempt: &dyn Fn(&str) -> bool,
+        leaf_from: usize,
+        findings: &mut Vec<Finding>,
+    ) -> Option<String> {
+        let (mut ranges, mut rules, mut in_key) = (Vec::new(), Vec::new(), false);
+        for lit in json_literal::literals(text) {
+            let hits = self.quoted_hits(&text[lit.start()..lit.end()], DEPTH);
+            if hits.is_empty()
+                || (!lit.key && decoded(text, &lit).is_some_and(|value| exempt(&value)))
+            {
+                continue;
+            }
+            in_key |= lit.key;
+            for hit in hits {
+                ranges.push((lit.start() + hit.start, lit.start() + hit.end));
+                rules.push(hit.rule);
+            }
+        }
+        if ranges.is_empty() {
+            return None;
+        }
+        ranges.sort_unstable();
+        let ranges = merge_spans(ranges);
+        let redacted = if in_key {
+            rename_keys(text, &ranges, &json_literal::string_literals(text))
+        } else {
+            replace_spans(text, &ranges)
+        };
+        rules.sort_unstable();
+        rules.dedup();
+        rules.retain(|&rule| {
+            let description = self.finding_description(rule);
+            let mut reported = findings[leaf_from..].iter();
+            !reported.any(|finding| finding.description == description)
+        });
+        self.record_findings(&rules, &redacted, Site::Value, findings);
+        Some(redacted)
+    }
+
+    /// The hits in `content` once decoded, up to `depth` layers down, as
+    /// ranges of `content` that never cut an escape.
+    fn quoted_hits(&self, content: &str, depth: usize) -> Vec<Hit> {
+        if depth == 0 || !content.contains('\\') {
+            return Vec::new();
+        }
+        let text = unescaped(content);
+        let mut hits = self.quoted_hits(&text, depth - 1);
+        for rule in RULES {
+            work::scanned(text.len());
+            let spans = self.spans_of(rule, &text, &|_| false);
+            hits.extend(
+                spans
+                    .into_iter()
+                    .map(|(start, end)| Hit { start, end, rule }),
+            );
+        }
+        if !hits.is_empty() {
+            to_raw(content, &mut hits);
+        }
+        hits
+    }
+}
+
+/// `content` cut at its escapes: each piece as written, with the character it
+/// stands for when it is an escape. A malformed escape is plain text.
+fn pieces(content: &str) -> impl Iterator<Item = (&str, Option<char>)> {
+    let mut rest = content;
+    std::iter::from_fn(move || {
+        let (stands_for, used) = if rest.starts_with('\\') {
+            escape_at(rest)
+        } else {
+            (None, rest.find('\\').unwrap_or(rest.len()))
+        };
+        let (piece, tail) = rest.split_at(used);
+        rest = tail;
+        (!piece.is_empty()).then_some((piece, stands_for))
+    })
+}
+
+fn unescaped(content: &str) -> String {
+    work::decoded(content.len());
+    let mut out = String::with_capacity(content.len());
+    for (piece, stands_for) in pieces(content) {
+        match stands_for {
+            Some(c) => out.push(c),
+            None => out.push_str(piece),
+        }
+    }
+    out
+}
+
+/// Move `hits` from `content` decoded to `content` as written, in one pass
+/// over it. Matches start and end between characters, so an escape falls
+/// wholly inside or wholly outside each.
+fn to_raw(content: &str, hits: &mut [Hit]) {
+    let mut cuts: Vec<&mut usize> = hits
+        .iter_mut()
+        .flat_map(|hit| [&mut hit.start, &mut hit.end])
+        .collect();
+    cuts.sort_unstable();
+    let mut cuts = cuts.into_iter().peekable();
+    let (mut raw, mut read) = (0, 0);
+    for (piece, stands_for) in pieces(content) {
+        let len = stands_for.map_or(piece.len(), char::len_utf8);
+        while let Some(cut) = cuts.next_if(|cut| **cut < read + len) {
+            *cut = raw + (*cut - read);
+        }
+        raw += piece.len();
+        read += len;
+    }
+    for cut in cuts {
+        *cut = raw;
+    }
+}
+
+/// The bytes this pass decodes and hands to the rules, counted under test
+/// only: a cost row compares counts, which a busy machine cannot move.
+pub(super) mod work {
+    #[cfg(test)]
+    thread_local! {
+        static BYTES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    }
+
+    #[inline]
+    pub(super) fn decoded(bytes: usize) {
+        #[cfg(test)]
+        BYTES.with(|n| n.set((n.get().0 + bytes, n.get().1)));
+        #[cfg(not(test))]
+        let _ = bytes;
+    }
+
+    #[inline]
+    pub(super) fn scanned(bytes: usize) {
+        #[cfg(test)]
+        BYTES.with(|n| n.set((n.get().0, n.get().1 + bytes)));
+        #[cfg(not(test))]
+        let _ = bytes;
+    }
+
+    /// The bytes decoded and the bytes scanned while `run` runs.
+    #[cfg(test)]
+    pub(in crate::security::firewall::redactor) fn counted(run: impl FnOnce()) -> (usize, usize) {
+        BYTES.with(|n| n.set((0, 0)));
+        run();
+        BYTES.with(std::cell::Cell::get)
+    }
+}

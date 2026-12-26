@@ -218,6 +218,39 @@ fn text_nested_past_the_depth_is_left_as_sent() {
 }
 
 #[test]
+fn the_generic_rule_is_where_its_index_says() {
+    let (_, description) = super::CREDENTIAL_PATTERNS[super::API_KEY_RULE];
+    assert_eq!(description, API_KEY_DESCRIPTION);
+}
+
+/// The bytes decoded and the bytes given to the rules have a bound each, and
+/// both double at most when the text does. One text is all escaped quotes, the
+/// other a run of backslashes, which halves with every layer.
+#[test]
+fn decoding_and_scanning_stay_linear() {
+    let depth = 3;
+    let work = |unit: &str, bytes: usize| {
+        let text = format!(r#"{{"log":"{}"}}"#, unit.repeat(bytes / unit.len()));
+        let mut leaf = json!(text);
+        let redactor = Redactor::new();
+        let done = super::quoted::work::counted(|| {
+            redactor.scan_and_redact(&mut leaf);
+        });
+        assert!(done.0 <= depth * text.len(), "{unit}: {done:?}");
+        let rules = super::quoted::RULES.len();
+        assert!(done.1 <= rules * depth * text.len(), "{unit}: {done:?}");
+        done
+    };
+    for unit in [r#"\"a"#, r"\\"] {
+        let (small, large) = (work(unit, 1 << 20), work(unit, 2 << 20));
+        assert!(small.0 > 0 && small.1 > 0, "{unit}: the pass did not run");
+        // A few bytes of slack for the document around the literal.
+        assert!(large.0 <= 2 * small.0 + 64, "{unit}: {small:?} {large:?}");
+        assert!(large.1 <= 2 * small.1 + 64, "{unit}: {small:?} {large:?}");
+    }
+}
+
+#[test]
 fn a_quoted_name_in_plain_text_is_redacted() {
     for quote in ['"', '\''] {
         for sign in [":", ": ", "=", " = "] {
