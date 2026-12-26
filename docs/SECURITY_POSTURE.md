@@ -62,11 +62,14 @@ the other side supports.
 | Plain HTTP, such as the default loopback listener | Not encrypted at all |
 | Stdio backends such as `npx` and `uvx` servers | Decided by that program for its own connections |
 
-For outgoing connections the gateway first offers X25519MLKEM768 and nothing else. If the server
-refuses that, closes the connection or stays silent for 3 seconds, the gateway connects again and
-offers classical key exchange too. It does so for that server for one hour, then insists again. The
-log says `server did not accept a post-quantum-only TLS handshake` and names the server. No request
-is sent before the encryption is agreed, so none is sent twice because of this.
+Outgoing connections start with a post-quantum-only offer: X25519MLKEM768, SecP256r1MLKEM768 or
+SecP384r1MLKEM1024. Older servers reject it, hang up, or do not reply within 3 seconds. They then get
+a second connection that allows classical key exchange, and for the next hour the gateway allows it
+from the start. A log line with the server's name reports this. If a caller gives up on a silent
+server after a second or more, the gateway treats that server as old as well.
+
+Your request travels only over the connection that succeeds, so the server receives it once. If you
+use a proxy, it sees an extra `CONNECT` for every repeated connection.
 
 This protects against recording now and decrypting later. It does not stop someone who can block
 your traffic: by breaking the first attempt they can cause the classical fallback. The server's
