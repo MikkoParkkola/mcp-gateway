@@ -746,6 +746,10 @@ pub(crate) mod start_hook;
 
 #[cfg(tp2)]
 #[cfg(test)]
+mod key_exchange_tests;
+
+#[cfg(tp2)]
+#[cfg(test)]
 mod private_redirect_tests;
 
 #[cfg(tp2)]
