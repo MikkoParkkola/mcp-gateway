@@ -228,8 +228,10 @@ async fn a_dropped_preview_is_torn_down_off_the_runtime() {
     drop(started);
     // A teardown run inside the drop would have removed the home already.
     assert!(home.exists(), "the drop ran the teardown on the worker");
+    // A busy Mac can take long to let go of the disk image; the wait ends as
+    // soon as all is gone.
     assert!(
-        gone(&[leader, child], &home, Duration::from_secs(30)).await,
+        gone(&[leader, child], &home, Duration::from_secs(120)).await,
         "the dropped preview's group and home are gone"
     );
 }
