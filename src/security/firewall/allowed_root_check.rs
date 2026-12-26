@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 
-use super::super::verdict::{candidate_keys, rule_applies};
+use super::super::verdict::{SPELLINGS, candidate_keys, rule_applies};
 use super::super::{Finding, FindingLocation, FirewallAction, ScanType};
 use super::{CompiledRoot, Item, PathArg, RootOutcome, RootReason, RootRefusal, precheck};
 use crate::security::Severity;
@@ -113,8 +113,8 @@ pub(crate) fn root_check(
     }
 }
 
-/// The root rules that apply to `target` under any candidate key, each
-/// once, in rule order: the branch's own coverage, restated nowhere.
+/// The root rules that apply to `target` under any candidate key and either
+/// reading of its name, each once, in rule order: the branch's own coverage, restated nowhere.
 fn covering<'a>(
     policy: &'a super::super::FirewallPolicy,
     target: RuleTarget<'a>,
@@ -125,13 +125,16 @@ fn covering<'a>(
         .iter()
         .filter_map(|rule| {
             let root = rule.root.as_ref()?;
-            keys.iter()
-                .any(|key| rule_applies(rule, target, *key))
-                .then_some(Covering {
-                    root,
-                    action: rule.action,
-                    id: rule.id.as_ref(),
-                })
+            let applies = |key: &Option<&str>| {
+                SPELLINGS
+                    .iter()
+                    .any(|spelling| rule_applies(rule, target, *key, *spelling))
+            };
+            keys.iter().any(applies).then_some(Covering {
+                root,
+                action: rule.action,
+                id: rule.id.as_ref(),
+            })
         })
         .collect()
 }

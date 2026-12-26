@@ -7,6 +7,7 @@ use super::{CompiledRule, Finding, FirewallAction, FirewallRule, FirewallVerdict
 use crate::error::rpc_codes::INVALID_REQUEST;
 use crate::security::Severity;
 use crate::security::response_policy::{KeyOf, RuleTarget, ServerOf};
+use crate::security::tool_spelling::{has_other_spellings, respelled};
 
 impl FirewallVerdict {
     /// Construct an unconditional allow verdict (used when scanning is disabled).
@@ -229,6 +230,34 @@ fn glob_covers(glob: Option<&glob::Pattern>, name: &str) -> bool {
     glob.is_some_and(|p| p.matches(name))
 }
 
+/// Which spellings of a tool's name a rule is read on. A call is decided once
+/// on each and the stricter action stands, so another spelling can only make
+/// a decision stricter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Spelling {
+    /// The name as written, for every rule.
+    AsWritten,
+    /// Also the other spellings, on a rule's strict side: the `match` of a
+    /// blocking rule, the `except` of an allowing or warning one.
+    Any,
+}
+
+/// Both readings, the name as written first: it keeps the recorded rule when
+/// the two decide the same action.
+pub(super) const SPELLINGS: [Spelling; 2] = [Spelling::AsWritten, Spelling::Any];
+
+/// Whether a tool glob also holds for other spellings: `?` and `[` ask for
+/// single characters, so a glob with one is read as written only.
+pub(crate) fn glob_respells(glob: &str) -> bool {
+    !glob.contains(['?', '[']) && has_other_spellings(glob)
+}
+
+fn tool_covered(glob: Option<&glob::Pattern>, tool: &str, spelling: Spelling) -> bool {
+    glob_covers(glob, tool)
+        || (spelling == Spelling::Any
+            && glob.is_some_and(|p| glob_respells(p.as_str()) && respelled(p.as_str(), tool)))
+}
+
 fn server_covered(globs: &[Option<glob::Pattern>], server: ServerOf<'_>) -> bool {
     match server {
         ServerOf::Backend(name) => globs.iter().any(|g| glob_covers(g.as_ref(), name)),
@@ -237,24 +266,35 @@ fn server_covered(globs: &[Option<glob::Pattern>], server: ServerOf<'_>) -> bool
 }
 
 impl CompiledException {
-    /// Every field the entry sets matches the call. `key` is the one concrete
-    /// key being resolved (`None`: no key).
-    fn matches(&self, target: RuleTarget<'_>, key: Option<&str>) -> bool {
+    /// Every field the entry sets matches the call, its tool read on
+    /// `spelling`. `key` is the one concrete key being resolved (`None`: no
+    /// key).
+    fn matches(&self, target: RuleTarget<'_>, key: Option<&str>, spelling: Spelling) -> bool {
         let server = match &self.server {
             ExceptGlob::Any => true,
             ExceptGlob::Set(g) => server_covered(std::slice::from_ref(g), target.server),
         };
         let tool = match &self.tool {
             ExceptGlob::Any => true,
-            ExceptGlob::Set(g) => glob_covers(g.as_ref(), target.tool),
+            ExceptGlob::Set(g) => tool_covered(g.as_ref(), target.tool, spelling),
         };
         server && tool && self.key.as_deref().is_none_or(|k| key == Some(k))
     }
 }
 
-/// Whether `rule` applies to `target`, resolving with the one concrete `key`.
-pub(super) fn rule_applies(rule: &CompiledRule, target: RuleTarget<'_>, key: Option<&str>) -> bool {
-    glob_covers(rule.pattern.as_ref(), target.tool)
+/// Whether `rule` applies to `target`, resolving with the one concrete `key`
+/// and read on `spelling`.
+pub(super) fn rule_applies(
+    rule: &CompiledRule,
+    target: RuleTarget<'_>,
+    key: Option<&str>,
+    spelling: Spelling,
+) -> bool {
+    let (matching, excepting) = match rule.action {
+        FirewallAction::Block => (spelling, Spelling::AsWritten),
+        FirewallAction::Allow | FirewallAction::Warn => (Spelling::AsWritten, spelling),
+    };
+    tool_covered(rule.pattern.as_ref(), target.tool, matching)
         && rule
             .servers
             .as_deref()
@@ -263,24 +303,43 @@ pub(super) fn rule_applies(rule: &CompiledRule, target: RuleTarget<'_>, key: Opt
             .keys
             .as_deref()
             .is_none_or(|keys| key.is_some_and(|k| keys.iter().any(|named| named == k)))
-        && !rule.except.iter().any(|entry| entry.matches(target, key))
+        && !rule
+            .except
+            .iter()
+            .any(|entry| entry.matches(target, key, excepting))
 }
 
 /// The first rule that applies to `target` (with the concrete `key`) and
 /// whose `scan` list holds `scan_type`; an empty list holds every type.
-pub(super) fn first_matching_rule<'r>(
+fn first_matching_rule<'r>(
     rules: &'r [CompiledRule],
     target: RuleTarget<'_>,
     key: Option<&str>,
     scan_type: ScanType,
+    spelling: Spelling,
 ) -> Option<&'r CompiledRule> {
     rules.iter().find(|rule| {
         // A root rule decides only its own findings, which arrive
         // decided; it never resolves a content finding.
         rule.root.is_none()
-            && rule_applies(rule, target, key)
+            && rule_applies(rule, target, key, spelling)
             && (rule.scans.is_empty() || rule.scans.contains(&scan_type))
     })
+}
+
+/// The action `finding` gets under `key` read on `spelling`, with the rule
+/// that decided it (`None`: its severity did). The caller takes both
+/// [`SPELLINGS`] and keeps the stricter.
+pub(super) fn decide<'r>(
+    rules: &'r [CompiledRule],
+    target: RuleTarget<'_>,
+    key: Option<&str>,
+    finding: &Finding,
+    spelling: Spelling,
+) -> (FirewallAction, Option<&'r CompiledRule>) {
+    let rule = first_matching_rule(rules, target, key, finding.scan_type, spelling);
+    let action = decide_firewall_action(rule.map(|r| r.action), Some(finding.severity));
+    (action, rule)
 }
 
 /// The concrete keys `target` is resolved under: its own, none, or for a key
