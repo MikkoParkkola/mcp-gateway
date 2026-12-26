@@ -204,7 +204,8 @@ async fn s9_network_posture() {
 #[cfg(feature = "firewall")]
 fn hardened(ssrf: bool) -> String {
     format!(
-        "environment: \"dev\"\nbackends: {{}}\nsecurity:\n  posture: hardened\n  \
+        "environment: \"dev\"\nsecrets:\n  store: files\nbackends: {{}}\nsecurity:\n  \
+         posture: hardened\n  \
          ssrf_protection: {ssrf}\n  message_signing:\n    \
          shared_secret: hardened-signing-secret-0123456789abcdef\n"
     )
