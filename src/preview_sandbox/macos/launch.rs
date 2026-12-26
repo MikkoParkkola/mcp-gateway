@@ -464,20 +464,25 @@ fn launch(
     })
 }
 
-/// `refusal`, once all that `guard` holds is torn down, with what that end
-/// left open. A fetch step whose own end was not clean has said so in its
-/// refusal and let go of the home, so nothing is said twice.
+/// `refusal`, once all that `guard` holds is torn down, with why its watchdog
+/// ended it, if it did, and what an end that was not clean left open. A fetch
+/// step whose own end was not clean has said so in its refusal and let go of
+/// the home, so nothing is said twice.
 fn torn_down(guard: &mut Guard, refusal: Refusal) -> Refusal {
     let ended = guard.finish();
-    if ended.clean {
+    let mut said: Vec<String> = ended.cause.map(ToOwned::to_owned).into_iter().collect();
+    if !ended.clean {
+        said.extend(ended.unconfirmed());
+    }
+    if said.is_empty() {
         return refusal;
     }
-    let open = ended.unconfirmed().join("; ");
+    let said = said.join("; ");
     match refusal {
-        Refusal::Step(why) => Refusal::Step(format!("{why}; {open}")),
-        Refusal::Command(why) => Refusal::Command(format!("{why}; {open}")),
+        Refusal::Step(why) => Refusal::Step(format!("{why}; {said}")),
+        Refusal::Command(why) => Refusal::Command(format!("{why}; {said}")),
         // The host's own refusals all come before a home exists.
-        other => Refusal::Step(format!("{other}; {open}")),
+        other => Refusal::Step(format!("{other}; {said}")),
     }
 }
 
