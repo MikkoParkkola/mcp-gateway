@@ -218,7 +218,8 @@ jobs:
       # Why a preview's end is unclean: the first row to meet it, then all of
       # them, one process a round so a home kept by one cannot fail the next.
       # Each round is counted; none is run again to make it pass.
-      - name: Ends, twenty rounds of one row and five of all, part 5
+      # Every processor kept busy meanwhile, as on the day an end was unclean.
+      - name: Ends on a busy Mac, six rounds of one row and four of all, part 5
         if: ${{ !cancelled() && inputs.run == 'ends' }}
         timeout-minutes: 75
         env:
@@ -227,9 +228,15 @@ jobs:
           cargo test --lib --no-run
           one=preview_sandbox::macos::fetch::rows::npm_rows::a_cold_fetch_then_an_offline_run_answers_with_each_node
           red=0
-          for round in $(seq 1 25); do
+          load=""
+          for _ in $(seq "$(sysctl -n hw.ncpu)"); do
+            yes > /dev/null &
+            load="$load $!"
+          done
+          trap 'kill $load' EXIT
+          for round in $(seq 1 10); do
             rows="$one"
-            [ "$round" -le 20 ] || rows=macos::fetch::rows::
+            [ "$round" -le 6 ] || rows=macos::fetch::rows::
             out="$RUNNER_TEMP/end-$round.txt"
             status=0
             cargo test --lib -- --nocapture --test-threads=1 "$rows" > "$out" 2>&1 || status=$?
@@ -237,7 +244,7 @@ jobs:
             grep -qE '^test result: ok\. [1-9]' "$out" || [ "$status" -ne 0 ] || status=no-row
             ran="$(grep -E '^test result: ' "$out" || echo 'no test result')"
             echo "ROUND $round status=$status scans=$(grep -c 'DIAG scan' "$out" || true) $ran"
-            grep -E 'DIAG scan|DIAG plain' "$out" | sort | uniq -c | sort -rn | head -n 12 || true
+            grep -E 'DIAG detach' "$out" || true
             if [ "$status" != 0 ]; then
               red=$((red + 1))
               echo "::group::red round $round"
@@ -245,7 +252,7 @@ jobs:
               echo "::endgroup::"
             fi
           done
-          echo "ROUNDS red=$red of 25"
+          echo "ROUNDS red=$red of 10"
           [ "$red" -eq 0 ]
       - name: The fetch rows, part 5
         if: ${{ !cancelled() && inputs.run != 'ends' }}
