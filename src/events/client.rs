@@ -10,10 +10,12 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use hmac::{KeyInit, Mac};
+use rustls::pki_types::CertificateDer;
 use subtle::ConstantTimeEq;
 
 use super::types::CallbackFailure;
 use crate::hashing::HmacSha256;
+use crate::outgoing_tls::{OutgoingTls, Roots, client_builder};
 use crate::security::http_diagnostics::is_tls_failure;
 use crate::security::ssrf::{PinningResolver, SystemResolver, in_allowed, ssrf_denial};
 
@@ -52,7 +54,7 @@ impl CallbackClient {
     /// # Errors
     /// The TLS backend failed to initialise.
     pub(crate) fn new(allowed: Vec<(IpAddr, u8)>) -> crate::Result<Self> {
-        Self::build(allowed, None)
+        Self::build(allowed, crate::debug_trust_roots::extra_roots())
     }
 
     /// As [`Self::new`], also trusting `root`: a test receiver's own CA, so a
@@ -60,25 +62,28 @@ impl CallbackClient {
     #[cfg(test)]
     pub(crate) fn trusting(
         allowed: Vec<(IpAddr, u8)>,
-        root: reqwest::Certificate,
+        root: CertificateDer<'static>,
     ) -> crate::Result<Self> {
-        Self::build(allowed, Some(root))
+        let mut roots = crate::debug_trust_roots::extra_roots();
+        roots.push(root);
+        Self::build(allowed, roots)
     }
 
     fn build(
         allowed: Vec<(IpAddr, u8)>,
-        root: Option<reqwest::Certificate>,
+        extra_roots: Vec<CertificateDer<'static>>,
     ) -> crate::Result<Self> {
-        let mut builder = reqwest::Client::builder()
+        let tls = OutgoingTls {
+            roots: Roots::SystemPlus(extra_roots),
+            client_identity: None,
+        };
+        let http = client_builder(tls)
+            .map_err(|e| crate::Error::Config(format!("events callback client: {e}")))?
             .no_proxy()
             .dns_resolver(PinningResolver::new(SystemResolver).with_allowed(allowed.clone()))
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(TOTAL_TIMEOUT);
-        if let Some(root) = root {
-            builder = builder.add_root_certificate(root);
-        }
-        let http = crate::debug_trust_roots::extra_roots(builder)
+            .timeout(TOTAL_TIMEOUT)
             .build()
             .map_err(|e| crate::Error::Config(format!("events callback client: {e}")))?;
         Ok(Self { http, allowed })

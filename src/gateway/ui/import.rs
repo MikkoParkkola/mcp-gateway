@@ -352,22 +352,25 @@ async fn fetch_spec(url: &str, ssrf_protection: bool) -> Result<String, (StatusC
             }
         })
     };
+    let failed = |e: &dyn std::fmt::Display| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Failed to build HTTP client: {e}"),
+        )
+    };
     let base = if ssrf_protection {
         crate::security::ssrf::pinned_client_builder()
     } else {
-        reqwest::Client::builder().no_proxy()
+        crate::outgoing_tls::client_builder(crate::outgoing_tls::OutgoingTls::system())
     };
     let client = base
+        .map_err(|e| failed(&e))?
+        .no_proxy()
         .redirect(policy)
         .timeout(std::time::Duration::from_secs(30))
         .user_agent("mcp-gateway/openapi-importer")
         .build()
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Failed to build HTTP client: {e}"),
-            )
-        })?;
+        .map_err(|e| failed(&e))?;
 
     let resp = client
         .get(url)

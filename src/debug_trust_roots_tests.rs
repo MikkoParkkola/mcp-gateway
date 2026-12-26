@@ -7,7 +7,8 @@
     reason = "test code: random fixtures and throwaway keys, never shipped"
 )]
 
-use super::with_roots_from;
+use super::roots_from;
+use crate::outgoing_tls::{OutgoingTls, Roots, client_builder};
 
 /// A loopback HTTPS server under a fresh CA (`crate::test_tls`): its URL and
 /// the CA's PEM.
@@ -17,8 +18,14 @@ async fn server() -> (String, String) {
     (format!("{base}/"), ca)
 }
 
-/// The status of one GET through `builder`, or the error's text.
-async fn get(builder: reqwest::ClientBuilder, url: &str) -> Result<u16, String> {
+/// The status of one GET by a client that also trusts the roots in `file`, or
+/// the error's text.
+async fn get(file: Option<&std::path::Path>, url: &str) -> Result<u16, String> {
+    let tls = OutgoingTls {
+        roots: Roots::SystemPlus(roots_from(file)),
+        client_identity: None,
+    };
+    let builder = client_builder(tls).expect("TLS");
     let client = builder.no_proxy().build().expect("client");
     client
         .get(url)
@@ -38,14 +45,10 @@ async fn the_named_roots_are_trusted_and_nothing_is_without_them() {
     let file = dir.path().join("ca.pem");
     std::fs::write(&file, ca_pem).expect("write CA");
 
-    let trusted = get(
-        with_roots_from(reqwest::Client::builder(), Some(&file)),
-        &url,
-    )
-    .await;
+    let trusted = get(Some(&file), &url).await;
     assert_eq!(trusted, Ok(200), "the test root reaches the server");
 
-    let untrusted = get(with_roots_from(reqwest::Client::builder(), None), &url).await;
+    let untrusted = get(None, &url).await;
     assert!(untrusted.is_err(), "no variable, no root: {untrusted:?}");
 }
 
@@ -57,5 +60,5 @@ fn a_file_with_no_certificate_fails_loudly() {
     let dir = tempfile::tempdir().expect("dir");
     let file = dir.path().join("empty.pem");
     std::fs::write(&file, "").expect("write");
-    let _ = with_roots_from(reqwest::Client::builder(), Some(&file));
+    let _ = roots_from(Some(&file));
 }

@@ -394,7 +394,7 @@ impl EventsHub {
     pub(crate) fn open_trusting(
         config: &EventsConfig,
         store_dir: &Path,
-        root: reqwest::Certificate,
+        root: rustls::pki_types::CertificateDer<'static>,
     ) -> crate::Result<Arc<Self>> {
         let client = client::CallbackClient::trusting(allowed_networks(config), root)?;
         Self::open_with(config, store_dir, client)
