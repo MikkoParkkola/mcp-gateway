@@ -608,6 +608,32 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
    `offline`, Google's token response carries no `refresh_token` and the
    journey fails `no_refresh_token`; Google also only issues a `refresh_token`
    on first consent unless `prompt=consent` forces reissue on reconnect.
+   For Google the gateway adds `select_account` itself, so everyone sees which
+   Google account they are connecting. `prompt: none` cannot go with that: the
+   gateway sends `select_account` instead and logs one line at start. The
+   account chooser does not stop someone who picks another person's open
+   Google session on purpose.
+6. Decide whether the gateway should check the age of the Google login. It
+   always asks Google when the person signed in, and Google answers only when
+   "Session age claims" is switched on for your OAuth app. With it on, a login
+   older than the connect is refused as `login_not_fresh`: people sign out of
+   Google, then connect again. With it off, the gateway connects the account
+   without checking the login's age.
+7. To let only your organization's accounts connect, list its domains in
+   `allowed_domains` of the key server's Google entry (`key_server.oidc`, with
+   `key_server.enabled: true`). Any other Google account is then refused as
+   `domain_not_allowed`, and the consent also asks for the account's address
+   (the `email` scope). A Workspace account counts by its Workspace domain; a
+   personal account counts only with a verified `gmail.com` or
+   `googlemail.com` address, and only if that domain is listed. **While
+   `key_server.enabled` is false, the list protects nothing:** any Google
+   account can connect, as it can without a Google entry or with an empty
+   list. Accounts connected earlier stay connected.
+
+When a connect is refused for one of these two reasons, or because Google did
+not prove which account it was, the gateway saves nothing. It asks Google to
+end the access just given, under the same limits as in step 0; if it could not
+ask, the page says so and where to end that access.
 
 ## Before exposing the port
 

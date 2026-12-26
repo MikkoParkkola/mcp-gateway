@@ -24,4 +24,4 @@ src/personal_accounts/worker_callback.rs	plain_page	1	Builds a Page outcome with
 src/personal_accounts/worker_callback.rs	provider_error	1	Maps the provider's error string to a journey status and reason; classification for display and record, no grant is allowed by any arm.
 src/personal_accounts/worker_callback.rs	reason_text	1	Serialises a JourneyReason to its wire string; formatting.
 src/personal_accounts/worker_callback.rs	refused	1	Maps an already-made store refusal (Replay, Expired, BrowserMismatch) to a page or Invalid outcome; the decision is made in the store's admit_callback.
-src/personal_accounts/worker_callback.rs	revocation_text	1	Maps a ProviderRevocation outcome to a status string; formatting.
+src/personal_accounts/worker_callback.rs	revocation_text	1	Maps a ProviderOutcome to a status string; formatting.
