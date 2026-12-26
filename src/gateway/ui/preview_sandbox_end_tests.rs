@@ -313,7 +313,8 @@ async fn a_detach_past_the_limit_still_names_the_processes() {
         &format!(
             "{overdue}; process group {leader} killed; \
              processes killed: 124; \
-             the cleanup of its home image was not confirmed"
+             the cleanup of its home image was not confirmed. \
+             Restart the gateway; its next preview tries to clear it."
         ),
     )
     .await;
@@ -393,7 +394,8 @@ async fn a_surviving_watchdog_answers_500_and_keeps_the_home() {
         over_bound(),
         group.as_str(),
         "it is not known which processes are left",
-        "the cleanup of its home image was not confirmed",
+        "the cleanup of its home image was not confirmed. Restart the gateway",
+        "its next preview tries to clear it.",
     ];
     assert_eq!(parts, want);
     assert!(Busy::for_key(key).is_none(), "Busy stays taken");
