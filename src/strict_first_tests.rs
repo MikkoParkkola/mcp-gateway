@@ -13,6 +13,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rustls::ServerConfig;
+use rustls::crypto::aws_lc_rs::kx_group::{SECP256R1MLKEM768, SECP384R1MLKEM1024};
 use rustls::pki_types::PrivateKeyDer;
 use rustls::version::{TLS12, TLS13};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
@@ -45,10 +46,9 @@ fn trusted(pki: &TestPki) -> RootCertStore {
 }
 
 fn trusting(pki: &TestPki) -> OutgoingTls {
-    let roots = Roots::Only(trusted(pki));
     OutgoingTls {
         client_identity: None,
-        roots,
+        roots: Roots::Only(trusted(pki)),
     }
 }
 
@@ -89,7 +89,8 @@ struct Offer {
 
 impl Offer {
     fn is_strict(&self) -> bool {
-        self.groups == [NamedGroup::X25519MLKEM768] && self.shares == self.groups
+        let safe = [X25519MLKEM768, SECP256R1MLKEM768, SECP384R1MLKEM1024];
+        self.groups == safe.map(|group| group.name()) && self.shares == self.groups[..1]
     }
 
     /// Read `message`, a `ClientHello` without its record header.
@@ -302,10 +303,8 @@ fn patient() -> Arc<Hosts> {
 }
 
 fn builder(hosts: &Arc<Hosts>, pki: &TestPki, peer: SocketAddr) -> reqwest::ClientBuilder {
-    let direct = client_builder_with(trusting(pki), hosts)
-        .unwrap()
-        .no_proxy();
-    direct.resolve(HOST, peer)
+    let shared = client_builder_with(trusting(pki), hosts).unwrap();
+    shared.no_proxy().resolve(HOST, peer)
 }
 
 fn client(hosts: &Arc<Hosts>, pki: &TestPki, peer: &Peer) -> reqwest::Client {
@@ -316,8 +315,7 @@ fn client(hosts: &Arc<Hosts>, pki: &TestPki, peer: &Peer) -> reqwest::Client {
 async fn post(client: &reqwest::Client, port: u16) -> reqwest::Result<u16> {
     let url = format!("https://{HOST}:{port}/");
     let request = client.post(url).timeout(HANG_BOUND).body("once");
-    let answer = request.send().await?;
-    Ok(answer.status().as_u16())
+    Ok(request.send().await?.status().as_u16())
 }
 
 fn bodies(seen: &[Seen]) -> usize {
@@ -437,8 +435,9 @@ async fn an_old_server_costs_one_extra_connection_an_hour() {
         let strict: Vec<_> = seen.iter().map(|s| s.offer.is_strict()).collect();
         assert_eq!(strict, [true, false, false, true, false], "{version:?}");
         let open = &seen[1].offer;
-        let every = [X25519MLKEM768, X25519, SECP256R1, SECP384R1];
-        assert_eq!(open.groups, every.map(|group| group.name()));
+        let classical = [X25519, SECP256R1, SECP384R1].map(|group| group.name());
+        let every = [&seen[0].offer.groups[..], &classical].concat();
+        assert_eq!(open.groups, every);
         assert_eq!(
             open.shares,
             [NamedGroup::X25519MLKEM768, NamedGroup::X25519]
@@ -451,7 +450,7 @@ async fn an_old_server_costs_one_extra_connection_an_hour() {
 #[tokio::test]
 async fn a_server_silent_on_a_strict_hello_is_asked_again() {
     let pki = pki();
-    let hosts = Arc::new(Hosts::new(Duration::ZERO, HOUR));
+    let hosts = Arc::new(Hosts::new(IMPATIENT, HOUR));
     let peer = refuses_strict(&pki, || Act::Hang).await;
     let status = post(&client(&hosts, &pki, &peer), peer.addr.port()).await;
     assert_eq!(status.expect("an answer"), 200);
@@ -535,8 +534,7 @@ async fn other_failures_pass_through() {
 #[tokio::test]
 async fn a_refused_tcp_connection_writes_no_entry() {
     let (pki, hosts) = (pki(), patient());
-    // Port 1 on loopback: nothing listens there.
-    let nobody = SocketAddr::from(([127, 0, 0, 1], 1));
+    let nobody = SocketAddr::from(([127, 0, 0, 1], 1)); // Nothing listens there.
     let client = builder(&hosts, &pki, nobody).build().unwrap();
     let error = post(&client, 1).await.expect_err("nobody there");
     assert!(error.is_connect(), "{error:?}");
@@ -619,8 +617,8 @@ async fn a_proxy_that_wants_credentials_is_not_an_old_server() {
     let (pki, hosts) = (pki(), patient());
     let safe = modern(&pki);
     let proxy = Peer::start(move |_| Act::Proxy(Arc::clone(&safe), None)).await;
-    let ended = post(&through(&hosts, &pki, &proxy), 443).await;
-    ended.expect_err("407");
+    let client = through(&hosts, &pki, &proxy);
+    post(&client, 443).await.expect_err("407");
     assert_eq!(proxy.count(), 1);
     assert_eq!(remaining(&hosts, PROXY), None);
 }
@@ -726,7 +724,8 @@ fn a_full_table_forgets_the_host_that_was_old_first() {
 /// TLS as the WebSocket path runs it: the agreed group, or the error.
 async fn web_socket(tls: &WebSocketTls, addr: SocketAddr) -> io::Result<Option<NamedGroup>> {
     let tcp = dial(addr).await?;
-    let connected = tls.connect(HOST, addr.port(), tcp, dial(addr)).await?;
+    let connecting = tls.connect(HOST, addr.port(), tcp, dial(addr));
+    let connected = tokio::time::timeout(HANG_BOUND, connecting).await??;
     let session = connected.get_ref().1;
     Ok(session.negotiated_key_exchange_group().map(|g| g.name()))
 }
