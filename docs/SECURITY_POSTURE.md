@@ -56,11 +56,21 @@ the other side supports.
 
 | Connection | Post-quantum? |
 |---|---|
-| Outgoing HTTPS and secure WebSocket: backends, REST capabilities, agent-to-agent, sign-in, event callbacks | When the other server supports it and does not itself prefer a classical key exchange. The gateway asks for X25519MLKEM768 first and also offers classical ones |
+| Outgoing HTTPS and secure WebSocket: backends, REST capabilities, agent-to-agent, sign-in, event callbacks | Yes, when the other server supports X25519MLKEM768, even if it prefers a classical key exchange. The fallback for older servers is described below |
 | Incoming connections with `mtls.enabled: true` | Yes, when the client supports X25519MLKEM768, wherever it lists it |
 | Incoming connections through a reverse proxy | Decided by the proxy and the client |
 | Plain HTTP, such as the default loopback listener | Not encrypted at all |
 | Stdio backends such as `npx` and `uvx` servers | Decided by that program for its own connections |
+
+For outgoing connections the gateway first offers X25519MLKEM768 and nothing else. If the server
+refuses that, closes the connection or stays silent for 3 seconds, the gateway connects again and
+offers classical key exchange too. It does so for that server for one hour, then insists again. The
+log says `server did not accept a post-quantum-only TLS handshake` and names the server. No request
+is sent before the encryption is agreed, so none is sent twice because of this.
+
+This protects against recording now and decrypting later. It does not stop someone who can block
+your traffic: by breaking the first attempt they can cause the classical fallback. The server's
+certificate is still checked then.
 
 The certificates that prove who is at the other end still use classical signatures (RSA or
 ECDSA), on every connection.
