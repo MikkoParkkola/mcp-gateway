@@ -299,7 +299,6 @@ async fn r26e_a_stray_descriptor_before_the_status_is_refused() {
 #[cfg(tp4)]
 #[tokio::test]
 async fn r26i_an_inherited_descriptor_is_closed_before_the_first_check() {
-    use std::os::unix::fs::PermissionsExt as _;
     let Some(gateway) = helper().await else {
         return;
     };
@@ -309,8 +308,7 @@ async fn r26i_an_inherited_descriptor_is_closed_before_the_first_check() {
         "#!/bin/sh\nexec 5</dev/null\nexec '{}' \"$@\"\n",
         gateway.display()
     );
-    std::fs::write(&wrapper, script).expect("wrapper");
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).expect("mode");
+    crate::test_stub::write_executable(&wrapper, &script);
     let sh = target("/bin/sh", &["-c", "true"]);
     let mut rig = rig(&sh);
     rig.prepared.plan.fault = Some(Fault::NoCloseRange);
