@@ -77,8 +77,8 @@ impl Printed {
     /// alone, because newer systems print a warning first.
     pub(crate) fn reason(&self) -> String {
         let text = String::from_utf8_lossy(&self.bytes);
-        let last = text.lines().map(without_disk_names);
-        let last = last.filter(|line| !line.is_empty()).next_back();
+        let mut lines = text.lines().map(without_disk_names);
+        let last = lines.rfind(|line| !line.is_empty());
         last.map(|line| format!(" ({line})")).unwrap_or_default()
     }
 }
