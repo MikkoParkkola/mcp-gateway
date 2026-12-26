@@ -64,7 +64,7 @@ SHARED_CALL = {
 SHARD_SKIP = {"windows": f" && !({SHARDS_UNNEEDED})"}
 VERDICT_NEEDS = {"windows-check": ["scope"]}
 VERDICT = {"windows-check": 'skippable=() if [ "$SHARDS_UNNEEDED" = true ]; then skippable=(--allow-skipped '
-                            'windows-shards,windows-lib-shards) fi python3 scripts/ci/check_needs.py "${skippable[@]}" $ROLLUP_EXPECTS'}
+                            '"windows-shards,windows-lib-shards") fi python3 scripts/ci/check_needs.py "${skippable[@]}" $ROLLUP_EXPECTS'}
 # Every aggregate skips on a same-repo merge-train PR into the release line: merge-train judges its needs
 # itself from the base copy of this workflow (the ROLLUP_EXPECTS ids below).
 TRAIN_SKIP = ("!(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line'"

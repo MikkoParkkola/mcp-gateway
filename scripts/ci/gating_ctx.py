@@ -37,7 +37,8 @@ INLINE_DECISION = 'bash scripts/ci/changed-scope.sh "$MERGE_SHA" "$PR_NUMBER" "$
 PUSH_ONLY_WORKFLOWS = ("affected-map.yml", "codeql.yml", "feature-combos.yml", "mingw-debs.yml", "packaged-suite.yml")
 # Every job that runs tests stays on docs-only PRs, except task-sdk-recovery
 # and gws-dry-run (neither reads a docs file): tests read docs files
-# (include_str!, doc-claim tests), in the lib/bin suite as well as tests/.
+# (include_str!, doc-claim tests), in the lib/bin suite as well as tests/. The Windows
+# shards follow scope's other output, windows_shards, not docs_only (WINDOWS_SHARD_JOBS).
 KEPT = {
     "scope", "public-repo-hygiene", "test", "windows-check",
     # Their shards: the aggregates above only read these results.

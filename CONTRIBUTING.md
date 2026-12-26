@@ -60,6 +60,8 @@ only in an assertion message is unused there and fails the build with
 The `Windows check` job runs `cargo test --all-features --tests --no-fail-fast`: the
 library, the binary and every integration target under `tests/`, with no `--skip`
 filters. It also runs the privileged owner-only rows (`win_privileged::`, `--ignored`).
+A pull request into the release branch runs these tests only when its diff can matter on
+Windows (**Heavy checks on pull requests** below); its merge train always does.
 Nothing else is counted as Windows coverage, and no met release criterion cites Windows
 execution evidence (`scripts/release/test_windows_job_scope.py`).
 
@@ -269,16 +271,22 @@ except that a docs-only one skips the image build.
 A **docs-only** pull request (every changed file under `docs/`, or a Markdown or text file at
 the repository root, with no root file deleted; `scripts/ci/changed-scope.sh`) skips clippy, feature combinations, Kani,
 formatting, audit, Helm/kind, the upgrade rehearsal and the smoke jobs. Every job that runs tests
-still runs (tests read the docs), as do hygiene, the secret scans, public claims, the release
+still runs (tests read the docs), but for the Windows test shards on a pull request into the
+release branch, as do hygiene, the secret scans, public claims, the release
 ledger and the file-size check. If that decision fails, everything runs.
 Maintainer `throwaway/` branches (red-first and mutation-proof runs, never merged) run only the
 test suite (`Tests (throwaway)`), on a hosted runner until the project's own arm64 runner is
 registered, then on that runner; see `scripts/ci/trusted-runner/`.
-**Heavy checks on pull requests.** A pull request into the release branch runs the four Windows
-shards, Windows clippy (`Windows check`), the feature combinations, the release tooling tests,
+**Heavy checks on pull requests.** A pull request into the release branch runs Windows clippy, the
+build of the Windows library tests, the feature combinations, the release tooling tests,
 Task SDK recovery, gws dry-run, Linux keychain, Kani and the upgrade rehearsal on its own CI, the
-same jobs its merge train runs, so a Windows break fails the pull request that
-made it. Of the 14 feature-combination shards a lane runs two, `no defaults 8/8` and
+same jobs its merge train runs, so a change that does not compile on Windows fails the pull request
+that made it. The six Windows test shards (`Windows check` judges them with clippy and that build)
+run there only when the diff can matter on Windows: it touches the secret store, file locks,
+signals, the macOS preview, platform code such as `cfg(windows)` or `target_os`, a Rust file named for locks, reload
+or Windows, a `Cargo.toml` or `Cargo.lock`, or what builds and runs the shards
+(`windows_reasons` in `scripts/ci/os_sensitive_diff.py`; `docs/design/lane-windows-shards.md`).
+Every merge train runs all six. Of the 14 feature-combination shards a lane runs two, `no defaults 8/8` and
 `windows target 2/2`: of the 9 failures where a combination alone failed, they caught 3
 directly and 6 by the older, wider shard each replaced. Its merge train runs all 14, so a
 break that only a skipped shard sees fails there. All 14 also run on a
@@ -286,6 +294,10 @@ push to `main` or the release branch, a `v*` tag and a manual dispatch
 (`docs/design/lane-feature-combos.md`). A docs-only pull request, lane or train, skips the ones
 the docs-only rule skips, and a `throwaway/` branch of this repository skips them all. The merge train still
 judges all of them (`Heavy checks (merge train)`).
+**The `windows-shards` label.** Add it to run the Windows test shards on a pull request whose diff
+does not ask for them, for example when it edits a line inside an existing `cfg(windows)` block.
+`os-sensitive` and `os-int` below run them too. It counts from the next push or reopen, as for
+`os-sensitive`.
 **The `os-sensitive` label.** A pull request into the release branch skips the macOS test shards;
 the merge train runs them. Label a pull request `os-sensitive` when it touches file
 paths, temporary directories, file permissions or ACLs, sockets, process spawning or signals, or

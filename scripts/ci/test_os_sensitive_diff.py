@@ -34,7 +34,7 @@ def diff(path: str, *lines: str) -> str:
 
 def windows_rows(row, make_pr) -> None:
     """--windows-shards: which pull requests keep the Windows shards. `false` only when nothing matched."""
-    asks = getattr(osd, "windows_reasons", lambda text, names, labels: ["no such mode"])
+    asks = osd.windows_reasons
 
     def changed(path: str, line: str) -> bool:
         return bool(asks(diff(path, line), [path], []))
