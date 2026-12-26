@@ -12,9 +12,9 @@
 # No arm's time is printed before the verdict. The rule is in arms_read.py.
 set -euo pipefail
 
-BASE=""     # to fill in: full commit of the release line
-KEPT=""     # to fill in: full commit of the release line plus the changes
-V351_SHA="" # to fill in: sha256 of the stored v351.bin
+BASE="ae7e191b0ad9275f042c809679d5c6cebe1275e9"
+KEPT="48e84bc5b79103d3b9a644c01357801735668f20"
+V351_SHA="fd1bd41ee4dc9f6b2b97e26a8ff0b13f09bdfbb551e7483de727572d491c0977"
 
 missing=""
 [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || missing+=" BASE"

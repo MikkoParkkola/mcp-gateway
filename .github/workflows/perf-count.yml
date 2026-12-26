@@ -1,14 +1,15 @@
-name: Cheaper call path and inline atomics (diagnostic)
+name: Speed changes as one set, slow machine (diagnostic)
 
 # Throwaway branch only, never merged. The arms are listed in arms.sh, the rule
-# fixed before the run in arms_read.py. A lost job is run again alone: what the
-# finished ones made is kept.
+# fixed before the run in arms_read.py; its point 6 says when a job may be
+# repeated.
 on:
   push:
-    branches: ["throwaway/perf-handover-pgo-*"]
+    branches: ["throwaway/speed-run-2"]
 
 permissions:
   contents: read
+  actions: read # the 3.5.1 program of an earlier run
 
 concurrency:
   group: perf-combined-diagnostic
@@ -22,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [v351, base, kept, inline]
+        arm: [v350, base, kept]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,11 +49,11 @@ jobs:
     name: Rounds, block ${{ matrix.block }}
     needs: build
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 180
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        block: [1, 2]
+        block: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,10 +63,21 @@ jobs:
           pattern: bin-*
           path: ${{ runner.temp }}/arms/bin
           merge-multiple: true
-      - name: Rounds
+      - name: The stored 3.5.1 program, for the machine check
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bin-v351
+          path: ${{ runner.temp }}/arms/bin
+          run-id: 51910037020
+          github-token: ${{ github.token }}
+      - name: Machine check and rounds
         env:
           BLOCK: ${{ matrix.block }}
         run: bash benchmarks/workload-trial/arms.sh block "$RUNNER_TEMP/arms" "$BLOCK"
+      - name: Every pass is there, whole and in order
+        env:
+          BLOCK: ${{ matrix.block }}
+        run: python3 benchmarks/workload-trial/arms_read.py whole "$RUNNER_TEMP/arms" "$BLOCK"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: times-${{ matrix.block }}
@@ -90,28 +102,3 @@ jobs:
           path: ${{ runner.temp }}/arms
           merge-multiple: true
       - run: bash benchmarks/workload-trial/arms.sh verdict "$RUNNER_TEMP/arms"
-
-  names:
-    name: Cycles by function
-    needs: build
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: bin-*
-          path: ${{ runner.temp }}/names/bin
-          merge-multiple: true
-      - run: bash benchmarks/workload-trial/arms.sh names "$RUNNER_TEMP/names"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with:
-          name: names
-          path: |
-            ${{ runner.temp }}/names/*.txt
-            ${{ runner.temp }}/names/*.json
-          retention-days: 30
-          overwrite: true
