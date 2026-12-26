@@ -19,7 +19,7 @@ const CONFIG: &str = "server:\n  port: 7\n";
 /// Long enough for a loaded runner, for outcomes that must not depend on the wait.
 const LONG: Duration = Duration::from_secs(20);
 /// For outcomes that must be "still held".
-const SHORT: Duration = Duration::from_millis(300);
+const SHORT: Duration = Duration::from_secs(1);
 
 fn set_mode(path: &Path, mode: u32) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
