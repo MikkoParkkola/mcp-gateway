@@ -47,10 +47,12 @@ To turn CLI capabilities off entirely, set `capabilities.process_execution: disa
 
 A large quantum computer could one day break today's public-key cryptography. Traffic recorded
 now could then be decrypted, so key exchange matters first. Signatures matter once such a machine
-exists, because it could then forge them. There is nothing to turn on: the gateway uses what the
-other side supports.
+exists, because it could then forge them.
 
 ### Connections
+
+This table is about the key exchange. There is nothing to turn on for it: the gateway uses what
+the other side supports.
 
 | Connection | Post-quantum? |
 |---|---|

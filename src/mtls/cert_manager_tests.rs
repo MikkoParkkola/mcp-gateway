@@ -413,6 +413,55 @@ fn the_listener_picks_post_quantum_wherever_the_client_lists_it() {
     assert_eq!(agreed(&[X25519]), Some(NamedGroup::X25519));
 }
 
+/// Sends a key share for the client's first group and for no other.
+#[derive(Debug)]
+struct FirstShareOnly;
+
+impl rustls::client::KeyShareSelector for FirstShareOnly {
+    fn select_key_shares(
+        &self,
+        _hint: Option<usize>,
+        _supported: &[&'static dyn rustls::crypto::SupportedKxGroup],
+    ) -> rustls::client::KeyShareSelection {
+        rustls::client::KeyShareSelection::new().with(0)
+    }
+}
+
+/// A client that knows post-quantum but starts with a classical key share is
+/// asked for the post-quantum one, at the cost of a second round.
+#[test]
+fn the_listener_asks_for_the_post_quantum_share_a_client_did_not_send() {
+    use rustls::crypto::aws_lc_rs::kx_group::{X25519, X25519MLKEM768};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (ca_cert, server_cert, server_key) = write_pki_to_dir(dir.path());
+    let config = MtlsConfig {
+        enabled: true,
+        server_cert,
+        server_key,
+        ca_cert,
+        ..Default::default()
+    };
+    let (port, report) =
+        crate::test_tls::negotiate_once(Arc::new(build_tls_config(&config).unwrap()));
+
+    let groups = crate::test_tls::provider(Some(&[X25519, X25519MLKEM768]));
+    let mut late = rustls::ClientConfig::builder_with_provider(groups)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_no_client_auth();
+    late.kx_selector = &FirstShareOnly;
+    crate::test_tls::shake_hands(port, late).expect_err("a CA nobody trusts");
+
+    let seen = report.join().expect("server thread");
+    assert_eq!(seen.group, Some(rustls::NamedGroup::X25519MLKEM768));
+    assert_eq!(
+        seen.kind,
+        Some(rustls::HandshakeKind::FullWithHelloRetryRequest)
+    );
+}
+
 #[test]
 fn build_tls_config_fails_with_mismatched_cert_and_key() {
     // GIVEN: two separate CA-issued leaf certs (different keys)
