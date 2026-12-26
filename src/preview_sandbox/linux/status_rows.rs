@@ -274,6 +274,53 @@ async fn r26e_a_stray_descriptor_before_the_status_is_refused() {
     drop(started);
 }
 
+/// R26i, kills m-no-close-range: descriptor 5 held without close-on-exec,
+/// opened by a wrapper in the helper's process only so no other row sees it,
+/// is closed first and the preview starts; with the close skipped, the first
+/// descriptor check names it, so the check stays behind the close. That
+/// refusal comes before the control connection, on the helper's stderr with
+/// exit 97, so the faulted run is read from the raw launch. A host that
+/// refuses the sandbox skips, except where `PREVIEW_SANDBOX_REQUIRED` is set.
+/// A rows job on Spark sets neither that nor `PREVIEW_SANDBOX_GATEWAY_BIN`, so
+/// there this row, like every row here, skips and proves nothing; its proof is
+/// a GitHub Linux job with both set.
+#[cfg(tp4)]
+#[tokio::test]
+async fn r26i_an_inherited_descriptor_is_closed_before_the_first_check() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let Some(gateway) = helper().await else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("wrapper folder");
+    let wrapper = dir.path().join("gateway");
+    let script = format!(
+        "#!/bin/sh\nexec 5</dev/null\nexec '{}' \"$@\"\n",
+        gateway.display()
+    );
+    std::fs::write(&wrapper, script).expect("wrapper");
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).expect("mode");
+    let sh = target("/bin/sh", &["-c", "true"]);
+    let mut rig = rig(&sh);
+    rig.prepared.plan.fault = Some(Fault::NoCloseRange);
+    let child = launch(rig.prepared.unshare, &wrapper, &rig.prepared.plan).expect("launched");
+    let kept = tokio::time::timeout(GUARD, child.wait_with_output())
+        .await
+        .expect("within the guard")
+        .expect("the helper's output");
+    let stderr = String::from_utf8_lossy(&kept.stderr);
+    assert_eq!(
+        kept.status.code(),
+        Some(i32::from(super::REFUSED)),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("checking descriptors (inherited: [5]"),
+        "{stderr}"
+    );
+    let closed = start_edited(&wrapper, &sh, |_| {}).await;
+    assert!(closed.is_ok(), "{closed:?}");
+}
+
 /// R35e, kills m-skip-strict: a descriptor opened after the connection is
 /// dropped fails the strict check, so the helper exits 97 after the gateway
 /// already has `Started`, and the target never runs; without it, it runs.

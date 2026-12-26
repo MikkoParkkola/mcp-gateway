@@ -75,7 +75,7 @@ pub(crate) struct Plan {
 }
 
 /// What a debug build's helper is told to do wrong, for the rows. Each arm
-/// only adds a failure or a descriptor; none skips a check.
+/// only adds a failure or a descriptor, or keeps one; none skips a check.
 #[cfg(debug_assertions)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -93,6 +93,9 @@ pub(crate) enum Fault {
     /// An order line on stderr at four points, and a hold on stdin between
     /// the strict descriptor check and the spawn.
     TraceAndHold,
+    /// The first step's close of inherited descriptors is skipped, so the
+    /// descriptor check behind it meets them.
+    NoCloseRange,
 }
 
 /// Where the helper finds the fetch step's files: host paths, used before

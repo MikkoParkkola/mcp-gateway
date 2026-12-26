@@ -299,8 +299,9 @@ nix = { version = "0.31", default-features = false, features = ["net"] }
 # namespaces; the gateway's own helper mounts the private root and drops its
 # privileges (rustix `mount` and `thread`, safe calls), then installs a seccomp
 # filter: seccompiler's `apply_filter` and `BpfProgram` are safe (source read
-# at =0.5.0). libc is already in the lock file; only its syscall numbers and
-# errno constants are used.
+# at =0.5.0). libc is already in the lock file; its syscall numbers and errno
+# constants are used, and one call: the helper's `close_range` of inherited
+# descriptors (`src/preview_sandbox/linux/close_range.rs`).
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1.1", features = ["fs", "process", "mount", "thread", "time"] }
 seccompiler = "=0.5.0"
