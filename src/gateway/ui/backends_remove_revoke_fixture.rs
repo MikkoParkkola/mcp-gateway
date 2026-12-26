@@ -429,6 +429,10 @@ impl Rig {
         Arc::get_mut(&mut state)
             .expect("state is unique")
             .config_path = Some(path.clone());
+        // The state's own config: a disabled server is found nowhere else.
+        state
+            .live_config
+            .edit(|live| live.backends.clone_from(&config.backends));
         let ctx = Arc::new(
             ReloadContext::new(
                 path.clone(),

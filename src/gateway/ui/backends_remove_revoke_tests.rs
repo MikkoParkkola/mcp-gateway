@@ -16,6 +16,7 @@ mod google_tests;
 #[path = "backends_remove_revoke_signin_tests.rs"]
 mod signin_tests;
 
+use crate::personal_accounts::{GoogleElsewhere, ProviderOutcome};
 use fixture::{ACCESS, Answer, CLIENT, REFRESH, Rig, Server, opening, store};
 
 /// What the answer says when the token file could not be deleted or found.
@@ -169,6 +170,57 @@ fn a_private_revocation_host_that_is_not_the_token_host_is_skipped_and_logged() 
     assert!(log.contains("revocation skipped"), "{log}");
 }
 
+/// Another port on the token endpoint's private host is another service.
+#[tokio::test]
+async fn a_revocation_address_on_another_port_of_the_token_host_gets_no_token() {
+    let server = Server::new("rm-other-port").await;
+    let other = Server::new("rm-other-port-service").await;
+    server.sign_in();
+    let listed = format!("{}/revoke", other.provider.base);
+    server.provider.advertise(Some(&listed));
+    let rig = Rig::new(&[&server]).await;
+    let reply = rig.delete(server.name).await;
+    reply.assert_removed();
+    assert!(!server.token_path().exists(), "the token file stayed");
+    assert!(other.provider.revoked().is_empty(), "a token was sent");
+    assert!(server.provider.revoked().is_empty(), "a token was sent");
+    assert!(reply.note().contains("was not asked"), "{}", reply.body);
+}
+
+/// The provider double listens on the listed address, so a token sent there
+/// in the clear would be seen.
+#[tokio::test]
+async fn a_plain_http_revocation_address_beside_an_https_token_address_gets_no_token() {
+    let server = Server::new("rm-plain-http").await;
+    let base = &server.provider.base;
+    let secure = base.replace("http://", "https://");
+    let client = crate::oauth::client::token_server_fixture::client_with_metadata(
+        store(),
+        server.name,
+        &server.resource(),
+        crate::oauth::OAuthClientConfig {
+            client_id: Some(CLIENT.to_owned()),
+            ..Default::default()
+        },
+        serde_json::json!({
+            "issuer": base,
+            "authorization_endpoint": format!("{secure}/authorize"),
+            "token_endpoint": format!("{secure}/token"),
+            "revocation_endpoint": format!("{base}/revoke"),
+        }),
+    );
+    let token = crate::oauth::TokenInfo::from_response(
+        ACCESS.to_owned(),
+        Some("Bearer".to_owned()),
+        Some(REFRESH.to_owned()),
+        Some(3600),
+        None,
+    );
+    let ended = client.end_unsaved(token, GoogleElsewhere::None).await;
+    assert!(server.provider.revoked().is_empty(), "a token was sent");
+    assert_eq!(ended, Some(ProviderOutcome::Unsupported));
+}
+
 /// The credential is held elsewhere until the browser is gone, so the drop
 /// lands after the config write and before the delete.
 #[tokio::test]
@@ -250,6 +302,28 @@ async fn removing_a_disabled_server_deletes_and_revokes() {
     rig.delete(server.name).await.assert_removed();
     assert!(!server.token_path().exists(), "the token file stayed");
     assert_eq!(server.provider.tokens(), both());
+}
+
+/// Hardened, the gateway may not ask a provider at a private address who it
+/// is, so the token file cannot be named: the person is told.
+#[tokio::test]
+async fn removing_a_disabled_private_server_under_hardened_says_the_token_was_not_found() {
+    let server = Server::new("rm-disabled-hardened").await.disabled();
+    server.sign_in();
+    let kept = server.token_path();
+    let rig = Rig::new(&[&server]).await;
+    rig.state.live_config.edit(|config| {
+        config.security.posture = crate::security::SecurityPosture::Hardened;
+    });
+    let reply = rig.delete(server.name).await;
+    assert_eq!(reply.status, axum::http::StatusCode::OK, "{}", reply.body);
+    assert!(kept.exists());
+    assert!(server.provider.revoked().is_empty(), "a token was sent");
+    assert!(
+        reply.note().contains("could not be found") && reply.note().contains(STILL_HERE),
+        "{}",
+        reply.body
+    );
 }
 
 #[tokio::test]
