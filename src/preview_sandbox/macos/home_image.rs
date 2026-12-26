@@ -283,7 +283,7 @@ impl Ran {
             Self::Ok => format!("done after {seconds:.1} s"),
             Self::NotStarted => "it did not start".to_owned(),
             Self::Failed(status) => format!("{status} after {seconds:.1} s"),
-            Self::TimedOut => format!("stopped unfinished after {seconds:.1} s"),
+            Self::TimedOut => format!("not finished after {seconds:.1} s"),
         }
     }
 }
