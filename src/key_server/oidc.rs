@@ -76,9 +76,9 @@ pub enum OidcError {
     #[error("No policy matched for identity: {0}")]
     NoPolicyMatch(String),
 
-    /// Network or HTTP error while fetching JWKS.
+    /// Network or HTTP error while fetching JWKS or the discovery document.
     #[error("JWKS fetch error: {0}")]
-    HttpError(#[from] reqwest::Error),
+    HttpError(#[source] FetchError),
 
     /// The OIDC token is older than `max_token_age` (replay protection).
     #[error("OIDC token too old (issued {iat_ago}s ago, max {max}s)")]
@@ -134,6 +134,12 @@ pub enum OidcError {
     MergedAssertionSource,
 }
 
+impl From<reqwest::Error> for OidcError {
+    fn from(error: reqwest::Error) -> Self {
+        Self::HttpError(error.into())
+    }
+}
+
 impl OidcError {
     /// A fixed code for the refusal, for audit reasons and logs. The error's
     /// text can carry token-supplied strings (an issuer, a key id, a domain),
@@ -168,6 +174,9 @@ fn built(client: reqwest::Result<reqwest::Client>) -> Option<reqwest::Client> {
         .inspect_err(|e| warn!(error = %e, "OIDC HTTP client could not be built"))
         .ok()
 }
+
+mod fetch_error;
+use fetch_error::FetchError;
 
 // The verified identity and everything that touches its fields: `checked`,
 // `stable_actor_id` and the accessors, in one leaf module.
