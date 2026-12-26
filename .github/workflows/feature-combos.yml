@@ -2,15 +2,28 @@ name: Feature combinations
 
 # Heavy job, run once per merge: a push to the release line or main, and on a
 # tag. A red run here blocks the next merge. Every pull request into the
-# release line that is not docs-only (lane or merge train) also runs it, called
-# from ci.yml's `feature-combos-pr`, so a feature-gating break fails the pull
-# request that made it.
+# release line (lane or merge train) also runs it, called from ci.yml's
+# `feature-combos-pr`, unless it is docs-only or a `throwaway/` branch of this
+# repository. A lane runs two shards: of the 9 failures where a
+# combination alone failed, they caught 3 directly and 6 by the older, wider
+# shard each replaced. Its merge train runs all of them, so a break that only
+# a skipped shard sees fails the train, before it lands
+# (docs/design/lane-feature-combos.md).
 on:
   push:
     branches: [main, docs/ranking-1-release-line]
     tags: ["v*"]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      # `lane`, compared case-insensitively as GitHub compares strings (`LANE`
+      # is `lane` too): the two lane shards only. `all`, absent, or any other
+      # value: every shard. A push, tag or dispatch has no input and runs every
+      # shard.
+      shards:
+        type: string
+        required: false
+        default: all
 
 # A newer push to the same branch supersedes an older run, so the latest merge's
 # run is the evidence; on a train, a newer push to its pull request supersedes
@@ -28,6 +41,8 @@ permissions:
 jobs:
   feature-combos:
     name: Feature combinations (${{ matrix.shard }})
+    # The complement of the lane job's: exactly one of the two runs.
+    if: ${{ inputs.shards != 'lane' }}
     runs-on: ubuntu-24.04
     # 45, not 20: on a slow mirror day the windows target shard's mingw
     # install once took the whole 20 minutes, twice, before any clippy ran
@@ -97,7 +112,8 @@ jobs:
             combos: |
               --no-default-features --features tool-profiles
               --no-default-features --features runtime-substrate
-          - shard: no defaults 8/8
+          - &lane-webui
+            shard: no defaults 8/8
             combos: |
               --no-default-features --features webui
           # Windows target, cross-linted on ubuntu (MIK-8223): code under
@@ -110,11 +126,12 @@ jobs:
             target: x86_64-pc-windows-gnu
             combos: |
               --all-features --target x86_64-pc-windows-gnu
-          - shard: windows target 2/2
+          - &lane-windows
+            shard: windows target 2/2
             target: x86_64-pc-windows-gnu
             combos: |
               --no-default-features --target x86_64-pc-windows-gnu
-    steps:
+    steps: &combo-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -267,6 +284,23 @@ jobs:
             echo "::error::the refusal does not name the firewall feature and key"
             exit 1
           fi
+
+  # A lane pull request's two shards. Same name, rows and steps as the full
+  # job, through the aliases: its checks render the full job's names, so each
+  # name a lane passed is one its merge train runs again with all the others.
+  # scripts/ci/test_feature_shards.py pins the routing and the membership.
+  feature-combos-lane:
+    name: Feature combinations (${{ matrix.shard }})
+    if: ${{ inputs.shards == 'lane' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - *lane-webui
+          - *lane-windows
+    steps: *combo-steps
 
   # Every test target must compile with debug assertions off (MIK-8223): an
   # item gated on `debug_assertions` that a plain `cfg(test)` module uses
