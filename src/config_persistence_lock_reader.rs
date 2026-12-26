@@ -140,6 +140,7 @@ fn skip_busy(config: &Path) -> ReaderLock {
 /// (why no writer can exist, whether a journal is pending, the resolved
 /// config and its journal path); a probe that did not run skips.
 fn classify_unlockable(config: &Path, message: String, probe: Option<Probe>) -> ReaderLock {
+    static ONCE: std::sync::Once = std::sync::Once::new();
     let Some(Probe {
         no_writer,
         pending,
@@ -168,7 +169,6 @@ fn classify_unlockable(config: &Path, message: String, probe: Option<Probe>) -> 
     if let Some(shared) = shared {
         return ReaderLock::Shared(target, shared);
     }
-    static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         tracing::warn!(path = %config.display(), reason = why, "reading gateway.yaml without the config lock: no writer can exist here");
     });
