@@ -60,9 +60,8 @@ only in an assertion message is unused there and fails the build with
 The `Windows check` job runs `cargo test --all-features --tests --no-fail-fast`: the
 library, the binary and every integration target under `tests/`, with no `--skip`
 filters. It also runs the privileged owner-only rows (`win_privileged::`, `--ignored`).
-A pull request into the release branch runs these tests when its diff can matter on Windows
-(**Heavy checks on pull requests** below), when it has the `windows-shards`, `os-sensitive` or
-`os-int` label, or when the `scope` job that decides this failed. Its merge train always runs them.
+On a pull request into the release branch the six test shards follow their own rule
+(**Heavy checks on pull requests** below).
 Nothing else is counted as Windows coverage, and no met release criterion cites Windows
 execution evidence (`scripts/release/test_windows_job_scope.py`).
 
@@ -288,7 +287,8 @@ run there only when the diff can matter on Windows: it touches the secret store,
 signals, the macOS preview, platform code such as `cfg(windows)` or `target_os`, a Rust file named for locks, reload
 or Windows, a `Cargo.toml` or `Cargo.lock`, or what builds and runs the shards
 (`windows_reasons` in `scripts/ci/os_sensitive_diff.py`; `docs/design/lane-windows-shards.md`).
-Every merge train runs all six. Of the 14 feature-combination shards a lane runs two, `no defaults 8/8` and
+Every merge train runs all six, and so does a pull request from a fork or one whose `scope` job
+failed. Of the 14 feature-combination shards a lane runs two, `no defaults 8/8` and
 `windows target 2/2`: of the 9 failures where a combination alone failed, they caught 3
 directly and 6 by the older, wider shard each replaced. Its merge train runs all 14, so a
 break that only a skipped shard sees fails there. All 14 also run on a

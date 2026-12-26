@@ -93,8 +93,10 @@ def windows_rows(row, make_pr) -> None:
     # (0 is everything, none given is 1). Two commits deep holds both parents; one deep gives no answer.
     ci = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     scope = re.search(r"^  scope:\n(.*?)(?=^  [\w-]+:\n)", ci, re.S | re.M)
-    depths = re.findall(r"^          fetch-depth: (\d+)$", scope.group(1) if scope else "", re.M)
-    row("scope's checkout is 2 deep, or whole (0)", depths in (["2"], ["0"]), True)
+    block = scope.group(1) if scope else ""
+    depths = re.findall(r"^          fetch-depth: (\d+)$", block, re.M)
+    row("scope's one checkout is 2 deep, or whole (0)",
+        (block.count("actions/checkout@"), depths) in ((1, ["2"]), (1, ["0"])), True)
     subprocess.run(["git", "-C", plain[0], "update-ref", "refs/pull/12/merge", "HEAD"], check=True)
     for name, depth, want in (("scope's own depth", (depths or ["1"])[0], no), ("a planted depth", "1", (False, ""))):
         with tempfile.TemporaryDirectory() as tmp:
