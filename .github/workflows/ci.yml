@@ -312,6 +312,38 @@ jobs:
         if: ${{ !cancelled() && inputs.run != 'ends' }}
         timeout-minutes: 40
         run: cargo test --features sandbox-fixtures --test preview_sandbox_macos --test preview_sandbox_macos_probe
+      # Last on purpose, and the file is put back whatever happens: no other
+      # step sees the break. With one credential for all fetches, both rows
+      # must go red by reading 200 where they expect 407; any other red, or a
+      # pass, fails this step. The two rows are in two parts, so two builds.
+      - name: One credential for all fetches turns both rows red
+        if: ${{ !cancelled() && inputs.run == 'switch' }}
+        timeout-minutes: 60
+        run: |
+          set -o pipefail
+          file=src/preview_sandbox/proxy.rs
+          git diff --quiet
+          trap 'git checkout -- "$file"' EXIT
+          sed 's/secret: hex::encode(bytes),/secret: hex::encode([0u8; 32]),/' "$file" > "$RUNNER_TEMP/broken.rs"
+          cp "$RUNNER_TEMP/broken.rs" "$file"
+          git diff -- "$file"
+          [ "$(git diff --numstat)" = "$(printf '1\t1\t%s' "$file")" ]
+          bad=0
+          red() {
+            out="$RUNNER_TEMP/broken-$1.txt"
+            if MCP_GATEWAY_TEST_PART="$1" cargo test --lib -- --exact "$2" 2>&1 | tee "$out"; then
+              echo "::error::still green with the break: $2"
+              bad=1
+            fi
+            for line in "^test $2 \.\.\. FAILED$" "$3" "$4"; do
+              grep -qE "$line" "$out" || { echo "::error::$2 did not say: $line"; bad=1; }
+            done
+          }
+          red 5 preview_sandbox::macos::fetch::rows::script_rows::an_escapee_from_one_fetch_cannot_use_the_proxy_in_the_next \
+            '^ +left: "HTTP/1\.1 200"$' '^ +right: "HTTP/1\.1 407"$'
+          red 1 preview_sandbox::proxy::tests::front::an_earlier_fetch_credential_is_refused_during_a_later_fetch \
+            '^ +left: 200$' '^ +right: 407$'
+          exit "$bad"
 
   # The two checks that hold a list of source sites. They need no node and no
   # gateway binary, so a failure here costs only this job.
