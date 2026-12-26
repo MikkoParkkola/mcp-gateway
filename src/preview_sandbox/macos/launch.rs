@@ -272,6 +272,11 @@ impl Guard {
         ended
     }
 
+    /// The end of a dropped preview, which has no caller left to report to.
+    fn finish_dropped(&mut self) {
+        self.finish();
+    }
+
     /// The escapee scan after the group kill; clean only when it settled.
     fn scanned(&self, kill: Kill) -> Scanned {
         let Some(root) = self.root else {
@@ -360,14 +365,14 @@ impl Drop for Guard {
             .name("preview-teardown".to_owned())
             .spawn(move || {
                 if let Ok(mut taken) = take.recv() {
-                    taken.finish();
+                    taken.finish_dropped();
                 }
             });
         if let Err(e) = spawned {
             tracing::error!("a dropped command preview's teardown has no thread of its own: {e}");
         }
         if let Err(std::sync::mpsc::SendError(mut taken)) = give.send(taken) {
-            taken.finish();
+            taken.finish_dropped();
         }
     }
 }

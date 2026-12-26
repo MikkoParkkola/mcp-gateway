@@ -311,6 +311,39 @@ fn a_dropped_preview_is_killed_before_its_teardown_runs() {
     assert!(!rig.home.exists(), "the teardown then removed the home");
 }
 
+/// Kills "the teardown after a drop loses a leader the guard itself holds": a
+/// preview dropped before its watchdog took over still ends whole.
+#[test]
+fn a_dropped_guard_that_holds_its_leader_ends_it() {
+    let _serial = real_tool_rows();
+    let (_runtime, rig) = rig_on(Held::Guard);
+    drop(rig.guard);
+    let until = Instant::now() + crate::test_wait::HANG_BOUND;
+    while (exists(rig.leader) || rig.home.exists()) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!exists(rig.leader), "the leader is ended and reaped");
+    assert!(gone_soon(rig.child), "its group is ended");
+    assert!(!rig.home.exists(), "the home is detached and removed");
+}
+
+/// Kills "a dropped preview's unclean end is thrown away": nobody waits for
+/// that end, so the log names what it left open.
+#[test]
+fn a_dropped_previews_unclean_end_is_logged() {
+    let _serial = real_tool_rows();
+    let (_runtime, mut rig) = rig_on(Held::Watchdog);
+    rig.guard.scanner = |_, _, _| Scanned {
+        reported: vec![42],
+        ..Scanned::default()
+    };
+    let ((), log) = crate::test_log_capture::capture_warnings(|| rig.guard.finish_dropped());
+    let child_gone = gone_soon(rig.child);
+    detach_kept(&mut rig);
+    assert!(log.contains("processes found, not killed: 42"), "{log}");
+    assert!(child_gone, "cleanup: the group is ended");
+}
+
 /// The preview folders of this process that exist now.
 fn previews() -> Vec<PathBuf> {
     let prepared = prepare_root(&std::env::temp_dir()).expect("the preview root");
