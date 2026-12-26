@@ -19,12 +19,13 @@ use super::TokenResponse;
 use super::destination::{Hop, RefreshRoute, hop};
 use crate::Error;
 use crate::fs_lock::ExclusiveFileLock;
+use crate::oauth::answer;
 use crate::oauth::storage::{RefreshState, TokenInfo, TokenStorage};
 use crate::security::http_diagnostics::oauth_request_error;
+use crate::security::safe_oauth_http_error;
 use crate::security::ssrf::{
     DestinationPolicy, PinningResolver, SystemResolver, is_ssrf_refusal, ssrf_denial,
 };
-use crate::security::{safe_oauth_http_error, safe_reqwest_message};
 
 /// The refresh coordination of one stored credential.
 #[derive(Default)]
@@ -513,19 +514,21 @@ impl Exchange {
             return Outcome::Uncertain(self.redirect_error(status.as_u16(), target).await);
         }
         if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
+            // Too long to read is no rejection: the sent token may be used up.
+            let body = match answer::error_text("Token refresh failed", response).await {
+                Ok(body) => body,
+                Err(error) => return Outcome::Uncertain(error),
+            };
             if status.is_client_error() && names_an_oauth_error(&body) {
                 return Outcome::Rejected { status, body };
             }
             let message = safe_oauth_http_error("Token refresh failed", status, &body);
             return Outcome::Uncertain(Error::OAuth(message));
         }
-        let answer: TokenResponse = match response.json().await {
+        let read = answer::json("Failed to parse refresh response", response).await;
+        let answer: TokenResponse = match read {
             Ok(answer) => answer,
-            Err(error) => {
-                let message = safe_reqwest_message("Failed to parse refresh response", &error);
-                return Outcome::Uncertain(Error::OAuth(message));
-            }
+            Err(error) => return Outcome::Uncertain(error),
         };
         // Malformed like an unparsable answer, and handled the same way: the
         // sent token may already be consumed.

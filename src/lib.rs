@@ -195,10 +195,13 @@ pub mod skills;
 pub(crate) mod spawn_keep;
 #[doc(hidden)]
 pub mod stats;
-// Every caller judges a daily budget, which only a cost-governance build has.
+
 #[cfg(tp3)]
 #[cfg(test)]
 mod home_contention_tests;
+#[cfg(test)]
+pub(crate) mod test_big_answer;
+// Every caller judges a daily budget, which only a cost-governance build has.
 #[cfg(all(test, feature = "cost-governance"))]
 pub(crate) mod test_day;
 #[cfg(test)]

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use bytes::{Bytes, BytesMut};
 use futures::{Stream, StreamExt};
 
-use crate::security::http_diagnostics::safe_request_error;
+use crate::security::http_diagnostics::{safe_request_error, safe_reqwest_message};
 use crate::{Error, Result};
 
 /// One response's limit, and the limit on everything this transport reads.
@@ -159,6 +159,13 @@ impl ByteBudget {
     ) -> Result<Bytes> {
         // An empty body charges nothing, so the kept refusal is checked here too.
         self.check()?;
+        // An answer that announces too much is refused before it is sent.
+        let announced = response.content_length().unwrap_or(0);
+        if self.kind == Kind::Answer && announced > self.per_response as u64 {
+            return Err(Error::ResponseTooLarge {
+                limit: self.per_response,
+            });
+        }
         let stream = response
             .bytes_stream()
             .map(move |chunk| chunk.map_err(&mut broken));
@@ -171,6 +178,54 @@ impl ByteBudget {
         }
         Ok(body.freeze())
     }
+}
+
+/// The most a file or an admin answer read whole may carry; the YAML guard
+/// refuses a longer file anyway.
+pub(crate) const FILE_LIMIT: usize = 16 * 1024 * 1024;
+
+/// Why [`read_within`] has no body.
+#[derive(Debug)]
+pub(crate) enum ReadFailure {
+    /// The answer is over this many bytes.
+    TooLarge(usize),
+    /// It broke off on the way.
+    Broken(reqwest::Error),
+}
+
+impl ReadFailure {
+    /// `context` and the reason, with nothing of the address or the body.
+    pub(crate) fn message(&self, context: &str) -> String {
+        match self {
+            Self::TooLarge(limit) => {
+                format!("{context}: the answer is over the {} limit", mib(*limit))
+            }
+            Self::Broken(e) => safe_reqwest_message(context, e),
+        }
+    }
+}
+
+/// `response` with its body already read, at most `limit` decoded bytes of
+/// it, for a caller that then takes it as text or JSON.
+pub(crate) async fn read_within(
+    response: reqwest::Response,
+    limit: usize,
+) -> std::result::Result<reqwest::Response, ReadFailure> {
+    let (status, headers) = (response.status(), response.headers().clone());
+    let mut broken = None;
+    let read = Arc::new(ByteBudget::for_answer(limit))
+        .read_or(response, |e| {
+            broken = Some(e);
+            Error::Transport(String::new())
+        })
+        .await;
+    let Ok(body) = read else {
+        return Err(broken.map_or(ReadFailure::TooLarge(limit), ReadFailure::Broken));
+    };
+    let mut whole = axum::http::Response::new(body);
+    *whole.status_mut() = status;
+    *whole.headers_mut() = headers;
+    Ok(reqwest::Response::from(whole))
 }
 
 /// `error` is a [`ByteBudget`] refusal, which a caller must report rather
@@ -241,6 +296,69 @@ mod tests {
         );
         let later = budget.read(response(b"")).await.unwrap_err().to_string();
         assert_eq!(later, first);
+    }
+
+    /// An announced length over the limit is refused on the headers alone: the
+    /// peer sends no body and keeps the connection open. The error has nothing
+    /// of the address or the headers in it.
+    #[tokio::test]
+    async fn an_announced_length_over_the_limit_is_refused_before_the_body() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut peer, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 2048];
+            assert!(peer.read(&mut request).await.unwrap() > 0);
+            peer.write_all(b"HTTP/1.1 200 OK\r\nx-note: marker-word\r\ncontent-length: 17\r\n\r\n")
+                .await
+                .unwrap();
+            std::future::pending::<()>().await;
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let answer = client
+            .get(format!("http://{address}/marker-path?q=marker-query"))
+            .send()
+            .await
+            .unwrap();
+        let budget = Arc::new(ByteBudget::for_answer(16));
+        let error = tokio::time::timeout(crate::test_wait::HANG_BOUND, budget.read(answer))
+            .await
+            .expect("refused without waiting for the body")
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::ResponseTooLarge { limit: 16 }),
+            "{error:?}"
+        );
+        assert!(!format!("{error} {error:?}").contains("marker"), "{error}");
+    }
+
+    /// Bytes count as unpacked: under the limit on the wire, over it decoded.
+    #[tokio::test]
+    async fn a_small_gzip_body_over_the_limit_once_decoded_is_refused() {
+        use std::io::Write as _;
+        let unpacked = 64 * 1024;
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        gzip.write_all(&vec![b'A'; unpacked]).unwrap();
+        let packed = gzip.finish().unwrap();
+        assert!(packed.len() < 1024, "premise: {} bytes sent", packed.len());
+        let app = axum::Router::new().fallback(move || {
+            let packed = packed.clone();
+            async move { ([(axum::http::header::CONTENT_ENCODING, "gzip")], packed) }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let over = client.get(&url).send().await.unwrap();
+        let refused = read_within(over, unpacked - 1).await.map(|_| ());
+        assert!(
+            matches!(refused, Err(ReadFailure::TooLarge(limit)) if limit == unpacked - 1),
+            "{refused:?}"
+        );
+        let whole = client.get(&url).send().await.unwrap();
+        let read = read_within(whole, unpacked).await.expect("at the limit");
+        assert_eq!(read.bytes().await.unwrap().len(), unpacked);
     }
 
     #[test]

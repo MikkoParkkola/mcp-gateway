@@ -272,10 +272,10 @@ async fn the_spec_preview_echoes_the_url_without_its_query() {
 }
 
 /// A fetched spec is counted while it is read; one byte over the
-/// 32 MiB spec budget is a 502 naming the budget, for preview and import.
+/// 64 MiB spec budget is a 502 naming the budget, for preview and import.
 #[tokio::test]
 async fn a_spec_over_its_budget_is_a_502_naming_the_budget() {
-    const SPEC_BUDGET: usize = 32 * 1024 * 1024;
+    const SPEC_BUDGET: usize = 64 * 1024 * 1024;
     let app = axum::Router::new().fallback(|| async { "x".repeat(SPEC_BUDGET + 1) });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -305,7 +305,7 @@ async fn a_spec_over_its_budget_is_a_502_naming_the_budget() {
         let shown: String = message.chars().take(200).collect();
         assert_eq!(status, StatusCode::BAD_GATEWAY, "{route}: {shown}");
         assert!(
-            message.contains("32 MiB budget"),
+            message.contains("64 MiB budget"),
             "{route} names the budget: {shown}"
         );
     }

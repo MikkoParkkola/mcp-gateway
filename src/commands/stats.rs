@@ -138,7 +138,13 @@ async fn handle_stats_response(
             RUN_DOCTOR,
         ));
     }
-    match response.json::<serde_json::Value>().await {
+    let whole = crate::transport::read_within(response, crate::transport::FILE_LIMIT)
+        .await
+        .map_err(|e| {
+            let why = e.message("Failed to read response");
+            failure(format_args!("{why}"), RUN_DOCTOR)
+        })?;
+    match whole.json::<serde_json::Value>().await {
         Ok(body) => print_stats_body(&body, url, render),
         Err(e) => Err(failure(
             format_args!("Failed to parse response: {e}"),
@@ -344,6 +350,17 @@ mod tests {
         let addr = listener.local_addr().expect("addr");
         tokio::spawn(async move { axum::serve(listener, app).await });
         format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn a_stats_answer_over_16_mib_is_refused() {
+        let over = 16 * 1024 * 1024 + 1;
+        let base = crate::test_big_answer::serve(200, over, |_| "{}".to_string()).await;
+        let client = stats_client().expect("client");
+        let refused = stats_outcome(&client, &base, crate::cli::output::Render::Text)
+            .await
+            .expect_err("over the limit");
+        assert!(refused.contains("16 MiB"), "{refused}");
     }
 
     /// The gateway stub: POST `/mcp` answers the stats payload.
