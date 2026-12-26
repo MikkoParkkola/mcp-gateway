@@ -1,8 +1,9 @@
 name: CI
 
-# Throwaway branch, never merged: compiles and lints every target, runs no test.
+# Red proof, never merged: only the TLS listener's rows, before the fix.
 on:
   workflow_dispatch:
+  pull_request:
 
 permissions:
   contents: read
@@ -10,16 +11,15 @@ permissions:
 env:
   CARGO_TERM_COLOR: never
   RUSTFLAGS: -Dwarnings
+  RUST_MIN_STACK: 8388608
 
 jobs:
-  compile:
-    name: Compile and lint (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-26, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+  listener-rows:
+    name: Listener rows (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      MCP_GATEWAY_TEST_PART: "2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +27,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.99.1
-          components: clippy
-      - name: Every target, one library test part at a time
-        shell: bash
-        run: bash scripts/ci/lib-parts.sh clippy --locked -- -D warnings
+      - name: The mtls rows of the library
+        run: cargo test --locked --lib --no-fail-fast -- mtls::
