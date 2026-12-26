@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Insist on the post-quantum key exchange with every server that supports it.
 //!
-//! A server may support X25519MLKEM768 and still pick a classical group when
+//! A server may support a post-quantum group and still pick a classical one when
 //! both are offered. So the first hello to a host is STRICT: it offers only
-//! X25519MLKEM768. If that handshake fails the way an older server fails it,
+//! post-quantum groups. If that handshake fails the way an older server fails it,
 //! the host is remembered as old for an hour and the attempt is repeated with
 //! the OPEN hello, which offers the classical groups too. No request byte has
 //! been sent by then.
@@ -28,7 +28,9 @@ use rustls::client::{
     ClientSessionMemoryCache, ClientSessionStore, KeyShareSelection, KeyShareSelector, Resumption,
     Tls12ClientSessionValue, Tls13ClientSessionValue,
 };
-use rustls::crypto::aws_lc_rs::kx_group::{SECP256R1, SECP384R1, X25519, X25519MLKEM768};
+use rustls::crypto::aws_lc_rs::kx_group::{
+    SECP256R1, SECP256R1MLKEM768, SECP384R1, SECP384R1MLKEM1024, X25519, X25519MLKEM768,
+};
 use rustls::crypto::{ActiveKeyExchange, CompletedKeyExchange, SupportedKxGroup};
 use rustls::ffdhe_groups::FfdheGroup;
 use rustls::pki_types::ServerName;
@@ -252,6 +254,7 @@ async fn watch<T, E: Into<BoxError>>(
     };
     let mut connecting = pin!(connecting);
     let mut silence = pin!(tokio::time::sleep(hosts.answer_within));
+    let mut timed = None;
     let outcome = poll_fn(|cx| {
         if let Poll::Ready(outcome) = connecting.as_mut().poll(cx) {
             return Poll::Ready(Some(outcome));
@@ -262,7 +265,14 @@ async fn watch<T, E: Into<BoxError>>(
         };
         let waited = hosts.now() - handshake.started;
         let left = hosts.answer_within.saturating_sub(waited);
-        silence.as_mut().reset(tokio::time::Instant::now() + left);
+        if left.is_zero() {
+            return Poll::Ready(None);
+        }
+        // Once per handshake: a timer that is set again on each poll never ends.
+        if timed != Some(handshake.started) {
+            timed = Some(handshake.started);
+            silence.as_mut().reset(tokio::time::Instant::now() + left);
+        }
         silence.as_mut().poll(cx).map(|()| None)
     })
     .await;
@@ -388,9 +398,14 @@ impl SupportedKxGroup for Classical {
     }
 }
 
+/// The groups of a STRICT hello. Only the first is sent with a key share; a
+/// server that knows just another one asks for its share.
+static POST_QUANTUM: [&dyn SupportedKxGroup; 3] =
+    [X25519MLKEM768, SECP256R1MLKEM768, SECP384R1MLKEM1024];
+
 /// The key exchange groups of an HTTP client's TLS configuration.
 pub(crate) fn kx_groups() -> Vec<&'static dyn SupportedKxGroup> {
-    let mut groups = vec![X25519MLKEM768];
+    let mut groups = POST_QUANTUM.to_vec();
     groups.extend(CLASSICAL.iter().map(|group| group as &dyn SupportedKxGroup));
     groups
 }
@@ -473,18 +488,17 @@ impl ClientSessionStore for Sessions {
 struct UsableShares;
 
 impl KeyShareSelector for UsableShares {
-    /// The post-quantum group and, in an OPEN hello, the first classical one.
+    /// By name: rustls does not count every group of [`POST_QUANTUM`] as one.
     fn select_key_shares(
         &self,
         _hint: Option<usize>,
         supported: &[&'static dyn SupportedKxGroup],
     ) -> KeyShareSelection {
-        [true, false]
+        [NamedGroup::X25519MLKEM768, NamedGroup::X25519]
             .into_iter()
-            .filter_map(|post_quantum| {
+            .filter_map(|share| {
                 supported.iter().position(|group| {
-                    (group.name() == NamedGroup::X25519MLKEM768) == post_quantum
-                        && group.usable_for_version(ProtocolVersion::TLSv1_3)
+                    group.name() == share && group.usable_for_version(ProtocolVersion::TLSv1_3)
                 })
             })
             .fold(KeyShareSelection::new(), KeyShareSelection::with)
@@ -599,16 +613,17 @@ impl WebSocketTls {
                 kx_groups: groups,
                 ..rustls::crypto::aws_lc_rs::default_provider()
             };
-            let config = ClientConfig::builder_with_provider(Arc::new(provider))
+            let mut config = ClientConfig::builder_with_provider(Arc::new(provider))
                 .with_protocol_versions(versions)?
                 .with_root_certificates(roots.clone())
                 .with_no_client_auth();
+            config.kx_selector = &UsableShares;
             Ok::<_, rustls::Error>(Arc::new(config))
         };
         Ok(Self {
-            strict: config(vec![X25519MLKEM768], &[&version::TLS13])?,
+            strict: config(POST_QUANTUM.to_vec(), &[&version::TLS13])?,
             open: config(
-                vec![X25519MLKEM768, X25519, SECP256R1, SECP384R1],
+                [&POST_QUANTUM[..], &[X25519, SECP256R1, SECP384R1]].concat(),
                 rustls::ALL_VERSIONS,
             )?,
             hosts,
