@@ -306,14 +306,29 @@ impl<K: Hash + Eq + Clone> Dimension<K> {
     }
 
     /// Add `counts` under `key`, or to the overflow when `key` is `None` or
-    /// the cap is met. Returns whether a sweep ran.
-    fn add(&mut self, key: Option<K>, at: u64, day: Option<u64>, counts: [u64; 5]) -> bool {
+    /// the cap is met; `sample`, the call's backend send time, goes on the
+    /// same series. Returns whether a sweep ran. `key` is copied only when it
+    /// is new here.
+    fn add(
+        &mut self,
+        key: Option<&K>,
+        at: u64,
+        day: Option<u64>,
+        counts: [u64; 5],
+        sample: Option<(std::time::Duration, End)>,
+    ) -> bool {
+        let record = |series: &mut Series| {
+            series.add(at, day, counts);
+            if let Some((elapsed, end)) = sample {
+                series.latency.add(at, day, elapsed, end);
+            }
+        };
         let Some(key) = key else {
-            self.overflow.add(at, day, counts);
+            record(&mut self.overflow);
             return false;
         };
-        if let Some(series) = self.labels.get_mut(&key) {
-            series.add(at, day, counts);
+        if let Some(series) = self.labels.get_mut(key) {
+            record(series);
             return false;
         }
         let mut swept = false;
@@ -324,30 +339,15 @@ impl<K: Hash + Eq + Clone> Dimension<K> {
             swept = true;
         }
         if self.labels.len() < self.cap {
-            self.labels
-                .entry(key)
-                .or_insert_with(|| Series::admitted_at(at))
-                .add(at, day, counts);
+            record(
+                self.labels
+                    .entry(key.clone())
+                    .or_insert_with(|| Series::admitted_at(at)),
+            );
         } else {
-            self.overflow.add(at, day, counts);
+            record(&mut self.overflow);
         }
         swept
-    }
-
-    /// Record one call's backend send time on `key`'s series, or on the
-    /// overflow when `key` is `None` or holds no slot (it was counted there).
-    fn sample(
-        &mut self,
-        key: Option<&K>,
-        at: u64,
-        day: Option<u64>,
-        sample: (std::time::Duration, End),
-    ) {
-        let series = match key.and_then(|k| self.labels.get_mut(k)) {
-            Some(series) => series,
-            None => &mut self.overflow,
-        };
-        series.latency.add(at, day, sample.0, sample.1);
     }
 }
 
@@ -493,22 +493,21 @@ impl CounterStore {
             _ => None,
         };
         let caller = normalize(call.caller);
-        let pair = server.clone().map(|server| (caller.clone(), server));
-        let sampled = sample.map(|sample| (server.clone(), sample));
         let mut inner = self.inner.lock();
         let day = Some(inner.day_of(at, zone));
         inner.global.add(at, day, counts);
-        let swept = [
-            inner.server.add(server, at, day, counts),
-            inner.tool.add(tool, at, day, counts),
-            inner.caller.add(Some(caller), at, day, counts),
-            inner.caller_server.add(pair, at, day, counts),
-        ];
-        inner.sweeps += swept.iter().map(|&s| u64::from(s)).sum::<u64>();
-        if let Some((server, sample)) = sampled {
-            inner.global.latency.add(at, day, sample.0, sample.1);
-            inner.server.sample(server.as_ref(), at, day, sample);
+        if let Some((elapsed, end)) = sample {
+            inner.global.latency.add(at, day, elapsed, end);
         }
+        // Only the server's series holds the send time, beside the global one.
+        let server_swept = inner.server.add(server.as_ref(), at, day, counts, sample);
+        let tool_swept = inner.tool.add(tool.as_ref(), at, day, counts, None);
+        let caller_swept = inner.caller.add(Some(&caller), at, day, counts, None);
+        let pair = server.map(|server| (caller, server));
+        let pairs = &mut inner.caller_server;
+        let pair_swept = pairs.add(pair.as_ref(), at, day, counts, None);
+        let swept = [server_swept, tool_swept, caller_swept, pair_swept];
+        inner.sweeps += swept.iter().map(|&s| u64::from(s)).sum::<u64>();
     }
 
     /// Record a marker at unix second `at`.

@@ -161,6 +161,40 @@ fn t5_a_quarter_hour_zone_cuts_the_day_at_its_own_midnight() {
     assert_eq!(days, vec![1, 1], "23:50 and 00:10 local are two dates");
 }
 
+/// A call's send time goes where its count goes: on the whole, and on its
+/// server's series, new or known, or on the servers' overflow.
+#[test]
+fn a_send_time_lands_on_the_series_its_call_is_counted_on() {
+    let store = CounterStore::new(T0);
+    let sample = Some((std::time::Duration::from_secs(2), End::Answered));
+    let stray = Call {
+        server: Label::Untrusted,
+        tool: Label::Untrusted,
+        ..ok("key:a", "s", "t")
+    };
+    for call in [ok("key:a", "s", "t"), ok("key:a", "s", "t"), stray] {
+        store.record_timed(&call, T0 + 10, &UTC, sample);
+    }
+    let held = store.snapshot();
+    let mut twice = latency::LatencySeries::default();
+    let mut once = latency::LatencySeries::default();
+    let day = held.today.map(|day| day_key(day.date));
+    let (elapsed, end) = (std::time::Duration::from_secs(2), End::Answered);
+    once.add(T0 + 10, day, elapsed, end);
+    twice.add(T0 + 10, day, elapsed, end);
+    twice.add(T0 + 10, day, elapsed, end);
+    assert_eq!(held.server.labels["s"].latency, twice);
+    assert_eq!(held.server.overflow.latency, once);
+    twice.add(T0 + 10, day, elapsed, end);
+    assert_eq!(held.global.latency, twice);
+    for series in held.tool.labels.values() {
+        assert!(series.latency.is_empty(), "a tool holds no send time");
+    }
+    for series in held.caller.labels.values() {
+        assert!(series.latency.is_empty(), "a caller holds no send time");
+    }
+}
+
 #[test]
 fn t6_tools_past_the_cap_count_in_overflow_and_totals_stay_exact() {
     let store = CounterStore::new(T0);
