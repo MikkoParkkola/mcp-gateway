@@ -271,20 +271,29 @@ fn a_request_dropped_after_the_config_write_still_deletes_the_token_file() {
 #[test]
 fn no_token_in_logs_or_answer() {
     const SECRET: &str = "client-secret-41f0";
-    for answer in [Answer::Ok, Answer::Refuse] {
+    for (case, answer) in [
+        ("tokens revoked", Answer::Ok),
+        ("revocation refused", Answer::Refuse),
+    ] {
         let (reply, log) = logged(async {
             let server = Server::new("rm-secrecy").await.with_secret(SECRET);
             server.sign_in();
             server.provider.answer(answer);
             let rig = Rig::new(&[&server]).await;
             let reply = rig.delete(server.name).await;
-            reply.assert_removed();
-            assert_eq!(server.provider.tokens(), both());
+            assert!(reply.status.is_success(), "{case}: {}", reply.status);
+            assert!(server.provider.tokens() == both(), "{case}: not both sent");
             reply
         });
-        for secret in [REFRESH, ACCESS, SECRET, "body-never-logged"] {
-            assert!(!log.contains(secret), "{secret} in the log");
-            assert!(!reply.body.contains(secret), "{secret} in the answer");
+        // The messages name what leaked and never show it.
+        for (what, value) in [
+            ("the refresh token", REFRESH),
+            ("the access token", ACCESS),
+            ("the client secret", SECRET),
+            ("the provider's error text", "body-never-logged"),
+        ] {
+            assert!(!log.contains(value), "{case}: {what} is in the log");
+            assert!(!reply.body.contains(value), "{case}: {what} is in the page");
         }
     }
 }
