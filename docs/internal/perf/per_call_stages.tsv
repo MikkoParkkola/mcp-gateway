@@ -231,9 +231,11 @@ src/gateway/meta_mcp/invoke/chokepoint.rs	rescan_outbound	http_invoke_tiny	on th
 src/gateway/meta_mcp/invoke/chokepoint.rs	route_request_scan	stdio_invoke_tiny	the stdio route stage's request scan (firewall builds)
 src/gateway/meta_mcp/invoke/continuation.rs	apply	http_invoke_tiny	on the HTTP gateway_invoke path (OutboundRetry::apply, every dispatch's params)
 src/gateway/meta_mcp/invoke/continuation.rs	bind	-	on-path, untimed: interim rounds the backend stopped to ask on only; the timed backend answers at once
+src/gateway/meta_mcp/invoke/continuation.rs	can_bind	-	on-path, untimed: callers that declared an approval form only; the timed rows declare none
 src/gateway/meta_mcp/invoke/continuation.rs	continuation_error_reason	-	on-path, untimed: continuation mint and redemption failures only
 src/gateway/meta_mcp/invoke/continuation.rs	continuation_target	-	on-path, untimed: interim mints and presented continuations only; the timed rows are fresh calls
 src/gateway/meta_mcp/invoke/continuation.rs	direct_call_parts	-	direct /mcp/{backend} route only, not the meta tools/call path
+src/gateway/meta_mcp/invoke/continuation.rs	direct_form_approval	-	direct /mcp/{backend} route only, not the meta tools/call path
 src/gateway/meta_mcp/invoke/continuation.rs	direct_quota_key	-	direct /mcp/{backend} route only, not the meta tools/call path
 src/gateway/meta_mcp/invoke/continuation.rs	direct_source	-	direct /mcp/{backend} route only, not the meta tools/call path
 src/gateway/meta_mcp/invoke/continuation.rs	mint_continuation	-	on-path, untimed: interim rounds the backend stopped to ask on only; the timed backend answers at once
@@ -455,6 +457,7 @@ src/gateway/meta_mcp/invoke/projection.rs	apply_capability_projection	-	on-path,
 src/gateway/meta_mcp/invoke/projection.rs	call_capability_tool_with_identity	-	on-path, untimed: capability-backend calls only; the timed rows dispatch to an MCP backend
 src/gateway/meta_mcp/invoke/projection.rs	emit_projection_ab_event	-	on-path, untimed: projection A/B (experimental mode) on capability calls only
 src/gateway/meta_mcp/invoke/projection.rs	extract_client_claim	http_invoke_tiny	on the HTTP gateway_invoke path
+src/gateway/meta_mcp/invoke/projection.rs	form_approval	http_invoke_tiny	on the HTTP gateway_invoke path: decides once whether this call may declare the approval form
 src/gateway/meta_mcp/invoke/projection.rs	json_is_populated	-	on-path, untimed: capability response transforms only; the timed rows dispatch to an MCP backend
 src/gateway/meta_mcp/invoke/projection.rs	principal_source	http_invoke_tiny	on the HTTP gateway_invoke path
 src/gateway/meta_mcp/invoke/projection.rs	quota_key	-	on-path, untimed: interim continuation mints only; the timed backend answers at once

@@ -114,6 +114,17 @@ speak fails with a protocol error that names that revision
   HTTP with SSE the call fails, and on WebSocket it is dropped
   (`StdioTransport::handle_response`, `src/transport/http/sse_decoder.rs`,
   `src/transport/websocket.rs`). This is read from the code; no test pins it.
+- **Approval forms.** Some 2026-07-28 backends refuse a tool call unless the
+  call says the client can show an approval form. The gateway says so only when
+  the client declared form elicitation itself and the call can carry the form
+  and its answer back. A call made inside a chain, a playbook or a background
+  task, or by an HTTP caller the gateway cannot name, does not say so, and the
+  client gets the backend's refusal. Make a call that needs approval directly.
+  A call refused because the form was not declared stays refused under its
+  idempotency key: the key returns the stored refusal
+  (`tests/form_approval_declaration.rs`). Repeat it with a new key only when you
+  know that the first call did not run. A new key starts a new call, so it can
+  do the same work twice.
 - **Legacy clients over HTTP.** The bridge is tested end to end with a legacy
   client on stdio. A legacy HTTP client receiving the relayed request on its
   SSE stream has no end-to-end test yet.

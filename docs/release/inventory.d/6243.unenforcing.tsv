@@ -1,0 +1,1 @@
+src/gateway/router/backend_handlers/direct_permit.rs	form_approval	1	Hands a direct call's caller and declared capabilities to direct_form_approval, which decides what the server is told; it allows and refuses nothing itself.
