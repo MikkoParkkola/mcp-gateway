@@ -79,58 +79,128 @@ fn path(server: &Der, sent: &[Der], helpers: Vec<Der>) -> Result<(), Refusal> {
 
 /// Refused for the key itself. A missing root or an expired certificate would
 /// also refuse a chain, and prove nothing.
-fn assert_distrusted(answer: Result<(), Refusal>, case: &str) {
-    assert_eq!(answer, Err(Refusal::LeakedAuthority), "{case}");
+fn assert_distrusted(answer: &Result<(), Refusal>, case: &str) {
+    assert_eq!(*answer, Err(Refusal::LeakedAuthority), "{case}");
 }
 
-#[test]
-fn the_rules_refuse_every_published_chain() {
-    for (host, chain) in chains() {
-        assert_eq!(
-            by_rules(&chain[0], &chain[1..], &LEAKED),
-            Err(Refusal::LeakedAuthority),
-            "{host}"
-        );
-        assert_eq!(
-            by_rules(&chain[0], &[], &LEAKED),
-            Err(Refusal::LeakedAuthority),
-            "{host}, nothing sent beside its own certificate"
-        );
-    }
+/// `server` alone, installed as a root by the user.
+fn installed_itself(server: &Der) -> Result<(), Refusal> {
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let stores = Stores {
+        roots: given(std::slice::from_ref(server)),
+        helpers: Vec::new(),
+    };
+    let signatures = provider.signature_verification_algorithms;
+    by_path(server, &[], &stores, NOW, &signatures)
 }
 
-/// The certificate with the fresh key is the one a server can leave out.
-#[test]
-fn the_rules_refuse_a_rollover_without_its_fresh_authority() {
-    for mut chain in rollovers() {
-        chain.remove(1);
-        assert_eq!(
-            by_rules(&chain[0], &chain[1..], &LEAKED),
-            Err(Refusal::LeakedAuthority)
-        );
-    }
-}
-
-/// eMudhra's own roots are not leaked, so neither check may refuse them.
+/// eMudhra's own roots are not leaked, so the check may not refuse them.
 #[test]
 fn the_roots_above_the_leaked_authorities_pass() {
     let mut above = certificates(&folder().join("roots.pem"));
-    for root in &above {
-        assert_eq!(path(root, &[], Vec::new()), Ok(()));
-    }
     above.extend(certificates(&folder().join("issuing-roots.pem")));
     for root in &above {
-        assert_eq!(by_rules(root, &[], &LEAKED), Ok(()));
+        assert_eq!(installed_itself(root), Ok(()));
     }
+}
+
+/// What cannot be read cannot be cleared of a leaked key.
+#[test]
+fn an_installed_server_that_cannot_be_read_is_refused() {
+    let unreadable = Der::from(vec![0x30, 0x00]);
+    let answer = installed_itself(&unreadable);
+    assert!(matches!(answer, Err(Refusal::OwnCheck(_))), "{answer:?}");
+}
+
+/// A server that leaves out its authority: nothing it sent leads to a root.
+#[test]
+fn a_server_certificate_alone_is_refused() {
+    for (host, chain) in chains() {
+        let answer = path(&chain[0], &[], Vec::new());
+        assert_eq!(answer, Err(Refusal::NoCompletePath), "{host}");
+    }
+}
+
+/// The check as clients get it, around the machine's own verifier. That one
+/// may refuse first, and then says nothing about ours: hence the printed reason.
+#[test]
+fn the_guarded_system_verifier_refuses_a_published_chain() {
+    let roots = certificates(&folder().join("roots.pem"));
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let system =
+        rustls_platform_verifier::Verifier::new_with_extra_roots(roots.clone(), provider.clone())
+            .expect("the system's verifier");
+    let guarded = guard(Arc::new(system), roots, &provider);
+    let (host, chain) = chains().into_iter().next().expect("a chain");
+    let name = ServerName::try_from(host.clone()).expect("a host name");
+    let refused = guarded
+        .verify_server_cert(&chain[0], &chain[1..], &name, &[], NOW)
+        .expect_err("a leaked authority was accepted");
+    println!("{host}: {refused:?}");
+}
+
+/// One domain's list: each certificate by a number, and whether it is a root.
+fn lists(entries: &[(u8, bool)]) -> Listed {
+    Ok(entries
+        .iter()
+        .map(|&(number, root)| (Der::from(vec![number]), root))
+        .collect())
+}
+
+fn unreadable() -> Listed {
+    Err("no".to_owned())
+}
+
+#[test]
+fn the_first_macos_domain_that_lists_a_certificate_decides() {
+    let roots = |domains| {
+        let ders = trusted(domains).expect("readable settings");
+        ders.iter().map(|der| der[0]).collect::<Vec<_>>()
+    };
+    let system = || lists(&[(1, true), (2, true)]);
+    assert_eq!(roots([lists(&[]), lists(&[]), system()]), [1, 2]);
+    // "Never trust", set by the user or the administrator.
+    assert_eq!(roots([lists(&[(1, false)]), lists(&[]), system()]), [2]);
+    assert_eq!(roots([lists(&[]), lists(&[(2, false)]), system()]), [1]);
+    // The user overrules the administrator, in both directions.
+    let administrator = || lists(&[(3, false), (4, true)]);
+    let user = lists(&[(3, true), (4, false)]);
+    assert_eq!(roots([user, administrator(), system()]), [3, 1, 2]);
+}
+
+#[test]
+fn only_the_macos_system_domain_has_to_be_readable() {
+    let system = || lists(&[(1, true)]);
+    let found = trusted([unreadable(), unreadable(), system()]);
+    assert_eq!(found, Ok(vec![Der::from(vec![1])]));
+    let refused = trusted([system(), system(), unreadable()]);
+    assert!(matches!(refused, Err(Refusal::OwnCheck(_))), "{refused:?}");
+}
+
+/// Only roots named as an issuer are worth asking macOS about.
+#[test]
+fn a_root_matters_by_its_full_name_or_as_the_server_itself() {
+    let roots = certificates(&folder().join("roots.pem"));
+    let name_of = |der: &Der| {
+        let (_, certificate) = X509Certificate::from_der(der).expect("a certificate");
+        certificate.subject().as_raw().to_vec()
+    };
+    let first = [name_of(&roots[0])];
+    assert!(may_end_a_path(&roots[0], &[], &first));
+    assert!(!may_end_a_path(&roots[1], &[], &first), "another name");
+    assert!(may_end_a_path(&roots[1], &roots[1], &first), "the server");
+    let mut longer = first[0].clone();
+    longer.push(0);
+    assert!(!may_end_a_path(&roots[0], &[], &[longer]), "one byte more");
 }
 
 #[test]
 fn the_path_check_refuses_every_published_chain() {
     for (host, chain) in chains() {
-        assert_distrusted(path(&chain[0], &chain[1..], Vec::new()), &host);
+        assert_distrusted(&path(&chain[0], &chain[1..], Vec::new()), &host);
         let held = chain[1..].to_vec();
         let case = format!("{host}, its authorities only in the store");
-        assert_distrusted(path(&chain[0], &[], held), &case);
+        assert_distrusted(&path(&chain[0], &[], held), &case);
     }
 }
 
@@ -140,7 +210,7 @@ fn the_path_check_refuses_a_rollover_with_certificates_left_out() {
         chain.remove(1);
         // The leaked authority has the same name, and its key gives it away.
         assert_distrusted(
-            path(&chain[0], &chain[1..], Vec::new()),
+            &path(&chain[0], &chain[1..], Vec::new()),
             "without the fresh authority",
         );
         chain.remove(1);
@@ -156,22 +226,12 @@ fn the_path_check_refuses_a_rollover_with_certificates_left_out() {
 /// Not so for a leaked authority, even if someone installed it.
 #[test]
 fn an_installed_leaked_authority_is_refused_as_a_server() {
-    let provider = rustls::crypto::aws_lc_rs::default_provider();
     let direct = chains()
         .into_iter()
         .filter(|(host, _)| !host.contains("rollover"));
     let mut tried = 0;
     for (host, chain) in direct {
-        let leaked = &chain[1];
-        let stores = Stores {
-            roots: vec![StoreRoot {
-                der: leaked.clone(),
-                purposes: None,
-            }],
-            helpers: Vec::new(),
-        };
-        let signatures = &provider.signature_verification_algorithms;
-        assert_distrusted(by_path(leaked, &[], &stores, NOW, signatures), &host);
+        assert_distrusted(&installed_itself(&chain[1]), &host);
         tried += 1;
     }
     assert_eq!(tried, 14, "chains without a rollover");
@@ -181,8 +241,15 @@ fn an_installed_leaked_authority_is_refused_as_a_server() {
 /// eight. The other two sign code, so no server's chain has them.
 #[test]
 fn the_list_holds_the_published_names_and_keys() {
-    assert_eq!(LEAKED.names.len(), 8, "names");
-    assert_eq!(LEAKED.keys.len(), 8, "keys");
+    const NAMES: [&str; 6] = [
+        "EM DV TLS CA - G3B",
+        "EM OV TLS CA - G3B",
+        "EM EV TLS CA - G3B",
+        "EM DV TLS CA - G3C",
+        "EM OV TLS CA - G3C",
+        "EM EV TLS CA - G3C",
+    ];
+    assert_eq!(LEAKED_KEYS.len(), 8, "keys");
     let mut seen = BTreeMap::new();
     for (host, chain) in chains() {
         for der in &chain[1..] {
@@ -200,9 +267,10 @@ fn the_list_holds_the_published_names_and_keys() {
             if name.starts_with("emSign") || fresh {
                 continue;
             }
-            assert!(LEAKED.names.contains(&name.as_str()), "{host}: {name}");
+            let place = NAMES.iter().position(|known| *known == name);
+            let place = place.unwrap_or_else(|| panic!("{host}: {name}"));
             let key = certificate.public_key().raw;
-            assert!(LEAKED.keys.contains(&key), "{host}: the key of {name}");
+            assert_eq!(LEAKED_KEYS[place], key, "{host}: the key of {name}");
             let limit = certificate
                 .basic_constraints()
                 .expect("readable")
