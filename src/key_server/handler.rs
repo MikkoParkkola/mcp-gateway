@@ -35,8 +35,8 @@ use std::{net::IpAddr, sync::Arc};
 
 use axum::{
     Form, Json, Router,
-    extract::{FromRef, FromRequestParts, Path, Query, State},
-    http::{HeaderMap, StatusCode, request::Parts},
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{delete, post},
 };
@@ -46,6 +46,7 @@ use tracing::warn;
 
 use super::{
     KeyServer,
+    admin_auth::{AdminAuth, RouteState},
     audit::{self, AuditEvent},
     oidc::VerifiedIdentity,
     policy::{RequestedScopes, ScopeRefusal},
@@ -56,7 +57,6 @@ use super::{
 };
 use crate::config::KeyServerOidcConfig;
 use crate::config_reload::LiveConfig;
-use crate::gateway::auth::judge::judge_admin_token;
 
 // ── Request / Response types ───────────────────────────────────────────────
 
@@ -513,78 +513,6 @@ fn token_cap_refusal(
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
-/// Check the `Authorization: Bearer <token>` header against the configured
-/// admin token. Returns `Err(response)` if auth fails.
-///
-/// The `Err` variant carries an `axum::response::Response` which is large
-/// by design — it wraps the full HTTP response to be returned immediately.
-#[allow(clippy::result_large_err)]
-fn check_admin_auth(
-    ks: &KeyServer,
-    live: &LiveConfig,
-    parts: &Parts,
-) -> Result<(), axum::response::Response> {
-    use subtle::ConstantTimeEq;
-
-    let Some(ref admin_token) = ks.config.admin_token else {
-        return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({
-                "error": "admin_not_configured",
-                "message": "Admin token not configured — revocation endpoints disabled"
-            })),
-        )
-            .into_response());
-    };
-
-    // Constant-time comparison to prevent timing side-channels
-    // An empty admin token is refused at load (C4); refusing it here too means
-    // a KeyServer built in code never accepts `Authorization: Bearer `.
-    let accepts = |presented: &str| {
-        !admin_token.is_empty() && presented.as_bytes().ct_eq(admin_token.as_bytes()).into()
-    };
-    let refusal = || {
-        (
-            StatusCode::UNAUTHORIZED,
-            [("WWW-Authenticate", "Bearer")],
-            Json(json!({
-                "error": "unauthorized",
-                "message": "Invalid admin token"
-            })),
-        )
-            .into_response()
-    };
-    judge_admin_token(live, parts, accepts, refusal)
-}
-
-/// What the routes are served with. `live` holds the failed-login limit.
-#[derive(Clone)]
-struct RouteState {
-    key_server: Arc<KeyServer>,
-    live: Arc<LiveConfig>,
-}
-
-impl FromRef<RouteState> for Arc<KeyServer> {
-    fn from_ref(state: &RouteState) -> Self {
-        Arc::clone(&state.key_server)
-    }
-}
-
-/// Proof that [`check_admin_auth`] accepted the request. Extracted first, so
-/// nothing else in the request is judged before it.
-struct AdminAuth;
-
-impl FromRequestParts<RouteState> for AdminAuth {
-    type Rejection = axum::response::Response;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &RouteState,
-    ) -> Result<Self, Self::Rejection> {
-        check_admin_auth(&state.key_server, &state.live, parts).map(|()| Self)
-    }
-}
-
 /// Parse a space-separated scope string into [`RequestedScopes`].
 ///
 /// Format: `backends:a,b tools:x,y` or simply empty for "grant all policy allows".
@@ -642,6 +570,7 @@ mod tests {
         reason = "test code reads the host clock (MIK-8202 AC.14)"
     )]
     use super::*;
+    use crate::key_server::admin_auth::check_admin_auth;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]

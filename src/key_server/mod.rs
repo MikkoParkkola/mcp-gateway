@@ -31,6 +31,7 @@
 //! The key server is **opt-in**: set `key_server.enabled: true` in the gateway
 //! configuration. When disabled, no overhead is incurred.
 
+mod admin_auth;
 /// Received assertions at the edges: older middle gateways, exact issuer
 /// shapes, eviction, the public-provider safeguard, a real mint and verify.
 #[cfg(tp5)]
