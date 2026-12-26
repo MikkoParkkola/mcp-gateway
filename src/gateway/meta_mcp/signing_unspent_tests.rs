@@ -268,7 +268,8 @@ async fn answered_with(action: &str) -> bool {
     let operator = async {
         let question = stream.recv().await.expect("the question is delivered");
         let id = question.data["id"].as_str().expect("an elicitation id");
-        assert!(proxy.resolve_pending(id, "answering-session", json!({"action": action})));
+        let reply = json!({"jsonrpc": "2.0", "id": id, "result": {"action": action}});
+        assert!(proxy.resolve_pending(id, "answering-session", reply));
     };
     let (wire, ()) = tokio::join!(
         kill_with_nonce(

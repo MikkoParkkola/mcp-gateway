@@ -202,6 +202,21 @@ impl AuthorizationServerMetadata {
         self.code_challenge_methods_supported
             .contains(&"S256".to_string())
     }
+
+    /// This document, or a refusal when it does not announce S256, as MCP
+    /// 2025-11-25 (basic/authorization) requires of a client. `name` is the
+    /// backend or account signing in. For a new sign-in only: a renewal
+    /// carries no challenge and must not ask.
+    pub(crate) fn require_s256(&self, name: &str) -> Result<&Self> {
+        if self.supports_pkce() {
+            return Ok(self);
+        }
+        Err(Error::OAuth(format!(
+            "'{name}' cannot sign in: its sign-in server does not announce S256 (PKCE). \
+             Ask that server's operator to support S256, then list it in \
+             code_challenge_methods_supported in its OAuth metadata"
+        )))
+    }
 }
 
 impl ProtectedResourceMetadata {

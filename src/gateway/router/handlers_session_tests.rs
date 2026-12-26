@@ -8,6 +8,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::json;
+use tokio::sync::broadcast::error::TryRecvError;
 use tower::ServiceExt;
 
 use super::session_owner;
@@ -220,23 +221,17 @@ async fn a_prompt_reaches_only_its_holder_and_only_its_holder_answers_it() {
         .expect("the prompt reaches the session that asked")
         .unwrap();
     let prompt_id = prompt.data["id"].as_str().unwrap().to_string();
-    // THEN: B's stream never carries it
-    let leaked = tokio::time::timeout(Duration::from_millis(300), b_rx.recv()).await;
-    assert!(leaked.is_err(), "B received A's prompt: {leaked:?}");
-    // AND: B's POST-back, on B's id or on the id both presented, approves nothing
-    let accept = json!({"jsonrpc": "2.0", "id": prompt_id, "result": {"action": "accept"}});
+    // AND: B answers first, on B's id and on the id both presented. Its answer
+    // differs from A's, so one that got through shows in A's result.
+    let decline = json!({"jsonrpc": "2.0", "id": prompt_id, "result": {"action": "decline"}});
     for forged in [b_id.as_str(), "gw-shared"] {
         create_router(Arc::clone(&state))
-            .oneshot(legacy_post(Some(forged), &accept))
+            .oneshot(legacy_post(Some(forged), &decline))
             .await
             .unwrap();
     }
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(
-        !call.is_finished(),
-        "a POST-back from B must not complete A's prompt"
-    );
-    // AND: A's own POST-back on its minted id completes it
+    // AND: A answers on its minted id
+    let accept = json!({"jsonrpc": "2.0", "id": prompt_id, "result": {"action": "accept"}});
     create_router(Arc::clone(&state))
         .oneshot(legacy_post(Some(&a_id), &accept))
         .await
@@ -249,8 +244,93 @@ async fn a_prompt_reaches_only_its_holder_and_only_its_holder_answers_it() {
         .await
         .unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    // The gateway answers A's elicitation/create with the POST-back A sent.
-    assert_eq!(json["result"]["result"]["action"], "accept", "{json}");
+    // THEN: A's elicitation/create is answered with the result A sent, not B's
+    assert_eq!(json["result"], json!({"action": "accept"}), "{json}");
+    // AND: B's stream never carried the prompt. Every copy is queued before
+    // the call starts to wait for its answer, so none can still be on its way.
+    let leaked = b_rx.try_recv();
+    assert!(
+        matches!(leaked, Err(TryRecvError::Empty)),
+        "B received A's prompt: {leaked:?}"
+    );
+}
+
+/// The smallest sampling request the gateway passes on.
+fn sample() -> serde_json::Value {
+    let params = json!({"messages": [], "maxTokens": 1});
+    json!({"jsonrpc": "2.0", "id": 7, "method": "sampling/createMessage", "params": params})
+}
+
+/// What a client gets back for `ask` when it answers the prompt that arrives
+/// on its own session with `reply` (the prompt's `id` filled in here).
+async fn answered(ask: serde_json::Value, mut reply: serde_json::Value) -> serde_json::Value {
+    let (state, _store) = test_router_app_state().await;
+    let owner = session_owner(None);
+    let (id, mut rx) = state
+        .multiplexer
+        .get_or_create_session_scoped(None, &owner, None);
+    let asking = create_router(Arc::clone(&state)).oneshot(legacy_post(Some(&id), &ask));
+    let replying = async {
+        let prompt = rx.recv().await.expect("the prompt is delivered");
+        reply["jsonrpc"] = json!("2.0");
+        reply["id"] = prompt.data["id"].clone();
+        create_router(Arc::clone(&state))
+            .oneshot(legacy_post(Some(&id), &reply))
+            .await
+            .unwrap()
+    };
+    let both = async { tokio::join!(asking, replying) };
+    let (response, _) = tokio::time::timeout(crate::test_wait::HANG_BOUND, both)
+        .await
+        .expect("the reply ends the call");
+    let body = axum::body::to_bytes(response.unwrap().into_body(), usize::MAX)
+        .await
+        .unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+/// The answer to a sampling request is the client's own `result`, not its
+/// whole reply inside another one.
+#[tokio::test]
+async fn a_sampling_request_is_answered_with_the_result_itself() {
+    let said = json!({"role": "assistant", "model": "m"});
+    let body = answered(sample(), json!({"result": said})).await;
+    assert_eq!(body["result"], said, "{body}");
+}
+
+/// The same for a question put to the user.
+#[tokio::test]
+async fn an_elicitation_is_answered_with_the_result_itself() {
+    let chosen = json!({"action": "accept", "content": {"name": "a"}});
+    let body = answered(elicit(), json!({"result": chosen})).await;
+    assert_eq!(body["result"], chosen, "{body}");
+}
+
+/// A client that replies with an error is answered with that error, not with
+/// a success that has the error inside.
+#[tokio::test]
+async fn a_prompt_the_client_refuses_is_answered_with_its_error() {
+    let refused = json!({"code": -1, "message": "the user said no", "data": {"why": "busy"}});
+    for ask in [sample(), elicit()] {
+        let method = ask["method"].clone();
+        let body = answered(ask, json!({"error": refused})).await;
+        assert_eq!(body["error"], refused, "{method}: {body}");
+        assert!(body.get("result").is_none(), "{method}: {body}");
+    }
+}
+
+/// JSON-RPC 2.0 allows a response a `result` or an `error`, never both. A reply
+/// with both is no valid answer, so the asker gets an error and no result.
+#[tokio::test]
+async fn a_reply_with_both_an_error_and_a_result_is_answered_with_an_error_only() {
+    let both = json!({
+        "error": {"code": -1, "message": "the user said no"},
+        "result": {"role": "assistant", "model": "m"}
+    });
+    let body = answered(sample(), both).await;
+    assert!(body["error"]["code"].is_i64(), "{body}");
+    assert!(body["error"]["message"].is_string(), "{body}");
+    assert!(body.get("result").is_none(), "{body}");
 }
 
 // F9-T7: the session-creating and prompt-delivering flow logs fingerprints only

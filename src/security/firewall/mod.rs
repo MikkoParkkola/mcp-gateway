@@ -72,6 +72,7 @@ mod collusion_live_tests;
 /// store indexes by it (MIK-8662; the crate-wide path is decision
 /// `mik-8662-vis`).
 pub(crate) use collusion::replay::{ReplayHandle, StoredKey};
+pub(crate) use collusion_digest::HeldReader;
 #[cfg(test)]
 pub(crate) use collusion_digest::{note_walk_for_test, walks_built};
 #[cfg(test)]
