@@ -1,6 +1,6 @@
 name: CI
 
-# Throwaway branch, never merged: compiles and lints every target, runs no test.
+# Throwaway branch, never merged: runs the rows the newest changes brought, then lints every target.
 on:
   workflow_dispatch:
 
@@ -13,13 +13,13 @@ env:
 
 jobs:
   compile:
-    name: Compile and lint (${{ matrix.os }})
+    name: Rows and lint (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-26, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,6 +28,48 @@ jobs:
         with:
           toolchain: 1.99.1
           components: clippy
+      - uses: ./.github/actions/add-swap
+        if: runner.os == 'Linux'
+      - name: Build the library tests that hold the rows
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            python scripts/ci/shard_tests.py export-lib target/rows
+          else
+            bash scripts/ci/lib-parts.sh export 2,3,4 target/rows
+          fi
+      - name: Run the rows, each binary also after a red one
+        shell: bash
+        env:
+          DO_NOT_TRACK: "1"
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            python=python; binaries="target/rows/lib-tests.exe"
+          else
+            python=python3
+            binaries="target/rows/p2/lib-tests-p2 target/rows/p3/lib-tests-p3 target/rows/p4/lib-tests-p4"
+          fi
+          idem=b2_tests::idem_rows::i1b_a_prefix_with_mixed_slashes_is_stable
+          red=""
+          : > rows.txt
+          for tests in $binaries; do
+            CARGO_MANIFEST_DIR="$PWD" "$python" scripts/ci/shard_tests.py with-home -- "$tests" \
+              leaked_authorities:: strict_first:: outgoing_tls:: transport:: "$idem" \
+              --show-output | tee -a rows.txt || red="$red $tests"
+          done
+          # A filter that matches nothing passes, so each group has to show up.
+          for group in leaked_authorities:: strict_first:: outgoing_tls:: transport:: "$idem"; do
+            ran="$(grep -c "^test .*$group.* ok" rows.txt || true)"
+            echo "passed on $RUNNER_OS: $ran of $group"
+            [ "$ran" -gt 0 ] || red="$red no-$group"
+          done
+          [ -z "$red" ] || { echo "::error::red:$red"; exit 1; }
+      - name: The memory the redactor may take
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        env:
+          DO_NOT_TRACK: "1"
+        run: cargo test --locked --all-features --test redact_memory_peak -- --show-output
       - name: Every target, one library test part at a time
+        if: ${{ !cancelled() }}
         shell: bash
         run: bash scripts/ci/lib-parts.sh clippy --locked -- -D warnings
