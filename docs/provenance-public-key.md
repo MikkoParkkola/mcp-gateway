@@ -272,8 +272,11 @@ when the document is invalid.
 
 ## Reference verifier (Python, documentation only)
 
-This sketch checks the Ed25519 signature only. For a trust entry with
-`ml_dsa_65`, add the suite and ML-DSA-65 checks described above.
+This sketch checks the Ed25519 signature only. It therefore refuses with
+`needs_ml_dsa_65_check` when the trust entry has `ml_dsa_65`, or when the
+receipt names a suite or carries `sig_ml_dsa_65`. To accept those receipts,
+replace the refusal with the checks in
+[What a verifier checks](#what-a-verifier-checks).
 
 ```python
 import base64, hashlib, json
@@ -294,6 +297,8 @@ def verify(jwk: dict, prov: dict, result: dict | None = None) -> dict:
     key = Ed25519PublicKey.from_public_bytes(b64u_no_pad(jwk["x"]))
     key.verify(sig, TAG + payload)
     body = json.loads(payload)
+    if "ml_dsa_65" in jwk or "suite" in body or "sig_ml_dsa_65" in prov["public_signature"]:
+        raise ValueError("needs_ml_dsa_65_check")
     if not (body["v"] == 1 and body["alg"] == "EdDSA"):
         raise ValueError("bad_profile")
     if body["kid"] != jwk["kid"]:
