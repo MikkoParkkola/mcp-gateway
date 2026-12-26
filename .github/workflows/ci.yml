@@ -220,7 +220,8 @@ jobs:
       # Each round is counted; none is run again to make it pass.
       # Every processor kept busy meanwhile, as on the day an end was unclean.
       - name: Ends on a busy Mac, six rounds of one row and four of all, part 5
-        if: ${{ !cancelled() && inputs.run == 'ends' }}
+        # Only when the gateway was built and every node is there.
+        if: ${{ success() && inputs.run == 'ends' }}
         timeout-minutes: 75
         env:
           MCP_GATEWAY_TEST_PART: "5"
@@ -250,6 +251,11 @@ jobs:
               echo "::group::red round $round"
               tail -n 400 "$out"
               echo "::endgroup::"
+            fi
+            # A round with no detach measured nothing, and nor would the next.
+            if ! grep -q 'DIAG detach' "$out"; then
+              echo "::error::round $round detached no image; its rows lack something"
+              exit 1
             fi
           done
           echo "ROUNDS red=$red of 10"
