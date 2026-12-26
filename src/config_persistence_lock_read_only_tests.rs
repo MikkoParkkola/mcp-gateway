@@ -13,7 +13,9 @@ use tempfile::TempDir;
 
 use super::{ReaderLock, lock_path, reader_lock, reader_lock_deferred};
 use crate::config_reload::startup_settle::{StartError, finish_start, prepare_start_within};
+use crate::fs_lock::lock_attempts;
 use crate::gateway::test_helpers::write_owner_only;
+use crate::identity_grants::journal::resolved;
 
 const CONFIG: &str = "server:\n  port: 7\n";
 /// Long enough for a loaded runner, for outcomes that must not depend on the wait.
@@ -81,7 +83,7 @@ fn root() -> bool {
 }
 
 fn loads(outcome: &ReaderLock) -> bool {
-    matches!(outcome, ReaderLock::Held(..) | ReaderLock::Unlocked(..))
+    !matches!(outcome, ReaderLock::Skip(_))
 }
 
 fn told(outcome: &ReaderLock) -> &str {
@@ -166,13 +168,24 @@ async fn a_writer_at_work_is_waited_for_and_never_read_past() {
         told(&outcome)
     );
 
-    let release = std::thread::spawn(move || {
-        std::thread::sleep(SHORT);
-        drop(writer);
-    });
-    let start = prepare_start_within(&config, LONG).await;
+    // Three attempts: the normal lock, the shared one, and its first retry.
+    let lock = lock_path(&resolved(&config));
+    let retried = lock_attempts(&lock) + 3;
+    let start = prepare_start_within(&config, LONG);
+    tokio::pin!(start);
+    let early = tokio::select! {
+        biased;
+        done = &mut start => Some(done),
+        () = async {
+            while lock_attempts(&lock) < retried {
+                tokio::task::yield_now().await;
+            }
+        } => None,
+    };
+    assert!(early.is_none(), "ended while the lock was held: {early:?}");
+    drop(writer);
+    let start = start.await;
     assert!(start.is_ok(), "a start once it is free: {start:?}");
-    release.join().expect("the writer's thread");
 }
 
 #[tokio::test]
