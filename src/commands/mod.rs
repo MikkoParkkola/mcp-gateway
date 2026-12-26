@@ -497,7 +497,7 @@ fn tls_init_ca(cn: &str, validity_days: u32, out: &std::path::Path) -> ExitCode 
                 return fail(
                     CliExit::LocalFailure,
                     &format!("Failed to write CA files: {e}"),
-                    &out_writable(out),
+                    &out_writable(out, &e),
                 );
             }
             println!("  CA cert: {}", out.join("ca.crt").display());
@@ -551,7 +551,7 @@ fn tls_issue_server(
                 return fail(
                     CliExit::LocalFailure,
                     &format!("Failed to write server cert files: {e}"),
-                    &out_writable(out),
+                    &out_writable(out, &e),
                 );
             }
             println!("  Cert: {}", out.join("server.crt").display());
@@ -603,30 +603,20 @@ fn tls_issue_client(
     match CertGenerator::issue_leaf(&params, &ca_cert_pem, &ca_key_pem) {
         Ok(cert) => {
             if let Err(e) = CertGenerator::write_to_dir(&cert, out, &stem) {
-                let remedy = if matches!(e, mcp_gateway::Error::ConfigValidation(_)) {
-                    "The files are named after --cn; choose a --cn that is also a valid file name."
-                        .to_owned()
-                } else {
-                    out_writable(out)
-                };
                 return fail(
                     CliExit::LocalFailure,
                     &format!("Failed to write client cert files: {e}"),
-                    &remedy,
+                    &out_writable(out, &e),
                 );
             }
-            println!("  Cert: {}", out.join(format!("{stem}.crt")).display());
-            println!("  Key:  {}", out.join(format!("{stem}.key")).display());
+            let cert_path = out.join(format!("{stem}.crt"));
+            let key_path = out.join(format!("{stem}.key"));
+            println!("  Cert: {}", cert_path.display());
+            println!("  Key:  {}", key_path.display());
             println!();
             println!("Configure the agent:");
-            println!(
-                "  export MCP_GATEWAY_CLIENT_CERT={}",
-                out.join(format!("{stem}.crt")).display()
-            );
-            println!(
-                "  export MCP_GATEWAY_CLIENT_KEY={}",
-                out.join(format!("{stem}.key")).display()
-            );
+            println!("  export MCP_GATEWAY_CLIENT_CERT={}", cert_path.display());
+            println!("  export MCP_GATEWAY_CLIENT_KEY={}", key_path.display());
             ExitCode::SUCCESS
         }
         Err(e) => fail(
@@ -637,8 +627,11 @@ fn tls_issue_client(
     }
 }
 
-/// The remedy when a file under `out` could not be written.
-fn out_writable(out: &std::path::Path) -> String {
+/// The remedy when a file under `out` could not be written: only a client's name can be refused.
+fn out_writable(out: &std::path::Path, error: &mcp_gateway::Error) -> String {
+    if matches!(error, mcp_gateway::Error::ConfigValidation(_)) {
+        return "The files are named after --cn; choose one that is a valid file name.".to_owned();
+    }
     format!(
         "Check that {} exists and that you can write to it.",
         out.display()
