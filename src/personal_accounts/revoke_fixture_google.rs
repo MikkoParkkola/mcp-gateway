@@ -9,8 +9,9 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::{Flavour, ISSUER, RevocationEndpoint, RevokeFixture, offline};
+use super::{AuthorizeExtra, Flavour, ISSUER, RevocationEndpoint, RevokeFixture, offline};
 use crate::gateway::oauth::GatewayKeyPair;
+use crate::personal_accounts::config::Prompt;
 
 pub(crate) const GOOGLE_CLIENT: &str = "fixture-google-client";
 pub(crate) const GOOGLE_SCOPE: &str = "https://www.googleapis.com/auth/drive.readonly";
@@ -68,6 +69,30 @@ impl RevokeFixture {
             endpoint,
             Some(offline()),
             flavour,
+        )
+        .await
+    }
+
+    /// [`Self::start_google_issuer_journeys`] for one descriptor whose
+    /// `authorize_extra.prompt` is `prompt`.
+    pub(crate) async fn start_google_prompt(
+        account_id: &str,
+        resource: &str,
+        prompt: Option<Prompt>,
+    ) -> Self {
+        let key = Arc::new(GatewayKeyPair::generate().expect("keypair"));
+        let issuer = crate::personal_accounts::config::GOOGLE_ISSUER;
+        let extra = AuthorizeExtra {
+            prompt,
+            ..offline()
+        };
+        Self::build(
+            &[account_id],
+            resource,
+            &[],
+            RevocationEndpoint::Configured,
+            Some(extra),
+            Flavour::Google { key, issuer },
         )
         .await
     }

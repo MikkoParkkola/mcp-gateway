@@ -1,0 +1,335 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! What a Google connect asks for (sign-in time, account chooser) and what the
+//! callback refuses: an old login, and an account outside the domains the key
+//! server allows for Google.
+
+use super::*;
+use crate::config::KeyServerProviderConfig;
+use crate::personal_accounts::config::{GOOGLE_ISSUER, Prompt};
+
+const COMPANY: &str = "company.example";
+const BRANCH: &str = "branch.example";
+const NOT_FRESH: &str = "login_not_fresh";
+const WRONG_DOMAIN: &str = "domain_not_allowed";
+/// Where a person ends an access the gateway did not end.
+const CONNECTIONS: &str = "myaccount.google.com/connections";
+
+/// A gateway with one Google account whose descriptor sets `prompt`.
+async fn prompting(prompt: Option<Prompt>) -> (FakeOwui, Gateway) {
+    let owui = FakeOwui::start(users(), Answer::Session).await;
+    let fixture = RevokeFixture::start_google_prompt(WORK, RESOURCE, prompt).await;
+    let gw = gateway_on(&owui, 20, fixture).await;
+    (owui, gw)
+}
+
+/// A key-server entry for `issuer` that allows `domains`.
+fn provider(issuer: &str, domains: &[&str]) -> KeyServerProviderConfig {
+    serde_json::from_value(json!({
+        "issuer": issuer,
+        "audiences": ["fixture-audience"],
+        "allowed_domains": domains,
+    }))
+    .expect("a provider entry")
+}
+
+/// A Google gateway whose key server has `entries`.
+async fn restricted(entries: Vec<KeyServerProviderConfig>) -> (FakeOwui, Gateway) {
+    let (owui, gw) = prompting(None).await;
+    gw.state.live_config.edit(|config| {
+        config.key_server.enabled = true;
+        config.key_server.oidc = entries;
+    });
+    (owui, gw)
+}
+
+/// [`restricted`] to `domains` through one Google entry.
+async fn allowing(domains: &[&str]) -> (FakeOwui, Gateway) {
+    restricted(vec![provider(GOOGLE_ISSUER, domains)]).await
+}
+
+/// Consent as Alice with `extra` claims; the exchange answers grant `n`.
+async fn signs_in(
+    gw: &Gateway,
+    n: u32,
+    extra: &Value,
+) -> ((StatusCode, HeaderMap, String), String) {
+    let (outcome, flow) = consent(gw, |nonce| {
+        let mut claims = json!({"sub": ALICE_GOOGLE, "nonce": nonce});
+        for (name, value) in extra.as_object().expect("claims") {
+            claims[name] = value.clone();
+        }
+        gw.fixture.google_grant(n, &claims)
+    })
+    .await;
+    (outcome, flow.id)
+}
+
+async fn connects(gw: &Gateway, n: u32, extra: &Value) {
+    let (outcome, _) = signs_in(gw, n, extra).await;
+    assert_outcome(&outcome, "connected");
+    let token = gw.fixture.access_token(&key_of(gw, ALICE, WORK)).await;
+    assert_eq!(token, Some(format!("fresh-access-{n}-9e4a")));
+}
+
+/// The consent is refused for `reason`, on the page and in the journey. The
+/// page, for what else it must say.
+async fn refuses(gw: &Gateway, n: u32, extra: &Value, reason: &str) -> String {
+    let (outcome, id) = signs_in(gw, n, extra).await;
+    let status = journey_status(gw, ALICE, &id).await;
+    assert_eq!(status["status"], "failed", "{extra}: {status}");
+    assert_eq!(status["reason"], reason, "{extra}: {status}");
+    outcome.2
+}
+
+/// A login one hour before the connect began.
+fn old_login() -> Value {
+    json!({"auth_time": unix_now() - 3600})
+}
+
+/// The two new refusals: the claims that cause each, and its reason. Both
+/// gateways restrict to [`COMPANY`], so the old login carries its domain.
+fn both_refusals() -> [(Value, &'static str); 2] {
+    let old = json!({"auth_time": unix_now() - 3600, "hd": COMPANY});
+    [(old, NOT_FRESH), (json!({"hd": BRANCH}), WRONG_DOMAIN)]
+}
+
+// ── What the consent asks for ───────────────────────────────────────────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn google_authorize_url_asks_for_the_sign_in_time() {
+    let (_owui, gw) = prompting(None).await;
+    let (_, query) = begin_at(&gw, WORK).await;
+    let claims: Value = serde_json::from_str(&param(&query, "claims")).unwrap_or_default();
+    assert_eq!(
+        claims,
+        json!({"id_token": {"auth_time": {"essential": true}}}),
+        "{query:?}"
+    );
+    assert!(query.iter().all(|(key, _)| key != "max_age"), "{query:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn google_authorize_url_always_asks_for_the_account_chooser() {
+    let cases = [
+        (Some(Prompt::Consent), "consent select_account"),
+        (Some(Prompt::SelectAccount), "select_account"),
+        (Some(Prompt::Silent), "select_account"),
+        (None, "select_account"),
+    ];
+    for (configured, sent) in cases {
+        let (_owui, gw) = prompting(configured).await;
+        let (_, query) = begin_at(&gw, WORK).await;
+        assert_eq!(param(&query, "prompt"), sent, "{configured:?}");
+    }
+}
+
+#[test]
+fn a_google_prompt_of_none_is_logged_at_start() {
+    let (_fixture, log) = crate::test_log_capture::capture_at(tracing::Level::INFO, || {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(RevokeFixture::start_google_prompt(
+                WORK,
+                RESOURCE,
+                Some(Prompt::Silent),
+            ))
+    });
+    let line = log
+        .lines()
+        .find(|line| line.contains("authorize_extra.prompt"))
+        .unwrap_or_default();
+    assert!(
+        line.contains(WORK) && line.contains("none") && line.contains("select_account"),
+        "the start names the account, its setting and what is sent: {log}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn google_authorize_url_asks_for_email_only_when_domains_are_restricted() {
+    let asks = |query: &[(String, String)]| {
+        let scope = param(query, "scope");
+        scope.split_whitespace().any(|one| one == "email")
+    };
+    let (_owui, open) = prompting(None).await;
+    let (_, query) = begin_at(&open, WORK).await;
+    assert!(!asks(&query), "no domain list: {query:?}");
+    let (_owui, listed) = allowing(&[COMPANY]).await;
+    let (_, query) = begin_at(&listed, WORK).await;
+    assert!(asks(&query), "a domain list: {query:?}");
+}
+
+// ── The sign-in time ────────────────────────────────────────────────────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn google_consent_with_an_old_login_is_refused() {
+    let (_owui, gw) = prompting(None).await;
+    refuses(&gw, 1, &old_login(), NOT_FRESH).await;
+    assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "absent");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn google_consent_with_a_malformed_auth_time_is_refused() {
+    let (_owui, gw) = prompting(None).await;
+    for auth_time in [json!("today"), json!(null), json!(-1), json!({})] {
+        refuses(&gw, 1, &json!({ "auth_time": auth_time }), NOT_FRESH).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_login_page_says_how_to_get_out() {
+    let (_owui, gw) = prompting(None).await;
+    let page = refuses(&gw, 1, &old_login(), NOT_FRESH).await;
+    let page = page.to_lowercase();
+    assert!(page.contains("sign out of google"), "{page}");
+    assert!(page.contains("connect again"), "{page}");
+}
+
+/// Guard: a login made for this connect, and one inside the 60 s leeway.
+#[tokio::test(flavor = "multi_thread")]
+async fn google_consent_with_a_fresh_login_connects() {
+    let (_owui, gw) = prompting(None).await;
+    connects(&gw, 1, &json!({"auth_time": unix_now()})).await;
+    connects(&gw, 2, &json!({"auth_time": unix_now() - 20})).await;
+}
+
+/// Guard: Google sends the claim only when the app's owner switched it on.
+#[tokio::test(flavor = "multi_thread")]
+async fn google_consent_without_auth_time_connects() {
+    let (_owui, gw) = prompting(None).await;
+    connects(&gw, 1, &json!({})).await;
+}
+
+// ── The domain ──────────────────────────────────────────────────────────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn google_consent_outside_the_allowed_domains_is_refused() {
+    let (_owui, gw) = allowing(&[COMPANY]).await;
+    refuses(&gw, 1, &json!({"hd": BRANCH}), WRONG_DOMAIN).await;
+}
+
+/// Anyone can open a personal Google account under an outside address, so a
+/// listed domain in the address alone proves nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn google_consent_with_an_outside_address_and_no_hd_is_refused() {
+    let (_owui, gw) = allowing(&[COMPANY]).await;
+    let claims = json!({"email": format!("alice@{COMPANY}"), "email_verified": true});
+    refuses(&gw, 1, &claims, WRONG_DOMAIN).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn google_consent_with_an_unverified_gmail_address_is_refused() {
+    let (_owui, gw) = allowing(&["gmail.com"]).await;
+    let claims = json!({"email": "alice@gmail.com", "email_verified": false});
+    refuses(&gw, 1, &claims, WRONG_DOMAIN).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_verified_gmail_address_is_refused_when_gmail_is_not_listed() {
+    let (_owui, gw) = allowing(&[COMPANY]).await;
+    let claims = json!({"email": "alice@gmail.com", "email_verified": true});
+    refuses(&gw, 1, &claims, WRONG_DOMAIN).await;
+}
+
+/// Google's issuer has two spellings, so its domains can sit in two entries.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_google_entries_join_their_domain_lists() {
+    let entries = vec![
+        provider(GOOGLE_ISSUER, &[COMPANY]),
+        provider("accounts.google.com", &[BRANCH]),
+    ];
+    let (_owui, gw) = restricted(entries).await;
+    refuses(&gw, 1, &json!({"hd": "other.example"}), WRONG_DOMAIN).await;
+    connects(&gw, 2, &json!({"hd": COMPANY})).await;
+    connects(&gw, 3, &json!({"hd": BRANCH})).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_list_does_not_lift_the_other_entrys_list() {
+    let entries = vec![
+        provider(GOOGLE_ISSUER, &[COMPANY]),
+        provider("accounts.google.com", &[]),
+    ];
+    let (_owui, gw) = restricted(entries).await;
+    refuses(&gw, 1, &json!({"hd": BRANCH}), WRONG_DOMAIN).await;
+}
+
+/// Guard.
+#[tokio::test(flavor = "multi_thread")]
+async fn google_consent_in_an_allowed_domain_connects() {
+    let (_owui, gw) = allowing(&[COMPANY]).await;
+    connects(&gw, 1, &json!({"hd": COMPANY})).await;
+}
+
+/// Guard.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_verified_gmail_address_connects_when_gmail_is_listed() {
+    let (_owui, gw) = allowing(&["gmail.com"]).await;
+    let claims = json!({"email": "alice@gmail.com", "email_verified": true});
+    connects(&gw, 1, &claims).await;
+}
+
+/// Guard: no list anywhere is no restriction.
+#[tokio::test(flavor = "multi_thread")]
+async fn google_consent_connects_when_every_domain_list_is_empty() {
+    let entries = vec![
+        provider(GOOGLE_ISSUER, &[]),
+        provider("accounts.google.com", &[]),
+    ];
+    let (_owui, gw) = restricted(entries).await;
+    connects(&gw, 1, &json!({"hd": BRANCH})).await;
+}
+
+// ── What becomes of a refused consent's access ──────────────────────────────
+
+/// Nothing else here uses Google, so the access just bought is ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_first_consent_is_revoked() {
+    for (claims, reason) in both_refusals() {
+        let (_owui, gw) = allowing(&[COMPANY]).await;
+        refuses(&gw, 1, &claims, reason).await;
+        assert_eq!(sent(&gw), FRESH_1, "{reason}");
+    }
+}
+
+/// The saved connection shares the grant, so Google is not asked to end it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_reconnect_is_withheld_and_keeps_the_saved_connection() {
+    for (claims, reason) in both_refusals() {
+        let (_owui, gw) = allowing(&[COMPANY]).await;
+        connects(&gw, 1, &json!({"hd": COMPANY})).await;
+        let page = refuses(&gw, 2, &claims, reason).await;
+        assert!(sent(&gw).is_empty(), "{reason}: {:?}", sent(&gw));
+        assert!(page.contains(CONNECTIONS), "{reason}: {page}");
+        let token = gw.fixture.access_token(&key_of(&gw, ALICE, WORK)).await;
+        assert_eq!(token.as_deref(), Some("fresh-access-1-9e4a"), "{reason}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unverified_identity_on_a_first_consent_is_revoked() {
+    let (_owui, gw) = prompting(None).await;
+    let (_, flow) = consent(&gw, |_| RevokeFixture::google_tokens(1)).await;
+    let status = journey_status(&gw, ALICE, &flow.id).await;
+    assert_eq!(status["reason"], "identity_unverified", "{status}");
+    assert_eq!(sent(&gw), FRESH_1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_google_account_page_says_where_to_end_the_access() {
+    let (_owui, gw) = prompting(None).await;
+    connects(&gw, 1, &json!({})).await;
+    let page = refuses(&gw, 2, &json!({"sub": OTHER_GOOGLE}), "account_mismatch").await;
+    assert!(page.contains(CONNECTIONS), "{page}");
+}
+
+/// The tokens of grant 1, in the order a revoke sends them.
+const FRESH_1: [&str; 2] = ["fresh-refresh-1-5c1d", "fresh-access-1-9e4a"];
+
+/// Each token the provider was asked to end, in order.
+fn sent(gw: &Gateway) -> Vec<String> {
+    let received = gw.fixture.received();
+    received.into_iter().map(|(token, _)| token).collect()
+}

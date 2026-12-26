@@ -236,6 +236,9 @@ async fn google_reconnect_as_the_same_account_connects() {
     assert_eq!(token.as_deref(), Some("fresh-access-2-9e4a"));
 }
 
+#[path = "callback_google_checks.rs"]
+mod checks;
+
 #[path = "callback_google_review.rs"]
 mod review;
 
