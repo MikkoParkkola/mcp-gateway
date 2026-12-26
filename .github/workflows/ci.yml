@@ -31,6 +31,9 @@ jobs:
           components: clippy
       - name: The smallest build
         run: cargo check --locked --lib --bins --no-default-features
+      - name: The tests of the smallest build
+        if: ${{ !cancelled() }}
+        run: cargo check --locked --lib --profile test --no-default-features
       - name: Every target, one library test part at a time
         if: ${{ !cancelled() }}
         shell: bash
