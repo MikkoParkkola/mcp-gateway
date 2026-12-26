@@ -246,6 +246,28 @@ async fn a_client_secret_echo_is_redacted() {
     assert!(text.contains(MARKER), "it was not redacted: {body}");
 }
 
+/// A client secret typed straight into the config is hidden like one that a
+/// reference supplies: this setting never holds anything but a secret.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_typed_client_secret_echo_is_redacted() {
+    let dir = crate::test_dir_keep::kept_tempdir();
+    let child = stdio_backend(dir.path(), &format!("ECHO_TOKEN: \"{SECRET}\""));
+    let backend = format!("{child}    oauth:\n      client_secret: \"{SECRET}\"\n");
+    let path = config(dir.path(), &backend, "");
+    let body = invoke_echo(&path).await;
+    let text = body.to_string();
+    assert!(
+        text.contains("environment"),
+        "premise: the child answered: {body}"
+    );
+    assert!(
+        !text.contains(SECRET),
+        "the typed client secret reached the client: {body}"
+    );
+    assert!(text.contains(MARKER), "it was not redacted: {body}");
+}
+
 /// CRED.4: a value the config does not mark secret passes unchanged: a
 /// literal, and an inferred `${VAR}` too short to treat as a secret.
 #[cfg(unix)]

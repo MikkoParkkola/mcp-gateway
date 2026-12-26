@@ -120,8 +120,9 @@ fn a_refused_reference_never_shows_a_value() {
 fn a_filled_in_token_that_starts_like_a_reference_loads() {
     let settings = "auth:\n  enabled: true\n  bearer_token: 'env:OREF_BEARER'\n";
     let held = "env:held-7d20c9b4e6f81a35d2c7b90e4f61";
-    load(settings, &format!("OREF_BEARER={held}\n"))
+    let config = load(settings, &format!("OREF_BEARER={held}\n"))
         .unwrap_or_else(|refusal| panic!("the load is refused: {refusal}"));
+    assert_eq!(config.auth.bearer_token.as_deref(), Some(held));
 }
 
 /// Adds to the files `parsed_with` left in `root`.
