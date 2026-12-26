@@ -3,8 +3,8 @@
 //! MIK-8739 rows for the key-taking replay surface (the sync lookup's
 //! Sync-only filter), split from `relay_replay_tests` for the file-size ceiling.
 
-use super::super::super::{REPLAY_LOOKUP, RelayKey, collecting};
-use super::super::stage_plan_replay;
+use super::super::super::{RelayKey, collecting};
+use super::super::{REPLAY, stage_plan_replay};
 use super::{PROSE, completed, digest_for, relay_meta, staged_summaries, store_entry};
 use crate::security::firewall::StoredKey;
 
@@ -45,7 +45,7 @@ async fn t3_a_task_key_in_the_sync_lookup_slot_stages_and_looks_up_nothing() {
     for (case, key) in [("stored", present), ("absent", absent_key)] {
         let measured = collecting(async {
             // `with`, not `try_with`: an unscoped slot must fail the test.
-            REPLAY_LOOKUP.with(|slot| *slot.borrow_mut() = Some(key));
+            REPLAY.with(|slots| *slots.lookup.borrow_mut() = Some(key));
             stage_plan_replay(&meta, alice);
             staged_summaries()
         });

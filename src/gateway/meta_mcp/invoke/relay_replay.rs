@@ -22,14 +22,9 @@ use crate::gateway::task_service::CommittedTask;
 /// serves (`MIK-8408` F1): carried beside the receipts so a commit
 /// captures them under it, without changing `SyncAdmission::Replay`.
 /// It is the firewall store's own key (MIK-8662), so capture and replay
-/// cannot disagree on its shape. Only the firewall build reads a key (at
-/// capture and at replay), so without it the key is the unit placeholder
-/// the `Staging` alias in `relay` uses for the same split, and the notes
-/// below discard theirs.
+/// cannot disagree on its shape. Without the firewall there is no key.
 #[cfg(feature = "firewall")]
-pub(super) use crate::security::firewall::StoredKey as CaptureKey;
-#[cfg(not(feature = "firewall"))]
-pub(super) type CaptureKey = ();
+use crate::security::firewall::StoredKey as CaptureKey;
 
 /// A stored entry to capture this delivery's in-plan receipts under,
 /// live for `retention` (the stored entry's own retention).
@@ -46,21 +41,31 @@ pub(super) struct Capture {
 pub(super) type Capture = ();
 
 tokio::task_local! {
-    /// `canonical_json_sha256` of the plan answer this delivery's in-plan
-    /// receipts were last kept against, for the capture (F4). Noted by
-    /// the final pass, which holds the answer; the capture key may be
-    /// noted only later (a task settles after its receipt pass), so it
-    /// travels in its own slot and is folded into the capture when the
-    /// collector takes it.
-    static CAPTURE_ANSWER: RefCell<Option<String>>;
-    /// The answer digest of the stored entry this delivery staged its
-    /// replayed receipts from, for the final pass to gate each kept
-    /// receipt on (F4). One stored entry stages into one delivery, as
-    /// the lookup key beside it already assumes.
-    static STORED_ANSWER: RefCell<Option<String>>;
-    /// The pending replay entries this delivery holds: its own capture's
-    /// (taken at judge) and each replayed entry's, settled at its write.
-    static HELD: RefCell<Held>;
+    /// The running delivery's [`ReplaySlots`]. All in one scope, because
+    /// every scope adds a swap in and out to each poll of the call.
+    static REPLAY: ReplaySlots;
+}
+
+/// What one delivery remembers for replay. Separate cells, so borrowing one
+/// slot can't collide with a write to another.
+#[derive(Default)]
+struct ReplaySlots {
+    /// Handles to settle at the write; dropping them unsettled releases.
+    held: RefCell<Held>,
+    /// Digest that came with a replayed entry; the last receipt pass
+    /// compares the outgoing answer with it (F4).
+    #[cfg(feature = "firewall")]
+    stored_answer: RefCell<Option<String>>,
+    /// Digest of the outgoing plan answer. Apart from `capture`, which can
+    /// be set after it; [`take_capture`] joins the two (F4).
+    capture_answer: RefCell<Option<String>>,
+    /// Which tools ran, each under its step label (H2).
+    calls: RefCell<ReplayCallList>,
+    /// Where to find the retained answer being served again (F1).
+    #[cfg(feature = "firewall")]
+    lookup: RefCell<Option<CaptureKey>>,
+    /// Where to file the receipts if the answer is retained (E1).
+    capture: RefCell<Option<Capture>>,
 }
 
 /// A delivery's handles on pending replay entries (ADR-029,
@@ -118,14 +123,15 @@ impl Held {
 #[cfg(feature = "firewall")]
 fn hold_replay_handle(handle: Option<crate::security::firewall::ReplayHandle>) {
     if let Some(handle) = handle {
-        let _ = HELD.try_with(|held| held.borrow_mut().replayed.push(handle));
+        let _ = REPLAY.try_with(|slots| slots.held.borrow_mut().replayed.push(handle));
     }
 }
 
 /// Take this delivery's held handles, for a collector that hands its
 /// staged receipts to a later commit.
 pub(super) fn take_held() -> Held {
-    HELD.try_with(|held| std::mem::take(&mut *held.borrow_mut()))
+    REPLAY
+        .try_with(|slots| slots.held.take())
         .unwrap_or_default()
 }
 
@@ -143,22 +149,7 @@ pub(crate) fn collecting_writes<F: Future>(delivery: F) -> impl Future<Output = 
 /// Run `delivery` with the replay capture, lookup and call list of one
 /// delivery, beside its receipt collector.
 pub(super) fn scope<F: Future>(delivery: F) -> impl Future<Output = F::Output> {
-    super::REPLAY_CAPTURE.scope(
-        RefCell::new(None),
-        super::REPLAY_LOOKUP.scope(
-            RefCell::new(None),
-            super::REPLAY_CALLS.scope(
-                RefCell::new(Vec::new()),
-                CAPTURE_ANSWER.scope(
-                    RefCell::new(None),
-                    STORED_ANSWER.scope(
-                        RefCell::new(None),
-                        HELD.scope(RefCell::new(Held::default()), delivery),
-                    ),
-                ),
-            ),
-        ),
-    )
+    REPLAY.scope(ReplaySlots::default(), delivery)
 }
 
 /// Note `answer`, the plan answer this delivery's in-plan receipts were
@@ -170,15 +161,15 @@ pub(super) fn scope<F: Future>(delivery: F) -> impl Future<Output = F::Output> {
 #[cfg(feature = "firewall")]
 pub(super) fn note_capture_answer(answer: &Value) {
     let digest = crate::hashing::canonical_json_sha256(answer);
-    let _ = CAPTURE_ANSWER.try_with(|slot| *slot.borrow_mut() = Some(digest));
+    let _ = REPLAY.try_with(|slots| *slots.capture_answer.borrow_mut() = Some(digest));
 }
 
 /// The answer digest of the stored entry whose replayed receipts this
 /// delivery staged, when one staged (F4).
 #[cfg(feature = "firewall")]
 pub(super) fn stored_answer_digest() -> Option<String> {
-    STORED_ANSWER
-        .try_with(|slot| slot.borrow().clone())
+    REPLAY
+        .try_with(|slots| slots.stored_answer.borrow().clone())
         .ok()
         .flatten()
 }
@@ -196,8 +187,8 @@ pub(crate) fn note_replay_call(args: &Value) {
         return;
     };
     let label = PLAN_STEP.try_with(|label| *label).ok().flatten();
-    let _ = super::REPLAY_CALLS.try_with(|calls| {
-        let mut calls = calls.borrow_mut();
+    let _ = REPLAY.try_with(|slots| {
+        let mut calls = slots.calls.borrow_mut();
         let call = (label, server.to_owned(), tool.to_owned());
         if !calls.contains(&call) {
             calls.push(call);
@@ -250,8 +241,8 @@ pub(crate) fn note_sync_capture(identity: String, round: String, operation: Stri
             retention: Duration::from_secs(crate::idempotency::admission::RETENTION_SECS),
             answer_digest: None,
         };
-        let _ = super::REPLAY_CAPTURE.try_with(|slot| {
-            let mut slot = slot.borrow_mut();
+        let _ = REPLAY.try_with(|slots| {
+            let mut slot = slots.capture.borrow_mut();
             if slot.is_none() {
                 *slot = Some(capture);
             }
@@ -271,8 +262,8 @@ pub(crate) fn note_sync_lookup(identity: String, round: String, operation: Strin
             round,
             operation,
         };
-        let _ = super::REPLAY_LOOKUP.try_with(|slot| {
-            let mut slot = slot.borrow_mut();
+        let _ = REPLAY.try_with(|slots| {
+            let mut slot = slots.lookup.borrow_mut();
             if slot.is_none() {
                 *slot = Some(key);
             }
@@ -285,8 +276,10 @@ pub(crate) fn note_sync_lookup(identity: String, round: String, operation: Strin
 /// This delivery's answer was not retained: nothing is captured for it,
 /// and a capture already taken pending goes (E1).
 pub(crate) fn cancel_replay_capture() {
-    let _ = super::REPLAY_CAPTURE.try_with(|slot| *slot.borrow_mut() = None);
-    let _ = HELD.try_with(|held| held.borrow_mut().discard_captured());
+    let _ = REPLAY.try_with(|slots| {
+        *slots.capture.borrow_mut() = None;
+        slots.held.borrow_mut().discard_captured();
+    });
 }
 
 /// Whether `capture` is a retained synchronous answer's (captured pending
@@ -308,29 +301,29 @@ pub(super) fn is_sync_capture(capture: Option<&Capture>) -> bool {
 /// receipts. A task's entry is persisted in its row instead.
 #[cfg(feature = "firewall")]
 pub(super) fn capture_pending_now(fw: &crate::security::firewall::Firewall, receipts: &[Receipt]) {
-    let is_sync = super::REPLAY_CAPTURE
-        .try_with(|slot| is_sync_capture(slot.borrow().as_ref()))
+    let is_sync = REPLAY
+        .try_with(|slots| is_sync_capture(slots.capture.borrow().as_ref()))
         .unwrap_or(false);
     if !is_sync {
         return;
     }
     let (capture, calls) = take_capture();
     let handle = capture_commit(fw, capture, receipts, calls);
-    let _ = HELD.try_with(|held| held.borrow_mut().captured = handle);
+    let _ = REPLAY.try_with(|slots| slots.held.borrow_mut().captured = handle);
 }
 
 /// Take this delivery's capture and calls, for a collector that hands
 /// its staged receipts to a later commit (`collecting_staged`).
 pub(super) fn take_capture() -> (Option<Capture>, ReplayCallList) {
-    let capture = super::REPLAY_CAPTURE
-        .try_with(|slot| slot.borrow_mut().take())
-        .unwrap_or(None);
-    let calls = super::REPLAY_CALLS
-        .try_with(|calls| std::mem::take(&mut *calls.borrow_mut()))
+    let (capture, calls, answer) = REPLAY
+        .try_with(|slots| {
+            (
+                slots.capture.take(),
+                slots.calls.take(),
+                slots.capture_answer.take(),
+            )
+        })
         .unwrap_or_default();
-    let answer = CAPTURE_ANSWER
-        .try_with(|slot| slot.borrow_mut().take())
-        .unwrap_or(None);
     #[cfg(feature = "firewall")]
     let capture = capture.map(|mut capture| {
         capture.answer_digest = answer;
@@ -394,13 +387,11 @@ pub(crate) fn persisted_task_replay(meta: &MetaMcp, stored: &Value) -> Option<Va
     #[cfg(feature = "firewall")]
     {
         let fw = meta.firewall.as_deref().filter(|fw| fw.relay_active())?;
-        let answer = CAPTURE_ANSWER
-            .try_with(|slot| slot.borrow().clone())
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        let calls = super::REPLAY_CALLS
-            .try_with(|calls| calls.borrow().clone())
+        let (answer, calls) = REPLAY
+            .try_with(|slots| {
+                let answer = slots.capture_answer.borrow().clone();
+                (answer.unwrap_or_default(), slots.calls.borrow().clone())
+            })
             .unwrap_or_default();
         RELAY_RECEIPTS
             .try_with(|receipts| {
@@ -426,8 +417,8 @@ pub(super) fn stage_plan_replay(meta: &MetaMcp, who: RelayKey<'_>) {
         let Some(fw) = meta.firewall.as_deref().filter(|fw| fw.relay_active()) else {
             return;
         };
-        let key = super::REPLAY_LOOKUP
-            .try_with(|slot| slot.borrow().clone())
+        let key = REPLAY
+            .try_with(|slots| slots.lookup.borrow().clone())
             .ok()
             .flatten();
         // Sync keys only: a task's stored entry stages through
@@ -504,8 +495,8 @@ fn stage_entries(
         return;
     }
     if let Some(first) = digests.first() {
-        let _ =
-            STORED_ANSWER.try_with(|slot| *slot.borrow_mut() = Some(first.answer_digest.clone()));
+        let digest = first.answer_digest.clone();
+        let _ = REPLAY.try_with(|slots| *slots.stored_answer.borrow_mut() = Some(digest));
     }
     let nested = has_nested_label(calls);
     let in_plan = PLAN_STEP.try_with(|_| ()).is_ok();
