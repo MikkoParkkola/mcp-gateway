@@ -32,7 +32,7 @@ struct Authority {
     der: CertificateDer<'static>,
 }
 
-/// What a server certificate says about its issuer.
+/// What a certificate says about its issuer.
 struct Leaf<'a> {
     /// The issuer name, when not the signer's own.
     issuer: Option<DnValue>,
@@ -105,22 +105,33 @@ impl Authority {
         params.is_ca = IsCa::ExplicitNoCa;
         params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-        params.use_authority_key_identifier_extension = leaf.key_id;
+        self.sign(params, leaf).der
+    }
+
+    /// Like [`Self::sub`] without a limit, saying `link` about its issuer.
+    fn linked_sub(&self, name: &str, link: Leaf<'_>) -> Authority {
+        self.sign(authority_params(name, None), link)
+    }
+
+    /// `params` signed with this authority's key, saying `link` about it.
+    fn sign(&self, mut params: CertificateParams, link: Leaf<'_>) -> Authority {
+        params.use_authority_key_identifier_extension = link.key_id;
         params
             .custom_extensions
-            .extend(leaf.download.map(issuer_address));
+            .extend(link.download.map(issuer_address));
         let mut named = self.params.clone();
-        if let Some(name) = leaf.issuer {
+        if let Some(name) = link.issuer {
             named.distinguished_name = rcgen::DistinguishedName::new();
             named.distinguished_name.push(DnType::CommonName, name);
         }
         let key = KeyPair::generate().expect("key");
         let issuer = Issuer::from_params(&named, &self.key);
-        params
+        let der = params
             .signed_by(&key, &issuer)
-            .expect("server")
+            .expect("signed")
             .der()
-            .clone()
+            .clone();
+        Authority { params, key, der }
     }
 }
 
@@ -236,6 +247,53 @@ fn a_missing_authority_is_downloaded_or_not() {
         });
         verdict(&row, &anchor, &[leaf]);
         println!("ASKED {row}: {}", asked.load(Ordering::SeqCst));
+    }
+}
+
+/// Top, then an authority that is not sent, then a sent one, then the server
+/// certificate: the address is in the sent authority, not in the server's own.
+#[test]
+fn a_missing_authority_one_level_up() {
+    // Tag, the top's limit, whether the missing one repeats the top's name,
+    // whether the missing one gives an unrelated issuer name.
+    let cases = [
+        ("no limit", None, false, false),
+        ("limit 0", Some(0), false, false),
+        ("limit 0, unrelated issuer name", Some(0), false, true),
+        ("limit 0, missing one has top's name", Some(0), true, false),
+    ];
+    for key_id in [true, false] {
+        for (number, (tag, limit, same_name, unrelated)) in cases.into_iter().enumerate() {
+            let link = |issuer, download| Leaf {
+                issuer,
+                key_id,
+                download,
+            };
+            let id = format!("{number} {}", ids(key_id));
+            let anchor = root(&format!("Row D Root {id}"));
+            let top_name = format!("Row D Top {id}");
+            let top = anchor.sub(&top_name, limit);
+            let missing_name = if same_name {
+                top_name
+            } else {
+                format!("Row D Missing {id}")
+            };
+            let issuer = unrelated.then(|| "Row Z Unrelated".into());
+            let missing = top.linked_sub(&missing_name, link(issuer, None));
+
+            let below = missing.linked_sub(&format!("Row D Unlinked {id}"), link(None, None));
+            let leaf = below.server(link(None, None));
+            let row = format!("control, one level up, no address, {tag}, {}", ids(key_id));
+            let sent = [leaf, below.der.clone(), top.der.clone()];
+            assert!(!verdict(&row, &anchor, &sent), "authority already known");
+
+            let row = format!("RECORD one level up, {tag}, {}", ids(key_id));
+            let (url, asked) = serve(row.clone(), missing.der.clone());
+            let below = missing.linked_sub(&format!("Row D Below {id}"), link(None, Some(&url)));
+            let leaf = below.server(link(None, None));
+            verdict(&row, &anchor, &[leaf, below.der.clone(), top.der.clone()]);
+            println!("ASKED {row}: {}", asked.load(Ordering::SeqCst));
+        }
     }
 }
 
