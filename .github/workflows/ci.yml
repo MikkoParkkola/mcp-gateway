@@ -17,7 +17,7 @@ on:
       run:
         description: "the proof, or the breaks its rows must notice"
         type: choice
-        options: [proof, fixes, compile, short, rounds, watchdog, breaks, links]
+        options: [proof, fixes, ends, compile, short, rounds, watchdog, breaks, links]
         default: proof
 
 permissions:
@@ -33,7 +33,7 @@ env:
 jobs:
   macos-fetch-step:
     name: macOS fetch step
-    if: inputs.run == 'proof' || inputs.run == 'fixes'
+    if: inputs.run == 'proof' || inputs.run == 'fixes' || inputs.run == 'ends'
     timeout-minutes: 210
     runs-on: macos-latest
     steps:
@@ -50,11 +50,12 @@ jobs:
         with:
           save-if: false
       - name: Formatting
+        if: inputs.run != 'ends'
         run: cargo fmt --check
       # RUSTFLAGS above denies warnings in every build below when they are
       # fatal: the product code, the library's rows and the integration rows.
       - name: The library as shipped, and with the test door
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.run != 'ends' }}
         timeout-minutes: 40
         run: |
           set -o pipefail
@@ -63,7 +64,7 @@ jobs:
           cargo check --lib --bins --examples --features sandbox-fixtures 2>&1 | tee "$RUNNER_TEMP/door.txt"
       # The test profile turns the library's own rows on, so clippy reads them.
       - name: Clippy on the library, its rows and the macOS integration rows
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.run != 'ends' }}
         timeout-minutes: 60
         run: |
           # Each runs whatever the one before it found.
@@ -121,7 +122,7 @@ jobs:
           } >> "$GITHUB_ENV"
       # A filter that matched no test proves nothing, so zero passes is red.
       - name: The preview's own rows, part 1
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.run != 'ends' }}
         timeout-minutes: 60
         env:
           MCP_GATEWAY_TEST_PART: "1"
@@ -157,8 +158,40 @@ jobs:
           cargo test --lib -- gateway::ui::preview::command::tests:: 2>&1 | tee "$RUNNER_TEMP/route.txt"
           grep -E '::a_failed_image_create_answers_422_with_the_tools_reason \.\.\. ok$' "$RUNNER_TEMP/route.txt"
           grep -E '::a_surviving_watchdog_answers_500_and_keeps_the_home \.\.\. ok$' "$RUNNER_TEMP/route.txt"
+      # Why a preview's end is unclean: the first row to meet it, then all of
+      # them, one process a round so a home kept by one cannot fail the next.
+      # Each round is counted; none is run again to make it pass.
+      - name: Ends, twenty rounds of one row and five of all, part 5
+        if: ${{ !cancelled() && inputs.run == 'ends' }}
+        timeout-minutes: 75
+        env:
+          MCP_GATEWAY_TEST_PART: "5"
+        run: |
+          cargo test --lib --no-run
+          one=preview_sandbox::macos::fetch::rows::npm_rows::a_cold_fetch_then_an_offline_run_answers_with_each_node
+          red=0
+          for round in $(seq 1 25); do
+            rows="$one"
+            [ "$round" -le 20 ] || rows=macos::fetch::rows::
+            out="$RUNNER_TEMP/end-$round.txt"
+            status=0
+            cargo test --lib -- --nocapture --test-threads=1 "$rows" > "$out" 2>&1 || status=$?
+            # A round that ran no row proves nothing, so it counts as red.
+            grep -qE '^test result: ok\. [1-9]' "$out" || [ "$status" -ne 0 ] || status=no-row
+            ran="$(grep -E '^test result: ' "$out" || echo 'no test result')"
+            echo "ROUND $round status=$status scans=$(grep -c 'DIAG scan' "$out" || true) $ran"
+            grep -E 'DIAG scan|DIAG plain' "$out" | sort | uniq -c | sort -rn | head -n 12 || true
+            if [ "$status" != 0 ]; then
+              red=$((red + 1))
+              echo "::group::red round $round"
+              tail -n 400 "$out"
+              echo "::endgroup::"
+            fi
+          done
+          echo "ROUNDS red=$red of 25"
+          [ "$red" -eq 0 ]
       - name: The fetch rows, part 5
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.run != 'ends' }}
         timeout-minutes: 60
         env:
           MCP_GATEWAY_TEST_PART: "5"
@@ -183,7 +216,7 @@ jobs:
             grep -E "::${row} \.\.\. ok$" "$RUNNER_TEMP/lib.txt"
           done
       - name: A published server from the public registry
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.run != 'ends' }}
         timeout-minutes: 30
         env:
           MCP_GATEWAY_TEST_PART: "5"
@@ -193,7 +226,7 @@ jobs:
           cargo test --lib -- --ignored --exact "$row" 2>&1 | tee "$RUNNER_TEMP/published.txt"
           grep -E "^test ${row} \.\.\. ok$" "$RUNNER_TEMP/published.txt"
       - name: The macOS integration rows
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.run != 'ends' }}
         timeout-minutes: 40
         run: cargo test --features sandbox-fixtures --test preview_sandbox_macos --test preview_sandbox_macos_probe
 
