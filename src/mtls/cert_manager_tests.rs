@@ -42,6 +42,60 @@ fn init_ca_generates_unique_keys_on_each_call() {
     assert_ne!(ca1.key_pem, ca2.key_pem);
 }
 
+/// New keys are P-384, and a CA made while they were still P-256 goes on
+/// issuing leaves that verify.
+#[test]
+#[allow(clippy::disallowed_methods, reason = "test code: a throwaway CA key")]
+fn new_keys_are_p384_and_a_p256_ca_still_issues() {
+    use rustls::client::{WebPkiServerVerifier, danger::ServerCertVerifier as _};
+    use rustls::pki_types::{ServerName, UnixTime};
+
+    let old_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let mut old_ca = CertificateParams::default();
+    old_ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let old_ca = GeneratedCert {
+        cert_pem: old_ca.self_signed(&old_key).unwrap().pem(),
+        key_pem: old_key.serialize_pem(),
+    };
+    let new_ca = CertGenerator::init_ca(&CaParams {
+        cn: "New CA",
+        validity_days: 2,
+    })
+    .unwrap();
+    let p384 =
+        |pem: &str| KeyPair::from_pem(pem).unwrap().algorithm() == &rcgen::PKCS_ECDSA_P384_SHA384;
+    assert!(p384(&new_ca.key_pem));
+
+    for ca in [&old_ca, &new_ca] {
+        let wanted = LeafCertParams {
+            cn: "leaf",
+            ou: None,
+            san_dns: vec!["leaf.test".to_owned()],
+            san_uris: Vec::new(),
+            validity_days: 2,
+        };
+        let leaf = CertGenerator::issue_leaf(&wanted, &ca.cert_pem, &ca.key_pem).unwrap();
+        assert!(p384(&leaf.key_pem));
+        let read = |pem: &str| CertificateDer::from_pem_slice(pem.as_bytes()).unwrap();
+        let mut trusted = rustls::RootCertStore::empty();
+        trusted.add(read(&ca.cert_pem)).unwrap();
+        WebPkiServerVerifier::builder_with_provider(
+            Arc::new(trusted),
+            crate::test_tls::provider(None),
+        )
+        .build()
+        .unwrap()
+        .verify_server_cert(
+            &read(&leaf.cert_pem),
+            &[],
+            &ServerName::try_from("leaf.test").unwrap(),
+            &[],
+            UnixTime::now(),
+        )
+        .expect("the leaf chains to its CA");
+    }
+}
+
 // ─── Leaf cert issuance ───────────────────────────────────────────────────
 
 #[test]

@@ -22,7 +22,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair,
-    KeyUsagePurpose, date_time_ymd,
+    KeyUsagePurpose, PKCS_ECDSA_P384_SHA384, date_time_ymd,
 };
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, CertificateRevocationListDer, PrivateKeyDer};
@@ -192,7 +192,7 @@ impl CertGenerator {
     /// Returns an error if key generation or certificate serialisation fails.
     pub fn init_ca(params: &CaParams<'_>) -> Result<GeneratedCert> {
         #[allow(clippy::disallowed_methods, reason = "key: the mTLS CA key pair")]
-        let key_pair = KeyPair::generate()
+        let key_pair = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)
             .map_err(|e| Error::Config(format!("Failed to generate CA key: {e}")))?;
 
         let mut ca_params = CertificateParams::default();
@@ -235,7 +235,7 @@ impl CertGenerator {
 
         // Build leaf params
         #[allow(clippy::disallowed_methods, reason = "key: an mTLS leaf key pair")]
-        let leaf_key = KeyPair::generate()
+        let leaf_key = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)
             .map_err(|e| Error::Config(format!("Failed to generate leaf key: {e}")))?;
 
         let mut leaf_params = CertificateParams::default();

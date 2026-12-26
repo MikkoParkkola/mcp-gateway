@@ -26,8 +26,8 @@ src/gateway/ui/stream/guard.rs	new	statement	id	rand::rngx1,randomx1
 src/ids.rs	new_v4	statement	id	Uuid::new_v4x1
 src/jitter.rs	full_jitter	statement	jitter	rand::random_rangex1
 src/key_server/email_hmac_store.rs	create	statement	HMAC key	rand::rngx1,randomx1
-src/mtls/cert_manager.rs	init_ca	statement	key	KeyPair::generatex1
-src/mtls/cert_manager.rs	issue_leaf	statement	key	KeyPair::generatex1
+src/mtls/cert_manager.rs	init_ca	statement	key	KeyPair::generate_forx1
+src/mtls/cert_manager.rs	issue_leaf	statement	key	KeyPair::generate_forx1
 src/oauth/client/mod.rs	generate_client_id	statement	id	rand::rngx1,randomx1
 src/oauth/client/mod.rs	generate_state	statement	nonce	rand::rngx1,randomx1
 src/personal_accounts/storage.rs	empty_authority	statement	id	SystemRandom::newx1,fillx1
