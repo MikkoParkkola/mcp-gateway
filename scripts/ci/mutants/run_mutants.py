@@ -898,22 +898,23 @@ def build_lib_parts(names: list[str], features: str | None, exe_dir: Path, logs:
     env, feats = mutants_env(features)
     built, found = place_in_parts(
         names, lambda k: cargo_build(["--lib", *feats], {**env, PART_ENV: str(k)}, logs, f"build-p{k}"), exe_dir, logs)
-    for name, parts in found.items():
-        if len(parts) > 1:
-            raise Abort(f"{name} is listed in two built parts ({parts[0]} and {parts[1]}): the split is broken")
+    for name, at in found.items():
+        if len(at) > 1:
+            raise Abort(f"{name} is listed in two built parts ({at[0][0]} and {at[1][0]}): the split is broken")
     missing = [name for name in names if not found[name]]
     if missing:
         raise Abort(f"no built part lists {', '.join(missing)} (parts built: {sorted(built)} of 1..={part_table()[1]})")
-    return built, {name: parts[0] for name, parts in found.items()}
+    return built, {name: at[0][0] for name, at in found.items()}
 
 
 def place_in_parts(names: list[str], build, exe_dir: Path, logs: Path,
-                   hits=lambda name, listed: [name] if name in listed else []) -> tuple[dict, dict[str, list[int]]]:
-    """Build parts (`build(k)` gives part k's artifacts), the guessed ones first, until every name is found.
-    Returns (part -> copy entry, name -> the built part of each test it `hits`); the caller judges the counts."""
+                   hits=lambda name, listed: [name] if name in listed else []) -> tuple[dict, dict[str, list]]:
+    """Build parts (`build(k)` gives part k's artifacts), the guessed ones first, until every name is found as a
+    test's full path, which one crate holds once; a name that is no full path is looked for in every part.
+    Returns (part -> copy entry, name -> (part, test) of each test it `hits`); the caller judges the counts."""
     table, n_parts = part_table()
     built: dict[int, dict] = {}
-    found: dict[str, list[int]] = {name: [] for name in names}
+    found: dict[str, list[tuple[int, str]]] = {name: [] for name in names}
 
     def add(k: int) -> None:
         lib = library_executable({a["target"]["name"]: {"path": a["executable"], "kinds": a["target"]["kind"]}
@@ -922,12 +923,12 @@ def place_in_parts(names: list[str], build, exe_dir: Path, logs: Path,
         entry["names"] = listed_tests(checked(entry), logs / f"list-p{k}.log")
         built[k] = entry
         for name in names:
-            found[name] += [k] * len(hits(name, entry["names"]))
+            found[name] += [(k, test) for test in hits(name, entry["names"])]
 
     for k in sorted({g for name in names if (g := guess_part(name, table)) is not None}):
         add(k)
     for k in range(1, n_parts + 1):
-        if all(found.values()):
+        if all(any(test == name for _, test in at) for name, at in found.items()):
             break
         if k not in built:
             add(k)
