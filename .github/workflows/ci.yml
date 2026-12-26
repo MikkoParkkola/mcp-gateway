@@ -50,8 +50,9 @@ jobs:
 
           fence bash 1 > first.sh
           bash -ex first.sh
+          sudo ls -lAR /etc/mcp-gateway
+          sudo ls -lA $home $home/secrets
           up
-          sudo ls -lR /etc/mcp-gateway
           sudo test -d /etc/mcp-gateway/capabilities
           if sudo grep store_dir /etc/mcp-gateway/gateway.yaml; then exit 1; fi
           old=$(ids)
@@ -68,6 +69,38 @@ jobs:
           bash -ex second.sh
           up
           [[ $(ids) == "$old" && ~mcp-gateway == "$home" ]]
+
+      # Reports only: which commands, run once by hand, stop the next service start?
+      - name: Commands by hand before a start
+        if: always()
+        run: |
+          conf=/etc/mcp-gateway/gateway.yaml
+          lock=/etc/mcp-gateway/.gateway.yaml.lock
+          gw=/usr/local/bin/mcp-gateway
+          after() {
+            sudo systemctl stop mcp-gateway
+            sudo rm -f $lock
+            echo "::group::$*"
+            sudo -H -u "$1" DO_NOT_TRACK=1 timeout 15 "${@:2}" || true
+            echo "::endgroup::"
+            local file state=refuses
+            file=$(sudo stat -c '%a %U' $lock 2>/dev/null || echo none)
+            file+=", config: $(sudo stat -c '%a %U' $conf)"
+            sudo systemctl reset-failed mcp-gateway
+            sudo systemctl start mcp-gateway
+            for _ in {1..15}; do
+              if curl -sf -o /dev/null localhost:39400/livez; then state=starts; break; fi
+              sleep 1
+            done
+            echo "RESULT lock file: $file | service $state | after: $*"
+          }
+          after root true
+          after mcp-gateway $gw doctor --config $conf
+          after root $gw doctor --config $conf
+          after mcp-gateway $gw --config $conf
+          after root $gw --config $conf
+          after mcp-gateway $gw add probe --url https://example.com/mcp --config $conf
+          after root $gw add probe2 --url https://example.com/mcp --config $conf
 
       - name: Service log
         if: always()
