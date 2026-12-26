@@ -16,6 +16,7 @@ use super::MARK;
 use crate::preview_sandbox::helper_args::{decode, decode_text};
 
 /// The plan argument that says the plan is on standard input instead.
+#[cfg(target_os = "macos")]
 pub(crate) const FROM_STDIN: &str = "-";
 
 /// The most bytes of a plan read from standard input.

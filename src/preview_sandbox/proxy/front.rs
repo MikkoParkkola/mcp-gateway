@@ -84,6 +84,7 @@ impl Drop for Front {
 
 /// The gateway's one front: bound by the first fetch that needs it and kept
 /// for the rest of the process, so every fetch profile names the same port.
+#[cfg(target_os = "macos")]
 pub(crate) static FRONT: Holder = Holder::new();
 
 /// Where the gateway keeps its front. A bind that fails is not kept: the next
