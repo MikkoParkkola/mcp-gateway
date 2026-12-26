@@ -145,7 +145,7 @@ fn a_recorded_device_not_mounted_here_gets_a_plain_detach_and_never_a_forced_one
     }
     assert!(unmounted, "diskutil unmounts the volume");
     assert_eq!(refused, Detached::Failed);
-    assert_eq!(calls.lines().count(), 3, "three plain tries: {calls:?}");
+    assert!(calls.lines().count() > 3, "the whole budget: {calls:?}");
     assert!(!calls.contains("-force"), "never forced: {calls:?}");
     let warned = warnings
         .lines()
@@ -541,9 +541,10 @@ fn a_mounted_volume_whose_plain_tries_are_refused_is_forced_inside_the_bound() {
             log = log.display()
         ),
     );
-    // The teardown's own budgets: 10 s for the plain tries, 5 s forced.
-    refusing.detach = Duration::from_secs(10);
-    refusing.forced = Duration::from_secs(5);
+    // The teardown's own budgets.
+    refusing.detach = tool.detach;
+    refusing.forced = tool.forced;
+    refusing.info = tool.info;
     let started = std::time::Instant::now();
     let detached = image.detach(&refusing);
     let elapsed = started.elapsed();
@@ -553,14 +554,16 @@ fn a_mounted_volume_whose_plain_tries_are_refused_is_forced_inside_the_bound() {
     let tries = std::fs::read_to_string(&log).unwrap_or_default();
     let (before, forced) = forced_in(&tries);
     assert_eq!(detached, Detached::Forced, "{tries}");
-    assert_eq!(
-        (before, forced),
-        (3, 1),
-        "three plain tries, then one forced: {tries}"
+    // How many fit the budget depends on how busy the Mac is.
+    assert!(before >= 1, "a plain try came first: {tries}");
+    assert_eq!(forced, 1, "then one forced: {tries}");
+    assert!(
+        elapsed >= tool.detach,
+        "forced only after the plain budget: {elapsed:?}"
     );
     assert!(
-        elapsed < Duration::from_secs(22),
-        "inside the teardown's bound: {elapsed:?}"
+        elapsed < Duration::from_secs(150),
+        "no hang; the ceiling itself is a sum another row checks: {elapsed:?}"
     );
     assert!(!path.exists(), "then the folder is removed");
 }
@@ -679,7 +682,7 @@ fn a_forced_detach_that_leaves_the_disk_is_finished_by_a_plain_one() {
         }
         assert_eq!(left, HALF_DONE, "{later:?}: the case");
         assert_eq!(detached, Detached::Forced, "{later:?}: {tries}");
-        assert_eq!(forced_in(&tries), (3, 1), "forced once only: {tries}");
+        assert_eq!(forced_in(&tries).1, 1, "forced once only: {tries}");
         assert!(
             !warnings.contains("may still be attached"),
             "no warning: {warnings}"
@@ -711,9 +714,10 @@ fn a_disk_no_detach_frees_is_kept_inside_the_bound() {
     }
     assert_eq!(left, HALF_DONE, "the case");
     assert_eq!(detached, Detached::Failed, "{tries}");
-    assert_eq!(forced_in(&tries), (3, 1), "never forced again: {tries}");
+    let (before, forced) = forced_in(&tries);
+    assert_eq!(forced, 1, "never forced again: {tries}");
     assert!(
-        tries.lines().count() > 4,
+        tries.lines().count() > before + 1,
         "a plain detach follows the refused forced one: {tries}"
     );
     assert!(kept, "the image stays");
@@ -726,8 +730,8 @@ fn a_disk_no_detach_frees_is_kept_inside_the_bound() {
         assert!(line.contains(part), "{part} in {line}");
     }
     assert!(
-        elapsed < Duration::from_secs(22),
-        "inside the teardown's bound: {elapsed:?}"
+        elapsed < Duration::from_secs(150),
+        "no hang; the ceiling itself is a sum another row checks: {elapsed:?}"
     );
     assert_ne!(retried, Detached::Failed, "a later call detaches it");
 }

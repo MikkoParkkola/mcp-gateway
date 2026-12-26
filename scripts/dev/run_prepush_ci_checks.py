@@ -318,7 +318,10 @@ def _pool(lines, *, repo, commit, ctx, tmp, workers, executor, line_timeout_s, s
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join()
+        # Not a plain join(): before Python 3.13, Ctrl-C inside join() makes Python forget the thread, so the process
+        # ends, and gives up its turn, while that thread's check still runs.
+        while thread.is_alive():
+            time.sleep(0.05)
     return [r or LineResult(l.command, -1, 0.0, status="crashed", output="no result recorded")
             for r, l in zip(results, lines)]
 
@@ -494,9 +497,34 @@ def resolve_gate_py(lines, repo, environ=None, helper=None):
         return None, f"setup error: GATE_PY is not set and {helper} gave no answer in {SETUP_TIMEOUT_S} s; no check was run"
     found = done.stdout.strip()
     if done.returncode != 0 or not found:
-        why = (done.stderr.strip() or f"{helper} exited {done.returncode}").splitlines()[-1]
+        why = "; ".join(done.stderr.strip().splitlines()) or f"{helper} exited {done.returncode}"
         return None, f"setup error: GATE_PY is not set and the gate environment is not ready ({why}); no check was run"
     return found, None
+
+
+def wait_for_turn(repo):
+    """Wait until no other run of this user holds the lock, then hold it until the returned file is closed.
+
+    Runs that overlap slow each other down far more than waiting costs. The system frees the lock when this process
+    ends, however it ends. The lines cannot keep it: Python does not pass its open files on to child processes. The
+    text in the file only names the holder for whoever waits."""
+    try:
+        import fcntl
+    except ImportError:  # Windows
+        return None
+    path = Path.home() / ".cache" / "mcp-gateway" / "prepush-ci-checks.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(path, "a+")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.seek(0)
+        print(f"CI script checks: waiting for another pre-push run ({lock.read().strip()})", flush=True)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    lock.truncate(0)
+    lock.write(f"pid {os.getpid()}, {repo}\n")
+    lock.flush()
+    return lock
 
 
 def main(argv=None) -> int:
@@ -531,9 +559,14 @@ def main(argv=None) -> int:
         return 2
     if gate_py:
         os.environ["GATE_PY"] = gate_py  # every row's bash inherits it (_execute)
+    turn = wait_for_turn(repo)
     start = time.monotonic()
     report = run(lines, repo=repo, head=head, merge_base=args.merge_base, base_tip=base_tip,
                  drift=lambda: drift_problems(repo))
+    if turn:
+        # The next run may start. Not in a `finally`: after Ctrl-C the checks go on until this process ends, and it
+        # must keep its turn until then.
+        turn.close()
     load = os.getloadavg()[0] if hasattr(os, "getloadavg") else float("nan")
     print(report.text)
     print(f"CI script checks: {time.monotonic() - start:.0f} s wall, load {load:.1f}")

@@ -16,6 +16,7 @@ use super::{
     OidcDiscoveryDocument, OidcError, built, default_discovery_url, default_jwks_uri,
     is_loopback_http_url, remote_redirect_policy, validate_discovery_document,
 };
+use crate::security::diagnostic_url;
 
 /// Cached JWKS entry.
 struct CachedJwks {
@@ -234,7 +235,8 @@ impl JwksCache {
         let client = self
             .client_for(discovery_url)
             .map_err(DiscoveryError::Refused)?;
-        debug!(issuer = %issuer, "Fetching OIDC discovery from {discovery_url}");
+        let (from, address) = (diagnostic_url(issuer), diagnostic_url(discovery_url));
+        debug!(issuer = %from, "Fetching OIDC discovery from {address}");
         let unreachable = |e: reqwest::Error| DiscoveryError::Unreachable(e.into());
         let resp = client
             .get(discovery_url)
@@ -289,11 +291,13 @@ impl JwksCache {
                 }
             }
         }
-        // Logged once the map entry, and its shard lock, is released.
+        // Logged once the map entry, and its shard lock, is released. By origin
+        // only: an issuer may carry a login, a path or a query.
+        let issuer = diagnostic_url(issuer);
         warn!(
             issuer = %issuer,
             error = %why,
-            "OIDC discovery for {issuer} failed; using {fallback}"
+            "OIDC discovery for {issuer} failed; using the issuer's /.well-known/jwks.json"
         );
         fallback
     }
@@ -321,7 +325,11 @@ impl JwksCache {
 
     async fn fetch_store(&self, issuer: &str, jwks_uri: &str) -> Result<JwkSet, OidcError> {
         let client = self.client_for(jwks_uri)?;
-        debug!(issuer = %issuer, "Fetching JWKS from {jwks_uri}");
+        debug!(
+            issuer = %diagnostic_url(issuer),
+            "Fetching JWKS from {}",
+            diagnostic_url(jwks_uri)
+        );
         let jwks: JwkSet = client.get(jwks_uri).send().await?.json().await?;
         self.inner.insert(
             issuer.to_string(),

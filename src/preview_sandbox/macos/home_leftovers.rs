@@ -301,7 +301,10 @@ fn clear_one(
     let evidence = match listed.ours_here_or_unmounted(&dir.mount_path()) {
         Some(entry) => {
             let disk = ImageDisk::from_binding(entry);
-            let said = plain_tries(tool, &dir, &disk, end).1;
+            // Half a teardown's budget: a stuck image is left for the next
+            // run, and the first preview, which waits for this, keeps time.
+            let share = end.min(Instant::now() + tool.detach / 2);
+            let said = plain_tries(tool, &dir, &disk, share).1;
             gone(tool, &dir, &disk, end).map_err(|held| match said {
                 Some(words) => format!("{held}; {words}"),
                 None => held.to_owned(),

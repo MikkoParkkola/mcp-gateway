@@ -80,6 +80,35 @@ async fn an_unparsable_or_empty_sts_answer_is_refused_and_a_good_one_is_not() {
     assert_eq!(good.headers[0].1, "Bearer downstream");
 }
 
+/// The refusal reaches the caller and the audit record. Mutant: it carries the
+/// endpoint's address, where an operator may have put a key.
+#[tokio::test]
+async fn a_refusal_never_names_the_endpoint_address() {
+    let (answering, server) = sts("not json").await;
+    // Port 0 is refused by the OS at once.
+    for (endpoint, says) in [
+        (answering.as_str(), "response parse failed"),
+        ("http://127.0.0.1:0/token", "error sending request"),
+    ] {
+        let backend = BackendDescriptor {
+            id: "mail".to_owned(),
+            audience: "https://mail.invalid".to_owned(),
+            token_exchange_endpoint: Some(format!("{endpoint}?key=planted")),
+            token_exchange_scope: None,
+        };
+        let refused = strategy()
+            .propagate(&identity(), &backend)
+            .await
+            .expect_err("no token came back")
+            .to_string();
+        assert!(refused.contains(says), "{refused}");
+        for part in ["planted", "127.0.0.1", "/token"] {
+            assert!(!refused.contains(part), "{part}: {refused}");
+        }
+    }
+    server.abort();
+}
+
 /// Mutant: an expired cached exchange is served again.
 #[test]
 fn an_expired_cached_exchange_is_never_served() {

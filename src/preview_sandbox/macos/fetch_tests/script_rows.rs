@@ -145,7 +145,8 @@ fn a_survivor_refuses_the_run_and_is_listed_by_pid() {
         assert!(said.starts_with("the fetch's sweep ("), "{said}");
         let left = "processes found, not killed: 412, 418; \
                     other processes may be left; \
-                    the cleanup of its home image was not confirmed)";
+                    the cleanup of its home image was not confirmed. \
+                    Restart the gateway; its next preview tries to clear it.)";
         assert!(said.ends_with(left), "{said}");
 
         let mark = SURVIVED.lock().expect("lock").take().expect("the scan ran");
