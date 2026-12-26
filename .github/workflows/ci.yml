@@ -1684,6 +1684,10 @@ jobs:
         # Memory every 30 s while it builds (scripts/ci/with-memory-log.sh). No step limit yet: a healthy lib-b run
         # took 52 min on 2026-11-13, so it logs only until its tail is measured (check_swap_jobs.py LOG_ONLY).
         run: scripts/ci/with-memory-log.sh python3 scripts/ci/shard_tests.py run linux ${{ matrix.shard }}
+      # A test that rewrites a tracked file passes here and then stops the release: `cargo publish` refuses a changed
+      # tree. So it fails on its own PR, with the change in the log.
+      - name: The tests changed no tracked file
+        run: git diff --exit-code
       # The #[ignore] rows of tests/integration_tests.rs need a live gateway and an admin caller. int-a built both
       # binaries just above, so this starts that gateway with a per-run admin key, waits for /readyz, and runs the
       # rows in required mode (a row that cannot reach the gateway fails instead of skipping). The live-API caching
