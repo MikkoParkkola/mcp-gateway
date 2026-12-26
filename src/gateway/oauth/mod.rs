@@ -43,7 +43,7 @@ use axum::{
 use tracing::{debug, warn};
 
 use crate::gateway::auth::QuotaPrincipal;
-use crate::gateway::auth::judge::{JudgedAgent, agent_refusal};
+use crate::gateway::auth::judge::{JudgedAgent, judge_agent};
 use crate::gateway::middleware::{bearer_unauthorized_response, forbidden_response};
 
 pub use agents::{AgentDefinition, AgentRegistry};
@@ -145,10 +145,10 @@ pub async fn agent_auth_middleware(
     };
 
     // Validate the agent JWT.
-    let validated = judged.map_or_else(
-        || validate_agent_token(token_str, &state.registry),
-        |judged| Ok(judged.into_token()),
-    );
+    let validated = match judged {
+        Some(judged) => Ok(judged.into_token()),
+        None => judge_agent(&request, &state.registry, token_str),
+    };
     match validated {
         Ok(validated) => {
             debug!(
@@ -172,7 +172,7 @@ pub async fn agent_auth_middleware(
                 .insert(OAuthAgentIdentity::from_validated(&validated));
             next.run(request).await
         }
-        Err(error) => agent_refusal(&error),
+        Err(refusal) => refusal,
     }
 }
 

@@ -13,7 +13,7 @@ use super::{
     clients::presented_credential, refusal_kind,
 };
 use crate::config_reload::{Generation, LiveConfig};
-use crate::gateway::oauth::{JwtError, ValidatedToken, validate_agent_token};
+use crate::gateway::oauth::{AgentRegistry, JwtError, ValidatedToken, validate_agent_token};
 use crate::security::security_metrics::{AuthFailureKind, auth_failure};
 
 /// An agent token [`judge_bearer`] accepted, handed to the agent layer so it
@@ -166,7 +166,7 @@ fn client_login(
 /// The checks that need nothing but memory, so they run under the limit's lock.
 fn check_in_memory(
     auth: &ResolvedAuthConfig,
-    agents: Option<&crate::gateway::oauth::AgentRegistry>,
+    agents: Option<&AgentRegistry>,
     token: &str,
 ) -> (InMemory, Verdict) {
     if let Some(key) = auth.validate_token_with_origin(token) {
@@ -182,11 +182,18 @@ fn check_in_memory(
     let Some(agents) = agents else {
         return (InMemory::Refused(kind), Verdict::Refused);
     };
+    let (agent, verdict) = check_agent(agents, token);
+    let found = match agent {
+        Ok(agent) => InMemory::Agent(JudgedAgent(Box::new(agent))),
+        Err(error) => InMemory::AgentRefused(error),
+    };
+    (found, verdict)
+}
+
+/// Checks `token` as an agent token.
+fn check_agent(agents: &AgentRegistry, token: &str) -> (Result<ValidatedToken, JwtError>, Verdict) {
     match validate_agent_token(token, agents) {
-        Ok(agent) => (
-            InMemory::Agent(JudgedAgent(Box::new(agent))),
-            Verdict::Accepted(Place::Agent),
-        ),
+        Ok(agent) => (Ok(agent), Verdict::Accepted(Place::Agent)),
         Err(error) => {
             // A clock before 1970 answers "expired" before the signature is
             // checked, so there it proves nothing.
@@ -200,8 +207,40 @@ fn check_in_memory(
             } else {
                 Verdict::Refused
             };
-            (InMemory::AgentRefused(error), verdict)
+            (Err(error), verdict)
         }
+    }
+}
+
+/// Judges `token` for the agent layer, when [`judge_bearer`] handed it no
+/// agent. `Err` is the answer.
+#[allow(clippy::result_large_err)]
+pub(crate) fn judge_agent(
+    request: &axum::http::Request<axum::body::Body>,
+    agents: &AgentRegistry,
+    token: &str,
+) -> Result<ValidatedToken, Response> {
+    let Some(generation) = crate::gateway::router::pinned_generation(request.extensions()) else {
+        return Err(super::live::unpinned());
+    };
+    let auth = generation.auth();
+    let address = login_address(request.extensions(), request.headers(), &generation);
+    // With authentication on, the gateway accepted this bearer before: it is
+    // no guess, whatever it is worth as an agent token.
+    let places: &[Place] = if auth.enabled {
+        &[Place::Gateway, Place::Agent]
+    } else {
+        &[Place::Agent]
+    };
+    let judged = auth.failures().judge(address, places, token, || {
+        let (agent, verdict) = check_agent(agents, token);
+        let open = auth.enabled && agent.is_err();
+        (agent, if open { Verdict::Open } else { verdict })
+    });
+    match judged {
+        Some(Ok(agent)) => Ok(agent),
+        Some(Err(error)) => Err(agent_refusal(&error)),
+        None => Err(limited_response()),
     }
 }
 
@@ -294,7 +333,7 @@ pub(crate) fn judge_admin_token(
 }
 
 /// The answer to a bearer that is no valid agent token.
-pub(crate) fn agent_refusal(error: &JwtError) -> Response {
+pub(super) fn agent_refusal(error: &JwtError) -> Response {
     if let JwtError::UnknownAgent(id) = error {
         warn!(agent = %id, "Agent auth: unknown agent");
         return bearer_unauthorized_response("Unknown agent");
