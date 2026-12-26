@@ -9,7 +9,6 @@
     reason = "test code: random fixtures and throwaway keys, never shipped"
 )]
 
-use std::io::{Read as _, Write as _};
 use std::sync::Arc;
 
 use rustls::crypto::{CryptoProvider, SupportedKxGroup, aws_lc_rs};
