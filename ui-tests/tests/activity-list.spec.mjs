@@ -899,7 +899,7 @@ test.describe('LE list screen', () => {
     await p3.answer({ rows: three, next_cursor: null });
     const all = [...one, ...two, ...three].map(textOf);
     await expect.poll(() => screen.texts(), { message: 'LE1 the chain in order' }).toEqual(all);
-    await stream.send(activityFrame(callRow('a.live')));
+    await screen.frameTaken(stream, 'a.live');
     await screen.quiet(3, 'LE1 after a frame while paging');
     expect(await screen.texts(), 'LE1 texts unchanged').toEqual(all);
   });
@@ -934,7 +934,7 @@ test.describe('LE list screen', () => {
     expect([live.params.cursor ?? null, live.params.from, live.params.to], 'LE3 the refresh asks up to now')
       .toEqual([null, utc(AT + 60_000 - DAY), utc(AT + 60_000)]);
     expect(live.params.to, 'LE3 not page 1\'s window').not.toBe(p1.params.to);
-    for (let i = 0; i < 5; i += 1) await stream.send(activityFrame(callRow(`a.burst${i}`)));
+    for (let i = 0; i < 5; i += 1) await screen.frameTaken(stream, `a.burst${i}`);
     await screen.quiet(2, 'LE3 five frames while the refresh is out');
     await live.answer({ rows: rowsOf('a', 1), next_cursor: null });
     await screen.request(2, 'LE3 one trailing refresh');
@@ -948,7 +948,7 @@ test.describe('LE list screen', () => {
     await screen.toEnd();
     await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE4 page 2, the hold starts');
     const before = await screen.said();
-    for (let i = 0; i < 3; i += 1) await stream.send(activityFrame(callRow(`a.news${i}`)));
+    for (let i = 0; i < 3; i += 1) await screen.frameTaken(stream, `a.news${i}`);
     await screen.quiet(2, 'LE4 three frames while held');
     await expect(screen.control(), 'LE4 the control shows').toBeVisible();
     expect(await screen.control().evaluate((el) => el.tagName), 'LE4 the control is a button').toBe('BUTTON');
@@ -1109,7 +1109,7 @@ test.describe('LE list screen', () => {
     await page.evaluate(() => scrollTo(0, 0));
     await expect.poll(observed.held, { message: 'LE5 replay exit: the scroll\'s exit is held' }).toEqual([false]);
     // Its draw, with the end out of view, ends the old wait; a refresh will trail the one out.
-    await stream.send(activityFrame(callRow('a.live3')));
+    await screen.frameTaken(stream, 'a.live3');
     await screen.quiet(3, 'LE5 replay exit: a frame asks nothing while a refresh is out');
     // Two rows: the end comes back by layout, and the trailing refresh begins a new wait.
     await second.answer({ rows: rowsOf('c', 1), next_cursor: 'c2' });
@@ -1157,7 +1157,7 @@ test.describe('LE list screen', () => {
     await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
     await expect.poll(observed.held, { message: 'LE5 replay re-arm: the exit and the way back are held' }).toEqual([false, true]);
     // Its draw finds the end in view with the same refresh out, so the same wait is re-armed, draining nothing.
-    await stream.send(activityFrame(callRow('a.live3')));
+    await screen.frameTaken(stream, 'a.live3');
     await screen.quiet(3, 'LE5 replay re-arm: the re-armed wait holds while the reports are held');
     // A re-arm drains nothing: both reports are still queued for the release.
     expect(await observed.held(), 'LE5 replay re-arm: the re-arm kept the held reports').toEqual([false, true]);
@@ -1446,9 +1446,9 @@ test.describe('LE list screen', () => {
     await (await screen.request(0, 'LE10 page 1')).answer({ rows: rowsOf('a', 1), next_cursor: null });
     const base = callRow('a.live');
     await stream.send(activityFrame({ ...base, request_body: SECRETS[0], who: { ...base.who, request_body: SECRETS[1] } }));
+    const live = await screen.request(1, 'LE10 the frame asks for a refresh');
     const shownNow = async () => page.locator('body').innerText();
     for (const s of SECRETS) expect(await shownNow(), `LE10 before the refresh: no ${s}`).not.toContain(s);
-    const live = await screen.request(1, 'LE10 the frame asks for a refresh');
     const fromList = [callRow('a.listed'), ...rowsOf('a', 1)];
     await live.answer({ rows: fromList, next_cursor: null });
     await expect.poll(() => screen.texts(), { message: 'LE10 the list answer\'s rows' }).toEqual(fromList.map(textOf));
@@ -1804,7 +1804,7 @@ test.describe('LE list screen', () => {
           return;
         }
         // News held while the press reads; the reset turns it into one refresh.
-        await stream.send(activityFrame(callRow('a.live')));
+        await screen.frameTaken(stream, 'a.live');
         await p2.answer({ rows: [], next_cursor: null, cursor_reset: true });
       }
       const live = await screen.request(drive === 'refresh' ? 1 : 2, `${label}: a refresh is out`);
