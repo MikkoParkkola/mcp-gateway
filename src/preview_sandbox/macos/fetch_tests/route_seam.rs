@@ -3,8 +3,8 @@
 //! What the web UI's route rows start on a Mac: the real launch and fetch,
 //! with a registry on this machine. The Linux sandbox has its own twin.
 
-use super::super::super::fetch_registry::{Registry, script_package};
 use super::*;
+use crate::preview_sandbox::fetch_registry::{Registry, script_package};
 
 /// The one package that registry has.
 const PACKAGE: &str = "mcp-cold";
