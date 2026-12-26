@@ -119,6 +119,14 @@ named in a warning. Two kinds of folder are skipped without a warning: one whose
 running gateway, or a detach still under way, holds, and one with no lock file beside it, which
 cannot be told from a folder that is not the gateway's.
 
+That disk image is made in the gateway's temporary folder (`TMPDIR`). If this folder lies in a
+place closed to previews, such as anywhere under `/Users`, or in one that every preview may read,
+each command preview is refused with a reason that says so. Start the gateway with `TMPDIR` set to a folder elsewhere to get
+previews; the folder macOS sets by default works.
+
+A previewed package on macOS can read the Mac's host name, which often contains its owner's name.
+With no network while it runs, it can pass the name on only in what the preview shows you.
+
 Hosts that cannot provide it refuse every command preview with the reason; the server can still
 be added without a preview:
 
