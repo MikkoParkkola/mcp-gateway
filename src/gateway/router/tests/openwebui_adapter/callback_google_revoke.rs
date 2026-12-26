@@ -13,7 +13,7 @@ const BOB_GOOGLE: &str = "google-sub-bob-5520";
 
 async fn issuer_gateway() -> (FakeOwui, Gateway) {
     let owui = FakeOwui::start(users(), Answer::Session).await;
-    let fixture = RevokeFixture::start_google_issuer_journeys(&[WORK], RESOURCE).await;
+    let fixture = RevokeFixture::start_google_journeys(&[WORK], RESOURCE).await;
     let gw = gateway_on(&owui, 20, fixture).await;
     (owui, gw)
 }

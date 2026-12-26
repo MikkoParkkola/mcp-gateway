@@ -40,7 +40,7 @@ fn signed(key: &GatewayKeyPair, set: &Value) -> String {
 fn verify(set: &Value) -> Result<String, OidcError> {
     let key = GatewayKeyPair::generate().expect("keypair");
     let jwks = serde_json::to_string(&key.jwks()).expect("jwks");
-    verify_consent_token(&signed(&key, set), &jwks, ISSUER, CLIENT, NONCE)
+    verify_consent_token(&signed(&key, set), &jwks, ISSUER, CLIENT, NONCE).map(|claims| claims.sub)
 }
 
 fn kind(result: Result<String, OidcError>) -> ErrorKind {
@@ -58,6 +58,16 @@ fn a_one_element_audience_list_naming_the_client_verifies() {
 #[test]
 fn another_issuer_is_refused() {
     let refused = verify(&json!({"iss": "https://elsewhere.example.test"}));
+    assert!(
+        matches!(refused, Err(OidcError::IssuerMismatch { .. })),
+        "{refused:?}"
+    );
+}
+
+/// Google's second issuer spelling is Google's alone.
+#[test]
+fn googles_other_issuer_spelling_is_refused_for_another_provider() {
+    let refused = verify(&json!({"iss": "accounts.google.com"}));
     assert!(
         matches!(refused, Err(OidcError::IssuerMismatch { .. })),
         "{refused:?}"

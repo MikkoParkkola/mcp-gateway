@@ -139,6 +139,11 @@ pub(crate) enum JourneyReason {
     /// A Google consent by a different account than the one already
     /// connected (the stored Google `sub`).
     AccountMismatch,
+    /// Google says the person signed in before this connect began, or names
+    /// the time in a form that cannot be read.
+    LoginNotFresh,
+    /// A Google account outside every domain the key server lists for Google.
+    DomainNotAllowed,
 }
 
 /// One sealed journey (design §5.1). Plaintext only inside `journeys.json`.

@@ -64,6 +64,7 @@ impl JourneyService for Busy {
         _: JourneyLimits,
         _: String,
         _: AccountKey,
+        _: crate::key_server::email_trust::GoogleDomains,
     ) -> JourneyResult<JourneyStarted> {
         Err(CustodyError::ShuttingDown)
     }
@@ -255,6 +256,7 @@ impl JourneyService for Owner {
         _: JourneyLimits,
         _: String,
         _: AccountKey,
+        _: crate::key_server::email_trust::GoogleDomains,
     ) -> JourneyResult<JourneyStarted> {
         unreachable!("the owner API never starts")
     }

@@ -116,6 +116,25 @@ impl RevocationMaterial {
             .collect()
     }
 
+    /// End an account's grant through `provider`; `None` when custody no longer
+    /// has one.
+    pub(super) async fn revoke_for_account<H: ProviderHttp, C: Clock, S: SecretSource>(
+        &self,
+        provider: Option<&PersonalOAuthRefresh<H, C, S>>,
+        account_id: &str,
+    ) -> ProviderOutcome {
+        if self.sending == Sending::Withhold {
+            return ProviderOutcome::NotSent;
+        }
+        let Some(provider) = provider else {
+            return ProviderOutcome::Failed;
+        };
+        provider
+            .revoke_each(account_id, &self.as_sent())
+            .await
+            .into()
+    }
+
     /// End a server's grant at `endpoint` through the server's own `client`,
     /// whose redirects are off.
     pub(crate) async fn revoke_for_server(
@@ -359,15 +378,9 @@ where
         let Some(material) = material else {
             return ProviderOutcome::NotApplicable;
         };
-        if material.sending == Sending::Withhold {
-            return ProviderOutcome::NotSent;
-        }
-        let Ok(provider) = self.provider() else {
-            return ProviderOutcome::Failed;
-        };
-        provider
-            .revoke_each(account_id, &material.as_sent())
+        let provider = self.provider().ok();
+        material
+            .revoke_for_account(provider.as_deref(), account_id)
             .await
-            .into()
     }
 }
