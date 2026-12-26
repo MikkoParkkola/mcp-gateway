@@ -525,7 +525,7 @@ pub(crate) fn build_code_mode_execute_tool() -> Tool {
             "properties": {
                 "tool": {
                     "type": "string",
-                    "description": "Tool name from gateway_search results (format: \"server:tool_name\" or bare tool name)"
+                    "description": "Tool from gateway_search results, as \"server:tool_name\""
                 },
                 "arguments": {
                     "type": "object",
@@ -534,7 +534,7 @@ pub(crate) fn build_code_mode_execute_tool() -> Tool {
                 },
                 "chain": {
                     "type": "array",
-                    "description": "Optional: ordered list of tool calls to execute sequentially. Each element: {\"tool\": \"name\", \"arguments\": {...}}",
+                    "description": "Optional: ordered list of tool calls to execute sequentially. Each element: {\"tool\": \"server:tool_name\", \"arguments\": {...}}",
                     "items": {
                         "type": "object",
                         "properties": {
