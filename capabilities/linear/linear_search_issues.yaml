@@ -1,7 +1,7 @@
-sha256: 00128ea82ebfea5b7f536f31bb112c005e76c096ffb0e203fad6527522895702
+sha256: cdc6fffa707edefbfc9ab286690a2f7f54ab17ef5d998e1478dbd4da61baed5c
 fulcrum: "1.0"
 name: linear_search_issues
-description: Search Linear issues by query string with optional filters (team, state, assignee, priority)
+description: Search Linear issues by text
 
 schema:
   input:
