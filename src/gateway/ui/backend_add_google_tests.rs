@@ -177,10 +177,10 @@ fn the_registry_holds_exactly_the_nine_google_servers() {
 fn every_google_entry_names_the_scopes_it_asks_for() {
     for (name, _, _, expected) in ENTRIES {
         let scopes = google(name).backend.oauth.expect("an oauth stanza").scopes;
-        assert_eq!(checksum(&scopes), expected, "{name} asks for {scopes:?}");
+        assert_eq!(checksum(&scopes), expected, "{name}: other scopes");
         assert!(
             scopes.iter().all(|scope| scope.starts_with(SCOPE)),
-            "{name} asks for {scopes:?}"
+            "{name}: a scope that is not Google's"
         );
     }
 }
