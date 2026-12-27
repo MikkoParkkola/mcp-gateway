@@ -23,6 +23,7 @@ pub use outcome::{BridgeBounds, BridgeError, BridgeRecord, Dispatch};
 
 use serde_json::Value;
 
+use crate::protocol::meta::ElicitationMode;
 use crate::protocol::{ElicitationCreateParams, SamplingCreateMessageParams};
 
 /// Which of the three server-to-client requests an entry projects into.
@@ -527,6 +528,7 @@ impl InputBridge<'_> {
             let id = format!("{}{}", prompt.kind.prefix(), crate::ids::new_v4());
             let left = self.bounds.aggregate.saturating_sub(started.elapsed());
             let wait = self.bounds.per_prompt.min(left);
+            let mode = ElicitationMode::from_params(prompt.params.as_ref());
             let sent =
                 self.channel
                     .send_request(session_id, &id, prompt.kind.method(), prompt.params);
@@ -545,7 +547,7 @@ impl InputBridge<'_> {
                 });
             };
             let answer = reply
-                .and_then(|reply| Self::project(prompt.kind, &reply))
+                .and_then(|reply| Self::project(prompt.kind, mode, &reply))
                 .map_err(|error| BridgeError::Delivery {
                     key: prompt.key.clone(),
                     error,
@@ -563,9 +565,15 @@ impl InputBridge<'_> {
     ///
     /// `action` is elicitation's word, so it is judged for that kind and no
     /// other: `roots/list` and `sampling/createMessage` answer with their own
-    /// shapes. Only an accept with object `content` is filed. A refusal ends
-    /// the call, and a reply without an `action` cannot be read as either.
-    fn project(kind: ServerRequestKind, reply: &Value) -> Result<Value, DeliveryError> {
+    /// shapes. Only an accept with object `content` is filed, or one without
+    /// `content` when the prompt was a URL: nothing is typed there, and the
+    /// protocol leaves the field out. A refusal ends the call, and a reply
+    /// without an `action` cannot be read as either.
+    fn project(
+        kind: ServerRequestKind,
+        mode: Option<ElicitationMode>,
+        reply: &Value,
+    ) -> Result<Value, DeliveryError> {
         if let Some(error) = reply.get("error") {
             return Err(DeliveryError::ClientRefused {
                 code: error
@@ -589,8 +597,11 @@ impl InputBridge<'_> {
             return Err(DeliveryError::Malformed);
         };
         match action {
-            "accept" if result.get("content").is_some_and(Value::is_object) => Ok(result.clone()),
-            "accept" => Err(DeliveryError::Malformed),
+            "accept" => match result.get("content") {
+                Some(Value::Object(_)) => Ok(result.clone()),
+                None if mode == Some(ElicitationMode::Url) => Ok(result.clone()),
+                _ => Err(DeliveryError::Malformed),
+            },
             "decline" | "cancel" => Err(DeliveryError::Declined {
                 action: action.to_string(),
             }),
