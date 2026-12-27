@@ -3,18 +3,17 @@
 //! The control socket's messages, one JSON object per line. The gateway
 //! (`control.rs`) and the sandbox helper (`linux/control_client.rs`) both
 //! encode and parse these, so the two sides cannot drift apart. Every
-//! message refuses unknown keys, and every flag must be `true`.
-#![cfg_attr(
-    not(any(test, target_os = "linux")),
-    expect(dead_code, reason = "only the Linux fetch step drives it so far")
-)]
+//! message refuses unknown keys, and every flag must be `true`. The socket is
+//! the Linux sandbox's; macOS shares only the names of the fetch's steps.
 
 use serde::{Deserialize, Serialize};
 
 /// The longest control line, its newline included.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) const MAX_LINE: usize = 1024;
 
 /// The helper's request for a fetch: `{"fetch_start":true}`.
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FetchStart {
@@ -25,6 +24,7 @@ pub(crate) struct FetchStart {
 /// `{"fetch_done":true}`, or `{"fetch_done":true,"refused":"<step>"}` when a
 /// step failed. `refused` is the one key beyond FETCH.1's set; a present one
 /// must name a [`FetchStep`] (`null` refuses the line).
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FetchDone {
@@ -38,6 +38,7 @@ pub(crate) struct FetchDone {
 }
 
 /// A present `refused` names a step; anything else, `null` included, fails.
+#[cfg(any(target_os = "linux", test))]
 fn named_step<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<FetchStep>, D::Error> {
     FetchStep::deserialize(d).map(Some)
 }
@@ -92,6 +93,7 @@ impl FetchStep {
 
 /// The helper's acknowledgement of `expired`: `{"run":true}`. The gateway
 /// reports the preview started only once it has read this line.
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Run {
@@ -100,6 +102,7 @@ pub(crate) struct Run {
 
 /// The gateway's answer to `fetch_start`: the fetch's proxy credential and
 /// the milliseconds left to the fetch's deadline.
+#[cfg(any(target_os = "linux", test))]
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Issued {
@@ -108,6 +111,7 @@ pub(crate) struct Issued {
 }
 
 /// The credential is a live proxy secret: a debug print never shows it.
+#[cfg(any(target_os = "linux", test))]
 impl std::fmt::Debug for Issued {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Issued")
@@ -119,6 +123,7 @@ impl std::fmt::Debug for Issued {
 
 /// The gateway's answer to `fetch_done`, sent only once every tunnel of the
 /// credential is shut: `{"expired":true}`.
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Expired {
@@ -128,6 +133,7 @@ pub(crate) struct Expired {
 /// A step of the helper's setup that can fail after it connected the control
 /// socket and before it forks the target. Only its name crosses the socket:
 /// no path, errno or other text.
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum SetupStep {
@@ -147,21 +153,7 @@ pub(crate) enum SetupStep {
     Interpreter,
 }
 
-/// The gateway's go to the macOS helper, sent only after a done status: the
-/// one line that lets the helper start its target. The helper compares the
-/// whole line against it; nothing else, not even end of input, is a go.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the macOS helper and launch read it")
-)]
-pub(crate) const GO: &str = "{\"go\":true}";
-
-/// Whether `line`, read without its newline, is exactly [`GO`].
-#[cfg_attr(not(test), expect(dead_code, reason = "the macOS helper reads it"))]
-pub(crate) fn is_go(line: &[u8]) -> bool {
-    line == GO.as_bytes()
-}
-
+#[cfg(any(target_os = "linux", test))]
 impl SetupStep {
     /// Every step, for the rows.
     #[cfg(test)]
@@ -226,18 +218,21 @@ impl SetupStep {
 /// `{"setup_done":true}`, or
 /// `{"setup_refused":true,"step":"<step>","denied":<bool>}`, `denied` true
 /// when that step failed with EPERM or EACCES.
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SetupStatus {
     Done,
     Refused { step: SetupStep, denied: bool },
 }
 
+#[cfg(any(target_os = "linux", test))]
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetupDoneLine {
     setup_done: bool,
 }
 
+#[cfg(any(target_os = "linux", test))]
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetupRefusedLine {
@@ -246,6 +241,7 @@ struct SetupRefusedLine {
     denied: bool,
 }
 
+#[cfg(any(target_os = "linux", test))]
 impl SetupStatus {
     /// The status as one control line, without its newline.
     pub(crate) fn encode(self) -> String {

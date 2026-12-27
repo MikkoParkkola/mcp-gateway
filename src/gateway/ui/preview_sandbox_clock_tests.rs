@@ -8,6 +8,16 @@
 use super::*;
 use crate::gateway::ui::preview::command::{TEARDOWN, spawn_reaper};
 
+/// R10 (asked with), here for the parent's line ceiling: the host check gets
+/// the protected paths unchanged.
+#[tokio::test(flavor = "current_thread")]
+async fn r10a_the_host_check_gets_the_protected_paths() {
+    seam::script(Scripted::host(vec![Ok(())]));
+    let protected = vec![PathBuf::from("/tmp/r10/cfg")];
+    assert_eq!(admit(&f1_target(), protected.clone()).await, Ok(()));
+    assert_eq!(seam::asked_with(), protected);
+}
+
 // ── One clock, teardown before the answer, Busy until the reap (D1, D4) ─────
 
 /// A start refused before the deadline answers 422 with that refusal.
@@ -120,7 +130,7 @@ async fn unreported(response: Response, sentence: &str) {
 }
 
 /// R9b: a reap a second past the system's teardown bound (`TEARDOWN`: 5 s
-/// on Linux, 52 s on macOS) answers 500 at the cap and keeps Busy until the
+/// on Linux, 53 s on macOS) answers 500 at the cap and keeps Busy until the
 /// wait returns; one at nine tenths of it answers the usual 200. The
 /// listing runs on the wall clock; the reap seam pauses tokio's clock once
 /// the real wait returned, so the cap and the delay are exact and cost no

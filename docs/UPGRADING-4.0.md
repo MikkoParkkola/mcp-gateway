@@ -3898,7 +3898,9 @@ which still default to `GET`.
 
 These capabilities loaded in 3.x but never ran. Each is now pinned and runs one `gws` subcommand with structured arguments. Their input schemas were rewritten to the parameters the tool accepts, and defaults declared in a schema now fill missing parameters.
 
-**Action:** install `gws`, sign in, and update callers to the new parameter names.
+These capabilities, and the shipped Gmail, Calendar, Drive, Tasks and contacts ones, call Google's REST APIs. From 1 February 2027 Google wants outside AI agents to use its own MCP servers or `gwscli` instead; an organisation's own internal agents are exempt.
+
+**Action:** install `gws`, sign in, and update callers to the new parameter names. Before 1 February 2027, set up [Google's own servers](REMOTE_BACKENDS.md#googles-own-servers).
 
 ## 133. cloudflare_manage is replaced by Cloudflare REST capabilities
 

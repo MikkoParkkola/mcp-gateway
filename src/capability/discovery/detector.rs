@@ -8,6 +8,8 @@
 
 use serde_json::Value;
 
+use crate::yaml::Limit;
+
 /// Detects the exact spec format and version from raw content.
 pub struct SpecDetector;
 
@@ -16,21 +18,26 @@ impl SpecDetector {
     ///
     /// Returns `None` if the content cannot be parsed or does not match any
     /// known spec format.
-    #[must_use]
-    pub fn detect(content: &str) -> Option<super::SpecFormat> {
-        // Try JSON first (faster parse for JSON specs)
-        if let Ok(json) = serde_json::from_str::<Value>(content) {
-            return Self::detect_from_value(&json);
-        }
-        // Try YAML (also covers JSON-subset YAML)
-        if let Ok(val) = crate::yaml::from_str::<Value>(content) {
-            return Self::detect_from_value(&val);
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if parsing the content would take too much memory.
+    pub fn detect(content: &str) -> crate::Result<Option<super::SpecFormat>> {
+        match crate::yaml::from_json_or_yaml::<Value>(content) {
+            Ok((value, _)) => return Ok(Self::detect_from_value(&value)),
+            Err(e) if e.yaml.limit() == Some(&Limit::Memory) => {
+                return Err(crate::Error::Config(format!(
+                    "Failed to parse the API spec: {}",
+                    e.yaml
+                )));
+            }
+            Err(_) => {}
         }
         // GraphQL check on raw string (in case JSON parse fails partially)
         if content.contains("__schema") && content.contains("queryType") {
-            return Some(super::SpecFormat::GraphQL);
+            return Ok(Some(super::SpecFormat::GraphQL));
         }
-        None
+        Ok(None)
     }
 
     /// Detect format from a parsed JSON/YAML value.
@@ -70,56 +77,60 @@ mod tests {
     use super::*;
     use crate::capability::discovery::SpecFormat;
 
+    fn detect(content: &str) -> Option<SpecFormat> {
+        SpecDetector::detect(content).expect("within the memory budget")
+    }
+
     #[test]
     fn detect_openapi3_json() {
         let content = r#"{"openapi":"3.0.0","info":{"title":"Test","version":"1.0"},"paths":{}}"#;
-        assert_eq!(SpecDetector::detect(content), Some(SpecFormat::OpenApi3));
+        assert_eq!(detect(content), Some(SpecFormat::OpenApi3));
     }
 
     #[test]
     fn detect_openapi3_yaml() {
         let content = "openapi: '3.1.0'\ninfo:\n  title: Test\n  version: '1.0'\npaths: {}";
-        assert_eq!(SpecDetector::detect(content), Some(SpecFormat::OpenApi3));
+        assert_eq!(detect(content), Some(SpecFormat::OpenApi3));
     }
 
     #[test]
     fn detect_swagger2_json() {
         let content = r#"{"swagger":"2.0","info":{"title":"Test","version":"1.0"},"paths":{}}"#;
-        assert_eq!(SpecDetector::detect(content), Some(SpecFormat::Swagger2));
+        assert_eq!(detect(content), Some(SpecFormat::Swagger2));
     }
 
     #[test]
     fn detect_swagger2_yaml() {
         let content = "swagger: '2.0'\ninfo:\n  title: Test\n  version: '1.0'\npaths: {}";
-        assert_eq!(SpecDetector::detect(content), Some(SpecFormat::Swagger2));
+        assert_eq!(detect(content), Some(SpecFormat::Swagger2));
     }
 
     #[test]
     fn detect_graphql_with_data_wrapper() {
         let content = r#"{"data":{"__schema":{"queryType":{"name":"Query"},"types":[]}}}"#;
-        assert_eq!(SpecDetector::detect(content), Some(SpecFormat::GraphQL));
+        assert_eq!(detect(content), Some(SpecFormat::GraphQL));
     }
 
     #[test]
     fn detect_graphql_without_data_wrapper() {
         let content = r#"{"__schema":{"queryType":{"name":"Query"},"types":[]}}"#;
-        assert_eq!(SpecDetector::detect(content), Some(SpecFormat::GraphQL));
+        assert_eq!(detect(content), Some(SpecFormat::GraphQL));
     }
 
     #[test]
     fn detect_unknown_returns_none() {
         let content = r#"{"message":"Not found"}"#;
-        assert_eq!(SpecDetector::detect(content), None);
+        assert_eq!(detect(content), None);
     }
 
     #[test]
     fn detect_html_returns_none() {
         let content = "<html><body>Not a spec</body></html>";
-        assert_eq!(SpecDetector::detect(content), None);
+        assert_eq!(detect(content), None);
     }
 
     #[test]
     fn detect_empty_returns_none() {
-        assert_eq!(SpecDetector::detect(""), None);
+        assert_eq!(detect(""), None);
     }
 }

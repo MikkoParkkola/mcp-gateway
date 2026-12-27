@@ -80,6 +80,37 @@ async fn an_unparsable_or_empty_sts_answer_is_refused_and_a_good_one_is_not() {
     assert_eq!(good.headers[0].1, "Bearer downstream");
 }
 
+/// Mutants: a token answer is read with no limit; the caller's refusal names
+/// the host; the log does not.
+#[test]
+fn a_token_answer_over_1_mib_is_refused_and_only_the_log_names_the_host() {
+    let token = r#"{"access_token": "downstream", "expires_in": 60}"#;
+    let over = 1024 * 1024 + 1;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let (refused, log) = crate::test_log_capture::capture_warnings(|| {
+        runtime.block_on(async {
+            let base = crate::test_big_answer::serve(200, over, |_| token.to_string()).await;
+            let backend = BackendDescriptor {
+                id: "mail".to_owned(),
+                audience: "https://mail.invalid".to_owned(),
+                token_exchange_endpoint: Some(format!("{base}/token")),
+                token_exchange_scope: None,
+            };
+            strategy().propagate(&identity(), &backend).await
+        })
+    });
+    let Err(PropagationError::Refuse(text)) = refused else {
+        panic!("over the limit: {refused:?}")
+    };
+    assert!(text.contains("200") && text.contains("1 MiB"), "{text}");
+    assert!(!text.contains("127.0.0.1"), "the caller's text: {text}");
+    assert!(log.contains("host=127.0.0.1"), "the log: {log}");
+    assert!(!log.contains("127.0.0.1:"), "more than the host: {log}");
+}
+
 /// The refusal reaches the caller and the audit record. Mutant: it carries the
 /// endpoint's address, where an operator may have put a key.
 #[tokio::test]

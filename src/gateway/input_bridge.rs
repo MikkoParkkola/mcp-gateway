@@ -23,6 +23,7 @@ pub use outcome::{BridgeBounds, BridgeError, BridgeRecord, Dispatch};
 
 use serde_json::Value;
 
+use crate::protocol::meta::ElicitationMode;
 use crate::protocol::{ElicitationCreateParams, SamplingCreateMessageParams};
 
 /// Which of the three server-to-client requests an entry projects into.
@@ -527,6 +528,7 @@ impl InputBridge<'_> {
             let id = format!("{}{}", prompt.kind.prefix(), crate::ids::new_v4());
             let left = self.bounds.aggregate.saturating_sub(started.elapsed());
             let wait = self.bounds.per_prompt.min(left);
+            let mode = ElicitationMode::from_params(prompt.params.as_ref());
             let sent =
                 self.channel
                     .send_request(session_id, &id, prompt.kind.method(), prompt.params);
@@ -545,7 +547,7 @@ impl InputBridge<'_> {
                 });
             };
             let answer = reply
-                .and_then(|reply| Self::project(prompt.kind, &reply))
+                .and_then(|reply| Self::project(prompt.kind, mode, &reply))
                 .map_err(|error| BridgeError::Delivery {
                     key: prompt.key.clone(),
                     error,
@@ -557,15 +559,21 @@ impl InputBridge<'_> {
 
     /// Read one client reply as the answer to file, or say why it is not one.
     ///
-    /// `action` is elicitation's word, so the accept/decline projection is read
-    /// for that kind and no other. `roots/list` and `sampling/createMessage`
-    /// answer with their own shapes and are filed whole however they are
-    /// spelled: reading an `action` member there returns `content` alone and
-    /// silently drops the rest of an answer the backend was given. An
-    /// elicitation reply that omits its `action` is unreadable rather than
-    /// filable, because filing it whole hands the backend the same answer one
-    /// nesting deeper than an accept does.
-    fn project(kind: ServerRequestKind, reply: &Value) -> Result<Value, DeliveryError> {
+    /// What is filed is always the client's whole result: the 2026-07-28
+    /// revision defines each `inputResponses` value as exactly that. A backend
+    /// that asked for approval looks for `"action": "accept"` in it.
+    ///
+    /// `action` is elicitation's word, so it is judged for that kind and no
+    /// other: `roots/list` and `sampling/createMessage` answer with their own
+    /// shapes. Only an accept with object `content` is filed, or one without
+    /// `content` when the prompt was a URL: nothing is typed there, and the
+    /// protocol leaves the field out. A refusal ends the call, and a reply
+    /// without an `action` cannot be read as either.
+    fn project(
+        kind: ServerRequestKind,
+        mode: Option<ElicitationMode>,
+        reply: &Value,
+    ) -> Result<Value, DeliveryError> {
         if let Some(error) = reply.get("error") {
             return Err(DeliveryError::ClientRefused {
                 code: error
@@ -589,11 +597,11 @@ impl InputBridge<'_> {
             return Err(DeliveryError::Malformed);
         };
         match action {
-            "accept" => result
-                .get("content")
-                .filter(|content| content.is_object())
-                .cloned()
-                .ok_or(DeliveryError::Malformed),
+            "accept" => match result.get("content") {
+                Some(Value::Object(_)) => Ok(result.clone()),
+                None if mode == Some(ElicitationMode::Url) => Ok(result.clone()),
+                _ => Err(DeliveryError::Malformed),
+            },
             "decline" | "cancel" => Err(DeliveryError::Declined {
                 action: action.to_string(),
             }),

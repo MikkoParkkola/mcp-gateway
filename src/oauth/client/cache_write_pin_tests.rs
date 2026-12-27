@@ -12,10 +12,11 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 /// `(file under src/oauth/client, function)` allowed to write the cache.
-const WRITERS: [(&str, &str); 7] = [
+const WRITERS: [(&str, &str); 8] = [
     ("sign_in.rs", "cache_if_current"),
     ("sign_in.rs", "rediscover_if_moved"),
     ("grants/authorize.rs", "adopt_installed"),
+    ("grants/removal.rs", "take_stored"),
     ("grants.rs", "save_confirmed"),
     ("grants.rs", "age_token_for_test"),
     ("mod.rs", "drop_credentials_from_other_issuer"),

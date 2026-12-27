@@ -27,7 +27,11 @@ mod refs;
 
 mod sanitize;
 
+mod schemas;
+
 pub use convert::OpenApiConverter;
+#[cfg(any(feature = "discovery", feature = "webui"))]
+pub(crate) use convert::SPEC_LIMIT;
 
 #[cfg(feature = "webui")]
 pub(crate) use generated::is_name_taken;
@@ -37,6 +41,9 @@ pub use generated::{AuthTemplate, CacheTemplate, GeneratedCapability};
 #[cfg(test)]
 pub(crate) use sanitize::sanitize_description;
 
+#[cfg(tp5)]
+#[cfg(test)]
+mod limits_tests;
 #[cfg(tp5)]
 #[cfg(test)]
 mod tests;

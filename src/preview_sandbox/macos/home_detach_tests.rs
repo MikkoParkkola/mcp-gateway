@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use super::super::super::home::{ImageDisk, PreviewDir};
-use super::super::{Detached, Hdiutil, Plain, detach_disk, gone, plain_tries};
+use super::super::{Binding, Detached, Hdiutil, Plain, detach_disk, gone, listed_by, plain_tries};
 use super::{calls, detaches, listing, logging, preview};
 
 /// A preview whose image is still attached with no mount (unmounted from
@@ -160,6 +160,21 @@ fn an_image_a_failed_create_left_is_detached_when_listed_only_later() {
     assert!(made.is_err(), "the create failed");
     assert_eq!(detaches(&log), ["detach /dev/disk987654"]);
     assert!(!path.exists(), "then the folder goes: {:?}", calls(&log));
+}
+
+/// Kills "the pause between two reads runs past the reads' own end": with a
+/// pause of 30 s and 1 s left, the answer comes at the end, not after it.
+#[test]
+fn a_long_pause_between_reads_ends_with_their_time() {
+    let (temp, _root, dir) = preview();
+    let (mut tool, _log) = logging(temp.path(), &listing(&[]), "exit 0");
+    tool.pause = Duration::from_secs(30);
+    let began = Instant::now();
+    let end = began + Duration::from_secs(1);
+    let listed = listed_by(&tool, &dir.image_path(), end, end);
+    let elapsed = began.elapsed();
+    assert!(elapsed < Duration::from_secs(20), "{elapsed:?}");
+    assert_eq!(listed, Binding::Unknown, "no read after the end counts");
 }
 
 /// When that detach is refused, the folder stays, so that the next gateway

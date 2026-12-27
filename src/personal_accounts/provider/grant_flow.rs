@@ -15,7 +15,9 @@ use sha2::{Digest as _, Sha256};
 use url::Url;
 
 use super::consent_identity::{ConsentIdentity, judge, nonce_for};
-use super::{Clock, PersonalOAuthRefresh, ProviderHttp, SecretSource, required};
+use super::{
+    Clock, HttpError, HttpResponse, PersonalOAuthRefresh, ProviderHttp, SecretSource, required,
+};
 use crate::oauth::AuthorizationServerMetadata;
 use crate::personal_accounts::config::{
     AccessType, AccountDescriptor, AuthorizeExtra, DescriptorMode, Prompt,
@@ -99,6 +101,73 @@ fn oauth_error_code(body: &str) -> &'static str {
         .and_then(|parsed| parsed.error)
         .and_then(|code| KNOWN.into_iter().find(|known| *known == code))
         .unwrap_or("unrecognized")
+}
+
+/// The longest one revoke request may take, answer included.
+const REVOKE_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Ask a provider to end each of `tokens`, in order: one RFC 7009 request per
+/// token, sent by `post` with `credentials` beside it. Accounts and servers
+/// share it; each brings its own connection. Every token is tried even after
+/// a failure: a dead refresh token says nothing about whether the access token
+/// is still live (R3-3). `Confirmed` only if every request was. The log lines
+/// carry `name`, the status and a known error code, never a token, form or
+/// body.
+pub(in crate::personal_accounts) async fn revoke_tokens<F, Fut>(
+    name: &str,
+    tokens: &[(&str, TokenTypeHint)],
+    credentials: &[(String, String)],
+    post: F,
+) -> ProviderRevocation
+where
+    F: Fn(Vec<(String, String)>) -> Fut,
+    Fut: Future<Output = Result<HttpResponse, HttpError>>,
+{
+    let mut outcome = ProviderRevocation::Confirmed;
+    for (token, hint) in tokens {
+        let mut form = vec![
+            ("token".to_string(), (*token).to_string()),
+            ("token_type_hint".to_string(), hint.as_str().to_string()),
+        ];
+        form.extend_from_slice(credentials);
+        let response = match tokio::time::timeout(REVOKE_LIMIT, post(form)).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) => {
+                tracing::warn!(name, ?error, "provider revocation request failed");
+                outcome = ProviderRevocation::Failed;
+                continue;
+            }
+            Err(_) => {
+                tracing::warn!(
+                    name,
+                    "provider revocation request failed: no answer in time"
+                );
+                outcome = ProviderRevocation::Failed;
+                continue;
+            }
+        };
+        let status = response.status;
+        if status == 200 {
+            continue;
+        }
+        let provider_error = oauth_error_code(&response.body);
+        // RFC 7009 §2.2 answers 200 for an invalid token; Google answers 400
+        // `invalid_token` instead, e.g. for the access token its refresh
+        // token's revocation already killed. Either way the token is unusable,
+        // which is all revocation promises.
+        if status == 400 && provider_error == "invalid_token" {
+            tracing::info!(name, "token already invalid at the provider");
+            continue;
+        }
+        tracing::warn!(
+            name,
+            status,
+            provider_error,
+            "provider refused the revocation"
+        );
+        outcome = ProviderRevocation::Failed;
+    }
+    outcome
 }
 
 #[cfg(test)]
@@ -220,24 +289,33 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
         Ok(Exchanged { tokens, identity })
     }
 
-    /// RFC 7009 revocation at the PINNED revocation endpoint.
-    ///
-    /// Only an endpoint the operator CONFIGURED is used: bootstrap binds a
-    /// configured endpoint to the metadata, and an unconfigured one that the
-    /// metadata merely advertises was never bound, so it gets no token and no
-    /// client secret.
+    /// [`revoke_each`](Self::revoke_each) for one token.
     pub(crate) async fn revoke_token(
         &self,
         account_id: &str,
         token: &str,
         hint: TokenTypeHint,
     ) -> ProviderRevocation {
+        self.revoke_each(account_id, &[(token, hint)]).await
+    }
+
+    /// RFC 7009 revocation at the PINNED revocation endpoint.
+    ///
+    /// The endpoint comes from the metadata pinned at startup, whose issuer is
+    /// the configured one, whether or not the operator also configured it. A
+    /// configured `revocation_endpoint` must equal the metadata's (checked at
+    /// bootstrap), so setting it is how an operator confirms the address.
+    pub(in crate::personal_accounts) async fn revoke_each(
+        &self,
+        account_id: &str,
+        tokens: &[(&str, TokenTypeHint)],
+    ) -> ProviderRevocation {
         let Ok((descriptor, pinned)) = self.managed(account_id) else {
             return ProviderRevocation::Failed;
         };
-        let endpoint = match (&descriptor.revocation_endpoint, &pinned.revocation_endpoint) {
-            (Some(_), Some(endpoint)) => endpoint.as_str(),
-            _ => return ProviderRevocation::Unsupported,
+        let Some(endpoint) = pinned.revocation_endpoint.as_deref() else {
+            tracing::info!(account_id, "the provider lists no revocation endpoint");
+            return ProviderRevocation::Unsupported;
         };
         let Ok(credentials) = self.client_authentication(descriptor) else {
             tracing::warn!(
@@ -246,38 +324,10 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
             );
             return ProviderRevocation::Failed;
         };
-        let mut form = vec![
-            ("token".to_string(), token.to_string()),
-            ("token_type_hint".to_string(), hint.as_str().to_string()),
-        ];
-        form.extend(credentials);
-        match self.http.post_token(endpoint, &form).await {
-            Ok(response) if response.status == 200 => ProviderRevocation::Confirmed,
-            // RFC 7009 §2.2 answers 200 for an invalid token; Google answers
-            // 400 `invalid_token` instead, e.g. for the access token its
-            // refresh token's revocation already killed. Either way the token
-            // is unusable, which is all revocation promises.
-            Ok(response)
-                if response.status == 400
-                    && oauth_error_code(&response.body) == "invalid_token" =>
-            {
-                tracing::info!(account_id, "token already invalid at the provider");
-                ProviderRevocation::Confirmed
-            }
-            Ok(response) => {
-                tracing::warn!(
-                    account_id,
-                    status = response.status,
-                    provider_error = oauth_error_code(&response.body),
-                    "provider refused the revocation"
-                );
-                ProviderRevocation::Failed
-            }
-            Err(error) => {
-                tracing::warn!(account_id, ?error, "provider revocation request failed");
-                ProviderRevocation::Failed
-            }
-        }
+        let http = &self.http;
+        let post =
+            |form: Vec<(String, String)>| async move { http.post_token(endpoint, &form).await };
+        revoke_tokens(account_id, tokens, &credentials, post).await
     }
 
     /// The managed descriptor and its pinned metadata, or a refusal before any

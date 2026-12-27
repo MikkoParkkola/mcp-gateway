@@ -92,6 +92,27 @@ async fn sampling_without_a_live_stream_fails_instead_of_hanging() {
     );
 }
 
+/// A client's reply to a question holds what its user typed. The debug log names
+/// the reply by its id and leaves that out.
+#[tokio::test]
+async fn the_debug_log_names_a_clients_reply_without_its_content() {
+    let (state, _store) = test_router_app_state().await;
+    let (captured, _guard) = crate::gateway::session_id::log_capture::capture_debug();
+    let reply = json!({"jsonrpc": "2.0", "id": "elicitation-logged-1",
+        "result": {"action": "accept", "content": {"city": "typed-by-the-user"}}});
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(reply.to_string()))
+        .unwrap();
+    let response = create_router(state).oneshot(request).await.unwrap();
+    assert!(response.status().is_success(), "{}", response.status());
+    let log = captured.text();
+    assert!(log.contains("elicitation-logged-1"), "no id in: {log}");
+    assert!(!log.contains("typed-by-the-user"), "{log}");
+}
+
 /// A modern request gets no session, even when it offers one.
 ///
 /// The pin under `meta_mcp::session_key`, which reads an empty session id as

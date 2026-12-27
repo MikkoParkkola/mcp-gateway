@@ -3,14 +3,6 @@
 //! The fetch's output (ADR-027 N4): drained to EOF so the pipe never blocks,
 //! its last 64 KiB kept, and the last line, which a failing fetch refuses
 //! with, stripped of the fetch credential and of any URL userinfo.
-#![cfg_attr(
-    not(any(
-        test,
-        target_os = "linux",
-        all(target_os = "macos", feature = "sandbox-fixtures")
-    )),
-    expect(dead_code, reason = "only the Linux fetch step drives it so far")
-)]
 
 use std::io::{self, Read};
 #[cfg(any(target_os = "linux", target_os = "macos"))]

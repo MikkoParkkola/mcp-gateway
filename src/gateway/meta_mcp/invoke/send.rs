@@ -28,6 +28,7 @@ use crate::gateway::recovery::MetaSurface;
 use crate::idempotency::IdempotencyReservation;
 use crate::identity_propagation::CallerProof;
 use crate::routing_profile::RoutingProfile;
+use crate::transport::form_approval::{FormApproval, with_form_approval};
 use crate::trust::ClientClaim;
 
 /// What the stages after key admission read, borrowed from
@@ -61,6 +62,7 @@ pub(super) struct Call<'a, 'c> {
     pub(super) chained: bool,
     pub(super) read_only: bool,
     pub(super) writes: u64,
+    pub(super) form: FormApproval,
 }
 
 /// What the send admission hands the dispatch.
@@ -326,7 +328,7 @@ impl MetaMcp {
         let mcp_backend = self
             .caller_capabilities()
             .is_none_or(|cap| server != cap.name);
-        let dispatch_result = Box::pin(self.accounted_dispatch(
+        let dispatch = Box::pin(self.accounted_dispatch(
             server,
             tool,
             arguments.clone(),
@@ -351,8 +353,8 @@ impl MetaMcp {
             &chain_slot,
             &admission,
             permit,
-        ))
-        .await;
+        ));
+        let dispatch_result = with_form_approval(call.form, dispatch).await;
         // The spend is settled; an unsettled reservation is given back here.
         drop(admission);
 
