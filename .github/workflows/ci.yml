@@ -116,6 +116,25 @@ jobs:
           bash -ex copy.sh
           [[ $(state) == "$once" ]]
           echo "RESULT C ok"
+          rewind c
+
+          echo "CASE D: the old store lies in the old user's home, its place put into the commands"
+          sudo mv $old_store $old_home/.mcp-gateway/control-plane
+          for part in copy start; do
+            grep -q "$old_store" $part.sh
+            sed "s#$old_store#$old_home/.mcp-gateway/control-plane#" $part.sh > $part-d.sh
+          done
+          bash -ex copy-d.sh > d.txt
+          [[ ! -s d.txt ]]
+          bash -ex home.sh
+          bash -ex start-d.sh > entries.txt
+          cat entries.txt
+          [[ $(wc -l < entries.txt) == 2 ]]
+          [[ $(sort -u entries.txt | wc -l) == 1 ]]
+          wait_live
+          sudo test -e $new/control-plane/from-before
+          echo "RESULT D ok"
+          sudo systemctl stop mcp-gateway
 
           echo "ENV FILE: does its store folder win over the unit?"
           echo "MCP_GATEWAY_CONTROL_PLANE__STORE_DIR=$new/from-env" | sudo tee -a /etc/mcp-gateway/env
