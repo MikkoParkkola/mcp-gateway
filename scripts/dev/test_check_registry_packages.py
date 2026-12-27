@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Offline checks that check-registry-packages.py refuses what it claims to."""
 
+import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 
@@ -119,10 +121,18 @@ with tempfile.NamedTemporaryFile("w", suffix=".rs", delete=False) as drift:
 assert crp.main(["x", "--offline", drift.name]) == 1
 
 
-def unreachable(url):
+def unreachable(url, body=None):
     raise RuntimeError("down")
 
 
 crp.fetch = unreachable
+# `--behind` asks about every npm and PyPI pin; nothing answering is exit 2.
+with tempfile.NamedTemporaryFile("w", suffix=".rs", delete=False) as pinned:
+    pinned.write(SNIPPET.replace('name: "a",', 'name: "a",\n        homepage: "https://github.com/o/r",'))
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    assert crp.main(["x", "--behind", pinned.name]) == 2
+assert "UNREAD a: releases of @scope/pkg" in said.getvalue(), said.getvalue()
+assert said.getvalue().endswith("1 pins: 0 behind, 0 with an advisory, 3 sources unread\n"), said.getvalue()
 assert "down" in crp.probe("http", "https://h/mcp", "")
 print("check-registry-packages self-test: ok")
