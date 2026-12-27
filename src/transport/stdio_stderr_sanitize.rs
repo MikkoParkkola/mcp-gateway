@@ -133,16 +133,7 @@ fn mask(line: &str) -> String {
         }
     });
     LONG_TOKEN
-        .replace_all(&line, |run: &regex::Captures<'_>| {
-            run.get(0).map_or_else(String::new, |run| {
-                let (before, text) = line.split_at(run.start());
-                if before.ends_with('/') && starts_with_file_name(text) {
-                    run.as_str().to_string()
-                } else {
-                    mask_mixed(run.as_str())
-                }
-            })
-        })
+        .replace_all(&line, |run: &regex::Captures<'_>| mask_mixed(&run[0]))
         .into_owned()
 }
 
@@ -198,11 +189,13 @@ fn starts_with_file_name(text: &str) -> bool {
     static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| {
         // invariant: a constant pattern of plain character classes always compiles.
         Regex::new(
-            r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}(?:_[0-9]{2}){2}_[0-9]{3}Z-debug(?:-[0-9]{1,2})?\.log|[a-z]+(?:-[a-z]+)+-[0-9]{1,3}(?:\.[0-9]+){1,3}\.tgz)\b",
+            r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}(?:_[0-9]{2}){2}_[0-9]{3}Z-debug(?:-[0-9]{1,2})?\.log|[a-z]+(?:-[a-z]+)+-[0-9]{1,3}(?:\.[0-9]+){1,3}\.tgz)",
         )
         .expect("valid")
     });
-    FILE_NAME.is_match(text)
+    FILE_NAME
+        .find(text)
+        .is_some_and(|name| token_ends(&text[name.end()..]))
 }
 
 #[cfg(feature = "firewall")]
