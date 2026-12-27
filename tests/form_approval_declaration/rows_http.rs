@@ -163,8 +163,8 @@ async fn an_approval_form_completes_for_a_caller_with_an_api_key() {
     }
 }
 
-/// The gateway cannot tie an answer to a caller nobody named, so it does not
-/// invite the question.
+/// The gateway cannot tie a newer client's retry to a caller nobody named, so
+/// it does not invite the question. An older client answers on its session.
 #[tokio::test]
 async fn an_anonymous_caller_declares_nothing_to_the_server() {
     let gateway = Gateway::start(None).await;

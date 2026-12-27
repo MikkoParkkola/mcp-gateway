@@ -118,8 +118,10 @@ speak fails with a protocol error that names that revision
   call says the client can show an approval form. The gateway says so only when
   the client declared form elicitation itself and the call can carry the form
   and its answer back. A call made inside a chain, a playbook or a background
-  task, or by an HTTP caller the gateway cannot name, does not say so, and the
-  client gets the backend's refusal. Make a call that needs approval directly.
+  task, or by a 2026-07-28 client over HTTP that the gateway cannot name, does
+  not say so, and the client gets the backend's refusal. A legacy HTTP client is
+  asked on its own session, so it needs an open event stream but no sign-in.
+  Make a call that needs approval directly.
   A call refused because the form was not declared stays refused under its
   idempotency key: the key returns the stored refusal
   (`tests/form_approval_declaration.rs`). Repeat it with a new key only when you
