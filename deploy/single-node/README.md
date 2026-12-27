@@ -67,6 +67,7 @@ Run these commands in a root shell or through your configuration-management
 tool:
 
 ```bash
+useradd -r -d /var/lib/mcp-gateway -s /usr/sbin/nologin mcp-gateway
 install -d -o mcp-gateway -g mcp-gateway /etc/mcp-gateway
 install -m 600 -o mcp-gateway -g mcp-gateway gateway.yaml /etc/mcp-gateway/gateway.yaml
 cp -R capabilities /etc/mcp-gateway/capabilities
@@ -82,6 +83,11 @@ capability directory works without editing `gateway.yaml`.
 The config is installed `0600` and owned by the service user because the
 gateway refuses a config file other users can read (see
 [UPGRADING-4.0](../../docs/UPGRADING-4.0.md), item 35).
+
+The gateway keeps its state under the service user's home,
+`/var/lib/mcp-gateway`, the one folder the unit lets it write. If the user
+already exists with another home, run
+`usermod -d /var/lib/mcp-gateway mcp-gateway` while the service is stopped.
 
 ## macOS launchd
 
