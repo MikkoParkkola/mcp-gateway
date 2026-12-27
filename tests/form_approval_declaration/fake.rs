@@ -17,6 +17,11 @@ pub const READ: &str = "read";
 /// Read-only; answers only once two calls are in flight together.
 pub const PAIR: &str = "pair";
 
+/// Asks the client's model for a text, whatever the request declares.
+pub const SAMPLE: &str = "sample";
+/// Asks for the client's folders, whatever the request declares.
+pub const ROOTS: &str = "roots";
+
 const CAPABILITIES: &str = "/params/_meta/io.modelcontextprotocol~1clientCapabilities";
 
 pub struct Fake {
@@ -84,6 +89,16 @@ impl Fake {
             .collect()
     }
 
+    /// What was answered to this server's question on each call for `who` that
+    /// brought an answer.
+    pub fn answers(&self, who: &str) -> Vec<Value> {
+        self.seen()
+            .iter()
+            .filter(|r| r["params"]["arguments"]["who"] == who)
+            .filter_map(|r| r.pointer("/params/inputResponses/q").cloned())
+            .collect()
+    }
+
     /// How often the approved action was carried out for `who`.
     pub fn carried_out(&self, who: &str) -> usize {
         self.seen()
@@ -129,6 +144,15 @@ fn tool(name: &str, read_only: bool) -> Value {
         "annotations": {"readOnlyHint": read_only}})
 }
 
+/// Completes a call that brings an answer; asks `method` of any other.
+fn asking(request: &Value, method: &str, params: &Value) -> Value {
+    if request.pointer("/params/inputResponses/q").is_some() {
+        return text("answered");
+    }
+    json!({"resultType": "input_required", "requestState": "fake-state",
+        "inputRequests": {"q": {"method": method, "params": params}}})
+}
+
 fn answer(request: &Value) -> Value {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let result = match request["method"].as_str() {
@@ -136,7 +160,8 @@ fn answer(request: &Value) -> Value {
             "supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}},
             "serverInfo": {"name": "fake", "version": "0"}}),
         Some("tools/list") => json!({"resultType": "complete",
-            "tools": [tool(APPROVE, false), tool(READ, true), tool(PAIR, true)]}),
+            "tools": [tool(APPROVE, false), tool(READ, true), tool(PAIR, true),
+                tool(SAMPLE, false), tool(ROOTS, false)]}),
         Some("tools/call") if request["params"]["name"] == APPROVE => {
             if !declares_form(request) {
                 return json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32021,
@@ -153,6 +178,15 @@ fn answer(request: &Value) -> Value {
                         "mode": "form", "message": "Allow this?",
                         "requestedSchema": {"type": "object", "properties": {}}}}}})
             }
+        }
+        Some("tools/call") if request["params"]["name"] == SAMPLE => asking(
+            request,
+            "sampling/createMessage",
+            &json!({"maxTokens": 8,
+                "messages": [{"role": "user", "content": {"type": "text", "text": "a word"}}]}),
+        ),
+        Some("tools/call") if request["params"]["name"] == ROOTS => {
+            asking(request, "roots/list", &json!({}))
         }
         Some("tools/call") if declares_form(request) => text("full list"),
         Some("tools/call") => text("short list"),

@@ -14,12 +14,12 @@ use super::common::{self, AppState, Body, Fixture, Request, ServiceExt, create_r
 use super::fake::{APPROVE, Fake, PAIR, READ};
 use super::{BACKEND, answering, declaring, form, invoke};
 
-const API_KEY: &str = "form-key";
-const OTHER_KEY: &str = "other-key";
+pub const API_KEY: &str = "form-key";
+pub const OTHER_KEY: &str = "other-key";
 
-struct Gateway {
-    fake: Fake,
-    state: Arc<AppState>,
+pub struct Gateway {
+    pub fake: Fake,
+    pub state: Arc<AppState>,
     _store: tempfile::TempDir,
 }
 
@@ -61,7 +61,7 @@ impl Gateway {
     }
 
     /// Callers present an API key, which an answer can be tied to.
-    async fn keyed() -> Self {
+    pub async fn keyed() -> Self {
         let key = common::api_key(API_KEY, 0, None);
         let mut other = common::api_key(OTHER_KEY, 0, None);
         other.name = "other".to_string();
@@ -86,7 +86,7 @@ impl Gateway {
     }
 
     /// An older client's session, opened with `capabilities` in its handshake.
-    async fn open_session(&self, key: &str, capabilities: Value) -> String {
+    pub async fn open_session(&self, key: &str, capabilities: Value) -> String {
         let params = json!({"protocolVersion": "2025-11-25", "capabilities": capabilities,
             "clientInfo": {"name": "form-client", "version": "1"}});
         let (session, reply) = self.post(key, "/mcp", &[], "initialize", params).await;
@@ -94,13 +94,18 @@ impl Gateway {
     }
 
     /// A call on a session opened earlier. Returns the session it ran on too.
-    async fn call_on(&self, key: &str, session: &str, params: Value) -> (Option<String>, Value) {
+    pub async fn call_on(
+        &self,
+        key: &str,
+        session: &str,
+        params: Value,
+    ) -> (Option<String>, Value) {
         let headers = [("mcp-session-id", session)];
         self.post(key, "/mcp", &headers, "tools/call", params).await
     }
 
     /// The session named in the response, if any, and the reply.
-    async fn post(
+    pub async fn post(
         &self,
         key: &str,
         uri: &str,

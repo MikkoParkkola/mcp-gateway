@@ -12,6 +12,8 @@ mod common;
 mod fake;
 #[path = "form_approval_declaration/rows_http.rs"]
 mod rows_http;
+#[path = "form_approval_declaration/rows_older_http.rs"]
+mod rows_older_http;
 #[path = "form_approval_declaration/rows_stored.rs"]
 mod rows_stored;
 #[path = "common/stdio_session.rs"]
