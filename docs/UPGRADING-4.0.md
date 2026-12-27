@@ -3434,14 +3434,13 @@ Everything here applies only under `security.posture: hardened`; `standard` is u
   call's confirmation challenge or refusal, and on `/mcp/{backend}` a tool-policy or
   undeclared-key refusal. A result that cannot be signed is refused `-32603`.
 
-  Under `standard` with `message_signing` enabled, where only a `gateway_invoke` is signed, a
-  malformed nonce on a call to a tool the caller's rules hide on a registered backend is
-  handled per route. On `/mcp` the call is answered as a missing name before the nonce is
-  judged, so it gets no `-32602` and counts no nonce rejection; a backend outside the key's
-  scope is answered the same way. Over `serve --stdio` the nonce is judged first: the call is
-  refused `-32602`, as one to a missing name is, and is counted as an invalid-nonce rejection.
-  On both routes a malformed tool name or a missing attestation is refused before the nonce is
-  judged, and counts no nonce rejection.
+  Under `standard` with `message_signing` enabled, only a `gateway_invoke` is signed. A call to
+  a tool or backend the caller may not use is refused either way. If its nonce is also
+  malformed, the error depends on the route: `/mcp` answers HTTP 200 with `-32603` "Response
+  signing failed" and counts no nonce rejection, but one in
+  `mcp_message_signing_failures_total`; `serve --stdio` answers `-32602` "Invalid signing
+  nonce" and counts one invalid-nonce rejection. On both routes a malformed tool name or a
+  missing attestation is refused before the nonce is judged, and counts no nonce rejection.
 - **Elicitation.** A legacy (2025-era) client must declare `elicitation` in `initialize`.
   Without it, `initialize` is refused with 403 and `-32600 "client must declare elicitation
   (security.posture=hardened)"` and no session is created. Every other legacy request, and
