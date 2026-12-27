@@ -263,7 +263,9 @@ pub fn dispatch_helper(args: &[OsString]) -> Option<ExitCode> {
     os::dispatch(args)
 }
 
-/// The refusal every uvx command answers until the uv fetch is enabled.
+/// The refusal every uvx command answers until the uv fetch is enabled. To
+/// enable it on macOS, also run the ignored rows in
+/// `macos/fetch_tests/uvx_rows.rs` and take their `#[ignore]` away.
 pub(crate) const UV_NOT_ENABLED: &str = "uvx previews are not enabled in this build";
 
 /// Whether the route may offer `target` a preview at all, before any token
@@ -609,7 +611,14 @@ mod availability_rows;
 mod check_tests;
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 mod fetch_output;
-// The fake npm registry of both systems' fetch rows.
+// The fake `PyPI` and npm registry of both systems' fetch rows.
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(dead_code, reason = "the Linux rows use more of it")
+)]
+#[path = "fetch_pypi_tests.rs"]
+mod fetch_pypi;
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 #[path = "fetch_registry_tests.rs"]
 mod fetch_registry;

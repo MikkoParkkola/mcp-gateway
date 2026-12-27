@@ -748,9 +748,7 @@ mod elf_fixture;
 #[cfg(test)]
 mod fd_scan;
 #[cfg(test)]
-mod fetch_pypi;
-#[cfg(test)]
-use super::fetch_registry;
+use super::{fetch_pypi, fetch_registry};
 #[cfg(test)]
 mod fetch_rows;
 #[cfg(test)]

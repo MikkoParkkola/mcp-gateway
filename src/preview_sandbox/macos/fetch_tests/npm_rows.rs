@@ -64,7 +64,7 @@ async fn fetched(rig: &Rig, npx: &Path, args: &[&str], fake: Package) -> Result<
 }
 
 /// What the run's server says about itself when it is initialized.
-async fn server_info(started: &mut Started) -> serde_json::Value {
+pub(super) async fn server_info(started: &mut Started) -> serde_json::Value {
     let ask = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": "2025-06-18",
         "capabilities": {},
@@ -120,6 +120,10 @@ fn a_cold_fetch_then_an_offline_run_answers_with_each_node() {
             assert_eq!(server["marker"], false, "{server}");
             let control = files.last().copied().unwrap_or_default();
             assert_eq!(server["read"], serde_json::json!([control]), "{server}");
+            // The package lies in the preview's own home.
+            let homes = rig.previews().into_iter().filter_map(|p| p.read_dir().ok());
+            let installed = |home: PathBuf| home.join("pkg/node_modules/mcp-fake").is_dir();
+            assert!(homes.flatten().flatten().any(|e| installed(e.path())));
             clean(started.preview).await;
         });
     }

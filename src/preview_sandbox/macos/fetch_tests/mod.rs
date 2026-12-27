@@ -29,6 +29,8 @@ mod npm_rows;
 pub(crate) mod route_seam;
 #[cfg(tp5)]
 mod script_rows;
+#[cfg(tp5)]
+mod uvx_rows;
 
 /// Every start's deadline here, far past what any row waits for.
 const DEADLINE: Duration = Duration::from_secs(120);
