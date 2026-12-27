@@ -325,6 +325,81 @@ fn brave_news_search_sends_the_documented_query_parameters() {
     assert_eq!(query, pairs(&[("q", "mcp"), ("count", "10")]));
 }
 
+#[test]
+fn slack_post_message_sends_the_thread_and_the_rich_parts() {
+    let cap = shipped("capabilities/communication/slack_post_message.yaml");
+    let args = json!({
+        "channel": "C1", "text": "t", "thread_ts": "1629839400.000200", "unfurl_links": false,
+        "unfurl_media": false, "blocks": [{ "type": "divider" }], "attachments": [{ "text": "a" }]
+    });
+    assert_eq!(rendered(&cap, &args).2, args, "every argument, typed");
+    let few = json!({ "channel": "C1", "text": "t" });
+    assert_eq!(rendered(&cap, &few).2, few);
+}
+
+/// The parent's kind is a key, and icon and cover are objects around one
+/// input: each is sent whole, or not at all.
+#[test]
+fn notion_create_page_sends_the_parent_the_text_and_the_looks() {
+    let cap = shipped("capabilities/productivity/notion_create_page.yaml");
+    let title = json!({ "title": { "title": [{ "text": { "content": "T" } }] } });
+    let all = json!({
+        "parent_id": "p1", "parent_type": "database_id", "title": "T", "content": "# Hi\n\nyou",
+        "icon_emoji": "🚀", "cover_url": "https://a.example/c.png"
+    });
+    assert_eq!(
+        rendered(&cap, &all).2,
+        json!({
+            "parent": { "database_id": "p1" }, "properties": title, "markdown": "# Hi\n\nyou",
+            "icon": { "type": "emoji", "emoji": "🚀" },
+            "cover": { "type": "external", "external": { "url": "https://a.example/c.png" } }
+        })
+    );
+    assert_eq!(
+        rendered(&cap, &json!({ "parent_id": "p1", "title": "T" })).2,
+        json!({ "parent": { "page_id": "p1" }, "properties": title })
+    );
+}
+
+#[test]
+fn notion_search_sends_the_filter_the_order_and_the_page() {
+    let cap = shipped("capabilities/productivity/notion_search.yaml");
+    let args = json!({
+        "query": "q", "filter": { "property": "object", "value": "page" }, "page_size": 5,
+        "sort": { "direction": "ascending", "timestamp": "last_edited_time" }, "start_cursor": "c"
+    });
+    assert_eq!(rendered(&cap, &args).2, args);
+}
+
+#[test]
+fn linear_search_issues_sends_the_page() {
+    let cap = shipped("capabilities/linear/linear_search_issues.yaml");
+    let args = json!({ "query": "q", "first": 5, "after": "c" });
+    assert_eq!(
+        rendered(&cap, &args).2["variables"],
+        json!({ "term": "q", "first": 5, "after": "c" })
+    );
+    assert_eq!(
+        rendered(&cap, &json!({ "query": "q" })).2["variables"],
+        json!({ "term": "q" })
+    );
+}
+
+#[test]
+fn ecb_exchange_rates_asks_for_the_currency_and_the_day() {
+    let cap = shipped("capabilities/finance/ecb_exchange_rates.yaml");
+    let base = "https://data-api.ecb.europa.eu/service/data/EXR";
+    let (url, query, _) = rendered(
+        &cap,
+        &json!({ "currency": "USD+GBP", "date": "2024-01-15" }),
+    );
+    assert_eq!(url, format!("{base}/D.USD+GBP.EUR.SP00.A"));
+    assert!(query.contains(&("endPeriod".to_owned(), "2024-01-15".to_owned())));
+    let (url, query, _) = rendered(&cap, &json!({}));
+    assert_eq!(url, format!("{base}/D..EUR.SP00.A"), "every currency");
+    assert!(!query.iter().any(|(k, _)| k == "endPeriod"), "{query:?}");
+}
+
 /// MIK-7850.TESTS.1: the response shapes not covered above.
 #[test]
 fn firecrawl_search_accepts_the_v2_response() {

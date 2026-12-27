@@ -1,4 +1,4 @@
-sha256: 145b9e24d2394ce9963803da9b2f3a518c557620fb68c4b91ac0d113bca4d4c1
+sha256: d1459c9592488379ee09c9d06badb10b278ab771e8044113cf5d3552b91e871d
 fulcrum: "1.0"
 name: slack_post_message
 description: Post a message to a Slack channel or direct message
@@ -78,6 +78,11 @@ providers:
       body:
         channel: "{channel}"
         text: "{text}"
+        blocks: "{blocks}"
+        attachments: "{attachments}"
+        thread_ts: "{thread_ts}"
+        unfurl_links: "{unfurl_links}"
+        unfurl_media: "{unfurl_media}"
 
 cache:
   strategy: none
@@ -102,5 +107,5 @@ metadata:
   cost_category: free
   execution_time: fast
   read_only: false
-  rate_limit: "1 req/sec per channel (Tier 3)"
-  docs: https://api.slack.com/methods/chat.postMessage
+  rate_limit: "1 message per second per channel"
+  docs: https://docs.slack.dev/reference/methods/chat.postMessage

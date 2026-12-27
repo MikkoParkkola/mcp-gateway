@@ -1,7 +1,7 @@
-sha256: 705b127781c8211045004d4dc0d28a7fc418f69f38d6b39aa1310343c057145b
+sha256: 516a66fe34cd9c2b2e6cb4c399617d5c249190a86d048a659cdb5b64fb8cbbc7
 fulcrum: "1.0"
 name: notion_search
-description: Search Notion pages, databases, and content using the Notion API
+description: Search the titles of Notion pages and databases using the Notion API
 
 schema:
   input:
@@ -16,11 +16,13 @@ schema:
         properties:
           value:
             type: string
-            description: "Object type to filter: page or database"
-            enum: [page, database]
+            description: "Object type to filter: page or data_source (a database's table)"
+            enum: [page, data_source]
           property:
             type: string
+            enum: [object]
             description: "Property to filter on (always: object)"
+        required: [property, value]
       sort:
         type: object
         description: Sort order for results
@@ -31,6 +33,7 @@ schema:
           timestamp:
             type: string
             enum: [last_edited_time]
+        required: [direction, timestamp]
       page_size:
         type: integer
         description: "Number of results per page (max 100, default: 10)"
@@ -55,7 +58,7 @@ schema:
               type: string
             object:
               type: string
-              enum: [page, database]
+              enum: [page, data_source]
             url:
               type: string
             created_time:
@@ -81,10 +84,13 @@ providers:
       headers:
         Authorization: "Bearer {env.NOTION_API_KEY}"
         Content-Type: "application/json"
-        Notion-Version: "2022-06-28"
+        Notion-Version: "2026-12-01"
       body:
         query: "{query}"
+        filter: "{filter}"
+        sort: "{sort}"
         page_size: "{page_size}"
+        start_cursor: "{start_cursor}"
 
 cache:
   strategy: ttl
