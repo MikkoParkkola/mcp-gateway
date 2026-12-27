@@ -18,7 +18,7 @@ Anything else, including an unpinned package or an unknown launcher, fails.
 Network: one request per entry, retried; a registry outage fails the job
 rather than passing it.
 
-Usage: check-registry-packages.py [--offline | --start] [--integrity SIDECAR]
+Usage: check-registry-packages.py [--offline | --start | --behind] [--integrity SIDECAR]
        [path-to-server_registry_entries.rs]
 
 --offline applies the pin, launcher and sidecar rules without any network
@@ -31,6 +31,10 @@ with what npm or PyPI publishes. --start (needs Docker) has the package
 manager fetch each artifact in a locked-down container and check its real
 bytes, then starts every eligible stdio entry with its network off and
 requires an answer to `initialize`.
+
+--behind, on the daily schedule only, reports pins that newer releases have
+passed for over 14 days or that an advisory names (registry_currency.py).
+It exits 1 for either, 2 when only a source could not be read.
 """
 
 from __future__ import annotations
@@ -45,8 +49,11 @@ import time
 import uuid
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
+
+import registry_currency
 
 DEFAULT_SOURCE = Path(__file__).resolve().parents[2] / "src/registry/server_registry_entries.rs"
 ENTRY_RE = re.compile(r"ServerCatalogEntry \{(.*?)\n    \},", re.S)
@@ -55,6 +62,7 @@ FIELD_RE = {
     "name": re.compile(r'\bname:\s*"([^"]*)"'),
     "command": re.compile(r'\bcommand:\s*"([^"]*)"'),
     "url": re.compile(r'\bdefault_url:\s*"([^"]*)"'),
+    "homepage": re.compile(r'\bhomepage:\s*"([^"]*)"'),
     "auth": re.compile(r"\bauth:\s*Auth::(\w+)"),
     # MIK-8513: what the start check needs to decide eligibility.
     "setup": re.compile(r"\bsetup:\s*Setup::(\w+)"),
@@ -186,6 +194,10 @@ def fetch(url: str, body: bytes | None = None) -> tuple[int, bytes]:
     headers = {"User-Agent": "mcp-gateway-registry-check"}
     if body is not None:
         headers.update({"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+    # Without a token GitHub answers 60 requests an hour per address, which
+    # hosted runners share. No other host is sent it.
+    if url.startswith("https://api.github.com/") and os.environ.get("GITHUB_TOKEN"):
+        headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
     for attempt in range(3):
         req = urllib.request.Request(url, data=body, headers=headers)
         try:
@@ -605,7 +617,7 @@ def start_all(entries: list[dict[str, str]], records: dict, missing: dict) -> in
 
 
 def parse_args(argv: list[str]) -> tuple[str, Path, Path]:
-    """(mode, source, sidecar): mode is "offline", "live" or "start"."""
+    """(mode, source, sidecar): mode is "offline", "live", "start" or "behind"."""
     args = list(argv[1:])
     integrity = DEFAULT_INTEGRITY
     if "--integrity" in args:
@@ -615,7 +627,7 @@ def parse_args(argv: list[str]) -> tuple[str, Path, Path]:
     mode = "live"
     if "--offline" in args and "--start" in args:
         raise SystemExit("--offline and --start are mutually exclusive")
-    for flag in ("--offline", "--start"):
+    for flag in ("--offline", "--start", "--behind"):
         if flag in args:
             args.remove(flag)
             mode = flag[2:]
@@ -635,6 +647,12 @@ def main(argv: list[str]) -> int:
     if declared != len(entries):
         print(f"FAIL: {declared} ServerCatalogEntry blocks in {path}, {len(entries)} parsed")
         return 1
+    if mode == "behind":
+        plans = [(entry, classify(entry)) for entry in entries]
+        pins = [(e["name"], e.get("homepage", ""), *p) for e, p in plans if not isinstance(p, str) and p[0] in ("npm", "pypi")]
+        lines, code = registry_currency.report(pins, fetch, datetime.now(timezone.utc))
+        print("\n".join(lines))
+        return code
     records, errors = load_integrity(integrity)
     missing, orphans = integrity_failures(entries, records)
     for line in errors + orphans:
