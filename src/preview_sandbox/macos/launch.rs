@@ -278,7 +278,7 @@ impl Guard {
         let ended = self.finish();
         if !ended.clean {
             let said = said_of(&ended).join("; ");
-            tracing::warn!("a dropped command preview's end was not clean: {said}");
+            tracing::warn!("a command preview was dropped; its end was not clean: {said}");
         }
     }
 
