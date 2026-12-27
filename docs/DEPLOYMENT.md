@@ -337,6 +337,7 @@ never refused.
 | Admin email lookup page tokens | The same continuation keyring and ledger, one process | Needs no limit of its own: the lookup exists only with the key server, which already refuses more than one replica. A restart ends every outstanding token: the next page answers `the page token is not valid; run the lookup again`, so run the lookup again. A page response lost on the wire has already spent its token: run the lookup again. Spent tokens share the continuation ledger's 65,536-entry capacity, which refuses rather than evicts when full: a lookup holds at most about 50 entries (ten a minute, five minutes each), under 0.1% of it |
 | MCP sessions, elicitations | One process | Degrades: a follow-up routed elsewhere does not find them |
 | Rate-limit buckets, idempotency admission | One process | Degrades: limits and de-duplication apply per replica |
+| Admitted signing nonces | One process's memory | Degrades: a replayed nonce is refused only by the replica that admitted it. A restart forgets them all |
 | Record key (MIK-8697) | Each pod's `<data dir>/record-principal.key`, created on first start | Degrades: one credential's records carry a different `who.principal` and `credential:rp:` value on each pod. Set `security.record_principal_key` from one shared secret only if you need them to match. Event subscription handles derive from the key; the events store records it in `record-key.id` and, if it changes, adopts the new key at startup with one warning (every handle changes). Back the key up with the data directory |
 | Cost-governance spend | Each process's `costs.json` in its data directory, saved every 5 minutes and on graceful shutdown (for stdio, when the client closes stdin), reloaded at start | Degrades: each replica counts its own spend, so a daily budget applies per replica |
 | Spend history | Each process's `spend-history.json`, written in the same save as its `costs.json` and read back at start | Degrades: a replica's cost charts show only what that replica served |
@@ -599,8 +600,15 @@ produce a valid MAC, so keep it to the gateway and the clients that verify.
 
 What is signed:
 
-- Successful `gateway_invoke` results on `POST /mcp` and on stdio. The block is
-  added at delivery, after the response firewall, so it covers the result the
+- Under `security.posture: standard`: successful `gateway_invoke` results on
+  `POST /mcp` and on stdio. The client puts its nonce in `arguments.nonce`.
+- Under `hardened`, which always turns signing on: every successful `tools/call`
+  result whose nonce was admitted, on `POST /mcp`, `POST /mcp/{name}` and stdio. The
+  client puts its nonce in `params._meta["io.mcp-gateway/nonce"]`; a `gateway_invoke`
+  may use `arguments.nonce` instead, but a call with both is refused `-32602`.
+- In both postures a call without a nonce is signed with `"nonce": null`, or refused
+  `-32001` when `require_nonce` is true.
+- The block is added at delivery, after the response firewall, so it covers the result the
   client receives. Every delivery is signed again, including cache hits and
   idempotent replays, with that request's own `nonce` and timestamp.
 - The MAC is HMAC-SHA256, keyed with `shared_secret`, over the RFC 8785 (JCS)
@@ -608,18 +616,24 @@ What is signed:
 
   ```json
   {"domain": "mcp-gateway-response-v2", "body": <result without _signature>,
-   "request_id": {"kind": "string"|"number", "value": "<id as a string>"} | null,
+   "request_id": {"kind": "string"|"number", "value": "<id as a string>"},
    "alg": "hmac-sha256", "version": 2, "nonce": "<nonce>" | null,
    "ts": <unix seconds>, "key_id": "<key_id>"}
   ```
 
-  `request_id` is `null` when the request id was `null`. Notifications get no
+  The request id must be a string or a signed 64-bit integer. Any other id, `null`
+  included, and a `tools/call` with no id are refused `-32600`. Notifications get no
   response, so nothing is signed for them. The `_signature` block carries `alg`,
   `sig` (lowercase hex), `nonce`, `ts`, `key_id` and `version`.
 - A result holding an integer beyond ±2^53-1 is refused rather than signed.
 
-What is not signed: named backend tools called through the meta surface, Code
-Mode, playbook steps, and every JSON-RPC error. `tools/call` on
+A client that verifies must also compare `nonce` and the request id with its own
+request. A valid MAC alone does not show that the result answers that request.
+
+What is not signed, in both postures: every JSON-RPC error, every method other than
+`tools/call`, and an answer given before the nonce is admitted. Under `standard`,
+also every `tools/call` other than `gateway_invoke`: named backend tools called
+through the meta surface, Code Mode and playbooks. There, `tools/call` on
 `POST /mcp/{name}` is refused with `-32001` ("message signing is enabled; use
 gateway_invoke") while signing is on.
 
@@ -944,8 +958,9 @@ of 8; turning auth on gives each user their own (`docs/UPGRADING-4.0.md`). With
 #### Signing nonce telemetry and capacity alerting
 
 Message signing rejects a replayed nonce by remembering every nonce it has
-admitted inside the replay window. That store is bounded, so it reports two
-things and deliberately nothing else.
+admitted inside the replay window, in the memory of one gateway process. A restart
+or a second replica does not know them, so there a nonce used before is admitted
+again. That store is bounded, so it reports two things and deliberately nothing else.
 
 `mcp_message_signing_nonce_entries` is the number of nonces currently held: one
 aggregate gauge with **no labels**, because occupancy is a property of the store
@@ -963,7 +978,7 @@ carries exactly one label, `reason`, drawn from a closed set:
 | `reason` | meaning |
 |---|---|
 | `replay` | the nonce was already admitted inside the replay window |
-| `invalid` | a nonce was supplied but is unusable: `null`, not a string, empty, or longer than 256 UTF-8 bytes |
+| `invalid` | a nonce was supplied but is unusable: `null`, not a string, empty, or longer than 256 UTF-8 bytes; under `hardened`, also two nonces on one `gateway_invoke` |
 | `principal_capacity` | one quota bucket reached its own limit |
 | `global_capacity` | the store as a whole reached its limit |
 
