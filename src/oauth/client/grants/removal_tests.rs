@@ -139,7 +139,7 @@ fn a_plain_http_revocation_address_elsewhere_is_refused() {
         .client
         .revocation_client("http://127.0.0.1:9/revoke", TOKEN_ENDPOINT)
         .expect_err("plain http on another origin");
-    assert!(refused.to_string().contains("not https"), "{refused}");
+    assert!(refused.to_string().contains("not https"));
 }
 
 /// The last one is on the machine itself, where the socket would see it.
