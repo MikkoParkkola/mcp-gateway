@@ -346,6 +346,8 @@ fn the_pending_grant_secrets_are_zeroizing() {
         expires_at: None,
         lifetime_secs: None,
         scope: None,
+        began: None,
+        google: crate::personal_accounts::GoogleElsewhere::Possible,
     };
     wiped(&grant.access_token);
     wiped_opt(grant.refresh_token.as_ref());

@@ -63,6 +63,7 @@ src/gateway/task_service/execution	3
 src/gateway/ui	3
 src/gateway/ui/activity	5
 src/gateway/ui/backends	2
+src/gateway/ui/preview_cold_npx	5
 src/gateway/ui/stream	3
 src/gateway/webhooks	5
 src/health_history	1

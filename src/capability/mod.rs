@@ -178,10 +178,7 @@ pub(crate) use executor::ProcessNote;
 pub(crate) use executor::credential_form;
 pub use executor::graphql::GraphqlExecutor;
 pub use executor::jsonrpc::JsonRpcExecutor;
-#[cfg(any(
-    target_os = "linux",
-    all(target_os = "macos", any(test, feature = "sandbox-fixtures"))
-))]
+#[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "webui"))]
 pub(crate) use executor::resolve_command;
 pub use executor::rest::{ExecutionContext, ProtocolExecutor};
 pub use hash::{compute_capability_hash, rewrite_with_pin, strip_sha256_line};
