@@ -460,8 +460,9 @@ def check_windows(jobs: dict) -> list[str]:
         problems.append(f"{WIN_BUILD} job: runs-on {build.get('runs-on')!r} is not a Windows runner")
     if as_minutes(build.get("timeout-minutes")) is None:
         problems.append(f"{WIN_BUILD} job: has no timeout-minutes")
-    if build.get("if") != (jobs.get("windows-shards") or {}).get("if"):
-        problems.append(f"{WIN_BUILD} job: if: does not equal windows-shards if:")
+    # Not the shards' if: they skip on a lane that does not need them, and the exe is still built there.
+    if build.get("if") != (jobs.get("windows-clippy") or {}).get("if"):
+        problems.append(f"{WIN_BUILD} job: if: does not equal windows-clippy if:")
     steps = steps_of(build)
     exports = [i for i, s in enumerate(steps) if run_text(s).strip() == WIN_EXPORT]
     if len(exports) != 1:

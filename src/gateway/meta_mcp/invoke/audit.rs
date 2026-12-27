@@ -233,7 +233,8 @@ mod settlement;
 
 tokio::task_local! {
     /// The notes of the call running in this scope, for this call only.
-    static NOTES: RefCell<DispatchNotes>;
+    /// Boxed: the scope moves its value in and out at every poll.
+    static NOTES: Box<RefCell<DispatchNotes>>;
 }
 
 /// Outside [`with_dispatch_scope`] (upstream task recovery) this does nothing.
@@ -414,9 +415,9 @@ pub(crate) async fn with_dispatch_scope<F: std::future::Future>(
     future: F,
 ) -> (F::Output, DispatchNotes) {
     NOTES
-        .scope(RefCell::new(DispatchNotes::default()), async {
+        .scope(Box::default(), async {
             let output = future.await;
-            (output, NOTES.with(RefCell::take))
+            (output, NOTES.with(|notes| notes.take()))
         })
         .await
 }

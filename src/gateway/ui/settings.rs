@@ -494,6 +494,7 @@ fn answer_for(refusal: UiRefused, fields: &[&str], asked: Asked) -> Response {
         UiRefused::Invalid(_) => "invalid",
         UiRefused::ReloadRefused { .. } => "reload_refused",
         UiRefused::Unsupported(_) => "unsupported",
+        UiRefused::SsrfHeld => "ssrf_held",
         UiRefused::NoAuditLog => "no_audit_log",
         UiRefused::AuditRefused => "audit_refused",
         UiRefused::Unprovable(_) => "unprovable",
@@ -646,6 +647,12 @@ pub(super) fn answer(refusal: UiRefused, asked: Asked) -> Response {
             StatusCode::CONFLICT,
             "unsupported",
             "the edit cannot be followed in gateway.yaml",
+        ),
+        UiRefused::SsrfHeld => error(
+            StatusCode::CONFLICT,
+            "posture_refused",
+            "SSRF protection cannot be switched off while this gateway runs hardened. To allow \
+             it, edit gateway.yaml: choose the standard security.posture, restart, then save again.",
         ),
         // No log is the posture (nothing started, 409); a refused append was
         // started (503). One body for both.

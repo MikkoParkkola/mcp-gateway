@@ -55,6 +55,64 @@ fn a_shared_lookup_answers_as_a_copied_one() {
 // ── allow_all profile ────────────────────────────────────────────────
 
 #[test]
+fn a_profile_deny_holds_for_other_spellings() {
+    let deny = [
+        "list_s3_buckets",
+        "db_*",
+        "*_admin",
+        "*_secret_*",
+        "get_*_file",
+    ];
+    let profile = profile_from(None, Some(&deny), None, None);
+    let allowed: Vec<&str> = [
+        "ListS3Buckets",
+        "listS3buckets",
+        "dbRun",
+        "userAdmin",
+        "readSecretValue",
+        "getLogFile",
+        "get_log_file",
+    ]
+    .into_iter()
+    .filter(|tool| profile.check("s", tool).is_ok())
+    .collect();
+    assert!(allowed.is_empty(), "allowed: {allowed:?}");
+}
+
+#[test]
+fn a_profiles_tool_lists_reach_no_further_than_their_names() {
+    let deny = ["db_*", "*_admin", "*_secret_*"];
+    let denied = profile_from(None, Some(&deny), None, None);
+    for tool in ["data_run", "dbt_run", "admins", "sysadmin", "section_list"] {
+        assert!(denied.check("s", tool).is_ok(), "{tool} is denied");
+    }
+    // A pattern of separators alone is matched as written only.
+    let marks = profile_from(None, Some(&["_*", "-"]), None, None);
+    assert!(marks.check("s", "search").is_ok());
+    let allowed = profile_from(Some(&["write_file"]), None, None, None);
+    assert!(allowed.check("s", "write_file").is_ok());
+    assert!(allowed.check("s", "writeFile").is_err());
+}
+
+/// Each pattern form still holds for a name it matches as written.
+#[test]
+fn a_profile_deny_holds_for_the_name_as_written() {
+    for (pattern, tool) in [
+        ("write_file", "write_file"),
+        ("db_*", "db_"),
+        ("db_*", "db_run"),
+        ("*_admin", "_admin"),
+        ("*_secret_*", "_secret_"),
+        ("_*", "_private"),
+        ("-", "-"),
+        ("*", "anything"),
+    ] {
+        let profile = profile_from(None, Some(&[pattern]), None, None);
+        assert!(profile.check("s", tool).is_err(), "{pattern}: {tool}");
+    }
+}
+
+#[test]
 fn allow_all_profile_permits_any_tool() {
     // GIVEN: a fully permissive profile
     let profile = RoutingProfile::allow_all("open");

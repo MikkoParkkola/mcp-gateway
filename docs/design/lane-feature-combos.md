@@ -2,8 +2,9 @@
 
 ## Problem
 
-Every pull request into the release line runs all 14 feature-combination shards
-(`.github/workflows/feature-combos.yml`, called from ci.yml's `feature-combos-pr`).
+Every pull request that reached the job ran all 14 feature-combination shards
+(`.github/workflows/feature-combos.yml`, called from ci.yml's `feature-combos-pr`);
+docs-only ones and `throwaway/` heads of this repository already skipped it.
 On lane pull requests that job was the largest single user of the shared hosted
 runners: about a quarter of the runner minutes in a measured day, while an
 ubuntu-24.04 job waited 43 minutes at the median. Over six weeks of failed or
@@ -81,7 +82,8 @@ failed, so their attribution to these two shards is inferred, not observed.
 - GitHub reports the skipped twin inside the called workflow under its
   unexpanded name: on this change's own lane run (51683119290) the full job was
   `feature-combos-pr / Feature combinations (${{ matrix.shard }})`, skipped. On
-  a train the lane job is the skipped one; the first train after landing
-  that is not docs-only must show the same name and all 14 shards.
+  a train the lane job is the skipped one. The first train after landing that
+  was not docs-only (CI run 51863249178) showed the same name for it, and all 14
+  shard names were present and passed.
 - Revert triggers: a required check missing or doubled on that first train, at
   once; later, more than 1 train in 50 failing only on a shard that lanes skip.

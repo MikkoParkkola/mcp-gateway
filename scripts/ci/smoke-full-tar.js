@@ -38,11 +38,16 @@ function tgz(entries) {
 }
 const PKG = ['package/package.json', '{"name":"fixture","version":"1.0.0"}'];
 const put = (name, buf) => { const f = path.join(work, `${name}.tgz`); fs.writeFileSync(f, buf); return f; };
+// Every extraction gets 20 s; a stall rejects with TIMEOUT instead of leaving
+// the script to exit 0 with the row unreported. The timer is not unref'd: it
+// is what keeps node alive through a stall.
+const bounded = (job) => Promise.race([job,
+  new Promise((_, reject) => setTimeout(() => reject(new Error('TIMEOUT after 20 s')), 20000))]);
+const timedOut = (err) => !!err && /TIMEOUT/.test(err.message);
 async function extract(file) {
   const dest = fs.mkdtempSync(path.join(work, 'out-'));
   const target = path.join(dest, 'a', 'b');
-  const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('TIMEOUT after 20 s')), 20000));
-  try { await Promise.race([pacote.extract(`file:${file}`, target, { cache }), timeout]); return { dest, target, err: null }; }
+  try { await bounded(pacote.extract(`file:${file}`, target, { cache })); return { dest, target, err: null }; }
   catch (err) { return { dest, target, err }; }
 }
 
@@ -55,7 +60,7 @@ async function extract(file) {
   row('symlink, hardlink and absolute link dropped', !r.err && !names.some((n) => ['sym', 'hard', 'abs'].includes(n)), r.err ? r.err.message : names.join(','));
   r = await extract(put('escape', tgz([PKG, ['package/../../escaped.txt', 'out'], ['package/ok.txt', 'ok']])));
   const outside = [path.join(r.dest, 'escaped.txt'), path.join(r.dest, 'a', 'escaped.txt')].filter((f) => fs.existsSync(f));
-  row('../ writes nothing outside the target', outside.length === 0, r.err ? `error: ${r.err.message}` : `in target: ${fs.readdirSync(r.target).join(',')}`);
+  row('../ writes nothing outside the target', outside.length === 0 && !timedOut(r.err), r.err ? `error: ${r.err.message}` : `in target: ${fs.readdirSync(r.target).join(',')}`);
   const big = tgz([PKG, ['package/big.bin', require('node:crypto').randomBytes(11 * 1024 * 1024)]]);
   r = await extract(put('cutoff', big.subarray(0, big.length >> 1)));
   row('cut-off tarball fails', !!r.err && !/TIMEOUT/.test(r.err.message), r.err ? `${r.err.code || ''} ${r.err.message}` : 'no error');
@@ -68,7 +73,7 @@ async function extract(file) {
   fs.writeFileSync(path.join(dir, 'x.txt'), 'from a folder\n');
   const dest = fs.mkdtempSync(path.join(work, 'dird-'));
   try {
-    await pacote.extract(`file:${dir}`, dest, { cache, Arborist });
+    await bounded(pacote.extract(`file:${dir}`, dest, { cache, Arborist }));
     row('local folder round trip (tar.c)', fs.readFileSync(path.join(dest, 'x.txt'), 'utf8') === 'from a folder\n', 'ok');
   } catch (err) { row('local folder round trip (tar.c)', false, err.message); }
   console.log(`tar rows: ${failed} failed`);

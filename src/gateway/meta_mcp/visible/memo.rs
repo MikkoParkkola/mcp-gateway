@@ -224,7 +224,7 @@ impl Keyed<TargetKey, Visibility> {
 /// Run `read` on the open request's memo; `None` outside one. The one place
 /// the memo's task-local is opened for a read or write.
 fn in_memo<R>(read: impl FnOnce(&VisibilityMemo) -> R) -> Option<R> {
-    VISIBILITY_MEMO.try_with(read).ok()
+    VISIBILITY_MEMO.try_with(|memo| read(memo)).ok()
 }
 
 /// This request's surfaced snapshot, taken from `live` at the first read;
@@ -288,7 +288,7 @@ pub(crate) fn with_surfaced_pin_sync<R>(
     if let Some(_pin) = pin_surfaced(tool_name, server) {
         return read();
     }
-    VISIBILITY_MEMO.sync_scope(VisibilityMemo::default(), || {
+    VISIBILITY_MEMO.sync_scope(Box::default(), || {
         let _pin = pin_surfaced(tool_name, server);
         read()
     })
@@ -393,7 +393,9 @@ impl VisibilityMemo {
 
 tokio::task_local! {
     /// The open request's memo; see [`with_visibility_memo`].
-    static VISIBILITY_MEMO: VisibilityMemo;
+    /// Boxed: the scope moves its value in and out at every poll, and the
+    /// memo is a dozen maps wide.
+    static VISIBILITY_MEMO: Box<VisibilityMemo>;
     /// A task worker's judgement; see [`with_judged`].
     static WORKER_JUDGED: Judged;
 }
@@ -563,9 +565,7 @@ pub(crate) async fn with_visibility_memo<F: std::future::Future>(request: F) -> 
     if VISIBILITY_MEMO.try_with(|_| ()).is_ok() {
         return request.await;
     }
-    VISIBILITY_MEMO
-        .scope(VisibilityMemo::default(), request)
-        .await
+    VISIBILITY_MEMO.scope(Box::default(), request).await
 }
 
 /// A name this request's caller verdict withheld answers as absent at every

@@ -200,6 +200,77 @@ async fn s9_network_posture() {
     }
 }
 
+/// A gateway.yaml under `posture` whose SSRF line says `ssrf`.
+#[cfg(feature = "firewall")]
+fn under(posture: &str, ssrf: bool) -> String {
+    format!(
+        "environment: \"dev\"\nsecrets:\n  store: files\nbackends: {{}}\nsecurity:\n  \
+         posture: {posture}\n  \
+         ssrf_protection: {ssrf}\n  message_signing:\n    \
+         shared_secret: hardened-signing-secret-0123456789abcdef\n"
+    )
+}
+
+/// S9d: red oracle is 409 on the preview and the save alike, with the file
+/// untouched and no save intent in the audit log.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn s9d_ssrf_off_is_refused_while_hardened() {
+    let text = under("hardened", true);
+    let mut route = Route::new(&text).await;
+    let log = route.audit();
+    for save in [false, true] {
+        let fields = json!([set("security.ssrf_protection", &json!(false))]);
+        let answer = if save {
+            route.save(fields).await
+        } else {
+            route.diff(fields).await
+        };
+        let body = refused(answer, StatusCode::CONFLICT, "posture_refused");
+        assert_eq!(
+            body["message"],
+            "SSRF protection cannot be switched off while this gateway runs hardened. To allow \
+             it, edit gateway.yaml: choose the standard security.posture, restart, then save again."
+        );
+        assert_eq!(route.text(), text);
+        let records = std::fs::read_to_string(log.path()).unwrap_or_default();
+        assert!(!records.contains("config_save_intent"), "{records}");
+    }
+}
+
+/// S9e: guard: with "off" already in a hardened file, another setting still
+/// saves and leaves that line alone, and saving "on" works.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn s9e_a_hardened_file_with_ssrf_off_still_saves() {
+    let text = under("hardened", false);
+    for (field, value, from, to) in [
+        ("environment", json!("prod"), "\"dev\"", "\"prod\""),
+        (
+            "security.ssrf_protection",
+            json!(true),
+            "ssrf_protection: false",
+            "ssrf_protection: true",
+        ),
+    ] {
+        let route = Route::new(&text).await;
+        let (status, body) = route.save(json!([set(field, &value)])).await;
+        assert_eq!(status, StatusCode::OK, "{field}: {body}");
+        assert_eq!(route.text(), text.replace(from, to));
+    }
+}
+
+/// S9f: guard: under the standard posture the save S9d refuses goes through.
+#[cfg(feature = "firewall")]
+#[tokio::test]
+async fn s9f_ssrf_off_saves_under_the_standard_posture() {
+    let route = Route::new(&under("standard", true)).await;
+    let fields = json!([set("security.ssrf_protection", &json!(false))]);
+    let (status, body) = route.save(fields).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(route.text(), under("standard", false));
+}
+
 /// S9b: red oracle is invalid for malformed config, separately from post-write Internal (S5).
 #[tokio::test]
 async fn s9b_invalid_config() {
