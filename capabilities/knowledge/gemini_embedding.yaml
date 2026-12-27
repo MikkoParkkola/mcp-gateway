@@ -1,4 +1,4 @@
-sha256: cd5de3bc466fbbb3fcb98aa6f0822b1fd2aeb0b592c529739f0d86c459226bbe
+sha256: f0cedc2308849150bbbe2881cada6d6b8a3f70d0527bac173bfd7cec1f577f1c
 fulcrum: "1.0"
 name: gemini_embedding
 description: >
@@ -13,28 +13,15 @@ schema:
     properties:
       content:
         type: string
-        description: "Text content to embed"
-      task_type:
-        type: string
-        description: "Embedding task type"
-        enum:
-          - SEMANTIC_SIMILARITY
-          - CLASSIFICATION
-          - CLUSTERING
-          - RETRIEVAL_DOCUMENT
-          - RETRIEVAL_QUERY
-          - CODE_RETRIEVAL_QUERY
-          - QUESTION_ANSWERING
-          - FACT_VERIFICATION
-        default: SEMANTIC_SIMILARITY
+        description: >-
+          Text to embed. The model reads the task from the text itself. For search, write
+          the query as "task: search result | query: ..." and each document as
+          "title: ... | text: ..." (title: none when it has none).
       output_dimensionality:
         type: integer
         description: "Output vector dimensions (Matryoshka)"
         enum: [768, 1536, 3072]
         default: 3072
-      title:
-        type: string
-        description: "Optional title for RETRIEVAL_DOCUMENT task type"
     required:
       - content
   output:
@@ -56,24 +43,21 @@ providers:
     timeout: 15
     config:
       base_url: https://generativelanguage.googleapis.com
-      path: "/v1beta/models/gemini-embedding-2-preview:embedContent"
+      path: "/v1beta/models/gemini-embedding-2:embedContent"
       method: POST
       headers:
         Content-Type: "application/json"
-      params:
-        key: "{env.GEMINI_API_KEY}"
       body:
         content:
           parts:
             - text: "{content}"
-        taskType: "{task_type}"
         outputDimensionality: "{output_dimensionality}"
 
 auth:
   required: true
   type: api_key
   key: "env:GEMINI_API_KEY"
-  description: "Get free API key at https://ai.google.dev (1,500 requests/day free tier)"
+  description: "Get an API key at https://ai.google.dev"
   param: key
 
 cache:

@@ -21,8 +21,11 @@ schema:
     required:
       - number
   output:
-    type: string
-    description: The fact about the number
+    type: object
+    properties:
+      answer:
+        type: string
+        description: The fact about the number
 
 providers:
   primary:
@@ -35,6 +38,7 @@ providers:
       method: GET
       headers:
         Accept: "text/plain"
+      response_format: text
 
 cache:
   strategy: exact

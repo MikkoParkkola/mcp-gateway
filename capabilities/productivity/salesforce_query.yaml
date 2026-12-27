@@ -1,4 +1,4 @@
-sha256: 345064ac364f801544b5002348134629e04e9bcd23b9fa1b7709fcfb8148f8db
+sha256: f3ec75b8fea07d959e79c129befd1f2218a393ac7afedf08525ca5de178f1a9a
 fulcrum: "1.0"
 name: salesforce_query
 description: Execute a Salesforce SOQL query to retrieve CRM records
@@ -58,7 +58,7 @@ auth:
   required: true
   type: bearer
   key: env:SF_ACCESS_TOKEN
-  description: "Obtain an access token via Salesforce OAuth flow or Connected App. Also set SF_INSTANCE_URL env var to your Salesforce instance URL."
+  description: "Obtain an access token via Salesforce OAuth flow or Connected App. Set base_url in this file to your Salesforce address, then run `mcp-gateway cap pin` on the file."
   header: Authorization
   prefix: Bearer
 

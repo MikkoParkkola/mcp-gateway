@@ -1,7 +1,7 @@
-sha256: 500e7556250cdc3c159e3044a863c7d3447168cff7ab6f8ab5d66ec98212336e
+sha256: aa87e037ce38b06108d805bb93416203bade6933d7e778422c84a37aa29957d9
 fulcrum: "1.0"
 name: drive_download
-description: Download file content from Google Drive by file ID
+description: Download a file stored in Google Drive by its ID, as base64. Google Docs, Sheets and Slides have no stored file and cannot be downloaded this way.
 
 schema:
   input:
@@ -10,28 +10,19 @@ schema:
       file_id:
         type: string
         description: Google Drive file ID
-      format:
-        type: string
-        enum: [text, json, binary, base64]
-        description: "Output format (default: text for docs, binary for others)"
     required: [file_id]
   output:
     type: object
     properties:
-      file_id:
+      data:
         type: string
-      name:
-        type: string
-        description: File name
+        description: File content, base64 encoded
       mime_type:
         type: string
         description: MIME type of the file
       size:
         type: integer
         description: File size in bytes
-      content:
-        type: string
-        description: File content (text or base64 encoded)
 
 providers:
   primary:
@@ -44,9 +35,9 @@ providers:
       method: GET
       headers:
         Authorization: "Bearer {access_token}"
-        Accept: "application/json"
       params:
         alt: "media"
+      response_format: binary
 
 cache:
   strategy: exact

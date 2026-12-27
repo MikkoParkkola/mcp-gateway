@@ -386,6 +386,34 @@ fn linear_search_issues_sends_the_page() {
 }
 
 #[test]
+fn stripe_list_charges_sends_the_creation_range() {
+    let cap = shipped("capabilities/finance/stripe_list_charges.yaml");
+    let (_, query, _) = rendered(&cap, &json!({ "created_gte": 1, "created_lte": 2 }));
+    assert_eq!(
+        query,
+        pairs(&[("created[gte]", "1"), ("created[lte]", "2")])
+    );
+}
+
+#[test]
+fn jira_search_sends_the_fields_and_the_page() {
+    let cap = shipped("capabilities/productivity/jira_search.yaml");
+    let args = json!({
+        "jql": "project = A", "maxResults": 5, "nextPageToken": "n", "fields": ["summary"]
+    });
+    let (url, _, body) = rendered(&cap, &args);
+    assert!(url.ends_with("/rest/api/3/search/jql"), "{url}");
+    assert_eq!(body, args);
+    assert_eq!(
+        rendered(&cap, &json!({ "jql": "project = A" })).2,
+        json!({
+            "jql": "project = A", "maxResults": 20,
+            "fields": ["summary", "status", "assignee", "priority", "created"]
+        })
+    );
+}
+
+#[test]
 fn ecb_exchange_rates_asks_for_the_currency_and_the_day() {
     let cap = shipped("capabilities/finance/ecb_exchange_rates.yaml");
     let base = "https://data-api.ecb.europa.eu/service/data/EXR";

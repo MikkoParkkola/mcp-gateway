@@ -27,9 +27,6 @@ schema:
         minimum: 1
         maximum: 16
         description: "Number of forecast days (1-16; Open-Meteo sends 7 when left out)"
-      hourly:
-        type: boolean
-        description: "Include hourly forecast (default: false)"
     required: [latitude, longitude]
   output:
     type: object
