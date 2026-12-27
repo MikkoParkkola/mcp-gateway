@@ -19,7 +19,8 @@ enum Class {
     Streamed,
     /// Read whole, the default path.
     Buffered,
-    /// Set on a request the gateway sends itself, not on an answer.
+    /// Set on a request the gateway sends itself, or bytes read from a
+    /// request or a file: not on an answer.
     NotAnAnswer,
     /// Served outside /ui/api, which the api command refuses to reach.
     OutsideUiApi,
@@ -30,8 +31,20 @@ enum Class {
 const SITES: &[(&str, &str, Class, usize)] = &[
     (
         "src/gateway/ui/activity/export.rs",
-        "-> Vec<u8>",
+        "-> Result<Vec<u8>",
         Class::Streamed,
+        1,
+    ),
+    (
+        "src/gateway/ui/activity/forward_scan.rs",
+        "-> io::Result<Vec<u8>",
+        Class::NotAnAnswer,
+        1,
+    ),
+    (
+        "src/gateway/ui/activity/key_lookup.rs",
+        "-> Result<Bytes",
+        Class::NotAnAnswer,
         1,
     ),
     (
@@ -162,10 +175,11 @@ fn every_ui_answer_type_is_classified() {
     .expect("pattern");
     let body = regex::Regex::new(r"\bBody::(from_stream|from|new)\s*\(").expect("pattern");
     // A response spelled without a content type or a Body: an HTML page, an
-    // event-stream or response builder, bytes built or returned. No word
+    // event-stream or response builder, bytes built or returned, also inside a
+    // `Result`. No word
     // boundary after `Vec<u8>`: none follows `>`.
     let raw = regex::Regex::new(
-        r"\b(Html|Sse::new|Response::builder|Bytes::from(?:_static)?)\s*\(|(->\s*(?:Vec<u8>|(?:axum::body::|bytes::)?Bytes\b))",
+        r"\b(Html|Sse::new|Response::builder|Bytes::from(?:_static)?)\s*\(|(->\s*(?:(?:[a-z_]+::)*Result<\s*)?(?:Vec<u8>|(?:axum::body::|bytes::)?Bytes\b))",
     )
     .expect("pattern");
     let sources = sources();

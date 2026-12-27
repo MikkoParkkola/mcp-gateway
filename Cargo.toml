@@ -218,6 +218,9 @@ hmac = "0.13"
 hkdf = "0.13"
 hex = "0.4"
 ring = "0.17"
+# ML-DSA-65 (FIPS 204) signatures, which ring does not have. Already compiled
+# for rustls and jsonwebtoken; promoted to direct, no new crate.
+aws-lc-rs = "1.18.1"
 # Key Server: OIDC JWT verification
 # aws_lc_rs backend avoids the rsa crate (RUSTSEC-2023-0071 Marvin Attack)
 jsonwebtoken = { version = "11.0", features = ["use_pem", "aws_lc_rs"] }
@@ -304,8 +307,9 @@ nix = { version = "0.31", default-features = false, features = ["net"] }
 # namespaces; the gateway's own helper mounts the private root and drops its
 # privileges (rustix `mount` and `thread`, safe calls), then installs a seccomp
 # filter: seccompiler's `apply_filter` and `BpfProgram` are safe (source read
-# at =0.5.0). libc is already in the lock file; only its syscall numbers and
-# errno constants are used.
+# at =0.5.0). libc is already in the lock file; its syscall numbers and errno
+# constants are used, and one call: the helper's `close_range` of inherited
+# descriptors (`src/preview_sandbox/linux/close_range.rs`).
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1.1", features = ["fs", "process", "mount", "thread", "time"] }
 seccompiler = "=0.5.0"

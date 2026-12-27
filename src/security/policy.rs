@@ -50,7 +50,8 @@ pub struct ToolPolicyConfig {
     /// Exact names or a trailing `prefix*`; any other `*` is refused at load
     /// (MIK-8298).
     pub allow: Vec<String>,
-    /// Explicit deny list.
+    /// Explicit deny list. Each entry also holds for the other spellings of
+    /// the names it matches (`write_file` for `writeFile`).
     /// Exact names or a trailing `prefix*`; any other `*` is refused at load
     /// (MIK-8298).
     pub deny: Vec<String>,
@@ -107,6 +108,9 @@ pub struct ToolPolicy {
     deny_exact: HashSet<String>,
     /// Deny prefix patterns (from `pattern*` entries).
     deny_prefixes: Vec<String>,
+    /// Every deny entry as written, configured before built-in: what the
+    /// other spellings of a name are matched against.
+    denies: Vec<(List, String)>,
     /// Whether an exact entry holds a `:`, so may be a `server:tool`; without
     /// one no lookup needs the joined name.
     exact_joined: bool,
@@ -217,9 +221,16 @@ impl ToolPolicy {
             }
         }
 
+        let configured = config.deny.iter().map(|p| (List::Deny, p.clone()));
+        let builtin = DEFAULT_DENIED_PATTERNS
+            .iter()
+            .filter(|_| config.use_default_deny)
+            .map(|p| (List::BuiltinDeny, (*p).to_string()));
+
         Self {
             enabled: config.enabled,
             default_action: config.default_action,
+            denies: configured.chain(builtin).collect(),
             exact_joined: allow_exact
                 .iter()
                 .chain(&deny_exact)
@@ -307,7 +318,6 @@ impl ToolPolicy {
     /// `deny` or `builtin_deny`), as written in the config. `None` on a policy
     /// compiled without a key, and for an entry this policy does not hold (a
     /// built-in deny while `use_default_deny` is off).
-    #[cfg(feature = "webui")]
     pub(crate) fn entry_id(
         &self,
         list: &str,
@@ -350,8 +360,19 @@ impl ToolPolicy {
         if self.listed(&self.allow_exact, &self.allow_prefixes, &name) {
             return Ok(self.deciding(List::Allow, &name));
         }
-        // Check deny list: a configured deny is named over a builtin one.
-        if self.listed(&self.deny_exact, &self.deny_prefixes, &name) {
+        // Check deny list: a configured deny is named over a builtin one, and
+        // an entry matching the name as written over one matching another
+        // spelling of it.
+        let denied = if self.listed(&self.deny_exact, &self.deny_prefixes, &name) {
+            Some(
+                self.deciding(List::Deny, &name)
+                    .or_else(|| self.deciding(List::BuiltinDeny, &name)),
+            )
+        } else {
+            self.respelled_deny(&name)
+                .map(|(list, pattern)| self.entry_id(list.name(), pattern))
+        };
+        if let Some(id) = denied {
             if self.log_denied {
                 tracing::warn!(
                     server = server,
@@ -359,9 +380,6 @@ impl ToolPolicy {
                     "Tool invocation denied by policy"
                 );
             }
-            let id = self
-                .deciding(List::Deny, &name)
-                .or_else(|| self.deciding(List::BuiltinDeny, &name));
             return Err((
                 Error::Protocol(format!(
                     "Tool '{tool}' on server '{server}' is blocked by security policy"
@@ -388,6 +406,20 @@ impl ToolPolicy {
                 ))
             }
         }
+    }
+
+    /// The deny entry that names `tool` in another spelling, ranked as
+    /// [`Self::deciding`] ranks them.
+    fn respelled_deny(&self, tool: &QualifiedTool<'_>) -> Option<(List, &str)> {
+        self.denies
+            .iter()
+            .filter(|(_, pattern)| tool.respelled_as(pattern))
+            .min_by_key(|(list, pattern)| {
+                let prefix = pattern.ends_with('*');
+                let longest = prefix.then_some(std::cmp::Reverse(pattern.len()));
+                (*list == List::BuiltinDeny, longest)
+            })
+            .map(|(list, pattern)| (*list, pattern.as_str()))
     }
 
     /// Whether one of this policy's lists holds `tool`, alone or joined.

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! AWS secret-key rule, plain-text forms (MIK-11418.AWSSK.1, .2, .4). The rule
 //! reads text as text and handles no escapes; assignment text inside a JSON
-//! string literal is out of scope and pinned in `redactor_awssk_limits_tests`.
+//! string literal has its rows in `redactor_quoted_tests`.
 //! A name matches when it is a listed alias, or ends in one right after a
 //! character that is not an ASCII letter or digit; a letter or digit glued in
 //! front does not match. The alias is followed by the sign, or by the name's
