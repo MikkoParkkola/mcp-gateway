@@ -699,6 +699,7 @@ Caddy auto-provisions TLS via Let's Encrypt. `flush_interval -1` disables buffer
 # /etc/systemd/system/mcp-gateway.service
 [Unit]
 Description=MCP Gateway
+Documentation=https://github.com/MikkoParkkola/mcp-gateway
 After=network-online.target
 Wants=network-online.target
 
@@ -706,14 +707,30 @@ Wants=network-online.target
 Type=simple
 User=mcp-gateway
 Group=mcp-gateway
-ExecStart=/usr/local/bin/mcp-gateway --config /etc/mcp-gateway/gateway.yaml
+WorkingDirectory=/etc/mcp-gateway
+# Loopback only, whatever gateway.yaml's server.host says; the env overlay
+# overrides the config file.
+Environment=MCP_GATEWAY_SERVER__HOST=127.0.0.1
+ExecStart=/usr/local/bin/mcp-gateway --config /etc/mcp-gateway/gateway.yaml --port 39400
 Restart=on-failure
 RestartSec=5s
+# The gateway's stop takes at most its stop timeout (30 s by default) from the
+# signal; keep this at least that + 1 s (docs/DEPLOYMENT.md, Stop grace).
 TimeoutStopSec=31s
+# SIGTERM to the gateway only: it closes its stdio backends' stdin and stops them
+# in order. The default (control-group) signals every backend at once. At the
+# timeout systemd still SIGKILLs every process left in the unit.
 KillMode=mixed
 Environment=MCP_GATEWAY_LOG_LEVEL=info
 Environment=MCP_GATEWAY_LOG_FORMAT=json
 EnvironmentFile=-/etc/mcp-gateway/env
+# The only folder the service keeps data in: /var/lib/mcp-gateway, also its user's
+# home (state in .mcp-gateway there). Its temporary folders are private, not kept.
+StateDirectory=mcp-gateway
+StateDirectoryMode=0700
+# The governance store defaults to a folder beside the config, which is read-only
+# here. This overrides control_plane.store_dir in gateway.yaml.
+Environment=MCP_GATEWAY_CONTROL_PLANE__STORE_DIR=/var/lib/mcp-gateway/control-plane
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
@@ -726,15 +743,103 @@ MemoryMax=1G
 WantedBy=multi-user.target
 ```
 
+The same unit is in
+[`deploy/single-node/mcp-gateway.service`](../deploy/single-node/mcp-gateway.service).
+Three of its settings override `gateway.yaml`, so check them before you install the unit:
+
+- **Address:** the gateway answers on this machine only. To listen on a network address, change
+  `MCP_GATEWAY_SERVER__HOST`. The same variable in `/etc/mcp-gateway/env` wins over the unit's
+  line, so check that file too.
+- **Port:** 39400. For another one, change `--port` in `ExecStart`.
+- **Governance store:** `/var/lib/mcp-gateway/control-plane`. If you already have a store, keep
+  this line and [copy the store there](#data-from-an-earlier-setup).
+
+If the gateway has run on this machine before, stop it, leave out the last line
+(`enable --now`), do [Data from an earlier setup](#data-from-an-earlier-setup), then start it.
+
 ```bash
-sudo useradd -r -s /usr/sbin/nologin mcp-gateway
+sudo useradd -r -d /var/lib/mcp-gateway -s /usr/sbin/nologin mcp-gateway
 sudo cp target/release/mcp-gateway /usr/local/bin/
-sudo mkdir -p /etc/mcp-gateway
-# Owner-only: the gateway refuses a config other users can read.
-sudo install -m 600 gateway.yaml /etc/mcp-gateway/gateway.yaml
-sudo chown -R mcp-gateway:mcp-gateway /etc/mcp-gateway
+sudo install -d -m 700 -o mcp-gateway -g mcp-gateway /etc/mcp-gateway /var/lib/mcp-gateway
+# As the service user, so that it can read the config and the admin token file.
+sudo -H -u mcp-gateway /usr/local/bin/mcp-gateway init --profile local \
+  --output /etc/mcp-gateway/gateway.yaml
+sudo cp deploy/single-node/mcp-gateway.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now mcp-gateway
+```
+
+Run commands by hand as the service account, not as root.
+
+Commands that change the config, such as `init` and `add`, leave a lock file beside it,
+`.gateway.yaml.lock`. You can leave it there. The unit gives the service no write access to
+`/etc/mcp-gateway`, and the gateway starts, restarts and reloads with that file in place.
+
+To use a `gateway.yaml` you already have, skip `init` and copy the file with its token file and
+`capabilities/`. `init` writes the token's full path into the config, so the copy must name the
+new place: see
+[Single-Node Deployment Templates](../deploy/single-node/README.md).
+
+The gateway keeps its OAuth tokens, tasks and cost records under the service user's
+home folder. Everything else that lasts is read-only to the service, so that home must be
+the `StateDirectory`, `/var/lib/mcp-gateway`.
+
+The default `capabilities/` folder is relative to the working directory, so the unit sets
+`WorkingDirectory=/etc/mcp-gateway` and the folder goes there.
+
+### Data from an earlier setup
+
+Did you run the gateway with a changed unit, or by hand? Then copy its data before the first
+start with this unit, and before you move the user's home.
+
+Stop the old gateway the way you started it: `sudo systemctl stop mcp-gateway`, or end your own
+process. It has ended when `pgrep -x mcp-gateway` prints nothing.
+
+The old governance store is in the first of these places that applies:
+
+1. the folder set by `control_plane.store_dir`;
+2. beside the config, named after it: `gateway.yaml` gives `gateway-control-plane`;
+3. without a config file, `~/.mcp-gateway/control-plane` of the user who ran the gateway.
+
+The commands below use the second place, so put in yours if it differs. The rest is in
+`.mcp-gateway` in the home of the user who ran the gateway. A store folder set in
+`/etc/mcp-gateway/env` wins over the unit, so remove it there. Leave out the copy of a folder
+you don't have:
+
+```bash
+sudo install -d -m 700 -o mcp-gateway -g mcp-gateway /var/lib/mcp-gateway
+# The governance store, from beside the config.
+if sudo test -e /var/lib/mcp-gateway/control-plane; then
+  echo "Not copied: /var/lib/mcp-gateway/control-plane already exists"
+else
+  sudo cp -a /etc/mcp-gateway/gateway-control-plane /var/lib/mcp-gateway/control-plane
+fi
+# Sign-ins, tasks and cost records, from the service user's old home.
+if sudo test -e /var/lib/mcp-gateway/.mcp-gateway; then
+  echo "Not copied: /var/lib/mcp-gateway/.mcp-gateway already exists"
+else
+  sudo cp -a ~mcp-gateway/.mcp-gateway /var/lib/mcp-gateway/.mcp-gateway
+fi
+sudo chown -R mcp-gateway:mcp-gateway /var/lib/mcp-gateway
+```
+
+If a folder already exists on the first run, the new service has already saved data there. Keep
+both folders and do not merge them.
+
+If the `mcp-gateway` user existed before, move its home while the service is stopped:
+
+```bash
+sudo usermod -d /var/lib/mcp-gateway mcp-gateway
+sudo systemctl daemon-reload
+```
+
+Then start the service and compare the oldest audit entry in the old store and the new one. The
+two lines must be the same:
+
+```bash
+sudo systemctl enable --now mcp-gateway
+sudo head -q -n 1 /etc/mcp-gateway/gateway-control-plane/audit.jsonl \
+  /var/lib/mcp-gateway/control-plane/audit.jsonl
 ```
 
 ## macOS launchd

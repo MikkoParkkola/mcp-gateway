@@ -264,6 +264,9 @@ when the document is invalid.
 
 - Each receipt and each export grows by about 4.5 KB. A client that passes
   receipt metadata on to a model pays for it in tokens.
+- The gateway makes the extra signature before it sends the answer, so the
+  caller waits for it once per sealed receipt. In a chain or playbook, every
+  sealed step adds its own.
 - If the library returns an error while making the ML-DSA-65 signature, the
   receipt goes out without `public_signature` and an export request fails with
   status 500. The gateway never falls back to the Ed25519 signature alone. If

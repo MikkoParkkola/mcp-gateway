@@ -651,7 +651,7 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
   - `mcp_auth_failures_total{kind}`: `missing_credential`, `invalid_credential`,
     `expired_api_key`, `session_expired`, `bootstrap_refused`,
     `token_exchange_denied`, `token_exchange_invalid`, `too_many_failures`
-    (429 without a check: ten different wrong credentials came from that
+    (refused without a check: ten different wrong credentials came from that
     address within a minute).
   - `mcp_authz_denials_total{route, reason}`: route `meta`, `direct`, `admin`,
     `ui` or `control_plane`; reason `backend_scope`, `account_not_usable`,

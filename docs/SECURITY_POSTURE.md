@@ -89,7 +89,9 @@ ECDSA), on every connection.
 | Stored account tokens | AES-256-GCM | Yes |
 | Agent tokens signed with a shared secret | HS256 | Yes, with a random secret of 32 bytes or more |
 | Agent tokens signed with a key pair | RS256 | No. The gateway warns when it accepts one; use HS256 |
-| Public signature on receipts, Activity exports, signature chain, remote backend provenance | Ed25519 | No |
+| Public signature on receipts and Activity exports, with a 64-byte signing seed | Ed25519 and ML-DSA-65 | Yes, for a verifier whose trust entry holds both keys, because it then requires both signatures. See [Post-quantum signature](provenance-public-key.md#post-quantum-signature) |
+| The same signature with a 32-byte seed | Ed25519 | No |
+| Signature chain, remote backend provenance | Ed25519 | No |
 | Identity assertions the gateway sends to backends, and the client assertion (`private_key_jwt`) it signs for token exchange | ES256 | No |
 | Sign-in tokens from an identity provider | RSA or ECDSA, chosen by the provider | No |
 | Certificates from `mcp-gateway tls` | ECDSA P-384 | No |
@@ -106,8 +108,12 @@ ECDSA), on every connection.
 - **Configured backend URLs are trusted.** The SSRF guard does not re-check URLs you put in
   `backends:` unless you set `security.trust_configured_backends: false` or use the hardened
   posture.
-- **Failed logins are not throttled.** Rate limits and circuit breakers apply only after a
-  token authenticates.
+- **Failed logins are limited per address, not in total.** Ten different wrong credentials within
+  a minute block new logins from that address, normally until the minute ends; one IPv6 /64
+  network counts as one address. A credential already accepted from that address keeps working
+  during a block. A block can end sooner when more than 4,096 addresses fail at once, and a
+  company token already being checked can still get in. Someone with many addresses gets that
+  many tries from each, so use long random keys.
 - **Legacy HTTP clients skip destructive confirmation** when they cannot answer it. They get a
   warning instead.
 - **A stdio caller is always admin**, because it started the gateway process itself.

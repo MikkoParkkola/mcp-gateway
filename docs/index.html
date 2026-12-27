@@ -58,7 +58,7 @@
 
   <section id="who">
     <h2>Who it is for</h2>
-    <ul class="lines">
+    <ul class="lines" role="list">
       <li><strong>You use more than one AI client.</strong> Set up each server once, in the gateway, instead of once per client.</li>
       <li><strong>You have more tools than fit in the context.</strong> The space their definitions take stays the same when you add more.</li>
       <li><strong>You share tools with a team.</strong> Decide in one place who can reach which server. You can also keep a record of the calls.</li>
@@ -185,7 +185,7 @@ mcp-gateway doctor   # in a second terminal, while serve runs</code></pre>
 
   <section id="faq">
     <h2>Questions</h2>
-    <details><summary>What does it cost?</summary><p>Nothing for permitted noncommercial and nonprofit use. Other commercial use needs a paid license. See <a href="#license">License</a>.</p></details>
+    <details><summary>What does it cost?</summary><p>Nothing for permitted noncommercial and nonprofit use. Commercial use outside those permissions needs a paid license. See <a href="#license">License</a>.</p></details>
     <details><summary>Will it make my tasks cheaper?</summary><p>It makes the tool definitions in each request smaller. That is not the same as a cheaper task: in a small measured test of the same search-then-call pattern, all 8 comparisons used more input tokens, because the search step costs tokens too. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/BENCHMARKS.md">Benchmarks</a></p></details>
     <details><summary>Which clients work with it?</summary><p>Any client that speaks MCP over stdio or streamable HTTP can be pointed at it. The gateway writes the settings for Claude Code, Claude Desktop, Cursor, VS Code Copilot, Windsurf, Cline and Zed. Claude Code is the only client verified against 4.0 so far. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/CLIENTS.md">Supported clients</a></p></details>
     <details><summary>Does it run on Windows, macOS and Linux?</summary><p>Yes. Each release has files for Windows (x64), macOS (Apple silicon and Intel) and Linux (x64 and ARM). A few features need macOS or Linux. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/CONTRIBUTING.md#windows-test-coverage">Windows limits</a></p></details>
