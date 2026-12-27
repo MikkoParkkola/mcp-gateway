@@ -30,7 +30,7 @@ fn trust(s: &ProvenancePublicSigner) -> TrustSet {
 }
 
 /// A signed log of `n` calls written by the real logger.
-fn log(dir: &tempfile::TempDir, n: usize) -> std::path::PathBuf {
+pub(super) fn log(dir: &tempfile::TempDir, n: usize) -> std::path::PathBuf {
     let path = dir.path().join("inv.jsonl");
     let l = TransparencyLogger::open(Arc::new(TransparencyLogConfig {
         enabled: true,
@@ -54,7 +54,7 @@ fn log(dir: &tempfile::TempDir, n: usize) -> std::path::PathBuf {
     path
 }
 
-fn all(path: &Path, caps: Caps, size: fn(&Value) -> usize) -> Collected {
+pub(super) fn all(path: &Path, caps: Caps, size: fn(&Value) -> usize) -> Collected {
     collect(
         path,
         None,
@@ -68,7 +68,7 @@ fn all(path: &Path, caps: Caps, size: fn(&Value) -> usize) -> Collected {
 }
 
 fn bundle(path: &Path) -> Vec<u8> {
-    ndjson(&all(path, CAPS, ndjson_size), json!({}), &signer())
+    ndjson(&all(path, CAPS, ndjson_size), json!({}), &signer()).unwrap()
 }
 
 #[cfg(tp5)]
@@ -207,7 +207,7 @@ fn e4_tampered_rows_are_marked_and_counted() {
     assert_eq!(mark("edited"), Some(json!("hash_failed")));
     assert_eq!(mark("rehashed"), Some(json!("sig_failed")));
     assert_eq!(mark("tool_2"), None);
-    let out = String::from_utf8(ndjson(&c, json!({}), &signer())).unwrap();
+    let out = String::from_utf8(ndjson(&c, json!({}), &signer()).unwrap()).unwrap();
     let manifest: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
     assert_eq!(manifest["integrity_failed"], 2);
 }
@@ -370,7 +370,7 @@ fn manifest_counters_are_per_source_log() {
         ndjson_size,
     )
     .unwrap();
-    let out = String::from_utf8(ndjson(&c, json!({}), &signer())).unwrap();
+    let out = String::from_utf8(ndjson(&c, json!({}), &signer()).unwrap()).unwrap();
     let manifest: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
     assert_eq!(manifest["counters"]["governance"], json!([41, 42]));
     let inv_range = manifest["counters"]["invocation"].as_array().unwrap();
@@ -416,7 +416,8 @@ fn c4a_the_export_carries_declined() {
     assert_eq!(lines[header].split(',').nth(4), Some("outcome"));
     let config = lines.iter().find(|l| l.contains("mutate_grant")).unwrap();
     assert_eq!(config.split(',').nth(4), Some("declined"), "{config}");
-    let bundle = String::from_utf8(ndjson(&collected(ndjson_size), json!({}), &signer())).unwrap();
+    let bundle =
+        String::from_utf8(ndjson(&collected(ndjson_size), json!({}), &signer()).unwrap()).unwrap();
     let config: Value = bundle
         .lines()
         .map(|l| serde_json::from_str::<Value>(l).unwrap())
@@ -534,7 +535,7 @@ fn an_unreadable_line_is_counted_in_the_signed_manifest() {
     std::fs::write(&path, text).unwrap();
     let c = all(&path, CAPS, ndjson_size);
     assert_eq!(c.unreadable, 1);
-    let out = String::from_utf8(ndjson(&c, json!({}), &signer())).unwrap();
+    let out = String::from_utf8(ndjson(&c, json!({}), &signer()).unwrap()).unwrap();
     let manifest: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
     assert_eq!(manifest["unreadable"], 1);
 }
@@ -553,7 +554,7 @@ fn the_whole_download_stays_within_the_byte_cap() {
         },
         ndjson_size,
     );
-    let out = ndjson(&c, json!({}), &signer());
+    let out = ndjson(&c, json!({}), &signer()).unwrap();
     let manifest_len = out
         .split(|b| *b == b'\n')
         .rev()

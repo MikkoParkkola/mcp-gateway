@@ -26,7 +26,9 @@ GATEWAY_PROVENANCE_SIGNING_SEED=<base64 of 32 random bytes>
 GATEWAY_PROVENANCE_KEY_ID=prov-2026-10
 ```
 
-The seed is STANDARD base64 of exactly 32 bytes. The key id is required when
+The seed is STANDARD base64 of 32 bytes, or of 64 bytes to add the
+[post-quantum signature](#post-quantum-signature); any other length refuses
+startup. The key id is required when
 the seed is set, is 1-64 bytes of `0x21..=0x7E`, and must name neither the
 attestation key id nor its `bnaut/` form. A malformed seed or key id refuses
 startup with a value-free error. Unset or blank means no public signature,
@@ -60,10 +62,12 @@ given; it never re-canonicalizes.
    `kid` (`duplicate_member` for a duplicate member at any depth).
 2. Key selection by `kid` (`unknown_kid`).
 3. The Ed25519 check over the tag plus the payload bytes (`bad_signature`).
-4. Profile: `v` is 1 and `alg` is `EdDSA` (`bad_profile`), and the outer
+4. The suite and the second signature, as the trust entry requires: see
+   [What a verifier checks](#what-a-verifier-checks).
+5. Profile: `v` is 1 and `alg` is `EdDSA` (`bad_profile`), and the outer
    `receipt` is JSON-equal to the payload `receipt`
    (`outer_receipt_mismatch`).
-5. Result binding: a null digest is `UNBOUND`; a given result is recomputed
+6. Result binding: a null digest is `UNBOUND`; a given result is recomputed
    and a mismatch is `result_mismatch`; a given result that is unhashable
    while the digest is non-null is `result_unhashable`; equal is `BOUND`;
    no result is `SIGNATURE-ONLY`.
@@ -174,7 +178,105 @@ seed and kid and restart, have verifiers trust both kids (the `--trust`
 file accepts a `{"keys":[...]}` set) until the old receipts' retention
 ends, then drop the old kid.
 
+## Post-quantum signature
+
+A large quantum computer could compute an Ed25519 private key from its public
+key. With a 64-byte seed the gateway also signs every receipt and every
+Activity export with ML-DSA-65 (FIPS 204), which is designed to withstand
+that. A forger then has to break both.
+
+### Turning it on
+
+1. Upgrade every verifier first. An older `provenance verify` or
+   `audit verify --export` checks only the Ed25519 signature.
+2. Make a new seed. The first 32 bytes are the Ed25519 seed, the last 32 the
+   ML-DSA-65 seed. Never build it from a seed that is already in use, and give
+   it a key id that was never used before:
+
+   ```bash
+   openssl rand -base64 64 | tr -d '\n'
+   ```
+
+3. Set both variables where you run the next command, but do not restart the
+   gateway yet, and export the public keys. The `jwk` now has a third key
+   member, `ml_dsa_65`, and the output a second fingerprint:
+
+   ```bash
+   mcp-gateway provenance public-key
+   # {"jwk":{...,"kid":"prov-2027-01","ml_dsa_65":"...","x":"..."},"ml_dsa_65_sha256":"...","thumbprint":"..."}
+   ```
+
+4. Send the `jwk` to the verifiers. Each one adds it to its trust file, prints
+   the fingerprints of that file and compares both with yours over another
+   channel, such as a phone call. `thumbprint` does not cover the ML-DSA-65
+   key, so comparing it alone is not enough:
+
+   ```bash
+   mcp-gateway provenance public-key --trust trust.json
+   # {"keys":[{"kid":"prov-2027-01","ml_dsa_65_sha256":"...","thumbprint":"..."}]}
+   ```
+
+5. Restart the gateway.
+6. Remove the old Ed25519-only entry from the trust files as soon as nobody
+   needs to check documents signed with it. While a verifier trusts that entry,
+   whoever breaks its Ed25519 key can still forge documents under its key id.
+
+To go back, restore the old seed and the old key id together. A gateway version
+from before this feature refuses to start with a 64-byte seed.
+
+The gateway refuses a seed whose two halves are the same, because the two keys
+must not depend on each other.
+
+### What is signed
+
+- Receipt: the payload gains the member `suite` with the value
+  `Ed25519+ML-DSA-65`; `v` and `alg` keep their values. `sig_ml_dsa_65` stands
+  beside `sig` and is base64url without padding of the 3,309-byte signature
+  over `mcp-gateway-provenance-ml-dsa-65-v1\0` followed by the same payload
+  bytes. The context string is empty.
+- Export: the manifest gains `suite` and `public_signature_ml_dsa_65`. ML-DSA-65
+  signs the manifest without either signature, after the tag
+  `mcp-gateway-activity-export-ml-dsa-65-v1\0`. Ed25519 then signs the manifest
+  including the ML-DSA-65 signature.
+
+The key id and the suite are therefore inside the bytes both signatures cover.
+
+### What a verifier checks
+
+The trust entry decides, never the document. An entry with `ml_dsa_65` accepts
+only documents that name the suite and carry both valid signatures. An entry
+without it accepts only documents without a suite and without a second
+signature.
+
+| Reason | Meaning |
+| --- | --- |
+| `bad_signature` | the Ed25519 signature is wrong |
+| `suite_mismatch` | the suite in the document does not fit the keys in the trust entry |
+| `missing_ml_dsa_65` | the entry requires the second signature and it is absent |
+| `bad_ml_dsa_65_signature` | the second signature is malformed or wrong |
+| `trust_bad_ml_dsa_65` | an `ml_dsa_65` member in the trust file is not a valid key; the whole file is refused |
+
+A valid document signed with both prints ` suite=Ed25519+ML-DSA-65` after the
+key id. `--json` always has `suite`: `Ed25519`, `Ed25519+ML-DSA-65`, or null
+when the document is invalid.
+
+### Limits
+
+- Each receipt and each export grows by about 4.5 KB. A client that passes
+  receipt metadata on to a model pays for it in tokens.
+- If the library returns an error while making the ML-DSA-65 signature, the
+  receipt goes out without `public_signature` and an export request fails with
+  status 500. The gateway never falls back to the Ed25519 signature alone. If
+  the operating system's random source itself fails, the process ends.
+- The HMAC seal and connections to the gateway are not changed by this setting.
+
 ## Reference verifier (Python, documentation only)
+
+This sketch checks the Ed25519 signature only. It therefore refuses with
+`needs_ml_dsa_65_check` when the trust entry has `ml_dsa_65`, or when the
+receipt names a suite or carries `sig_ml_dsa_65`. To accept those receipts,
+replace the refusal with the checks in
+[What a verifier checks](#what-a-verifier-checks).
 
 ```python
 import base64, hashlib, json
@@ -195,6 +297,8 @@ def verify(jwk: dict, prov: dict, result: dict | None = None) -> dict:
     key = Ed25519PublicKey.from_public_bytes(b64u_no_pad(jwk["x"]))
     key.verify(sig, TAG + payload)
     body = json.loads(payload)
+    if "ml_dsa_65" in jwk or "suite" in body or "sig_ml_dsa_65" in prov["public_signature"]:
+        raise ValueError("needs_ml_dsa_65_check")
     if not (body["v"] == 1 and body["alg"] == "EdDSA"):
         raise ValueError("bad_profile")
     if body["kid"] != jwk["kid"]:
