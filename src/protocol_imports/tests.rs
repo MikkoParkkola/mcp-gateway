@@ -191,6 +191,19 @@ fn graphql_mutation_and_unbounded_query_are_gated() {
     assert_eq!(mutation_yaml["metadata"]["read_only"], json!(false));
 }
 
+/// Valid but for one list of 800,000 tiny objects.
+#[test]
+fn a_postman_collection_made_of_tiny_items_is_refused() {
+    let items = vec![r#"{"":0}"#; 800_000].join(",");
+    let request = r#"{"name":"r","request":{"method":"GET","url":"https://api.example.test/r"}}"#;
+    let collection = format!(r#"{{"info":{{"name":"c"}},"item":[{request}],"x-items":[{items}]}}"#);
+    let refused = ProtocolImportPlanner::new()
+        .plan_postman(&collection)
+        .expect_err("over the budget")
+        .to_string();
+    assert!(refused.contains("640 MiB"), "{refused}");
+}
+
 #[test]
 fn postman_collection_imports_requests_as_disabled_drafts() {
     let collection = r#"{

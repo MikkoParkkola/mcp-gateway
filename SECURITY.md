@@ -85,6 +85,11 @@ and data paths absent or masked), drops every capability, sets resource limits a
 filter, and runs the command with no network. Before the command starts, the package fetch reaches the package
 registries only, through an allowlist proxy the gateway starts for that one preview.
 
+On macOS, Seatbelt (`sandbox-exec`) holds the command instead of namespaces; what it allows and
+what it cannot stop is in
+[ADR-027](docs/adr/ADR-027-preview-sandbox.md#macos-seatbelt-two-profiles-escapees-inherit-no-network).
+Package fetches for previews on macOS run one at a time.
+
 Each preview is bounded. Fetching the package and running the server get 30 seconds together.
 The server's answers may carry at most 4 MiB each and 8 MiB in all. The home is deleted when the
 preview ends, and every package cache lives in it, so nothing persists from one preview to the
@@ -95,7 +100,7 @@ A `uvx` server is not previewed yet: the preview is refused with "uvx previews a
 this build".
 
 Memory is bounded at 4 GiB. On Linux that is a hard per-process limit (`RLIMIT_AS`). macOS
-refuses that limit, so once macOS previews are enabled the bound is kept by polling instead: every
+refuses that limit, so there the bound is kept by polling instead: every
 100 ms the gateway adds up the physical memory of the preview's process group and stops the whole
 group when the total passes 4 GiB. Between two polls a fast allocation can go over the bound
 briefly, and a process that left the preview's process group is not counted.
@@ -109,7 +114,7 @@ ignores that signal, or one that sleeps, keeps running, without network and with
 files, until it is ended (for example with Activity Monitor). Restarting the gateway does not
 promise to find it, and logging out ends it only if macOS ends your processes then.
 
-On macOS, once enabled, the preview's home is a 1 GiB disk image that the gateway attaches for
+On macOS the preview's home is a 1 GiB disk image that the gateway attaches for
 that preview and detaches afterwards; a preview starts only with at least 3 GiB free on the
 volume at that moment. If the gateway itself ends while a preview runs, or a teardown cannot
 finish, the image can stay attached and its folder stays under the preview root. The next gateway
@@ -118,6 +123,28 @@ never forced, and removal only once nothing holds the image. What it cannot clea
 named in a warning. Two kinds of folder are skipped without a warning: one whose lock another
 running gateway, or a detach still under way, holds, and one with no lock file beside it, which
 cannot be told from a folder that is not the gateway's.
+
+Two rare limits on a Mac:
+
+- **macOS can keep the disk image busy.** The gateway tries again for a while, then gives up. If
+  the image could not be set up, the preview is refused with the step that failed. If it could not
+  be put away afterwards, the preview answers with an error saying "the cleanup of its home image
+  was not confirmed", and shows no tools. The image can then stay attached until you
+  restart the gateway and start a preview, which clears it as described above. Until then it
+  takes up some disk space, at most about 1 GiB. The server can still be added without a preview.
+- **A preview can take up to about a minute to end.** Usually it takes a few seconds. When a preview
+  has to be killed, or macOS is slow to let go of its disk image, the answer can come up to 53 seconds
+  after the preview is told to end. After that you get an error saying that it did not finish in time,
+  and the gateway goes on ending it. Until it has ended, a new preview is refused with "a preview is
+  already running".
+
+That disk image is made in the gateway's temporary folder (`TMPDIR`). If this folder lies in a
+place closed to previews, such as anywhere under `/Users`, or in one that every preview may read,
+each command preview is refused with a reason that says so. Start the gateway with `TMPDIR` set to a folder elsewhere to get
+previews; the folder macOS sets by default works.
+
+A previewed package on macOS can read the Mac's host name, which often contains its owner's name.
+With no network while it runs, it can pass the name on only in what the preview shows you.
 
 Hosts that cannot provide it refuse every command preview with the reason; the server can still
 be added without a preview:
@@ -129,10 +156,15 @@ be added without a preview:
   the host's hardening forbids user namespaces, and the gateway does not ask to change it.
 - **Containers** (Docker, Podman defaults): the container's seccomp profile denies new
   namespaces, so the sandbox cannot nest. Preview from a host install.
-- **macOS**: refused until its sandbox (a Seatbelt profile) lands, planned for 4.0.1.
-  On macOS, Python servers cannot be previewed in 4.0.0; they can still be added without a
-  preview.
+- **macOS 14 and earlier**: previews are supported from macOS 15. The gateway itself checks for the
+  system call that ends a preview's processes without risk of ending another program's, and refuses
+  every preview on a Mac without it.
 - **Windows**: no sandbox in 4.0.0.
+
+On a Mac that can preview, a preview runs two kinds of program: node installed with Homebrew on Apple
+silicon, nvm or the node.org installer (so also what `npx` starts), and the programs in macOS's own
+folders. Every other program is refused by name, and so is every Python. A server that is its own
+program, for example a Go or Rust binary, is therefore refused; it can still be added without a preview.
 
 #### The AppArmor step on Ubuntu
 

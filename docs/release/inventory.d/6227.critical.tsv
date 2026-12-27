@@ -14,4 +14,3 @@ src/personal_accounts/revoke.rs	of_tokens	1	critical	d	RevocationMaterial::of_to
 src/personal_accounts/revoke.rs	unless_google	1	critical	d	RevocationMaterial::unless_google	Withholds a Google revoke while another account or server may use the same grant
 src/personal_accounts/revoke.rs	revoke_for_server	1	critical	d	RevocationMaterial::revoke_for_server	Sends nothing for a withheld revoke, else sends each token of a removed server
 src/personal_accounts/revoke.rs	from	1	critical	d	From<ProviderRevocation> for ProviderOutcome	Maps the provider's answer to what the person reads; a wrong arm would report an active access as ended
-src/personal_accounts/worker_journeys.rs	google_held	1	critical	d	JourneyService::google_held	Default answer of a service that cannot look: held, which only withholds a revoke

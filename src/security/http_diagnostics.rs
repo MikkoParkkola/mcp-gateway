@@ -258,6 +258,13 @@ pub fn diagnostic_url(raw: &str) -> String {
     redact_url_for_diagnostics(raw)
 }
 
+/// The host that sent `response`, for a size refusal: no scheme, user part,
+/// port, path or query. Ask before the body is read; the read keeps no URL.
+pub(crate) fn answering_host(response: &reqwest::Response) -> String {
+    let host = response.url().host_str();
+    host.unwrap_or("an unnamed host").to_string()
+}
+
 /// How a CLI message names where a redirect pointed: the response's `Location` resolved against the request URL,
 /// shown as scheme, host and port only ([`crate::security::sanitize::redact_url_for_diagnostics`]). A path, a
 /// query or userinfo can each be the secret (a webhook `/hooks/<token>`, a signed link), and doctor's `--json`

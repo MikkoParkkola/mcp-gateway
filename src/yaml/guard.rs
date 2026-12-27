@@ -3,6 +3,7 @@
 //! The MIK-8639 pre-parse guard: budgets and refusals checked on granit-parser's
 //! events before any document is built.
 
+use super::budget::Meter;
 use super::{Error, Limit};
 use granit_parser::{ErrorKind, Event, Marker, ScanError, Tag, TokenType};
 use std::collections::{HashMap, HashSet};
@@ -31,9 +32,11 @@ const NODE_COST: u64 = 64;
 /// The checks run in order: the size gate, the raw line-break scan, the
 /// scanner-token pass (directives, names, reuse, syntax) and the event pass
 /// (depth, alias count, expansion, syntax). The first refusal wins, and both
-/// passes are linear in the input.
-pub(super) fn guard(text: &str) -> Result<(), Error> {
-    guard_inner(text).map(|_| ()).map_err(|(err, _)| err)
+/// passes are linear in the input. Returns what parsing `text` will cost.
+pub(super) fn guard(text: &str) -> Result<Meter, Error> {
+    guard_inner(text)
+        .map(|(_, cost)| cost)
+        .map_err(|(err, _)| err)
 }
 
 /// The guard result plus the number of parser events and scanner tokens visited.
@@ -42,7 +45,7 @@ pub(super) fn guard(text: &str) -> Result<(), Error> {
 #[cfg(test)]
 pub(crate) fn guard_work(text: &str) -> (Result<(), Error>, u64) {
     match guard_inner(text) {
-        Ok(work) => (Ok(()), work),
+        Ok((work, _)) => (Ok(()), work),
         Err((err, work)) => (Err(err), work),
     }
 }
@@ -50,7 +53,7 @@ pub(crate) fn guard_work(text: &str) -> (Result<(), Error>, u64) {
 /// The guard plus its work count: tokens visited in the scanner pass and
 /// events visited in the event pass. On refusal the count covers the work
 /// done before the refusal fired.
-fn guard_inner(text: &str) -> Result<u64, (Error, u64)> {
+fn guard_inner(text: &str) -> Result<(u64, Meter), (Error, u64)> {
     if text.len() > MAX_YAML_BYTES {
         let refused = Error::refused(
             Limit::Size {
@@ -72,10 +75,10 @@ fn guard_inner(text: &str) -> Result<u64, (Error, u64)> {
     if let Err(err) = pass1(text, &mut work) {
         return Err((err, work));
     }
-    if let Err(err) = pass2(text, &mut work) {
-        return Err((err, work));
+    match pass2(text, &mut work) {
+        Ok(memory) => Ok((work, memory)),
+        Err(err) => Err((err, work)),
     }
-    Ok(work)
 }
 
 /// Whether `found` is a line break libyaml sees and granit does not. Refusing
@@ -204,17 +207,57 @@ fn pass1(text: &str, work: &mut u64) -> Result<(), Error> {
     Ok(())
 }
 
+/// What a node costs: `alias` units towards the expansion cap, `memory` bytes
+/// towards the budget of parsing (see [`super::budget`]).
+#[derive(Clone, Copy)]
+struct Cost {
+    alias: u64,
+    memory: u64,
+}
+
+impl Cost {
+    fn add(&mut self, other: Self) {
+        self.alias = self.alias.saturating_add(other.alias);
+        self.memory = self.memory.saturating_add(other.memory);
+    }
+}
+
+/// Memory per mapping, sequence, scalar, tag or anchor, document and line;
+/// the text of scalars and tags counts twice, in the tree and in the result.
+const MAPPING_MEMORY: u64 = 1024;
+const SEQUENCE_MEMORY: u64 = 640;
+const SCALAR_MEMORY: u64 = 384;
+const PROPERTY_MEMORY: u64 = 128;
+const DOCUMENT_MEMORY: u64 = 512;
+const LINE_MEMORY: u64 = 48;
+
+/// `base` plus the memory of a node's tag and anchor.
+fn node_memory(base: u64, tag: Option<&Tag>, anchor: usize) -> u64 {
+    let tagged = tag.map_or(0, |_| {
+        PROPERTY_MEMORY.saturating_add(tag_cost(tag).saturating_mul(2))
+    });
+    let anchored = if anchor == 0 { 0 } else { PROPERTY_MEMORY };
+    base.saturating_add(tagged).saturating_add(anchored)
+}
+
+/// The memory of `text`'s line table.
+fn line_memory(text: &str) -> u64 {
+    let breaks = text.bytes().filter(|b| matches!(b, b'\n' | b'\r')).count();
+    let lines = breaks - text.matches("\r\n").count();
+    u64::try_from(lines).map_or(u64::MAX, |lines| lines.saturating_mul(LINE_MEMORY))
+}
+
 /// An open collection in the expansion walk: its cost so far and its anchor id.
 struct Frame {
-    cost: u64,
+    cost: Cost,
     anchor: usize,
 }
 
 /// Add `amount` to the innermost open collection, dropping it when no
 /// collection is open. Saturating throughout.
-fn add_cost(stack: &mut [Frame], amount: u64) {
+fn add_cost(stack: &mut [Frame], amount: Cost) {
     if let Some(frame) = stack.last_mut() {
-        frame.cost = frame.cost.saturating_add(amount);
+        frame.cost.add(amount);
     }
 }
 
@@ -233,12 +276,16 @@ fn tag_cost(tag: Option<&Tag>) -> u64 {
 }
 
 /// Second pass: parser events. Refuses nesting past 128 levels, a 65th alias
-/// anywhere in the stream, and one document's aliases expanding to 64 MiB.
-/// Adds the events visited to `work`.
-fn pass2(text: &str, work: &mut u64) -> Result<(), Error> {
+/// anywhere in the stream, one document's aliases expanding to 64 MiB, and a
+/// stream over the memory budget. Adds the events visited to `work`, and
+/// returns the memory counted.
+fn pass2(text: &str, work: &mut u64) -> Result<Meter, Error> {
     let mut aliases = 0usize;
     let mut expanded = 0u64;
-    let mut cost: HashMap<usize, u64> = HashMap::new();
+    // One total for the stream: no document resets it.
+    let mut memory = Meter::default();
+    memory.charge(line_memory(text))?;
+    let mut cost: HashMap<usize, Cost> = HashMap::new();
     let mut stack: Vec<Frame> = Vec::new();
     for item in granit_parser::Parser::new_from_str(text) {
         *work = work.saturating_add(1);
@@ -246,21 +293,28 @@ fn pass2(text: &str, work: &mut u64) -> Result<(), Error> {
             Ok(pair) => pair,
             Err(scan) => return Err(map_scan_error(&scan)),
         };
+        let collection = match event {
+            Event::MappingStart(..) => MAPPING_MEMORY,
+            _ => SEQUENCE_MEMORY,
+        };
         match event {
             Event::DocumentStart(..) => {
+                memory.charge(DOCUMENT_MEMORY)?;
                 expanded = 0;
                 cost.clear();
                 stack.clear();
             }
             Event::SequenceStart(_, anchor, tag) | Event::MappingStart(_, anchor, tag) => {
-                stack.push(Frame {
-                    cost: NODE_COST.saturating_add(tag_cost(tag.as_deref())),
-                    anchor,
-                });
+                let own = Cost {
+                    alias: NODE_COST.saturating_add(tag_cost(tag.as_deref())),
+                    memory: node_memory(collection, tag.as_deref(), anchor),
+                };
+                stack.push(Frame { cost: own, anchor });
                 if stack.len() > MAX_DEPTH {
                     let line = span.start.line();
                     return Err(Error::refused(Limit::Depth { line }, None));
                 }
+                memory.charge(own.memory)?;
             }
             Event::SequenceEnd | Event::MappingEnd => {
                 if let Some(frame) = stack.pop() {
@@ -271,7 +325,13 @@ fn pass2(text: &str, work: &mut u64) -> Result<(), Error> {
                 }
             }
             Event::Scalar(value, _, anchor, tag) => {
-                let single = scalar_cost(&value).saturating_add(tag_cost(tag.as_deref()));
+                let bytes = scalar_cost(&value).saturating_sub(NODE_COST);
+                let base = SCALAR_MEMORY.saturating_add(bytes.saturating_mul(2));
+                let single = Cost {
+                    alias: scalar_cost(&value).saturating_add(tag_cost(tag.as_deref())),
+                    memory: node_memory(base, tag.as_deref(), anchor),
+                };
+                memory.charge(single.memory)?;
                 add_cost(&mut stack, single);
                 if anchor != 0 {
                     cost.insert(anchor, single);
@@ -285,15 +345,19 @@ fn pass2(text: &str, work: &mut u64) -> Result<(), Error> {
                 if id != 0 && stack.iter().any(|frame| frame.anchor == id) {
                     return Err(Error::refused(Limit::Expansion, None));
                 }
-                let single = cost.get(&id).copied().unwrap_or(NODE_COST);
-                if expanded.saturating_add(single) >= MAX_EXPANSION_BYTES {
+                let single = cost.get(&id).copied().unwrap_or(Cost {
+                    alias: NODE_COST,
+                    memory: SCALAR_MEMORY,
+                });
+                if expanded.saturating_add(single.alias) >= MAX_EXPANSION_BYTES {
                     return Err(Error::refused(Limit::Expansion, None));
                 }
-                expanded = expanded.saturating_add(single);
+                expanded = expanded.saturating_add(single.alias);
+                memory.charge(single.memory)?;
                 add_cost(&mut stack, single);
             }
             _ => {}
         }
     }
-    Ok(())
+    Ok(memory)
 }

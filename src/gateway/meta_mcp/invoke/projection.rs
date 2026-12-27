@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::output_shape::apply_validated_output;
 use crate::Result;
+use crate::transport::form_approval::FormApproval;
 
 pub(super) async fn call_capability_tool_with_identity(
     cap: &crate::capability::CapabilityBackend,
@@ -210,6 +211,40 @@ impl crate::gateway::meta_mcp::MetaMcpCallerContext<'_> {
             ),
             key_name: self.api_key_name,
         })
+    }
+
+    /// Whether this call tells the server that a form can be answered: the
+    /// caller declared it on this request (an older client at its handshake),
+    /// and this route can carry the form out and the answer back. A step of a
+    /// chain or playbook and a background task cannot.
+    pub(super) fn form_approval(
+        &self,
+        session_id: Option<&str>,
+        dispatch_binding: Option<&str>,
+    ) -> FormApproval {
+        use crate::protocol::meta::{ElicitationMode, Era};
+        let declared = self
+            .input_capabilities
+            .has_elicitation_mode(ElicitationMode::Form);
+        if !declared
+            || super::relay::in_plan_step()
+            || crate::gateway::meta_mcp::dispatch_log::current_worker().is_some()
+        {
+            return FormApproval::Undeclared;
+        }
+        let carried = match self.era {
+            Era::Modern => super::continuation::can_bind(
+                self.principal_source(dispatch_binding),
+                self.quota_key().as_ref(),
+            ),
+            // The input bridge asks on the session.
+            Era::Legacy => session_id.is_some(),
+        };
+        if carried {
+            FormApproval::Declared
+        } else {
+            FormApproval::Undeclared
+        }
     }
 
     pub(crate) fn principal_source(

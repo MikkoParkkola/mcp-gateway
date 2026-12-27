@@ -72,6 +72,10 @@ impl JourneyService for Busy {
     async fn callback(&self, _: CallbackRequest) -> CallbackOutcome {
         unreachable!("start never completes a callback")
     }
+
+    async fn google_held(&self) -> bool {
+        true
+    }
 }
 
 /// The same gateway with its journey half replaced.
@@ -263,6 +267,10 @@ impl JourneyService for Owner {
 
     async fn callback(&self, _: CallbackRequest) -> CallbackOutcome {
         unreachable!("the owner API never completes a callback")
+    }
+
+    async fn google_held(&self) -> bool {
+        true
     }
 }
 

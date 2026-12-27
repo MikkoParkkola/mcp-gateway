@@ -64,7 +64,7 @@ SKIPS = {
 }
 # Lib rows that start the gateway binary as their helper. The macOS int jobs have it, from their own suite; the solo
 # lib-b lane does not, so it leaves these rows out, counts them and says where they run. They stay in its part lists.
-NEED_GATEWAY = "preview_sandbox::macos::fetch::rows::"
+NEED_GATEWAY = ("preview_sandbox::macos::fetch::rows::", "gateway::ui::preview::command::cold_npx_tests::")
 LIB_SPLIT = "gateway::"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LIB_BINARY = "lib-tests"
@@ -979,7 +979,7 @@ def built_parts_rows() -> None:
                     'for b in "$d"/p*/lib-tests-p*; do [ -e "$b" ] && { echo "left $b" >> "$LOG"; exit 7; }; done\n'
                     '[ "$(eval echo \\${FAIL_BUILD_$k:-})" = 1 ] && exit 5\n'
                     'mkdir -p "$d/p$k"; printf "m$k::a: test\\nm$k::b: test\\nm$k::' + SDK + ': test\\n" > "$d/p$k/list.txt"\n'
-                    '[ "$(eval echo \\${NEEDS_GATEWAY_$k:-})" = 1 ] && echo "' + NEED_GATEWAY + 'a: test" >> "$d/p$k/list.txt"\n'
+                    '[ "$(eval echo \\${NEEDS_GATEWAY_$k:-})" = 1 ] && printf "' + "".join(p + "a: test\\n" for p in NEED_GATEWAY) + '" >> "$d/p$k/list.txt"\n'
                     '[ "$(eval echo \\${STALE_$k:-})" = 1 ] && printf "ok m$k::a\\nok m$k::b\\n" > "$d/p$k/results.log"\n'
                     'cat > "$d/p$k/lib-tests-p$k" <<EOF\n#!/bin/sh\nb=\\${BEHAVE_$k:-ok}\n'
                     'lf=/dev/null; while [ \\$# -gt 0 ]; do [ "\\$1" = --logfile ] && lf=\\$2; shift; done\n'
@@ -1902,7 +1902,7 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
     ((step, _args, _test_args, floor),) = SHARDS[os_kind][leg]
     script = script or ("bash", os.path.join(ROOT, "scripts", "ci", "lib-parts.sh"))
     solo = os.environ.get("MACOS_LIB_SOLO") == "true"
-    skips = [*SKIPS[os_kind], *(["--skip", NEED_GATEWAY] if solo else [])]
+    skips = [*SKIPS[os_kind], *([a for p in NEED_GATEWAY for a in ("--skip", p)] if solo else [])]
     patterns = [a for a in skips if a != "--skip"]
     env = {**os.environ, "CARGO_MANIFEST_DIR": ROOT}
     failed: list[str] = []
@@ -1919,7 +1919,7 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
                 continue
             listed_names = {x[: -len(": test")] for x in open(recorded).read().splitlines() if x.endswith(": test")}
             want = {n for n in listed_names if not any(p in n for p in patterns)}
-            left_out = sum(NEED_GATEWAY in n for n in listed_names) if solo else 0
+            left_out = sum(any(p in n for p in NEED_GATEWAY) for n in listed_names) if solo else 0
             if left_out:
                 print(f"::notice::{os_kind} {leg} part {k}: NOT RUN here: {left_out} macOS preview fetch rows, which need "
                       "the gateway binary; they run in `macOS int` (label os-int) and in every train's int shard")

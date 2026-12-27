@@ -4,12 +4,12 @@
 // stdout is the stdio transport's JSON-RPC stream: nothing here prints to it (MIK-8197).
 #![deny(clippy::print_stdout)]
 
-use super::super::callback;
 use super::super::metadata::AuthorizationServerMetadata;
 use super::super::storage::TokenInfo;
+use super::super::{answer, callback};
 use crate::oauth::login_gate::FlightWait;
 use crate::security::http_diagnostics::oauth_request_error;
-use crate::security::{safe_oauth_http_error, safe_reqwest_message};
+use crate::security::safe_oauth_http_error;
 use crate::{Error, Result};
 use tracing::{info, warn};
 
@@ -103,7 +103,7 @@ impl OAuthClient {
 
         if !response.status().is_success() {
             let status = response.status();
-            let body = response.text().await.unwrap_or_default();
+            let body = answer::error_text("Client credentials failed", response).await?;
             // Mirror the exchange_code/refresh_token paths: a rejected dynamic registration must be
             // purged so the next attempt re-registers. Fix 1's guard makes this a no-op for
             // configured-secret (static) clients.
@@ -115,12 +115,8 @@ impl OAuthClient {
             )));
         }
 
-        let token_response: TokenResponse = response.json().await.map_err(|e| {
-            Error::OAuth(safe_reqwest_message(
-                "Failed to parse credentials response",
-                &e,
-            ))
-        })?;
+        let token_response: TokenResponse =
+            answer::json("Failed to parse credentials response", response).await?;
 
         let token = token_from_answer(&auth_meta.token_endpoint, token_response, now)?;
 
@@ -257,7 +253,7 @@ impl OAuthClient {
 
         if !response.status().is_success() {
             let status = response.status();
-            let body = response.text().await.unwrap_or_default();
+            let body = answer::error_text("Token exchange failed", response).await;
             // #143 — structured telemetry: token exchange failure event.
             warn!(
                 event = "oauth.token_exchange.failure",
@@ -265,6 +261,7 @@ impl OAuthClient {
                 http_status = status.as_u16(),
                 "OAuth token exchange failed"
             );
+            let body = body?;
             self.purge_client_id_if_invalid(&body);
             return Err(Error::OAuth(safe_oauth_http_error(
                 "Token exchange failed",
@@ -273,9 +270,8 @@ impl OAuthClient {
             )));
         }
 
-        let token_response: TokenResponse = response.json().await.map_err(|e| {
-            Error::OAuth(safe_reqwest_message("Failed to parse token response", &e))
-        })?;
+        let token_response: TokenResponse =
+            answer::json("Failed to parse token response", response).await?;
 
         // #143 — structured telemetry: token exchange success event.
         info!(

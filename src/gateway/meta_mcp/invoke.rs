@@ -105,6 +105,7 @@ pub(super) use bridge_dispatch::{
     REQUIRED_CAPABILITIES_DATA_KEY, UNSUPPORTED_ELICITATION_MODE_DATA_KEY,
 };
 use continuation::OutboundRetry;
+pub(crate) use continuation::direct_form_approval;
 pub(super) use continuation::retry_origin_backend;
 pub(super) use errors::BudgetOutcome;
 #[cfg(test)]
@@ -283,6 +284,7 @@ impl MetaMcp {
             chained: cacheable.chained,
             read_only: cacheable.read_only,
             writes: cacheable.writes,
+            form: cacheable.form,
         };
         let sent = self
             .admit_send(&call, &mut idem_reservation, &mut witness)
