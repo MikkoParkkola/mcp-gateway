@@ -101,8 +101,9 @@ impl Redactor {
         // A literal holds `"` only behind a backslash, so with neither that nor
         // a single quote it has no quoted name, and with no close tag no XML
         // element. The walk ran the other rules. Most documents end here, their
-        // literals not walked again.
-        if !text.contains(['\\', '\'']) && !text.contains(CLOSE_TAG) {
+        // literals not walked again. One search a character: `contains` is a
+        // fast byte search for one, but goes char by char for a set of them.
+        if !text.contains('\\') && !text.contains('\'') && !text.contains(CLOSE_TAG) {
             return None;
         }
         let (mut ranges, mut rules, mut in_key) = (Vec::new(), Vec::new(), false);
