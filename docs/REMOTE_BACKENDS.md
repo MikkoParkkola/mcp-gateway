@@ -226,7 +226,7 @@ agents are exempt.
 | `google-sheets` | read and write |
 | `google-slides` | read and write |
 | `google-tasks` | read and write |
-| `google-chat` | read-only |
+| `google-chat` | read-only; searching for unread messages only does not work |
 | `google-people` | read-only |
 
 To let a server only read, delete the scopes in its entry that do not end in `.readonly`, before you

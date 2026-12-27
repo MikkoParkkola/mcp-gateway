@@ -20,12 +20,12 @@ const SCOPE: &str = "https://www.googleapis.com/auth/";
 const ENTRIES: [(&str, &str, bool, &str); 9] = [
     ("google-calendar", "calendarmcp", true, "92e3bc6dc3186c73"),
     ("google-chat", "chatmcp", false, "80cbbca7b0268840"),
-    ("google-docs", "docsmcp", true, "d057e43077e51853"),
+    ("google-docs", "docsmcp", true, "bfb196c374958a6d"),
     ("google-drive", "drivemcp", true, "566f11da6497f152"),
     ("google-gmail", "gmailmcp", true, "d613ead930b1c1de"),
     ("google-people", "people", false, "cdc95a648903daac"),
-    ("google-sheets", "sheetsmcp", true, "73a4092695e839c7"),
-    ("google-slides", "slidesmcp", true, "802b96b156662988"),
+    ("google-sheets", "sheetsmcp", true, "57ddd553f8d9f5ad"),
+    ("google-slides", "slidesmcp", true, "7c9b650d937f82bf"),
     ("google-tasks", "tasksmcp", true, "027691e8f1eb62f1"),
 ];
 

@@ -586,6 +586,9 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
         reach: Reach::Bounded,
         setup: Setup::Ready,
     },
+    // Docs, Sheets and Slides ask for no Drive scope. Google's setup page lists
+    // two, but its page for each tool does not need them, and one of them reads
+    // every file in the person's Drive.
     ServerCatalogEntry {
         name: "google-docs",
         description: "Google Docs documents, read and write (Google-hosted, OAuth)",
@@ -599,9 +602,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
         category: "productivity",
         homepage: GOOGLE_SETUP,
         auth: google_sign_in(&[
-            "https://www.googleapis.com/auth/drive.readonly",
             "https://www.googleapis.com/auth/documents.readonly",
-            "https://www.googleapis.com/auth/drive.file",
             "https://www.googleapis.com/auth/documents",
         ]),
         reach: Reach::Bounded,
@@ -620,9 +621,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
         category: "productivity",
         homepage: GOOGLE_SETUP,
         auth: google_sign_in(&[
-            "https://www.googleapis.com/auth/drive.readonly",
             "https://www.googleapis.com/auth/spreadsheets.readonly",
-            "https://www.googleapis.com/auth/drive.file",
             "https://www.googleapis.com/auth/spreadsheets",
         ]),
         reach: Reach::Bounded,
@@ -641,9 +640,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
         category: "productivity",
         homepage: GOOGLE_SETUP,
         auth: google_sign_in(&[
-            "https://www.googleapis.com/auth/drive.readonly",
             "https://www.googleapis.com/auth/presentations.readonly",
-            "https://www.googleapis.com/auth/drive.file",
             "https://www.googleapis.com/auth/presentations",
         ]),
         reach: Reach::Bounded,
