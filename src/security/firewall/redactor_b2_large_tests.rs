@@ -515,6 +515,32 @@ fn s14_offsets_past_32_bits_are_not_walked() {
     assert!(!json_literal::fits_offsets(max + 1));
 }
 
+/// A key between paired XML tags, past the cap, behind one layer of escapes
+/// and behind two: only the value goes, and pass two finds nothing.
+#[test]
+fn s16_a_key_in_xml_tags_goes_over_the_cap() {
+    let value = "Ab3+/".repeat(5);
+    let log = |key: &str| format!("say \"hi\"\t<api_key>\n  {key}\n</api_key> \"end\"");
+    let once = |key: &str| over_cap(&json!(log(key)).to_string());
+    let twice = |key: &str| {
+        let inner = json!({ "log": log(key), "n": 1 }).to_string();
+        over_cap(&json!(inner).to_string())
+    };
+    for (row, sent, want) in [
+        ("once", once(&value), once(MARK)),
+        ("twice", twice(&value), twice(MARK)),
+    ] {
+        assert!(sent.len() > CAP, "{row}: over the cap");
+        let (out, found) = deliver(&sent);
+        assert!(!out.contains(&value), "{row}: the value is still there");
+        assert!(out == want, "{row}: the text around the value changed");
+        assert_eq!(found.len(), 1, "{row}: number of findings");
+        let (again, more) = deliver(&out);
+        assert!(again == out, "{row}: pass two rewrote the text");
+        assert_eq!(more.len(), 0, "{row}: pass two reports findings");
+    }
+}
+
 // ── F: cost ───────────────────────────────────────────────────────────────
 
 /// The fastest of five runs each of `projection` and `base`, with their
