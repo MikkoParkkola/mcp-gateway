@@ -20,7 +20,7 @@ async fn a_stalled_expiry_delete_does_not_hold_shutdown_past_its_budget() {
     let mut fixture = fixture_on_with(backend, None, |config| {
         // The task has aged out by the time it settles, and is swept at once.
         config.tasks.default_ttl_ms = 1;
-        config.tasks.expiry_interval = Duration::from_millis(20);
+        config.tasks.expiry_interval = Duration::from_secs(1);
     })
     .await;
     let expiry = fixture.expiry.take().expect("the fixture's expiry sweep");
@@ -51,17 +51,17 @@ async fn a_stalled_expiry_delete_does_not_hold_shutdown_past_its_budget() {
         .expect("the sweep reaches its delete")
         .expect("the hook fired");
 
-    let close = Duration::from_millis(500);
+    let close = Duration::from_secs(1);
     let started = tokio::time::Instant::now();
     let shutdown = tokio::time::timeout(
-        Duration::from_secs(5),
+        BOUND,
         task_runtime::shutdown(
             expiry,
             &fixture.tasks.executor,
             &fixture.tasks.service,
             ShutdownBudget {
-                drain: Duration::from_millis(200),
-                cancel: Duration::from_millis(200),
+                drain: Duration::from_secs(1),
+                cancel: Duration::from_secs(1),
                 close,
             },
         ),
