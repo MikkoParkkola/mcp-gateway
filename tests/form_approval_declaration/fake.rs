@@ -110,19 +110,14 @@ fn declares_form(request: &Value) -> bool {
 }
 
 /// Whether this request makes the server do what [`APPROVE`] asks approval for:
-/// it brings answers, and none of them says no.
+/// it brings an answer, and that answer is the client's own "accept".
 fn carries_out(request: &Value) -> bool {
     request["method"] == "tools/call"
         && request["params"]["name"] == APPROVE
         && declares_form(request)
         && request
-            .pointer("/params/inputResponses")
-            .and_then(Value::as_object)
-            .is_some_and(|answers| {
-                answers
-                    .values()
-                    .all(|a| a["action"] != "decline" && a["action"] != "cancel")
-            })
+            .pointer("/params/inputResponses/q/action")
+            .is_some_and(|action| action == "accept")
 }
 
 fn text(text: &str) -> Value {

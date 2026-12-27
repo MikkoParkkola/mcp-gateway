@@ -377,7 +377,7 @@ async fn ac_mrtr_7b_a_batch_of_three_answers_arrives_in_one_retry() {
     );
     for (key, message) in [("one", "one?"), ("two", "two?"), ("three", "three?")] {
         assert_eq!(
-            calls[0].pointer(&format!("/inputResponses/{key}/echo/message")),
+            calls[0].pointer(&format!("/inputResponses/{key}/content/echo/message")),
             Some(&json!(message)),
             "the answer filed under {key} must be the one that key's question drew"
         );

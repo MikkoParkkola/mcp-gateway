@@ -42,8 +42,8 @@ async fn ac_mrtr_7b_an_accepted_answer_is_filed_under_the_backend_key() {
     assert_eq!(calls.len(), 1, "one answered round, one retry");
     assert_eq!(
         calls[0].pointer("/inputResponses/server-chose-this"),
-        Some(&content),
-        "the answer must arrive under the key the backend assigned"
+        Some(&json!({"action": "accept", "content": content})),
+        "the client's result must arrive whole under the key the backend assigned"
     );
     assert_eq!(
         calls[0].get("requestState").and_then(Value::as_str),
@@ -245,7 +245,7 @@ async fn ac_mrtr_7b_content_violating_the_requested_schema_is_forwarded_unchange
     assert_eq!(calls.len(), 1, "the round must still complete");
     assert_eq!(
         calls[0].pointer("/inputResponses/k1"),
-        Some(&content),
+        Some(&json!({"action": "accept", "content": content})),
         "the answer must reach the backend byte for byte, wrong type and extra field included"
     );
 }
