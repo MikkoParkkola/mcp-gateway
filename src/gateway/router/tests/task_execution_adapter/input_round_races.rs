@@ -94,6 +94,18 @@ async fn cancel(state: &Arc<AppState>, task: &str) -> Value {
     .await
 }
 
+/// Returns once `updates` updates are parked, waiting for the task's owner.
+async fn wait_parked(state: &Arc<AppState>, updates: usize) {
+    let parked_by = tokio::time::Instant::now() + HANG_GUARD;
+    while state.task_executor.release_waiters_for_test() < updates {
+        std::assert!(
+            tokio::time::Instant::now() < parked_by,
+            "{updates} updates park"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 /// Mutant: no wait on `released` (the producer still owns the handoff when
 /// the round becomes visible). A second task settling meanwhile wakes the
 /// waiter spuriously; it must re-check its own id and keep waiting.
@@ -155,6 +167,9 @@ async fn two_completing_updates_make_one_resume_and_the_winner_stays_cancellable
     let (mock, mut gate) =
         MockBackend::holding(Answer::Sequence(vec![ask("confirm", STATE_1), done()]));
     let (state, _store) = state_with(&mock).await;
+    state
+        .task_executor
+        .stretch_produce_seam_wait_for_test(STRETCHED_WAIT);
     let mut producer = hold_producer(&state);
     let id = task_id(&post(&state, "key-a", create(1, "race-two")).await);
     gate.wait_for_dispatch().await;
@@ -165,15 +180,18 @@ async fn two_completing_updates_make_one_resume_and_the_winner_stays_cancellable
         let (state, id) = (Arc::clone(&state), id.clone());
         tokio::spawn(async move { post(&state, "key-a", completing(n, &id)).await })
     };
+    std::assert_eq!(state.task_executor.release_waiters_for_test(), 0);
     let (first, second) = (spawn_update(2), spawn_update(3));
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    wait_parked(&state, 2).await;
     producer.let_go();
 
-    // The winner's resume reaches the backend and is held there past the
-    // 1 s produce-seam wait.
+    // The winner's resume is held at the backend, so only its commit can wake
+    // the loser: one that waited out the stretched wait misses the guard.
     gate.wait_for_dispatch().await;
-    tokio::time::sleep(Duration::from_millis(1_200)).await;
-    let answers = [first.await.expect("joins"), second.await.expect("joins")];
+    let both = async { [first.await.expect("joins"), second.await.expect("joins")] };
+    let answers = timeout(HANG_GUARD, both)
+        .await
+        .expect("both updates answer while the resume is held");
     let accepted = answers.iter().filter(|a| a.get("error").is_none()).count();
     let refused: Vec<_> = answers.iter().filter_map(error_code).collect();
     std::assert_eq!(accepted, 1, "exactly one update resumes: {answers:?}");
@@ -289,11 +307,7 @@ async fn a_loser_parked_behind_a_resume_answers_when_the_resume_commits() {
     let loser = spawn_update(3);
     // The winner's own subscription ended when it took the handoff, so a
     // subscriber now is the loser parked in its wait.
-    let parked_by = tokio::time::Instant::now() + Duration::from_secs(10);
-    while state.task_executor.release_waiters_for_test() == 0 {
-        std::assert!(tokio::time::Instant::now() < parked_by, "the loser parks");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    wait_parked(&state, 1).await;
 
     release_tx.send(()).expect("the barrier is waiting");
     let lost = timeout(HANG_GUARD, loser)
