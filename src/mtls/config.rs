@@ -195,6 +195,15 @@ mod tests {
     }
 
     #[test]
+    fn a_config_built_in_code_equals_a_file_that_omits_every_field() {
+        let read: MtlsConfig = crate::yaml::from_str("{}").unwrap();
+        assert_eq!(
+            serde_json::to_value(MtlsConfig::default()).unwrap(),
+            serde_json::to_value(read).unwrap()
+        );
+    }
+
+    #[test]
     fn a_config_without_an_mtls_block_requires_a_client_certificate() {
         let cfg: crate::config::Config =
             crate::yaml::from_str("server:\n  port: 39400\n").expect("config");
