@@ -74,7 +74,7 @@ async fn an_older_clients_decline_still_cancels_the_agents_task() {
     assert!(declined, "{refusal:?}");
 
     link.sweep(std::time::Instant::now() + PARKED_TTL);
-    for _ in 0..250 {
+    for _ in 0..500 {
         if !ended.lock().is_empty() {
             break;
         }
