@@ -106,7 +106,7 @@ through `HTTPS_PROXY`, `HTTP_PROXY`, `npm_config_https_proxy` and `npm_config_pr
 `http://<credential>@127.0.0.1:<port>` with an IPv4 literal (no name lookup), and `NO_PROXY` empty.
 IPv4-mapped and IPv4-compatible IPv6 addresses are unwrapped before every address check, as `is_private_ipv6`
 already does. When a credential expires, the proxy also closes every tunnel already open under it, not only
-new ones. The fetch sets `npm_config_git` to a path that does not exist, so a git dependency anywhere in the
+new ones. On macOS, fetches for previews run one at a time. The fetch sets `npm_config_git` to a path that does not exist, so a git dependency anywhere in the
 tree fails before anything is cloned (a git dependency's own `.npmrc` can select a program to run even under
 `--ignore-scripts`), and such a fetch is refused; the proxy refuses git hosts as well.
 Only the trusted package manager talks to it, and only for downloads; dependency URLs that point anywhere else
@@ -255,10 +255,11 @@ and the teardown's own I/O stalled.
 | macOS marker scan | named with the macOS sandbox | named with the macOS sandbox | its 2 s deadline |
 | macOS `hdiutil detach` | named with the macOS sandbox | named with the macOS sandbox | a deadline on the detach |
 
-**Probe and refusal (SBX.5).** Run once at gateway start with `/bin/true` as the target, through the real setup
-(namespaces, mounts, pivot, seccomp), then once more with `<interpreter> --version` for each interpreter the
-fetch phases use, cached for the process lifetime. Any failing step refuses every command
-preview, naming the step, the errno and the fix:
+**Probe and refusal (SBX.5).** Run at the first command preview, before anything of the previewed command is
+started, with `/bin/true` as the target, through the real setup (namespaces, mounts, pivot, seccomp). A gateway
+that never previews a command never runs it. A success is kept for the process lifetime; a refusal is not, so the
+next preview probes again. A fetch asks its package manager for `--version` first, each time. Any failing step
+refuses the command preview, naming the step, the errno and the fix:
 
 | Host | Fails at | Message names |
 |---|---|---|
@@ -511,8 +512,8 @@ as follows; prerequisite 1 is met by the run profile's own denies on the home (m
   attached. It holds only a preview's throwaway home; the idle disk stays until it is detached or the Mac
   restarts.
 
-**Probe and refusal (SBX.5).** At gateway start the launcher creates a canary file under the gateway's data
-dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`; any
+**Probe and refusal (SBX.5).** At the first command preview, and again after a refusal, the launcher creates a
+canary file under the gateway's data dir, runs the run profile against `/bin/cat <canary>` and requires `EPERM`; any
 other result, `sandbox-exec` missing included, refuses every command preview with the reason. ENOENT never
 counts as a working sandbox.
 

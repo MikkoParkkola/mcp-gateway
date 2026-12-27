@@ -88,6 +88,7 @@ registries only, through an allowlist proxy the gateway starts for that one prev
 On macOS, Seatbelt (`sandbox-exec`) holds the command instead of namespaces; what it allows and
 what it cannot stop is in
 [ADR-027](docs/adr/ADR-027-preview-sandbox.md#macos-seatbelt-two-profiles-escapees-inherit-no-network).
+Package fetches for previews on macOS run one at a time.
 
 Each preview is bounded. Fetching the package and running the server get 30 seconds together.
 The server's answers may carry at most 4 MiB each and 8 MiB in all. The home is deleted when the
