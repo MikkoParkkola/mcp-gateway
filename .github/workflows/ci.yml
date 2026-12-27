@@ -17,7 +17,7 @@ on:
       run:
         description: "the proof, or the breaks its rows must notice"
         type: choice
-        options: [proof, switch, fixes, ends, busy, compile, short, rounds, watchdog, breaks, links]
+        options: [proof, switch, fixes, ends, busy, compile, short, rounds, watchdog, breaks, links, registry]
         default: proof
 
 permissions:
@@ -31,6 +31,50 @@ env:
   # (src/lib.rs), so only the steps that need a part's rows name one.
 
 jobs:
+  # Once, on the landed code: the ignored row that fetches a published server
+  # from the public npm registry. Nothing else runs. The uvx row of the same
+  # kind stays out: uvx previews are refused by name.
+  registry-row:
+    name: A published server from the public registry
+    if: inputs.run == 'registry'
+    timeout-minutes: 90
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.code }}
+      - name: The commit under test
+        run: |
+          git log -1 --format='%H %s'
+          sw_vers
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      # Read the cache, never write it: this branch is thrown away.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: The gateway binary the row starts as its helper
+        timeout-minutes: 40
+        run: cargo build --bin mcp-gateway
+      - uses: ./.github/actions/preview-fetch-rows-setup
+      # A row that cannot run fails, it does not skip itself; and a filter
+      # that matched no test proves nothing, so the last line must find it.
+      - name: The row
+        timeout-minutes: 40
+        env:
+          MCP_GATEWAY_TEST_PART: "5"
+          PREVIEW_SANDBOX_REQUIRED: "1"
+          TESTS_REQUIRE_ALL: "1"
+        run: |
+          set -o pipefail
+          export MCP_GATEWAY_TEST_HOME_DIR="$RUNNER_TEMP/home"
+          mkdir -p "$MCP_GATEWAY_TEST_HOME_DIR"
+          row=preview_sandbox::macos::fetch::rows::npm_rows::a_published_server_is_fetched_and_answers_offline
+          cargo test --lib -- --ignored --exact "$row" 2>&1 | tee "$RUNNER_TEMP/published.txt"
+          grep -E "^test ${row} \.\.\. ok$" "$RUNNER_TEMP/published.txt"
+
   # How long the disk-image tool refuses a step, and what it still lists
   # after a detach that worked. Nothing is built.
   macos-image-busy:
