@@ -40,7 +40,7 @@ static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// A long run of token characters: most generated credentials, in every
 /// build. Only a run holding both a letter and a digit is masked, so words
-/// and plain numbers stay readable.
+/// and plain numbers stay readable, as do [`starts_with_file_name`]'s two.
 static LONG_TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z0-9_-]{24,}").expect("valid"));
 /// A long base64 run that `+` and `/` would otherwise cut into pieces
@@ -133,7 +133,15 @@ fn mask(line: &str) -> String {
         }
     });
     LONG_TOKEN
-        .replace_all(&line, |run: &regex::Captures<'_>| mask_mixed(&run[0]))
+        .replace_all(&line, |run: &regex::Captures<'_>| {
+            run.get(0).map_or_else(String::new, |run| {
+                if starts_with_file_name(&line[run.start()..]) {
+                    run.as_str().to_string()
+                } else {
+                    mask_mixed(run.as_str())
+                }
+            })
+        })
         .into_owned()
 }
 
@@ -174,6 +182,24 @@ fn mask_mixed(run: &str) -> String {
     let mixed =
         run.bytes().any(|b| b.is_ascii_alphabetic()) && run.bytes().any(|b| b.is_ascii_digit());
     if mixed { MASK } else { run }.to_string()
+}
+
+/// Whether `text`, from the start of a [`LONG_TOKEN`] run, opens with one of
+/// two file names npm prints in its errors: its dated debug log, or a package
+/// file with its version (`some-long-name-1.1.0.tgz`). An operator needs both
+/// to find the fault. The `.` ends the run, so the name is always the whole
+/// run and a token joined to it stays masked. The price: a passphrase of
+/// small-letter words, a number, a dot and a digit
+/// (`correct-horse-battery-staple-7.1`) is shown unless its place gives it away.
+fn starts_with_file_name(text: &str) -> bool {
+    static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| {
+        // invariant: a constant pattern of plain character classes always compiles.
+        Regex::new(
+            r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}(?:_[0-9]{2}){2}_[0-9]{3}Z-debug(?:-[0-9]{1,2})?\.log|[a-z]+(?:-[a-z]+)+-[0-9]{1,3}\.[0-9])",
+        )
+        .expect("valid")
+    });
+    FILE_NAME.is_match(text)
 }
 
 #[cfg(feature = "firewall")]
