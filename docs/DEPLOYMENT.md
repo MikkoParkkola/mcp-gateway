@@ -579,9 +579,16 @@ chosen maintenance window:
    above in a **new directory**, such as `./tls-next`, rather than in the live
    certificate directory. Protect and store the new CA key offline after issuance.
 2. Distribute a trust bundle containing both old and new CA certificates to the
-   gateway and clients before switching leaf certificates. The gateway's
-   `mtls.ca_cert` accepts a PEM bundle. Restart it after changing its TLS paths or
-   trust bundle, and verify existing clients still authenticate.
+   gateway and clients before switching leaf certificates. Put the old CA first:
+   both CAs can have the same name, and with the new one first some clients
+   refuse the old server certificate.
+
+   ```bash
+   cat /etc/mcp-gateway/tls/ca.crt ./tls-next/ca.crt > bundle.crt
+   ```
+
+   The gateway's `mtls.ca_cert` accepts a PEM bundle. Restart it after changing
+   its TLS paths or trust bundle, and verify existing clients still authenticate.
 3. Switch server and client certificate/key paths to the new generation. Restart
    the gateway and reconnect clients. Verify an actual authenticated MCP
    initialize/tool-list exchange with the new client certificate, as well as
