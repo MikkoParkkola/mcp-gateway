@@ -596,8 +596,10 @@ async fn an_account_that_cannot_be_revoked_is_named_in_the_log() {
     })
     .await;
     let line = log.lines().find(|l| l.contains("no revocation endpoint"));
-    assert!(line.is_some_and(|l| l.contains("mail")), "{log}");
-    assert!(!log.contains(REFRESH_TOKEN), "{log}");
+    let named = line.is_some_and(|l| l.contains("mail"));
+    assert!(named, "mail: a line names the account and the reason");
+    let leaked = log.contains(REFRESH_TOKEN);
+    assert!(!leaked, "mail: no refresh token in the log");
 }
 
 /// A provider that never answers ends each request at the limit, and the log
@@ -616,10 +618,12 @@ async fn a_provider_that_never_answers_is_logged_as_no_answer_in_time() {
     .await;
 
     let named = lines.matches("no answer in time").count();
-    assert_eq!(named, 2, "one line for each token: {lines}");
-    assert!(lines.contains("workspace"), "{lines}");
-    for (token, _) in tokens {
-        assert!(!lines.contains(token), "{token} leaked: {lines}");
+    assert_eq!(named, 2, "workspace: one line for each token");
+    let account = lines.contains("workspace");
+    assert!(account, "workspace: the log names the account");
+    for (token, hint) in tokens {
+        let leaked = lines.contains(token);
+        assert!(!leaked, "workspace: no {hint:?} in the log");
     }
 }
 
