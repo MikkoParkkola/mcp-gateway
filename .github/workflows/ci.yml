@@ -2081,6 +2081,11 @@ jobs:
       - name: Install fish (completion rows)
         if: runner.environment == 'github-hosted'
         uses: ./.github/actions/completion-shells
+      # As in the test shards: the read-only mount row (src/config_persistence_lock_read_only_tests.rs) and
+      # tests/preview_*.rs. Hosted runners only, for the same reason as the step above.
+      - name: Allow unprivileged user namespaces (preview sandbox tests)
+        if: runner.environment == 'github-hosted'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The release tooling's Python suites, which `release-script-tests` runs
       # but which that job skips here. Without this, a throwaway meant to show
       # a workflow-wiring or release-script test going red passes on cargo
