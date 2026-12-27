@@ -246,8 +246,9 @@ Google does not register the gateway by itself, so you make one OAuth client. It
      testing loses every sign-in after seven days.
 2. Make an OAuth client of type **Desktop app**, and turn on its switch for use by an AI agent.
 3. Put the client's id and secret in `GOOGLE_MCP_CLIENT_ID` and `GOOGLE_MCP_CLIENT_SECRET`, in a file
-   listed under `env_files`. Names set only in your terminal are gone when the gateway runs as a
-   service. Write the secret straight into that file with an editor, never on a command line: your
+   listed under `env_files`. On macOS and Linux that file must be readable only by the account that
+   runs the gateway, or the gateway does not start: run `chmod 600 <file>`. Names set only in your
+   terminal are gone when the gateway runs as a service. Write the secret straight into that file with an editor, never on a command line: your
    shell keeps every command in its history. `add -e` refuses both names, so the secret does not end
    up in `gateway.yaml`.
 4. Run `mcp-gateway add google-calendar`, and the same for each server you want. If a name is
@@ -274,9 +275,26 @@ Google does not register the gateway by itself, so you make one OAuth client. It
   let AI tools read, for example because of your organisation's rules, copy protection or client-side
   encryption, and does not say so. Downloading such a file is refused. See
   [which files qualify](https://developers.google.com/workspace/drive/api/guides/drive-mcp-server-file-eligibility).
-- **An action is refused because it needs your approval:** Google asks for approval before some
-  actions, such as mail to other people or deleting. The gateway cannot show Google's approval form
-  yet, so Google blocks them. Reading, drafts and your own calendar events do not need it.
+- **An action is refused because it needs your approval:** see the next section.
+
+### Actions that need your approval
+
+Google decides on every call whether you must approve it first. Unless you or your administrator
+chose otherwise, [it asks](https://developers.google.com/workspace/guides/mcp-elicitation#when-approvals-are-requested):
+
+- always, before something is moved to the trash
+- before a change that reaches other people, such as mail to them, an edit to a shared file or a
+  calendar invitation
+- sometimes, before a file is read or changed that belongs to someone else or is shared outside your
+  organisation
+
+Work that only you see, such as a draft, a private file or mail to yourself, normally needs none.
+
+The approval form opens in your MCP client, and the gateway passes your answer to Google. Make such a
+call directly: inside a chain, a playbook or a background task nobody can be asked. The client must
+be able to show forms, and [some connections cannot carry one](PROTOCOL_COMPATIBILITY.md). Without a
+form, Google refuses the call with an error it names `MissingRequiredClientCapability`, and the
+action is not done.
 
 ### A gateway with several users
 
