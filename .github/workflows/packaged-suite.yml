@@ -8,7 +8,7 @@ name: Packaged test suite
 # so the path can be exercised before it is merged.
 on:
   push:
-    branches: [main, docs/ranking-1-release-line]
+    branches: [main, docs/ranking-1-release-line, throwaway/packaged-userns]
   workflow_dispatch:
   workflow_call:
     inputs:
