@@ -165,6 +165,18 @@ fn assert_elicitation_refused(reply: &Reply, what: &str) {
     assert!(reply.session.is_none(), "{what}: a session was minted");
 }
 
+/// The 404 that tells a client its session is over, so it starts a new one.
+fn assert_session_not_found(reply: &Reply, what: &str) {
+    assert_not_elicitation_refused(reply, what);
+    assert_eq!(
+        reply.status,
+        StatusCode::NOT_FOUND,
+        "{what}: {}",
+        reply.body
+    );
+    assert!(reply.session.is_none(), "{what}: a session was minted");
+}
+
 fn assert_not_elicitation_refused(reply: &Reply, what: &str) {
     assert!(
         !reply.body.contains(ELICITATION),
@@ -232,7 +244,7 @@ async fn hardened_refuses_legacy_without_elicitation_get() {
             .unwrap(),
     )
     .await;
-    assert_elicitation_refused(&reply, "GET naming no live session");
+    assert_session_not_found(&reply, "GET naming no live session");
     assert_eq!(
         state.multiplexer.session_count(),
         before,
@@ -271,7 +283,7 @@ async fn hardened_legacy_request_without_session_refused() {
         legacy_post("/mcp", &tools_list(), Some("gw-not-a-live-session")),
     )
     .await;
-    assert_elicitation_refused(&reply, "tools/list naming no live session");
+    assert_session_not_found(&reply, "tools/list naming no live session");
     assert_eq!(
         state.multiplexer.session_count(),
         before,
@@ -296,8 +308,8 @@ async fn hardened_legacy_request_without_session_refused() {
 }
 
 /// Row 9, session half, under hardened: only its owner resumes a session.
-/// Another caller naming its id is answered as if no session existed, on POST
-/// and on GET, and nothing is minted; the owner still resumes it.
+/// Another caller naming its id gets the answer an unknown id gets, word for
+/// word, on POST and on GET, and nothing is minted; the owner still resumes it.
 #[tokio::test]
 async fn hardened_resume_refuses_another_owner() {
     let (state, _store) = gateway(SecurityPosture::Hardened).await;
@@ -311,21 +323,29 @@ async fn hardened_resume_refuses_another_owner() {
     let before = state.multiplexer.session_count();
     let as_other = format!("Bearer {OTHER}");
 
-    let mut post = legacy_post("/mcp", &tools_list(), Some(&session));
-    post.headers_mut()
-        .insert("authorization", as_other.parse().unwrap());
-    let reply = send(&state, post).await;
-    assert_elicitation_refused(&reply, "another owner's POST into the session");
-    let get = Request::builder()
-        .method("GET")
-        .uri("/mcp")
-        .header("accept", "text/event-stream")
-        .header("authorization", as_other.as_str())
-        .header("mcp-session-id", session.as_str())
-        .body(Body::empty())
-        .unwrap();
-    let reply = send(&state, get).await;
-    assert_elicitation_refused(&reply, "another owner's GET of the session");
+    let mut answers = Vec::new();
+    for id in [session.as_str(), "gw-not-a-live-session"] {
+        let mut post = legacy_post("/mcp", &tools_list(), Some(id));
+        post.headers_mut()
+            .insert("authorization", as_other.parse().unwrap());
+        let post = send(&state, post).await;
+        assert_session_not_found(&post, "another caller's POST");
+        let get = Request::builder()
+            .method("GET")
+            .uri("/mcp")
+            .header("accept", "text/event-stream")
+            .header("authorization", as_other.as_str())
+            .header("mcp-session-id", id)
+            .body(Body::empty())
+            .unwrap();
+        let get = send(&state, get).await;
+        assert_session_not_found(&get, "another caller's GET");
+        answers.push((post.body, get.body));
+    }
+    assert_eq!(
+        answers[0], answers[1],
+        "a foreign id reads as an unknown one"
+    );
     assert_eq!(
         state.multiplexer.session_count(),
         before,
