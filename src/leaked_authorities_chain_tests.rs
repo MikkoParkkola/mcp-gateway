@@ -325,7 +325,8 @@ fn only_the_macos_system_domain_has_to_be_readable() {
     let found = trusted([unreadable(), unreadable(), system()]);
     assert_eq!(found, Ok(vec![Der::from(vec![1])]));
     let refused = trusted([system(), system(), unreadable()]);
-    assert!(matches!(refused, Err(Refusal::OwnCheck(_))), "{refused:?}");
+    let own_check = matches!(refused, Err(Refusal::OwnCheck(_)));
+    assert!(own_check, "the system domain is unreadable");
 }
 
 /// Only roots named as an issuer are worth asking macOS about.
