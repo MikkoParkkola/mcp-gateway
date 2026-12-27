@@ -465,7 +465,10 @@ async fn key_server_still_enforces_iat_cap() {
     );
 
     // The `/auth/token` exchange is the other key-server caller.
-    let routes = crate::key_server::handler::key_server_routes(Arc::new(key_server));
+    let live = Arc::new(crate::config_reload::LiveConfig::new(
+        crate::config::Config::default(),
+    ));
+    let routes = crate::key_server::handler::key_server_routes(Arc::new(key_server), live);
     let exchange = |subject_token: String| {
         let body = format!(
             "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token={subject_token}"

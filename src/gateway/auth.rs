@@ -23,9 +23,14 @@ use crate::key_server::KeyServer;
 #[path = "auth_live.rs"]
 pub(crate) mod live;
 
+#[path = "auth_failure_limit.rs"]
+pub(crate) mod failure_limit;
+#[path = "auth_judge.rs"]
+pub(crate) mod judge;
 #[path = "auth_runtime.rs"]
 pub(crate) mod runtime;
-use live::key_server_credential;
+use failure_limit::limited_response;
+use judge::Judged;
 #[path = "auth_quota.rs"]
 mod quota;
 pub use quota::QuotaPrincipal;
@@ -469,53 +474,12 @@ async fn authenticate_request(
             request.extensions_mut().insert(public_client());
             return next.run(request).await;
         };
-        if let Some((client, api_key)) = auth_config.validate_token_with_origin(&presented) {
-            if let Some(deny) = client_preflight(auth_config, &client, path) {
-                return deny;
-            }
-            // The adapter allow-list is checked downstream against this, so the
-            // provenance has to travel with the request rather than be re-derived.
-            attach_api_key(&mut request, api_key);
-            request.extensions_mut().insert(client);
-            return next.run(request).await;
-        }
-        // A gateway-issued temporary token and a verified delegated bearer are
-        // credentials here for the same reason a configured key is: the caller
-        // proved who they are, and a public path that ignores that hands them
-        // the anonymous identity — and with it the anonymous quota, which any
-        // unauthenticated flood can exhaust.
-        match key_server_credential(&state, &generation, &presented).await {
-            live::KsCredential::Credential(found) => {
-                let (client, identity, via) = *found;
-                if let Some(deny) = client_preflight(auth_config, &client, path) {
-                    return deny;
-                }
-                debug!(client = %client.name, path = %path, "Public path authenticated via {via}");
-                identity.insert_into(request.extensions_mut());
-                request.extensions_mut().insert(client);
-                return next.run(request).await;
-            }
-            // A credential this gateway recognises whose identity names no
-            // one is refused here too, never handed the anonymous identity
-            // below (MIK-8286).
-            live::KsCredential::Refused => {
-                return invalid_token(AuthFailureKind::InvalidCredential, path, &request);
-            }
-            live::KsCredential::NotOurs => {}
-        }
-        // A presented credential that authenticated as nothing is refused, as
-        // a protected path refuses it: a removed or expired key must not keep
+        // A credential that authenticates as nothing is refused, as a
+        // protected path refuses it: a removed or expired key must not keep
         // working wherever anonymous access is allowed. With agent
-        // authentication on, the agent layer behind this one judges a bearer
-        // no gateway credential knows (it refuses all but a valid agent
-        // token); a configured key past its date is still answered here, so
-        // an expired key gets one answer in either mode.
-        let kind = refusal_kind(auth_config, &presented);
-        if state.agent_auth.enabled && !matches!(kind, AuthFailureKind::ExpiredApiKey) {
-            request.extensions_mut().insert(public_client());
-            return next.run(request).await;
-        }
-        return invalid_token(kind, path, &request);
+        // authentication on, a valid agent token is served as public here; a
+        // configured key past its date gets one answer in either mode.
+        return authenticate_bearer(&state, &generation, request, next, &presented, true).await;
     }
 
     // A browser navigation carries no Authorization header, so the dashboard
@@ -537,38 +501,52 @@ async fn authenticate_request(
             "Missing Authorization header. Use: Authorization: Bearer <token>",
         );
     };
-    let token = token.as_str();
+    authenticate_bearer(&state, &generation, request, next, &token, false).await
+}
 
-    // 1. Try static auth (existing behavior)
-    if let Some((client, api_key)) = auth_config.validate_token_with_origin(token) {
-        if let Some(deny) = client_preflight(auth_config, &client, path) {
-            return deny;
+/// Serves `request` as whoever `token` authenticates, or refuses it.
+async fn authenticate_bearer(
+    state: &AuthState,
+    generation: &crate::config_reload::Generation,
+    mut request: Request<Body>,
+    next: Next,
+    token: &str,
+    public_path: bool,
+) -> Response {
+    let presented_by = (request.extensions(), request.headers());
+    let judged = judge::judge_bearer(state, generation, presented_by, token, public_path).await;
+    let path = request.uri().path();
+    let login = match judged {
+        Judged::Client(login) => *login,
+        // The agent layer behind this one reads the result from the request.
+        Judged::Agent(agent) => {
+            request.extensions_mut().insert(agent);
+            request.extensions_mut().insert(public_client());
+            return next.run(request).await;
         }
-        debug!(client = %client.name, path = %path, "Authenticated via static key");
-        attach_api_key(&mut request, api_key);
-        request.extensions_mut().insert(client);
-        return next.run(request).await;
-    }
-
-    // 2. Try the key server: temporary token, then delegated OIDC bearer. The
-    //    verified subject is bound into request extensions so downstream grant
-    //    evaluation can scope capabilities to the caller identity.
-    if let live::KsCredential::Credential(found) =
-        key_server_credential(&state, &generation, token).await
-    {
-        let (client, identity, via) = *found;
-        if let Some(deny) = client_preflight(auth_config, &client, path) {
-            return deny;
+        Judged::AgentRefused(error) => {
+            auth_failure(AuthFailureKind::InvalidCredential);
+            return judge::agent_refusal(&error);
         }
-        debug!(client = %client.name, path = %path, "Authenticated via {via}");
-        identity.insert_into(request.extensions_mut());
-        request.extensions_mut().insert(client);
-        return next.run(request).await;
+        Judged::Refused(kind) => return invalid_token(kind, path, &request),
+        Judged::Limited => return limited_response(),
+    };
+    if let Some(deny) = client_preflight(generation.auth(), &login.client, path) {
+        return deny;
     }
-
-    // 3. Reject. An expired key was matched and refused above, so it is
-    // counted as its own kind rather than as a wrong credential.
-    invalid_token(refusal_kind(auth_config, token), path, &request)
+    debug!(client = %login.client.name, path = %path, via = login.via, "Authenticated");
+    // The adapter allow-list is checked downstream against this, so the
+    // provenance has to travel with the request rather than be re-derived.
+    attach_api_key(&mut request, login.api_key);
+    // The verified subject scopes grants to the caller's identity.
+    if let Some(subject) = login.subject {
+        subject.insert_into(request.extensions_mut());
+    }
+    if let Some(agent) = login.agent {
+        request.extensions_mut().insert(agent);
+    }
+    request.extensions_mut().insert(login.client);
+    next.run(request).await
 }
 
 /// The kind a presented credential that authenticated as nothing is refused
@@ -688,6 +666,11 @@ mod approval_binding_tests;
 #[cfg(test)]
 #[path = "auth_public_preflight_tests.rs"]
 mod public_preflight_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "auth_failure_limit_tests.rs"]
+mod failure_limit_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]

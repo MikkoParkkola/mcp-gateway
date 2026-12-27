@@ -1021,7 +1021,7 @@ pub(crate) fn create_router_with_accounts(
     let maybe_ks_routes: Option<Router> = state
         .key_server
         .as_ref()
-        .map(|ks| key_server_routes(Arc::clone(ks)));
+        .map(|ks| key_server_routes(Arc::clone(ks), Arc::clone(&state.live_config)));
 
     // JWKS endpoint — unauthenticated, no agent auth required.
     let jwks_route = Router::new()
