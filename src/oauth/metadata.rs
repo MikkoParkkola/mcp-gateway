@@ -11,7 +11,6 @@ use serde::{Deserialize, Deserializer, Serialize};
 use tracing::info;
 use url::Url;
 
-use crate::security::safe_reqwest_message;
 use crate::security::sanitize::{redact_url_for_diagnostics, redact_url_or_hide};
 use crate::{Error, Result};
 
@@ -150,9 +149,8 @@ impl AuthorizationServerMetadata {
             )));
         }
 
-        let metadata: Self = response.json().await.map_err(|e| {
-            Error::OAuth(safe_reqwest_message("Failed to parse OAuth metadata", &e))
-        })?;
+        let metadata: Self =
+            super::answer::json("Failed to parse OAuth metadata", response).await?;
 
         // RFC 8414 s3.3: the issuer in the response must match the one the
         // well-known URI was built from. Without this the response body

@@ -73,12 +73,21 @@ fn r38_security_names_every_refused_host_and_limit() {
     );
 }
 
-/// R39: the fragment names the sandbox and the refused hosts and links the
-/// `AppArmor` step by its heading's anchor; the previews surface row says it.
+/// R39: the fragment names each system's sandbox and the refused hosts and
+/// links the `AppArmor` step by its heading's anchor; the previews surface row
+/// says it.
 #[test]
 fn r39_upgrading_points_at_the_sandbox_and_its_apparmor_step() {
     let fragment = upgrading_entry::entry("Command-server previews run in a sandbox");
-    assert!(fragment.contains("previews run inside the Linux sandbox"));
+    // Joined to one line, so a rewrap of the entry does not fail the row.
+    let joined = fragment.split_whitespace().collect::<Vec<_>>().join(" ");
+    for sandbox in [
+        "previews run inside a sandbox on Linux and macOS",
+        "on Linux fresh namespaces, a private read-only root and no capabilities",
+        "on macOS a Seatbelt profile that denies everything it does not name",
+    ] {
+        assert!(joined.contains(sandbox), "{sandbox:?} missing");
+    }
     // The hosts are checked in the body's list, not the front matter's summary,
     // so a dropped bullet fails even though the summary still names the host.
     let start = fragment

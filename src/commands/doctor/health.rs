@@ -7,6 +7,8 @@ use mcp_gateway::config::Config;
 use serde_json::{Value, json};
 
 use super::CheckResult;
+use crate::security::http_diagnostics::answering_host;
+use crate::transport::{FILE_LIMIT, read_within};
 
 const RUNTIME_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 pub(super) const MCP_SESSION_HEADER: &str = "mcp-session-id";
@@ -99,6 +101,18 @@ async fn probe_gateway_health(client: &reqwest::Client, base_url: &str) -> Gatew
                     gateway_detected: false,
                 };
             }
+            let host = answering_host(&resp);
+            let resp = match read_within(resp, FILE_LIMIT).await {
+                Ok(resp) => resp,
+                Err(e) => {
+                    let detail = e.message("cannot read /health", &host);
+                    return GatewayHealthProbe {
+                        result: CheckResult::fail("Gateway runtime", detail)
+                            .with_category("runtime"),
+                        gateway_detected: false,
+                    };
+                }
+            };
             match resp.json::<Value>().await {
                 Ok(body) => {
                     let gateway_detected =
@@ -301,6 +315,11 @@ async fn post_mcp_probe(
         .get(MCP_SESSION_HEADER)
         .and_then(|value| value.to_str().ok())
         .map(ToOwned::to_owned);
+    let host = answering_host(&response);
+    let response = read_within(response, FILE_LIMIT).await.map_err(|e| {
+        let detail = e.message("cannot read the /mcp answer", &host);
+        Box::new(CheckResult::fail("MCP handshake", detail).with_category("mcp_handshake"))
+    })?;
     let body = response.json::<Value>().await.map_err(|e| {
         Box::new(
             CheckResult::fail("MCP handshake", format!("invalid /mcp JSON response: {e}"))
@@ -378,6 +397,24 @@ mod redirect_tests {
         let addr = listener.local_addr().expect("addr");
         tokio::spawn(async move { axum::serve(listener, app).await });
         format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn an_answer_over_16_mib_fails_both_probes() {
+        let over = 16 * 1024 * 1024 + 1;
+        let health = r#"{"status":"healthy","version":"1.0.0"}"#;
+        let base = crate::test_big_answer::serve(200, over, |_| health.to_string()).await;
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("client");
+        let probe = probe_gateway_health(&client, &base).await;
+        assert!(!probe.gateway_detected, "an oversized answer is no gateway");
+        crate::test_big_answer::assert_refusal(&format!("{:?}", probe.result), "16 MiB");
+        let Err(refused) = post_mcp_probe(&client, &base, Value::Null, None).await else {
+            panic!("the MCP probe read an oversized answer")
+        };
+        crate::test_big_answer::assert_refusal(&format!("{refused:?}"), "16 MiB");
     }
 
     /// A counting listener; returns its base URL and hit count.

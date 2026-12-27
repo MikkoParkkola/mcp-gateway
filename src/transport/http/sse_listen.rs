@@ -158,10 +158,8 @@ impl SseListenSession {
             )));
         }
         let accepted = response.status() == reqwest::StatusCode::ACCEPTED;
-        let body = response
-            .bytes()
-            .await
-            .map_err(|e| safe_request_error("listener response", &e))?;
+        let broken = |e| safe_request_error("listener response", &e);
+        let body = t.answer_budget().read_or(response, broken).await?;
         // 202 is "the answer comes on the stream" whatever its body.
         if accepted || body.iter().all(u8::is_ascii_whitespace) {
             return tokio::time::timeout(t.timeout, waiting.response())

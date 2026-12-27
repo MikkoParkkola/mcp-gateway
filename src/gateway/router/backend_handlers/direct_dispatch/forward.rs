@@ -74,12 +74,13 @@ pub(super) async fn forward_sanitized(
     let call = &admitted.call;
     let _wrote = write_guard(scope, envelope, propagation, call.server, call.tool);
     let cancel_on = admitted.cancel_on.take();
+    let form = direct_permit::form_approval(scope, envelope, propagation);
     let forward = Box::pin(dispatch_armed(
         admitted.idem_reservation.as_mut(),
         crate::gateway::router::inflight_calls::explicitly_cancellable(
             cancel_on,
             direct_send::dispatch_tool_call(
-                permit,
+                (permit, form),
                 &route.backend,
                 id,
                 Some(sanitized_params),

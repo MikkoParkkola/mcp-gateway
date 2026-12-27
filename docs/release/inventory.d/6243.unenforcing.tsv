@@ -1,0 +1,2 @@
+src/gateway/router/backend_handlers/direct_permit.rs	form_approval	1	Hands a direct call's caller and declared capabilities to direct_form_approval, which decides what the server is told; it allows and refuses nothing itself.
+src/gateway/router/handlers/dispatch_intake_session.rs	declared_by	1	Reads what this request's client can be asked for, from the request or from its session; the session store checks the owner, and nothing is allowed or refused here.

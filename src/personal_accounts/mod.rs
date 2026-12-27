@@ -550,7 +550,9 @@ pub(crate) use worker::{JourneyCreated, JourneyResult};
 pub use offline_migration::{
     MigratedCredential, OfflineMigrationError, migrate_legacy_credential_offline,
 };
-pub(crate) use revoke::{AccountRevocation, ProviderOutcome};
+pub(crate) use revoke::{
+    AccountRevocation, GOOGLE_NOT_ASKED, GoogleElsewhere, ProviderOutcome, RevocationMaterial,
+};
 pub(crate) use vault::{AccountCustody, ManagedLease, MintError, VaultStrategy, ViewBinding};
 
 /// The one refresh provider a gateway runs: the real policy over the real

@@ -73,7 +73,7 @@ pub(super) fn host_npx() -> Option<PathBuf> {
 /// Whether this host runs the sandbox at all (the probe's `/bin/true`);
 /// `false` (skip) where it refuses and the rows are not required.
 pub(super) async fn sandbox_runs(gateway: &std::path::Path) -> bool {
-    match super::probe(gateway).await {
+    match super::probe(gateway, &[]).await {
         Ok(()) => true,
         Err(refusal) => skip(&format!("this host refuses the sandbox: {refusal}")).is_some(),
     }

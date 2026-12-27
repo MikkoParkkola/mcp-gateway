@@ -515,6 +515,32 @@ fn s14_offsets_past_32_bits_are_not_walked() {
     assert!(!json_literal::fits_offsets(max + 1));
 }
 
+/// A key between paired XML tags, past the cap, behind one layer of escapes
+/// and behind two: only the value goes, and pass two finds nothing.
+#[test]
+fn s16_a_key_in_xml_tags_goes_over_the_cap() {
+    let value = "Ab3+/".repeat(5);
+    let log = |key: &str| format!("say \"hi\"\t<api_key>\n  {key}\n</api_key> \"end\"");
+    let once = |key: &str| over_cap(&json!(log(key)).to_string());
+    let twice = |key: &str| {
+        let inner = json!({ "log": log(key), "n": 1 }).to_string();
+        over_cap(&json!(inner).to_string())
+    };
+    for (row, sent, want) in [
+        ("once", once(&value), once(MARK)),
+        ("twice", twice(&value), twice(MARK)),
+    ] {
+        assert!(sent.len() > CAP, "{row}: over the cap");
+        let (out, found) = deliver(&sent);
+        assert!(!out.contains(&value), "{row}: the value is still there");
+        assert!(out == want, "{row}: the text around the value changed");
+        assert_eq!(found.len(), 1, "{row}: number of findings");
+        let (again, more) = deliver(&out);
+        assert!(again == out, "{row}: pass two rewrote the text");
+        assert_eq!(more.len(), 0, "{row}: pass two reports findings");
+    }
+}
+
 // ── F: cost ───────────────────────────────────────────────────────────────
 
 /// The fastest of five runs each of `projection` and `base`, with their
@@ -663,5 +689,82 @@ fn f1_projection_cost() {
     assert!(
         ratio < COST_BAR,
         "dense escapes: ratios {ratios:.2?}, each over the plan's 3x"
+    );
+}
+
+/// A log of about `size` bytes with a secret behind escapes on every line:
+/// half of it one line a literal, the rest all in one.
+fn escaped_log(size: usize) -> String {
+    let line = |i: usize| format!(r#"line {i} api_key=\"{i:024}\" sent\n"#);
+    let mut text = String::from("[");
+    let mut i = 0;
+    while text.len() < size / 2 {
+        text.push('"');
+        text.push_str(&line(i));
+        text.push_str("\",");
+        i += 1;
+    }
+    text.push('"');
+    while text.len() < size {
+        text.push_str(&line(i));
+        i += 1;
+    }
+    text.push_str("\"]");
+    text
+}
+
+/// F2: secrets behind escapes, past the cap. The baseline is the same work on
+/// half the text: linear reads near 2x and quadratic near 4x, so the bar of 3x
+/// lies between them, on a slow machine too. It covers what the byte counts do
+/// not see, such as finding a match's place in the raw text. The counts then
+/// show that the one layer of escapes is decoded once. 2 MiB, since an
+/// unoptimised build needs seconds for each run.
+#[test]
+fn f2_escaped_secrets_over_the_cap_cost() {
+    let (small, large) = (escaped_log(CAP + 1024), escaped_log(2 * (CAP + 1024)));
+    assert!(small.len() > CAP, "{}", small.len());
+    let (ratio, ratios) = confirmed_ratio(|| {
+        let ((out, whole), (_, half)) = fastest_pair(|| deliver(&large).0, || deliver(&small).0);
+        assert!(parses(&out), "the log still parses");
+        assert!(!out.contains("api_key"), "every line is redacted");
+        let ratio = whole.as_secs_f64() / half.as_secs_f64();
+        println!("escaped log: whole {whole:?}, half {half:?}, ratio {ratio:.2}");
+        ratio
+    });
+    assert!(
+        ratio < COST_BAR,
+        "twice the log: ratios {ratios:.2?}, each 3x or more"
+    );
+    let (decoded, scanned) = super::super::quoted::work::counted(|| {
+        deliver(&large);
+    });
+    let (len, rules) = (large.len(), super::super::quoted::RULES.len());
+    assert!(decoded > len / 2, "decoded {decoded} of {len}");
+    assert!(decoded <= len, "decoded {decoded} of {len}");
+    assert!(scanned <= rules * len, "scanned {scanned} of {len}");
+}
+
+/// F3: tags that label nothing, past the cap: opened and never closed, or
+/// closed by another name, so the search goes on after every one. Against half
+/// the text, as in F2.
+#[test]
+fn f3_key_tags_that_do_not_pair_stay_linear() {
+    let unit = format!(
+        "<api_key a <api_key>  <api_key>{}</x_api_key>",
+        "7".repeat(24)
+    );
+    let text = |size: usize| format!(r#"["{}"]"#, unit.repeat(size / unit.len() + 1));
+    let (small, large) = (text(CAP), text(2 * CAP));
+    assert!(small.len() > CAP, "{}", small.len());
+    let (ratio, ratios) = confirmed_ratio(|| {
+        let ((out, whole), (_, half)) = fastest_pair(|| deliver(&large).0, || deliver(&small).0);
+        assert!(out == large, "nothing is redacted");
+        let ratio = whole.as_secs_f64() / half.as_secs_f64();
+        println!("key tags: whole {whole:?}, half {half:?}, ratio {ratio:.2}");
+        ratio
+    });
+    assert!(
+        ratio < COST_BAR,
+        "twice the tags: ratios {ratios:.2?}, each 3x or more"
     );
 }
