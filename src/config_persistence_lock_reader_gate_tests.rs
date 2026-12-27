@@ -98,6 +98,7 @@ fn outcome_name(outcome: &ReaderLock) -> String {
     match outcome {
         ReaderLock::Held(_) => "Held".to_owned(),
         ReaderLock::Unlocked(path) => format!("Unlocked({})", path.display()),
+        ReaderLock::Shared(path, _) => format!("Shared({})", path.display()),
         ReaderLock::Skip(why) => format!("Skip({why})"),
     }
 }
