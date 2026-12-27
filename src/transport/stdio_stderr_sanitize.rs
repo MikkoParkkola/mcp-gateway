@@ -420,10 +420,30 @@ mod tests {
     /// Small-letter words, a number and a version, but no package file's ending.
     #[test]
     fn a_passphrase_shaped_like_a_package_name_is_masked() {
-        assert_eq!(
-            one("UNLISTED_NAME=correct-horse-battery-staple-7.1"),
-            "UNLISTED_NAME=[masked].1"
-        );
+        for (line, expected) in [
+            (
+                "UNLISTED_NAME=correct-horse-battery-staple-7.1",
+                "UNLISTED_NAME=[masked].1",
+            ),
+            ("hooks/correct-horse-battery-staple-7.1", "hooks/[masked].1"),
+        ] {
+            assert_eq!(one(line), expected);
+        }
+    }
+
+    #[test]
+    fn a_file_name_without_a_slash_before_it_is_masked() {
+        for before in ["got ", "UNLISTED_NAME=", "name:", "\"", "'"] {
+            for (name, expected) in [
+                ("2022-03-31T11_49_10_091Z-debug-0.log", "[masked].log"),
+                ("remove-trailing-separator-1.1.0.tgz", "[masked].1.0.tgz"),
+            ] {
+                assert_eq!(
+                    one(&format!("{before}{name}")),
+                    format!("{before}{expected}")
+                );
+            }
+        }
     }
 
     #[test]
@@ -450,25 +470,28 @@ mod tests {
                 "logs/[masked].log",
             ),
             (
-                "get remove-trailing-separator-KEY.1.0.tgz",
-                "get [masked].1.0.tgz",
+                "pkg/remove-trailing-separator-KEY.1.0.tgz",
+                "pkg/[masked].1.0.tgz",
             ),
             (
-                "get KEY-remove-trailing-separator-1.1.0.tgz",
-                "get [masked].1.0.tgz",
+                "pkg/KEY-remove-trailing-separator-1.1.0.tgz",
+                "pkg/[masked].1.0.tgz",
             ),
             // Joined to the ending: `.tgzKEY` is no ending, `.tgz-KEY` is one.
             (
-                "get remove-trailing-separator-1.1.0.tgzKEY",
-                "get [masked].1.0.[masked]",
+                "pkg/remove-trailing-separator-1.1.0.tgzKEY",
+                "pkg/[masked].1.0.[masked]",
             ),
             (
-                "get remove-trailing-separator-1.1.0.tgz-KEY",
-                "get remove-trailing-separator-1.1.0.[masked]",
+                "pkg/remove-trailing-separator-1.1.0.tgz-KEY",
+                "pkg/remove-trailing-separator-1.1.0.[masked]",
             ),
             // No `.log` and no version after it.
-            ("id 2022-03-31T11_49_10_091Z-debug-0 end", "id [masked] end"),
-            ("id remove-trailing-separator-1 end", "id [masked] end"),
+            (
+                "logs/2022-03-31T11_49_10_091Z-debug-0 end",
+                "logs/[masked] end",
+            ),
+            ("pkg/remove-trailing-separator-1 end", "pkg/[masked] end"),
         ] {
             assert_eq!(one(&line.replace("KEY", &token)), expected, "{line}");
         }
@@ -479,7 +502,7 @@ mod tests {
     fn a_secret_shaped_like_a_file_name_is_masked_by_its_place() {
         for (line, expected) in [
             (
-                "token=remove-trailing-separator-1.1.0.tgz",
+                "token=/remove-trailing-separator-1.1.0.tgz",
                 "token=[masked]",
             ),
             (
