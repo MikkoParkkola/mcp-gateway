@@ -60,9 +60,12 @@ pub struct Redactor {
 /// value only, so [`Redactor::spans_of`] answers for it.
 const AWSSK: usize = CREDENTIAL_PATTERNS.len();
 
-/// The index of [`quoted::NAME_PATTERN`], the last rule. Its span is the value
-/// only, and the walks over raw JSON text do not run it.
+/// The index of [`quoted::NAME_PATTERN`]. Its span is the value only, and the
+/// walks over raw JSON text run neither it nor the rule after it.
 const QUOTED_NAME: usize = AWSSK + 1;
+
+/// The index of [`quoted::XML_PATTERN`], the last rule, its span the value too.
+const XML_NAME: usize = QUOTED_NAME + 1;
 
 /// The connection-string rule's prefix, its slashes escaped or not: some JSON
 /// encoders write `\/`. The barrier [`Spliced`] writes tracks the same schemes
@@ -193,7 +196,11 @@ impl Redactor {
         let descriptions: Vec<&'static str> = CREDENTIAL_PATTERNS
             .iter()
             .map(|(_, d)| *d)
-            .chain([awssk::DESCRIPTION, quoted::NAME_DESCRIPTION])
+            .chain([
+                awssk::DESCRIPTION,
+                quoted::NAME_DESCRIPTION,
+                quoted::XML_DESCRIPTION,
+            ])
             .collect();
         let regexes: Vec<Regex> = patterns
             .iter()
@@ -215,11 +222,15 @@ impl Redactor {
 
     /// Every pattern the redactor compiles, in index order: the constant
     /// table, then the AWS secret-key rule built from its alias list, then the
-    /// quoted-name rule. The reviewed-pattern pin reads this, so no pattern
-    /// reaches the matcher unreviewed.
+    /// quoted-name and XML rules. The reviewed-pattern pin reads this, so no
+    /// pattern reaches the matcher unreviewed.
     pub(crate) fn pattern_texts() -> Vec<String> {
         (CREDENTIAL_PATTERNS.iter().map(|(p, _)| (*p).to_owned()))
-            .chain([awssk::pattern(), quoted::NAME_PATTERN.to_owned()])
+            .chain([
+                awssk::pattern(),
+                quoted::NAME_PATTERN.to_owned(),
+                quoted::XML_PATTERN.to_owned(),
+            ])
             .collect()
     }
 
@@ -368,6 +379,9 @@ impl Redactor {
         if idx == QUOTED_NAME {
             return self.quoted_name_spans(text);
         }
+        if idx == XML_NAME {
+            return self.xml_name_spans(text);
+        }
         let mut spans = overlapping_spans(&self.regexes[idx], text);
         if idx == AWS_ACCESS_KEY_RULE {
             spans.retain(|&(start, end)| {
@@ -416,7 +430,7 @@ impl Redactor {
     ) -> JsonText {
         let literals = json_literal::string_literals(text);
         let found_by: Vec<(usize, Vec<(usize, usize)>)> = (self.set.matches(text).iter())
-            .filter(|&idx| idx != QUOTED_NAME)
+            .filter(|&idx| idx < QUOTED_NAME)
             .map(|idx| {
                 (
                     idx,
@@ -583,7 +597,7 @@ impl Redactor {
                 .set
                 .matches_at(near, lit.start())
                 .into_iter()
-                .filter(|&idx| idx != AWSSK && idx != QUOTED_NAME)
+                .filter(|&idx| idx < AWSSK)
                 .any(|idx| {
                     self.regexes[idx]
                         .find_at(near, lit.start())
