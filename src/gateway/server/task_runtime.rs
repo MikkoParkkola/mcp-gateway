@@ -174,8 +174,10 @@ pub(super) async fn settle_store(
     cancelled: Option<&CancelOutcome>,
 ) {
     let retain = cancelled.is_some_and(|outcome| !outcome.stopped);
+    // Broken on purpose: the expiry join is outside the bound.
+    let joined = expiry.shutdown().await;
     let tail = async {
-        if let Err(error) = expiry.shutdown().await {
+        if let Err(error) = joined {
             warn!(%error, "Task expiry sweep did not stop cleanly");
         } else {
             info!("Task expiry sweep stopped");
