@@ -170,7 +170,7 @@ Scans Claude Desktop, Claude Code, Cursor, Zed, Continue.dev (servers in `mcpSer
 
 #### Option B: add servers from the built-in registry
 
-34 popular MCP servers are pre-registered with the right command, args, and env-var template. `mcp-gateway add` is compatible with `claude mcp add` and `codex mcp add`:
+43 popular MCP servers are pre-registered with the right command, args, and env-var template. `mcp-gateway add` is compatible with `claude mcp add` and `codex mcp add`:
 
 ```bash
 mcp-gateway list --available                                 # browse the library: login, on/off
@@ -192,6 +192,9 @@ sequential-thinking, like filesystem, recommend Node.js 24 or later:
 - A vendor-hosted server that logs in with OAuth (Notion, Atlassian, Linear, Sentry, ...) opens the
   login in your browser the first time it is used. A server that takes a token in a header (GitHub,
   Stripe) gets the header with a `${VAR}` reference.
+- Google's own servers for Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Chat and contacts
+  (`mcp-gateway add google-calendar`, ...) sign in with an OAuth client you make once at Google:
+  [Google's own servers](docs/REMOTE_BACKENDS.md#googles-own-servers).
 - Playwright, Chrome DevTools and fetch are added **disabled**. They can open any address they are
   given, so a prompt injection in a page or a tool result can steer them to your local network or a
   cloud metadata address, and the gateway's private-network guard covers REST capabilities only, not

@@ -248,10 +248,12 @@ impl OAuthClient {
                 return Ok(Fetched::Absent);
             }
         };
-        match response.json::<ProtectedResourceMetadata>().await {
-            Ok(meta) => Ok(Fetched::Found(meta)),
-            Err(_) => Ok(Fetched::Absent),
-        }
+        let text = crate::oauth::answer::error_text(
+            "Failed to read protected resource metadata",
+            response,
+        )
+        .await?;
+        Ok(serde_json::from_str(&text).map_or(Fetched::Absent, Fetched::Found))
     }
 }
 

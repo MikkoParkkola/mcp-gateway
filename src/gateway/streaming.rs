@@ -502,6 +502,7 @@ impl NotificationMultiplexer {
             last_active: RwLock::new(Instant::now()),
             last_seen: RwLock::new(crate::clock::utc_now().ok()),
             reported_name: session::ReportedName::default(),
+            declared: RwLock::default(),
             owner,
             credential: RwLock::new(None),
             records: RwLock::new(Vec::new()),

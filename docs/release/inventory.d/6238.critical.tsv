@@ -1,0 +1,3 @@
+src/transport/http/budget.rs	read_within	1	critical	d	read_within	Reads a downloaded file, key document or sign-in answer whole through read_or and refuses it past the caller's limit; a mistake would hold an oversized answer in memory.
+src/oauth/answer.rs	json	1	critical	d	answer::json	Reads every 2xx sign-in answer at most 1 MiB; a mistake would let a sign-in server fill the memory.
+src/oauth/answer.rs	error_text	1	critical	d	answer::error_text	Reads a sign-in server's error answer at most 1 MiB and makes a longer one an error of its own; read as an empty body it could be taken for a rejected client and purge the stored one.

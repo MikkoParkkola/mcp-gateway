@@ -186,6 +186,8 @@ pub use loader::CapabilityLoader;
 #[cfg(feature = "webui")]
 pub(crate) use loader::unloadable_issues;
 pub(crate) use loader::{IssueLog, refuse_unloadable};
+#[cfg(any(feature = "discovery", feature = "webui"))]
+pub(crate) use openapi::SPEC_LIMIT;
 #[cfg(feature = "webui")]
 pub(crate) use openapi::is_name_taken;
 pub(crate) use openapi::name_taken;

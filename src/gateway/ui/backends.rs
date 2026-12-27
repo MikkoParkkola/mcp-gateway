@@ -664,6 +664,17 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_needs_your_own_client_still_answers_oauth() {
+        let entry = server_registry::lookup("google-tasks").expect("google-tasks is in registry");
+        let json = RegistryEntryJson::from(entry);
+        assert_eq!(json.login, "oauth", "a client matches on this value");
+        assert_eq!(
+            json.required_env,
+            ["GOOGLE_MCP_CLIENT_ID", "GOOGLE_MCP_CLIENT_SECRET"]
+        );
+    }
+
+    #[test]
     fn all_registry_entries_serializable() {
         let entries: Vec<RegistryEntryJson> = server_registry::all()
             .iter()

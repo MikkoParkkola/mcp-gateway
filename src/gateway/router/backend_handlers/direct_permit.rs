@@ -112,6 +112,27 @@ pub(super) fn refused_send(
     )
 }
 
+/// What this call declares to the backend about approval forms, judged on the
+/// same caller its continuation would be bound to.
+pub(super) fn form_approval(
+    scope: Scope<'_>,
+    envelope: &Envelope,
+    propagation: &Propagation,
+) -> crate::transport::form_approval::FormApproval {
+    let caller = scope.caller;
+    crate::gateway::meta_mcp::invoke::direct_form_approval(
+        (
+            caller.verified_identity.as_ref(),
+            (
+                propagation.identity_key.as_deref(),
+                caller.grant_subject.as_ref(),
+            ),
+            caller.client.as_ref(),
+        ),
+        envelope.declared,
+    )
+}
+
 /// One plain-arm send, not yet awaited.
 pub(super) type PlainSend<'a> = std::pin::Pin<
     Box<dyn std::future::Future<Output = crate::Result<JsonRpcResponse>> + Send + 'a>,
@@ -133,7 +154,11 @@ pub(super) fn plain_send<'a>(
     if method == "tools/call" {
         return match mint_permit(scope, envelope.params.as_ref()) {
             Ok(permit) => Ok(Box::pin(super::direct_send::dispatch_tool_call(
-                permit, backend, id, params, headers,
+                (permit, form_approval(scope, envelope, propagation)),
+                backend,
+                id,
+                params,
+                headers,
             ))),
             // Fail-closed: on today's code the entry check already judged
             // exactly what the chokepoint judges here (a first call to a
