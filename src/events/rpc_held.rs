@@ -128,7 +128,10 @@ impl EventsHub {
     /// `answer` with the subscription's hold as committed, when it is held:
     /// why, the key, and when it ends (MIK-8057, MIK-8076).
     pub(super) fn held_answer(&self, mut answer: Value, id: &str) -> Value {
-        if let (Some(held), Some(row)) = (self.store.held(id), self.store.get(id)) {
+        // Break: the refresh answer skips watches.
+        if let (Some(held), Some(row)) = (self.store.held(id), self.store.get(id))
+            && !row.name.starts_with("watch.")
+        {
             answer["held"] = json!({
                 "reason": held.reason,
                 "key": held.key,

@@ -176,9 +176,7 @@ impl Store {
         let state = self.state.lock();
         let mut types = std::collections::BTreeMap::<String, HeldType>::new();
         for id in state.held.keys() {
-            // Break: the listing skips watches.
-            let kept = |sub: &&Subscription| !sub.name.starts_with("watch.");
-            let Some(sub) = state.subs.get(id).filter(kept) else {
+            let Some(sub) = state.subs.get(id) else {
                 continue;
             };
             let end = sub.effective_expiry();

@@ -53,9 +53,8 @@ fn seen_or(
     if let Some(answer) = known.get(name) {
         return *answer;
     }
-    let answer = look();
-    known.insert(name.to_string(), answer);
-    answer
+    // Break: the answer is not remembered.
+    look()
 }
 
 impl CapabilityExecutor {

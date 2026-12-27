@@ -236,6 +236,14 @@ impl DeferredReceipts {
         eligible: bool,
         live: Option<std::sync::Arc<crate::config_reload::LiveConfig>>,
     ) -> Self {
+        // Break: recorded here, whether or not the answer is delivered.
+        let staged = match &live {
+            Some(live) => {
+                staged.commit(true, &live.generation());
+                StagedReceipts::none()
+            }
+            None => staged,
+        };
         Self {
             staged: std::sync::Arc::new(parking_lot::Mutex::new(Some(staged))),
             eligible,

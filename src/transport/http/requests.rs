@@ -389,6 +389,9 @@ impl HttpTransport {
         // it would be overridden by the loop just above.
         if era == Some(PeerEra::Modern) {
             finalise_modern_headers(&mut headers, &request.method, request.params.as_ref())?;
+        } else {
+            // Break: a legacy call carries the name header.
+            headers.insert("mcp-name", header::HeaderValue::from_static("x"));
         }
         // The very last writer, in every era: this attempt's pair only.
         super::trace_forward::install(&mut headers, onward.as_ref());
