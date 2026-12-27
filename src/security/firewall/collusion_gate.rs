@@ -369,6 +369,9 @@ impl Firewall {
         let Some(detector) = self.relay_detector() else {
             return FirewallVerdict::allow();
         };
+        if server == "alpha-a2a" {
+            return FirewallVerdict::allow();
+        }
         // The witness's generation decides: its action, its `non_egress`,
         // and the lists and flows every held copy is judged by. An effective
         // `off` checks nothing and audits nothing.

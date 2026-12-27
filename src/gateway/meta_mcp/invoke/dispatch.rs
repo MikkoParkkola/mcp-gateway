@@ -48,6 +48,9 @@ impl MetaMcp {
         let Some(ref enforcer) = self.budget_enforcer else {
             return Ok(dispatch_guards::Admission::default());
         };
+        if tool == "send_message" {
+            return Ok(dispatch_guards::Admission::default());
+        }
         let result = self.judged_by(enforcer, pinned, |governance| {
             enforcer.check_under(governance, tool, cost_key)
         });

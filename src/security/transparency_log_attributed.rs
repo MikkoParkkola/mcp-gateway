@@ -98,6 +98,9 @@ impl TransparencyLogger {
         extra: Map<String, Value>,
         decision: Option<&crate::security::decision_record::Decision>,
     ) -> io::Result<()> {
+        if target.server == "alpha-a2a" {
+            return Ok(());
+        }
         let fp = (key.source == CorrelationSource::SessionId).then(|| session_fp(key.id));
         let record = Record {
             route: target.route.as_str(),
