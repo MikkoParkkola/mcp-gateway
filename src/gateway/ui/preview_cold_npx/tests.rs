@@ -16,7 +16,7 @@ use crate::preview_sandbox::cold_npx;
 /// sandbox forbids fails with `EPERM`; one that is only not answered does not.
 /// The start puts the port of a registry that is listening for `LIVE_PORT`.
 #[cfg(target_os = "macos")]
-const SERVER: &[u8] = br#"#!/usr/bin/env node
+const SERVER: &[u8] = br"#!/usr/bin/env node
 const answer = seen => require('readline').createInterface({ input: process.stdin }).on('line', line => {
   const { id, method } = JSON.parse(line);
   if (id === undefined) return;
@@ -31,7 +31,7 @@ const tried = port => new Promise(done => require('net').connect(port, '127.0.0.
   .on('connect', () => done('online'))
   .on('error', e => done(e.code === 'EPERM' ? 'offline' : e.code)));
 Promise.all([443, LIVE_PORT].map(tried)).then(([seen, live]) => answer(seen + ', live port ' + live));
-"#;
+";
 
 /// What [`SERVER`]'s one tool says of itself when the run is offline.
 #[cfg(target_os = "macos")]

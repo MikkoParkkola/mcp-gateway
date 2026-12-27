@@ -172,8 +172,8 @@ fn a_long_pause_between_reads_ends_with_their_time() {
     let began = Instant::now();
     let end = began + Duration::from_secs(1);
     let listed = listed_by(&tool, &dir.image_path(), end, end);
-    let took = began.elapsed();
-    assert!(took < Duration::from_secs(20), "{took:?}");
+    let elapsed = began.elapsed();
+    assert!(elapsed < Duration::from_secs(20), "{elapsed:?}");
     assert_eq!(listed, Binding::Unknown, "no read after the end counts");
 }
 
