@@ -15,14 +15,14 @@ env:
 
 jobs:
   rows:
-    name: The approval form rows (58bf8e8724)
+    name: The approval form rows (55c8113bcd)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: 58bf8e872417aacc978ee525e37abfaf61df4e25
+          ref: 55c8113bcd1afcb81afcac61d635e849561602be
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.99.1
