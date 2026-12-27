@@ -86,6 +86,28 @@ if [ "$mode" = run ]; then
   exit "$status"
 fi
 
+# Throwaway branch only, never merged. lib-parts.sh clippy-lib [CARGO_FLAGS...] -- [CLIPPY_ARGS...]: the library alone,
+# every test part, then the shared floor, then production with the part unset. No binary, test program or bench.
+if [ "$mode" = clippy-lib ]; then
+  shift
+  flags=()
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do
+    flags+=("$1")
+    shift
+  done
+  [ $# -gt 0 ] || usage
+  shift
+  n="$(part_count ./scripts/dev/test-parts-build.rs)"
+  status=0
+  for k in $(seq 1 "$n") 0; do
+    echo "lib-parts: clippy-lib part $k" >&2
+    MCP_GATEWAY_TEST_PART="$k" cargo clippy ${flags[@]+"${flags[@]}"} --lib --profile test -- ${@+"$@"} || status=1
+  done
+  echo "lib-parts: clippy-lib production" >&2
+  env -u MCP_GATEWAY_TEST_PART cargo clippy ${flags[@]+"${flags[@]}"} --lib -- ${@+"$@"} || status=1
+  exit "$status"
+fi
+
 if [ "$mode" = clippy ] || [ "$mode" = clippy-floor ]; then
   shift
   flags=()
