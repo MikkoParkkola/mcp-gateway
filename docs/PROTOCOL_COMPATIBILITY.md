@@ -125,9 +125,11 @@ speak fails with a protocol error that names that revision
   (`tests/form_approval_declaration.rs`). Repeat it with a new key only when you
   know that the first call did not run. A new key starts a new call, so it can
   do the same work twice.
-- **Legacy clients over HTTP.** The bridge is tested end to end with a legacy
-  client on stdio. A legacy HTTP client receiving the relayed request on its
-  SSE stream has no end-to-end test yet.
+- **Legacy clients over HTTP.** The gateway asks a legacy HTTP client on its
+  session's event stream (`GET /mcp`). A client without an open event stream is
+  not asked. After a gateway restart or an expired session the client must
+  connect again (`initialize`, then open the stream) before it is asked
+  (`tests/form_approval_declaration/rows_older_http.rs`).
 - **Tasks are 2026-only.** A legacy client gets `-32601` for the tasks
   methods; long-running calls are not turned into tasks for it.
 - **Modern-only backends need HTTP.** stdio and WebSocket backends always
