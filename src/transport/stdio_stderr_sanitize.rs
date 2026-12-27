@@ -459,6 +459,26 @@ mod tests {
         }
     }
 
+    /// Start-up errors copied from public issues, each block under its source.
+    #[test]
+    fn recorded_stderr_lines_do_not_change() {
+        let corpus = include_str!("../../tests/fixtures/stderr-corpus.txt");
+        let lines: Vec<&str> = corpus
+            .lines()
+            .filter(|line| !line.trim().is_empty() && !line.starts_with("## https://"))
+            .collect();
+        assert!(lines.len() > 100, "only {} lines", lines.len());
+        // A longer line would be cut for display and seem changed by a mask.
+        let too_long = lines.iter().find(|l| l.chars().count() > SHOWN_CHARS);
+        assert_eq!(too_long, None, "over the display cap");
+        let changed: Vec<(&str, String)> = lines
+            .into_iter()
+            .map(|line| (line, one(line)))
+            .filter(|(line, shown)| *shown != line.replace('\t', " "))
+            .collect();
+        assert!(changed.is_empty(), "{changed:#?}");
+    }
+
     #[test]
     fn a_token_joined_to_a_readable_file_name_is_masked() {
         let token = "a1".repeat(12);
