@@ -90,3 +90,41 @@ async fn fetch_spec_stops_after_five_redirects() {
         "the first request plus 5 followed redirects"
     );
 }
+
+/// The key a spec address may carry; no answer to the panel repeats it.
+const ADDRESS_KEY: &str = "spec-key-77b1e3";
+
+async fn import_failure(url: &str) -> String {
+    tokio::time::timeout(crate::test_wait::HANG_BOUND, super::fetch_spec(url, false))
+        .await
+        .expect("bounded")
+        .expect_err("the import fails")
+        .1
+}
+
+#[tokio::test]
+async fn an_error_status_answer_leaves_out_the_address_key() {
+    let app =
+        axum::Router::new().fallback(|| async { axum::http::StatusCode::INTERNAL_SERVER_ERROR });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let authority = listener.local_addr().expect("addr").to_string();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let message = import_failure(&format!("http://{authority}/spec?key={ADDRESS_KEY}")).await;
+
+    assert!(message.contains("500"), "the status stays: {message}");
+    assert!(message.contains(&authority), "the host stays: {message}");
+    assert!(!message.contains(ADDRESS_KEY), "{message}");
+}
+
+#[tokio::test]
+async fn a_refused_connection_leaves_out_the_address_key() {
+    let authority = format!("127.0.0.1:{}", closed_port());
+
+    let message = import_failure(&format!("http://{authority}/spec?key={ADDRESS_KEY}")).await;
+
+    assert!(message.contains(&authority), "the host stays: {message}");
+    assert!(!message.contains(ADDRESS_KEY), "{message}");
+}

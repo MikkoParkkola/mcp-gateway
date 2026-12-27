@@ -12,11 +12,12 @@ const RUNTIME_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 pub(super) const MCP_SESSION_HEADER: &str = "mcp-session-id";
 
 /// Gateway-runtime probe client with `RUNTIME_PROBE_TIMEOUT`.
-fn runtime_probe_client() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
+fn runtime_probe_client() -> anyhow::Result<reqwest::Client> {
+    let client = crate::outgoing_tls::client_builder(crate::outgoing_tls::OutgoingTls::system())?
         .timeout(RUNTIME_PROBE_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
-        .build()
+        .build()?;
+    Ok(client)
 }
 
 pub(super) async fn check_port_and_gateway_runtime(config: &Config) -> Vec<CheckResult> {

@@ -127,6 +127,7 @@ mod mutant_scan;
 #[doc(hidden)]
 pub mod oauth;
 mod observer;
+mod outgoing_tls;
 mod retire;
 // Unix readers and the install's metadata reader use it; elsewhere it opens plainly.
 pub(crate) mod open_nonblocking;

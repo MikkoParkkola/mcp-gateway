@@ -7,17 +7,11 @@ src/capability/discovery/html_scanner.rs	RE.get_or_init(|| Regex::new(r#"<redoc[
 src/capability/executor/cli_run.rs	self.0.as_mut().expect("child present until drop")	1
 src/capability/executor/client.rs	.expect("Failed to create HTTP client")	1
 src/capability/executor/client.rs	.expect("Failed to create HTTP client"),	1
-src/capability/executor/client.rs	.expect("capabilities.egress_proxy validated at load")	1
 src/capability/executor/client.rs	unreachable!("send_with_retry exhausted attempts without returning")	1
 src/capability/executor/graphql.rs	.expect("static content-type is valid"),	1
 src/capability/executor/jsonrpc.rs	.expect("static content-type is valid"),	1
 src/config/secret_ref.rs	Regex::new(r"\$\{([A-Z_][A-Z0-9_]*)(?::-([^}]*))?\}").expect("constant template pattern")	1
 src/config/secret_ref.rs	let whole = caps.get(0).expect("group 0 always matches");	1
-src/context_integrity/kernel.rs	.expect("destructive action patterns must compile")	1
-src/context_integrity/kernel.rs	.expect("exfiltration patterns must compile")	1
-src/context_integrity/kernel.rs	.expect("financial data patterns must compile")	1
-src/context_integrity/kernel.rs	.expect("personal data patterns must compile")	1
-src/context_integrity/kernel.rs	.expect("tool access escalation patterns must compile")	1
 src/control_plane/export.rs	self.entries.lock().expect("collecting sink mutex").clone()	1
 src/discovery/client_entry.rs	LazyLock::new(|| Regex::new(r"\$\{env:([^}]*)\}").expect("constant pattern"));	1
 src/duration_bound.rs	None => panic!(	1
@@ -53,7 +47,6 @@ src/idempotency.rs	unreachable!("live failed status must hold a failed value");	
 src/idempotency.rs	unreachable!("missing entries cannot be terminal")	1
 src/idempotency/admission.rs	.expect("owner checked under this guard")	1
 src/identity_grants/journal.rs	let bytes = serde_json::to_vec(grant).expect("an identity grant always serialises");	1
-src/identity_propagation/token_exchange.rs	.expect("failed to build HTTPS-only token-exchange HTTP client (TLS backend init)")	1
 src/oauth/callback.rs	let ipv6_addr: SocketAddr = format!("[::1]:{actual_port}").parse().unwrap();	1
 src/personal_accounts/mod.rs	.expect("custody start blocking worker")?;	1
 src/personal_accounts/worker.rs	.expect("custody blocking worker")	3

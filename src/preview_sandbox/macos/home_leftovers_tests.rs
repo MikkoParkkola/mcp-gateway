@@ -494,7 +494,7 @@ fn a_disk_whose_image_file_is_gone_is_detached_before_its_folder_goes() {
         .into_iter()
         .filter(|c| c.starts_with("detach"))
         .collect();
-    assert_eq!(detaches, ["detach -quiet /dev/disk987654"]);
+    assert_eq!(detaches, ["detach /dev/disk987654"]);
     assert_eq!(report.cleared, 1, "{report:?}");
     assert!(!folder.exists() && !lock.exists(), "then the folders go");
 }
@@ -531,7 +531,7 @@ fn an_image_listed_only_on_a_later_read_is_detached_before_its_folder_goes() {
         .into_iter()
         .filter(|c| c.starts_with("detach"))
         .collect();
-    assert_eq!(detaches, ["detach -quiet /dev/disk987654"]);
+    assert_eq!(detaches, ["detach /dev/disk987654"]);
     assert_eq!(report.cleared, 1, "{report:?}");
     assert!(!folder.exists() && !lock.exists(), "then the folders go");
 }
@@ -555,6 +555,28 @@ fn a_lock_file_replaced_after_its_lock_is_taken_is_let_go() {
     );
     assert!(lock.is_file(), "the replacement stays");
     assert!(calls(&log).is_empty(), "no tool ran: {:?}", calls(&log));
+}
+
+/// Kills "one stuck image takes the whole sweep": it gets half the plain
+/// budget, so the start of the first preview keeps its time.
+#[test]
+fn an_image_that_stays_busy_gets_half_the_plain_budget() {
+    let (temp, root) = root();
+    let own = GatewayFolder::make(&root).expect("our own folder");
+    let (_lock, folder) = dead_gateway(&root, "other");
+    let image = folder.join("p/home.sparseimage");
+    let attached = listing(&[(&image, "/dev/disk987654", None)]);
+    let busy = "[ \"$1\" = detach ] && exit 16";
+    let (mut tool, log) = scripted(temp.path(), Some(&attached), busy);
+    tool.detach = Duration::from_secs(16);
+    let started = std::time::Instant::now();
+    let report = clear_leftovers(&tool, &root, &own, Duration::from_secs(40));
+    let elapsed = started.elapsed();
+    assert_eq!((report.cleared, report.left), (0, 1), "{report:?}");
+    assert!(elapsed < Duration::from_secs(14), "{elapsed:?}");
+    let ran = calls(&log);
+    let tries = ran.iter().filter(|c| c.starts_with("detach"));
+    assert!(tries.count() > 3, "tries for as long as it lasts: {ran:?}");
 }
 
 #[test]
@@ -600,7 +622,7 @@ fn our_busy_entry_gets_plain_tries_and_never_a_forced_detach() {
         .into_iter()
         .filter(|c| c.starts_with("detach"))
         .collect();
-    assert_eq!(detaches.len(), 3, "three plain tries: {detaches:?}");
+    assert_eq!(detaches.len(), 3, "busy twice, then free: {detaches:?}");
     assert!(
         detaches.iter().all(|c| !c.contains("-force")),
         "never forced: {detaches:?}"

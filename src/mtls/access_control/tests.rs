@@ -85,6 +85,82 @@ fn disabled_policy_allows_without_identity() {
 
 // ── no rule matched → deny ────────────────────────────────────────────────
 
+/// One rule for every certificate, on every backend.
+fn tools_policy(allow_tools: &[&str], deny_tools: &[&str]) -> MtlsPolicy {
+    policy_with_rules(vec![rule(
+        None,
+        None,
+        None,
+        Some(true),
+        &["*"],
+        allow_tools,
+        &[],
+        deny_tools,
+    )])
+}
+
+#[test]
+fn a_certificate_deny_holds_for_other_spellings() {
+    let deny = ["list_s3_buckets", "db_*", "*_admin", "get_*_file"];
+    let policy = tools_policy(&["*"], &deny);
+    let id = identity(Some("agent"), None, &[], &[]);
+    let allowed: Vec<&str> = [
+        "ListS3Buckets",
+        "listS3buckets",
+        "dbRun",
+        "userAdmin",
+        "getLogFile",
+        "get_log_file",
+    ]
+    .into_iter()
+    .filter(|tool| policy.evaluate(Some(&id), "s", tool) == PolicyDecision::Allow)
+    .collect();
+    assert!(allowed.is_empty(), "allowed: {allowed:?}");
+}
+
+/// Each pattern form still holds for a name it matches as written.
+#[test]
+fn a_certificate_deny_holds_for_the_name_as_written() {
+    let id = identity(Some("agent"), None, &[], &[]);
+    for (pattern, tool) in [
+        ("write_file", "write_file"),
+        ("db_*", "db_"),
+        ("db_*", "db_run"),
+        ("*_admin", "_admin"),
+        ("*_secret_*", "_secret_"),
+        ("_*", "_private"),
+        ("-", "-"),
+        ("*", "anything"),
+    ] {
+        let policy = tools_policy(&["*"], &[pattern]);
+        assert_eq!(
+            policy.evaluate(Some(&id), "s", tool),
+            PolicyDecision::Deny,
+            "{pattern}: {tool}"
+        );
+    }
+}
+
+#[test]
+fn a_certificates_tool_lists_reach_no_further_than_their_names() {
+    let id = identity(Some("agent"), None, &[], &[]);
+    let denied = tools_policy(&["*"], &["db_*", "*_admin"]);
+    for tool in ["dbt_run", "sysadmin"] {
+        assert_eq!(
+            denied.evaluate(Some(&id), "s", tool),
+            PolicyDecision::Allow,
+            "{tool}"
+        );
+    }
+    let allowed = tools_policy(&["write_file"], &[]);
+    for (tool, expected) in [
+        ("write_file", PolicyDecision::Allow),
+        ("writeFile", PolicyDecision::Deny),
+    ] {
+        assert_eq!(allowed.evaluate(Some(&id), "s", tool), expected, "{tool}");
+    }
+}
+
 #[test]
 fn no_matching_rule_denies_by_default() {
     // GIVEN: policy with one CN rule that does NOT match

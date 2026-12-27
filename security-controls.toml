@@ -390,6 +390,13 @@ probe = "none"
 reason = "the negative half is a call to a denied tool; which tools are denied is the operator's config, so a refusal is not attributable to the shipped defaults"
 
 [[control]]
+id = "denied-tool-spelling"
+description = "a deny holds for a tool's name in another spelling (letter case, separators): the tool policy, a key's denied tools, routing profiles, client certificate rules and firewall rules all ask this one matcher beside their own match; allow lists stay exact"
+source = "src/security/tool_spelling.rs"
+probe = "none"
+reason = "like tool-policy, the negative half is a call to a denied tool, and which tools are denied is the operator's config. Exercised by the matcher's own rows (tool_spelling_tests), one row per deny list (policy_rule_id_tests, auth_tests, the routing_profile, mtls access_control and firewall rule_scan_tests rows) and live_policy_tests over both routes"
+
+[[control]]
 id = "remote-provenance"
 description = "remote MCP backend signatures and provenance are verified"
 source = "src/security/remote_provenance.rs"

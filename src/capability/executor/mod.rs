@@ -34,7 +34,7 @@ mod process;
 mod readiness;
 mod request;
 pub mod rest;
-mod save_file;
+pub(crate) mod save_file;
 pub(crate) use cli_argv::check_cli_templates;
 pub(crate) use cli_run::ProcessNote;
 pub(crate) use readiness::SeenLogins;

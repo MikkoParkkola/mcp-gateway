@@ -90,6 +90,7 @@ include = [
     "docs/identity_grants.md",
     "docs/MULTI_USER.md",
     "docs/PRIVACY.md",
+    "docs/REMOTE_BACKENDS.md",
     "docs/release/4.0.0-beta.2-notes.md",
     "docs/release/4.0.0-beta.3-notes.md",
     "docs/release/4.0.0-beta.4-notes.md",
@@ -218,6 +219,9 @@ hmac = "0.13"
 hkdf = "0.13"
 hex = "0.4"
 ring = "0.17"
+# ML-DSA-65 (FIPS 204) signatures, which ring does not have. Already compiled
+# for rustls and jsonwebtoken; promoted to direct, no new crate.
+aws-lc-rs = "1.18.1"
 # Key Server: OIDC JWT verification
 # aws_lc_rs backend avoids the rsa crate (RUSTSEC-2023-0071 Marvin Attack)
 jsonwebtoken = { version = "11.0", features = ["use_pem", "aws_lc_rs"] }
@@ -242,10 +246,15 @@ zeroize = "=1.9.0"
 process-wrap = { version = "10.0.1", default-features = false, features = ["tokio1", "process-group", "job-object", "kill-on-drop"] }
 
 # mTLS / TLS
-# PQC hardening (issue #116): tls12 feature removed — TLS 1.3 is the enforced minimum.
+# PQC hardening (issue #116): the listener accepts TLS 1.3 only, by the version list in
+# src/mtls/cert_manager.rs (reqwest and others turn rustls's tls12 feature on).
+# At least 0.23.48: from there on rustls puts the post-quantum X25519MLKEM768 first by
+# itself; before that only with the `prefer-post-quantum` feature, which was off here.
 # aws_lc_rs provider is consistent with jsonwebtoken's aws_lc_rs backend and avoids
 # the RUSTSEC-2023-0071 Marvin Attack present in the rsa crate used by the ring backend.
-rustls = { version = "0.23.45", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs"] }
+# The operating system's certificate check, as reqwest uses it (src/outgoing_tls.rs).
+rustls-platform-verifier = "0.7"
 rcgen = { version = "0.14", features = ["pem", "x509-parser"] }
 time = { version = "0.3.47", default-features = false }
 x509-parser = "0.18"
@@ -299,8 +308,9 @@ nix = { version = "0.31", default-features = false, features = ["net"] }
 # namespaces; the gateway's own helper mounts the private root and drops its
 # privileges (rustix `mount` and `thread`, safe calls), then installs a seccomp
 # filter: seccompiler's `apply_filter` and `BpfProgram` are safe (source read
-# at =0.5.0). libc is already in the lock file; only its syscall numbers and
-# errno constants are used.
+# at =0.5.0). libc is already in the lock file; its syscall numbers and errno
+# constants are used, and one call: the helper's `close_range` of inherited
+# descriptors (`src/preview_sandbox/linux/close_range.rs`).
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1.1", features = ["fs", "process", "mount", "thread", "time"] }
 seccompiler = "=0.5.0"

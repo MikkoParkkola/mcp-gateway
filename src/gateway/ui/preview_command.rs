@@ -74,12 +74,12 @@ impl End {
 
 /// How long the answer waits for the preview's end. Linux kills one
 /// namespace; a Mac's end also runs the watchdog's last pass, the escapee
-/// scan, the leader's reap and the home image's detach, about 22 s at their
-/// own limits. Each system waits for its own steps only.
+/// scan, the leader's reap and the home image's detach, each at its own
+/// limit. Each system waits for its own steps only.
 #[cfg(not(target_os = "macos"))]
 pub(super) const TEARDOWN: Duration = Duration::from_secs(5);
 #[cfg(target_os = "macos")]
-pub(super) const TEARDOWN: Duration = Duration::from_secs(22);
+pub(super) const TEARDOWN: Duration = crate::preview_sandbox::MACOS_END_CAP;
 
 impl PreviewFailure {
     pub(super) fn status(self) -> StatusCode {

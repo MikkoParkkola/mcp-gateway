@@ -370,9 +370,13 @@ pub enum ProvenanceCommand {
     /// Export the gateway's public provenance key as JWK.
     #[command(
         about = "Export the public provenance key",
-        after_help = "Examples:\n  mcp-gateway provenance public-key\n"
+        after_help = "Examples:\n  mcp-gateway provenance public-key\n  mcp-gateway provenance public-key --trust ./keys.json\n"
     )]
-    PublicKey,
+    PublicKey {
+        /// Print the fingerprints of the keys in this trust file (one JWK or a JWKS) instead of the gateway's own key; needs no seed.
+        #[arg(long)]
+        trust: Option<PathBuf>,
+    },
 
     /// Verify a signed provenance receipt against trusted public keys.
     #[command(

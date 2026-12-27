@@ -14,6 +14,7 @@ use reqwest::Client;
 
 use super::OAuthClient;
 use crate::oauth::{AuthorizationServerMetadata, OAuthClientConfig, TokenStorage};
+use crate::outgoing_tls::{OutgoingTls, client_builder};
 use crate::security::ssrf::DestinationPolicy;
 use crate::{Error, Result};
 
@@ -27,7 +28,10 @@ const MAX_HOPS: usize = 10;
 /// `Error::OAuth` if the client cannot be built.
 pub(crate) fn http_client(destination: DestinationPolicy) -> Result<Client> {
     let (builder, route) = match destination {
-        DestinationPolicy::Configured => (Client::builder(), Route::EnvironmentProxy),
+        DestinationPolicy::Configured => (
+            client_builder(OutgoingTls::system()),
+            Route::EnvironmentProxy,
+        ),
         policy @ (DestinationPolicy::Public | DestinationPolicy::Private) => (
             crate::security::ssrf::pinned_client_builder_for(policy),
             Route::Direct,
@@ -69,7 +73,7 @@ enum Route {
 /// `Error::OAuth` if the client cannot be built.
 pub(super) fn loopback_client() -> Result<Client> {
     finish(
-        Client::builder().no_proxy(),
+        client_builder(OutgoingTls::system()).map(reqwest::ClientBuilder::no_proxy),
         DestinationPolicy::Configured,
         Route::Direct,
     )
@@ -78,11 +82,12 @@ pub(super) fn loopback_client() -> Result<Client> {
 /// `builder` with the OAuth timeout and the redirect policy for `destination`
 /// and `route`.
 fn finish(
-    builder: reqwest::ClientBuilder,
+    builder: std::result::Result<reqwest::ClientBuilder, rustls::Error>,
     destination: DestinationPolicy,
     route: Route,
 ) -> Result<Client> {
     builder
+        .map_err(|e| Error::OAuth(format!("Failed to create OAuth HTTP client: {e}")))?
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::custom(move |attempt| match hop(
             destination,
@@ -198,14 +203,16 @@ impl OAuthClient {
         if let Some(client) = slot.get() {
             return Ok(client.clone());
         }
-        let builder = if loopback {
-            Client::builder().no_proxy()
-        } else {
-            match self.destination {
-                DestinationPolicy::Configured => Client::builder(),
-                policy => crate::security::ssrf::pinned_client_builder_for(policy),
-            }
+        // `loopback` implies `Configured`; the pinned builders are never proxied.
+        let builder = match self.destination {
+            DestinationPolicy::Configured => client_builder(OutgoingTls::system()),
+            policy => crate::security::ssrf::pinned_client_builder_for(policy),
         };
+        let mut builder = builder
+            .map_err(|e| Error::OAuth(format!("Failed to create OAuth HTTP client: {e}")))?;
+        if loopback {
+            builder = builder.no_proxy();
+        }
         let built = builder
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())

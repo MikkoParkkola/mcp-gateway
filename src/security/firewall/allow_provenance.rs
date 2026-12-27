@@ -3,7 +3,10 @@
 //! Which firewall rule let a call through, for its allow record only (D9),
 //! ranked apart from enforcement.
 
-use super::{Finding, Firewall, FirewallAction, FirewallPolicy, decide_firewall_action, verdict};
+use super::{
+    Finding, Firewall, FirewallAction, FirewallPolicy, decide_firewall_action, merge_attributed,
+    verdict,
+};
 use crate::security::response_policy::RuleTarget;
 
 impl Firewall {
@@ -40,14 +43,12 @@ impl Firewall {
             .into_iter()
             .flat_map(|key| {
                 findings.iter().filter_map(move |finding| {
-                    let rule = verdict::first_matching_rule(
-                        &policy.rules,
-                        target,
-                        key,
-                        finding.scan_type,
-                    )?;
+                    let [written, any] = verdict::SPELLINGS
+                        .map(|s| verdict::decide(&policy.rules, target, key, finding, s));
+                    let (action, rule) = merge_attributed(written, any);
+                    let rule = rule?;
                     let default = decide_firewall_action(None, Some(finding.severity));
-                    rank(rule.action, default).map(|r| Allow::by(r, rule.id.clone()))
+                    rank(action, default).map(|r| Allow::by(r, rule.id.clone()))
                 })
             });
         // A root finding defaults to blocking: an allow softens it, a warn
