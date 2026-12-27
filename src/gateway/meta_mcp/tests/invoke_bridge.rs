@@ -159,10 +159,8 @@ async fn a_legacy_clients_question_is_bridged_from_the_invoke_path() {
         calls[1]
     );
     assert_eq!(
-        calls[1]
-            .pointer("/inputResponses/k1/account")
-            .and_then(Value::as_str),
-        Some("work"),
+        calls[1].pointer("/inputResponses/k1"),
+        Some(&json!({"action": "accept", "content": {"account": "work"}})),
         "the retry must carry the client's answer, keyed as the backend asked: {:#}",
         calls[1]
     );
