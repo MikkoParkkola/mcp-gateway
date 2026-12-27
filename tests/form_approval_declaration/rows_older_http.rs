@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::common::{Body, Request, ServiceExt, create_router};
 use super::fake::{APPROVE, ROOTS, SAMPLE};
-use super::rows_http::{API_KEY, Gateway, OTHER_KEY};
+use super::rows_http::{API_KEY, Gateway, OTHER_KEY, signed};
 use super::{declaring, form, invoke, reaction};
 
 /// The open event stream of one session.
@@ -23,11 +23,10 @@ struct Events {
 
 impl Events {
     async fn open(gateway: &Gateway, key: &str, session: &str) -> Self {
-        let request = Request::builder()
+        let request = signed(Request::builder(), key)
             .method("GET")
             .uri("/mcp")
             .header("accept", "text/event-stream")
-            .header("authorization", format!("Bearer {key}"))
             .header("mcp-session-id", session)
             .body(Body::empty())
             .expect("request");
@@ -73,11 +72,10 @@ impl Events {
 /// Posts the client's reply to a question, as its user gave it.
 async fn reply_to(gateway: &Gateway, session: &str, question: &Value, result: &Value) {
     let body = json!({"jsonrpc": "2.0", "id": question["id"], "result": result});
-    let request = Request::builder()
+    let request = signed(Request::builder(), gateway.key)
         .method("POST")
         .uri("/mcp")
         .header("content-type", "application/json")
-        .header("authorization", format!("Bearer {API_KEY}"))
         .header("mcp-session-id", session)
         .body(Body::from(body.to_string()))
         .expect("request");
@@ -97,7 +95,7 @@ async fn converse(
     params: Value,
     reply: &Value,
 ) -> (Vec<Value>, Value) {
-    let call = gateway.call_on(API_KEY, session, params);
+    let call = gateway.call_on(gateway.key, session, params);
     tokio::pin!(call);
     let mut asked = Vec::new();
     loop {
@@ -146,6 +144,24 @@ async fn an_older_client_over_http_is_asked_once_and_the_action_runs_once() {
     assert_eq!(asked[0]["method"], "elicitation/create");
     assert_eq!(gateway.fake.declared("http"), [form(), form()], "{done}");
     assert_eq!(gateway.fake.carried_out("http"), 1, "{done}");
+    assert!(done.to_string().contains("approved"), "{done}");
+    events
+        .stays_quiet("nothing is asked after the answer")
+        .await;
+}
+
+/// The guide promises the same on a gateway without sign-in, where the caller
+/// presents nothing but its session.
+#[tokio::test]
+async fn an_older_client_on_a_gateway_without_sign_in_is_asked_once() {
+    let gateway = Gateway::start(None).await;
+    let (session, mut events) = connected(&gateway, "", json!({"elicitation": {}})).await;
+    let params = invoke(APPROVE, "open");
+    let (asked, done) =
+        converse(&gateway, &session, &mut events, params, &reaction("accept")).await;
+    assert_eq!(asked.len(), 1, "the client must be asked once: {done}");
+    assert_eq!(asked[0]["method"], "elicitation/create");
+    assert_eq!(gateway.fake.carried_out("open"), 1, "{done}");
     assert!(done.to_string().contains("approved"), "{done}");
     events
         .stays_quiet("nothing is asked after the answer")

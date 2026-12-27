@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::http::request::Builder;
 use mcp_gateway::backend::Backend;
 use mcp_gateway::config::{AuthConfig, BackendConfig, FailsafeConfig, TransportConfig};
 use serde_json::{Value, json};
@@ -20,7 +21,17 @@ pub const OTHER_KEY: &str = "other-key";
 pub struct Gateway {
     pub fake: Fake,
     pub state: Arc<AppState>,
+    /// The key its usual caller presents, empty when there is no sign-in.
+    pub key: &'static str,
     _store: tempfile::TempDir,
+}
+
+/// `request` with the caller's key on it; without a key, no such header.
+pub fn signed(request: Builder, key: &str) -> Builder {
+    if key.is_empty() {
+        return request;
+    }
+    request.header("authorization", format!("Bearer {key}"))
 }
 
 #[derive(Clone, Copy)]
@@ -30,7 +41,8 @@ enum Era {
 }
 
 impl Gateway {
-    async fn start(auth: Option<AuthConfig>) -> Self {
+    pub async fn start(auth: Option<AuthConfig>) -> Self {
+        let key = if auth.is_some() { API_KEY } else { "" };
         let mut fixture = Fixture::default();
         if let Some(auth) = auth {
             fixture.auth = auth;
@@ -56,6 +68,7 @@ impl Gateway {
         Self {
             fake,
             state,
+            key,
             _store: store,
         }
     }
@@ -116,8 +129,8 @@ impl Gateway {
         let mut request = Request::builder()
             .method("POST")
             .uri(uri)
-            .header("content-type", "application/json")
-            .header("authorization", format!("Bearer {key}"));
+            .header("content-type", "application/json");
+        request = signed(request, key);
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
