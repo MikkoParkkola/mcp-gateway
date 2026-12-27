@@ -227,6 +227,14 @@ fn ipv6_ipv4_translated_private_blocked() {
     }
 }
 
+#[test]
+fn ipv6_ipv4_translated_range_is_blocked_whole_and_ends_at_the_prefix() {
+    let public: Ipv6Addr = "::ffff:0:8.8.8.8".parse().unwrap();
+    assert!(is_private_ipv6(public));
+    let outside: Ipv6Addr = "::ffff:1:8.8.8.8".parse().unwrap();
+    assert!(!is_private_ipv6(outside));
+}
+
 // ── IPv6: 6to4 ───────────────────────────────────────────────────────────
 
 #[test]
