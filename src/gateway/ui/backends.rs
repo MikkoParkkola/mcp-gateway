@@ -21,6 +21,7 @@ use axum::response::IntoResponse;
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use serde_json::json;
+use tracing::instrument::{Instrument as _, WithSubscriber as _};
 
 use super::admin_audit::attach_selection;
 use super::guard::Guard;
@@ -28,8 +29,8 @@ use super::refusals::WriteTicket;
 use super::{
     backend_ops::{
         BackendUpdate, CARD_TO_OTHER_ORIGIN, LITERAL_IN_VALUE, UNRESOLVED_SECRETS,
-        add_backend as add_backend_config, remove_backend as remove_backend_config,
-        resolve_backend, update_backend as update_backend_config,
+        add_backend as add_backend_config, resolve_backend,
+        update_backend as update_backend_config,
     },
     errors::{config_path_unavailable, flat_error},
 };
@@ -43,6 +44,7 @@ use crate::registry::server_registry;
 // ── Request / response types ────────────────────────────────────────────────
 
 pub(super) mod add_checks;
+mod ending;
 mod requests;
 mod update_refusals;
 pub use requests::{AddBackendRequest, UpdateBackendRequest};
@@ -204,9 +206,10 @@ async fn add_backend(
 
 /// `DELETE /ui/api/backends/:name` — remove a backend.
 ///
-/// Returns 204 on success, or 200 with `{"note": ...}` naming the comment
-/// lines that went with the removed entry (line numbers only); 404 when the
-/// backend does not exist.
+/// Also deletes the server's saved sign-in and ends it at its provider.
+/// Returns 204 on success, or 200 with `{"note": ...}` saying how the sign-in
+/// ended and naming the comment lines that went with the removed entry (line
+/// numbers only); 404 when the backend does not exist.
 async fn remove_backend(
     State(state): State<Arc<AppState>>,
     guard: Guard,
@@ -220,49 +223,25 @@ async fn remove_backend(
         return config_path_unavailable().into_response();
     };
 
-    // Worked out inside the edit, which runs under the config lock, from the
-    // text this removal splices: never another writer's change. The write
-    // runs detached (MIK-8120), so the note comes back as its value.
-    let removed = name.clone();
-    let ticket = WriteTicket::new(&state);
-    let in_lock = ticket.clone();
-    let edit = move |config: &mut crate::config::Config| {
-        remove_backend_config(config, &removed).map_err(|_| {
-            (
-                StatusCode::NOT_FOUND,
-                format!("Backend '{removed}' not found"),
-            )
-        })?;
-        // Gone: once the write commits, its earlier add and edit
-        // refusals no longer apply.
-        in_lock.reserve();
-        Ok::<Vec<String>, (StatusCode, String)>(crate::config_persistence::comments_a_write_drops(
-            &path, config,
-        ))
-    };
-    let mutation = write_backend(&state, BackendOp::Remove, &name, None, &guard, edit).await;
-
-    let gone = match mutation {
-        Ok(written) => {
-            ticket.committed(&name);
-            written.value
-        }
-        Err(answer) => return *answer,
-    };
-
-    // The reload removed it; listeners hear of it if it had tools they could
-    // see, through the change drain (F24, `MIK-8127`).
-
-    // A removed entry takes its own comments with it (MIK-8051): name the
-    // lines, never their text (a `#` inside a quoted value can be a secret).
-    if gone.is_empty() {
-        return (StatusCode::NO_CONTENT, Json(json!({}))).into_response();
-    }
-    let note = format!(
-        "Comments inside the removed entry went with it: {}",
-        gone.join("; ")
+    // One task for the write and what follows it: a browser that goes away
+    // drops this handler, never a sign-in half ended.
+    let work = tokio::spawn(
+        ending::remove(state, guard, path, name)
+            .in_current_span()
+            .with_current_subscriber(),
     );
-    (StatusCode::OK, Json(json!({ "note": note }))).into_response()
+    // Re-raise a panic from the task, as before.
+    let removed = work
+        .await
+        .unwrap_or_else(|failed| std::panic::resume_unwind(failed.into_panic()));
+    match removed {
+        Err(answer) => *answer,
+        Ok(notes) if notes.is_empty() => (StatusCode::NO_CONTENT, Json(json!({}))).into_response(),
+        Ok(notes) => {
+            let note = notes.join(" ");
+            (StatusCode::OK, Json(json!({ "note": note }))).into_response()
+        }
+    }
 }
 
 /// `PATCH /ui/api/backends/:name` — partially update a backend.
@@ -511,6 +490,11 @@ pub(super) use crate::config::backend_add::validate_backend_name;
 #[cfg(test)]
 #[path = "backends_audit_tests.rs"]
 mod audit_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "backends_remove_revoke_tests.rs"]
+mod remove_revoke_tests;
 
 #[cfg(tp3)]
 #[cfg(test)]

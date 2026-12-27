@@ -26,6 +26,8 @@ fn a_grant() -> PendingGrant {
         expires_at: None,
         lifetime_secs: None,
         scope: None,
+        began: None,
+        google: crate::personal_accounts::GoogleElsewhere::Possible,
     }
 }
 

@@ -10,7 +10,10 @@ use tracing::info;
 use super::Backend;
 #[cfg(any(test, feature = "webui"))]
 use crate::oauth::client::sign_in::SignIn;
+#[cfg(feature = "webui")]
+use crate::oauth::client::sign_in::SignInEnd;
 use crate::oauth::{OAuthClient, OAuthClientConfig, TokenStorage};
+use crate::personal_accounts::{GoogleElsewhere, ProviderFamily};
 use crate::{Error, Result};
 
 /// What [`Backend::slot_gateway_credentials`] answers: the slot's credential
@@ -182,6 +185,10 @@ impl Backend {
         if let Some(client) = self.sign_in.installed_client.lock().clone() {
             return Ok(client);
         }
+        #[cfg(test)]
+        if let Some(client) = CLIENT_BY_NAME.lock().get(&self.name).cloned() {
+            return Ok(client);
+        }
         let crate::config::TransportConfig::Http { http_url, .. } = &self.config.transport else {
             return Err(Error::Config(format!(
                 "backend '{}' has no HTTP endpoint to sign in to",
@@ -198,6 +205,71 @@ impl Backend {
         Ok(Arc::new(client))
     }
 
+    /// End the sign-in of this server, which was just removed from the
+    /// config: delete its saved token, then ask its provider to end the
+    /// access. `None` when it had no saved sign-in to end. Needs no running
+    /// backend: a disabled or removed one is built from its config entry.
+    pub(crate) async fn end_sign_in(&self, google: GoogleElsewhere) -> Option<SignInEnd> {
+        if !self.has_oauth() {
+            return None;
+        }
+        // The provider names the credential, so it is asked who it is first.
+        let client = tokio::time::timeout(DISCOVERY_LIMIT, self.sign_in_client()).await;
+        let end = match client {
+            Ok(Ok(client)) => client.end_sign_in(google).await?,
+            _ => SignInEnd::NotFound,
+        };
+        // The one line for the log; the sentence names no secret.
+        let (backend, said) = (self.name.as_str(), end.user_note());
+        info!(backend, "{said}");
+        Some(end)
+    }
+}
+
+#[cfg(feature = "webui")]
+impl Backend {
+    /// The server `name` of `config`, built but not started and in no registry
+    /// anyone reads, under the destination rule a running one would have.
+    pub(crate) fn unstarted(config: &crate::config::Config, name: &str) -> Option<Arc<Self>> {
+        let entry = config.backends.get(name)?.clone();
+        let alone = super::BackendRegistry::new();
+        let policy = crate::security::ssrf::DestinationPolicy::for_posture(config.security.posture);
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "Lifecycle: a registry private to this call; nobody reads from it"
+        )]
+        let ruled = alone.enforce_destinations(policy, &config.security.hardened.private_backends);
+        ruled.ok()?;
+        let cache_ttl = config.meta_mcp.cache_ttl;
+        let backend = Arc::new(Self::new(name, entry, &config.failsafe, cache_ttl));
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "Lifecycle: a registry private to this call; nobody reads from it"
+        )]
+        let registered = alone.register(Arc::clone(&backend));
+        registered.then_some(backend)
+    }
+}
+
+/// Whether a configured account provider may be Google: yes unless its issuer
+/// shows another. Asked where the account store itself is not open.
+#[cfg(feature = "webui")]
+pub(crate) fn google_account_configured(config: &crate::config::Config) -> bool {
+    let accounts = config.accounts.as_ref();
+    let descriptors = accounts.and_then(|accounts| accounts.descriptors.as_ref());
+    descriptors.is_some_and(|descriptors| {
+        descriptors.values().any(|descriptor| {
+            let issuer = descriptor.issuer.as_deref();
+            issuer.map(ProviderFamily::of_issuer) != Some(ProviderFamily::Other)
+        })
+    })
+}
+
+/// How long a removal waits for the provider's own description of itself.
+#[cfg(feature = "webui")]
+const DISCOVERY_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+impl Backend {
     /// Whether this backend is configured for OAuth sign-in.
     pub(crate) fn has_oauth(&self) -> bool {
         self.config
@@ -205,10 +277,55 @@ impl Backend {
             .as_ref()
             .is_some_and(|oauth| oauth.enabled)
     }
+
+    /// Whether this server may sign in with Google: yes until its provider has
+    /// been read in this process and is another.
+    fn may_use_google(&self) -> bool {
+        self.has_oauth() && self.sign_in.status.provider() != Some(ProviderFamily::Other)
+    }
 }
+
+/// Whether a server other than `removed` may hold a Google grant: one that is
+/// running, or one that is only configured, whose provider is then unknown.
+pub(crate) fn google_server(
+    config: &crate::config::Config,
+    running: &super::BackendRegistry,
+    removed: Option<&str>,
+) -> GoogleElsewhere {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "Admin: only whether some server may use Google; no tenant reads a server"
+    )]
+    let live = running.all();
+    let configured = config.backends.iter().any(|(name, entry)| {
+        Some(name.as_str()) != removed
+            && entry.oauth.as_ref().is_some_and(|oauth| oauth.enabled)
+            && !live.iter().any(|backend| backend.name == *name)
+    });
+    GoogleElsewhere::possible_if(
+        configured
+            || live
+                .iter()
+                .any(|backend| Some(backend.name.as_str()) != removed && backend.may_use_google()),
+    )
+}
+
+/// Test-only: the client a server of this name signs in with, for a row whose
+/// command builds its own [`Backend`].
+#[cfg(all(test, feature = "webui"))]
+static CLIENT_BY_NAME: parking_lot::Mutex<std::collections::BTreeMap<String, Arc<OAuthClient>>> =
+    parking_lot::Mutex::new(std::collections::BTreeMap::new());
 
 #[cfg(all(test, feature = "webui"))]
 impl Backend {
+    /// Test-only: as [`Self::install_oauth_client_for_test`], for any later
+    /// backend called `name`; names are unique to a row.
+    pub(crate) fn install_named_client_for_test(name: &str, client: OAuthClient) {
+        CLIENT_BY_NAME
+            .lock()
+            .insert(name.to_owned(), Arc::new(client));
+    }
+
     /// Test-only: the OAuth client the sign-in flow uses, in place of the one
     /// a start would build.
     pub(crate) fn install_oauth_client_for_test(&self, client: OAuthClient) {

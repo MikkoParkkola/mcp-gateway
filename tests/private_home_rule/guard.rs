@@ -300,6 +300,10 @@ const WRAPPED: &[(&str, &str)] = &[
         "s4_stray_descriptors_never_reach_the_helper",
     ),
     (
+        "preview_sandbox_macos_probe",
+        "s5_the_products_own_question_is_answered_yes",
+    ),
+    (
         "webui_management_tests",
         "api4_5_and_api4_1_status_rows_keep_every_old_key_and_add_the_state",
     ),

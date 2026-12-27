@@ -120,6 +120,14 @@ impl MetaMcp {
         *self.connect_offers.write() = Some(Arc::new(offers));
     }
 
+    /// Whether a connected account may hold a Google grant; `None` on a
+    /// gateway without account custody.
+    #[cfg(feature = "webui")]
+    pub(crate) async fn google_account_held(&self) -> Option<bool> {
+        let offers = self.offers()?;
+        Some(offers.journeys.google_held().await)
+    }
+
     fn offers(&self) -> Option<Arc<ConnectOffers>> {
         self.connect_offers.read().clone()
     }
