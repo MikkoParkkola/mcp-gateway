@@ -937,7 +937,10 @@ test.describe('LE list screen', () => {
     for (let i = 0; i < 5; i += 1) await screen.frameTaken(stream, `a.burst${i}`);
     await screen.quiet(2, 'LE3 five frames while the refresh is out');
     await live.answer({ rows: rowsOf('a', 1), next_cursor: null });
-    await screen.request(2, 'LE3 one trailing refresh');
+    const trailing = await screen.request(2, 'LE3 one trailing refresh');
+    // Answered, so a refresh queued behind it would go out now.
+    await trailing.answer({ rows: rowsOf('b', 1), next_cursor: null });
+    await expect.poll(() => screen.texts(), { message: 'LE3 the trailing refresh lands' }).toEqual(rowsOf('b', 1).map(textOf));
     await screen.quiet(3, 'LE3 and only one');
   });
 
@@ -1033,6 +1036,8 @@ test.describe('LE list screen', () => {
     await expect.poll(() => screen.texts(), { message: 'LE5 busy: the first refresh lands' }).toEqual(fresh.map(textOf));
     // The second refresh stays unanswered: page 2 must not wait for it.
     await screen.requestWhere((r) => r.params.cursor === 'c2', 'LE5 busy: page 2 without a second wait');
+    // Only a refresh page 2 overtook brings the control here: the second one had started.
+    await expect(screen.control(), 'LE5 busy: page 2 overtook the second refresh').toBeVisible();
   });
 
   test('LE5 a refresh that shortens the list lets its trailing refresh land', async ({ page, request }, testInfo) => {
@@ -1447,6 +1452,7 @@ test.describe('LE list screen', () => {
     const base = callRow('a.live');
     await stream.send(activityFrame({ ...base, request_body: SECRETS[0], who: { ...base.who, request_body: SECRETS[1] } }));
     const live = await screen.request(1, 'LE10 the frame asks for a refresh');
+    expect(await screen.texts(), 'LE10 before the refresh: the rows as they were').toEqual(rowsOf('a', 1).map(textOf));
     const shownNow = async () => page.locator('body').innerText();
     for (const s of SECRETS) expect(await shownNow(), `LE10 before the refresh: no ${s}`).not.toContain(s);
     const fromList = [callRow('a.listed'), ...rowsOf('a', 1)];
