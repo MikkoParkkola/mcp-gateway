@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! A sign-in server's answer over 1 MiB is refused while it is read, with an
 //! error naming the limit and the status, and proves nothing about the client.
+//! Nor does one that breaks off on the way.
 
 use std::sync::Arc;
 
@@ -87,6 +88,61 @@ fn assert_still_registered(client: &OAuthClient) {
         client.storage.load_client_id(&key, RESOURCE).as_deref(),
         Some("registered-1")
     );
+}
+
+/// Answers one request on loopback with `status` and `lead`, announces one
+/// byte more than it sends, and hangs up. The base URL is returned.
+async fn serve_cut_off(status: u16, lead: &'static str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let read = stream.read(&mut [0_u8; 2048]).await.unwrap();
+        assert!(read > 0, "premise: a request came");
+        let announced = lead.len() + 1;
+        let answer = format!("HTTP/1.1 {status} X\r\ncontent-length: {announced}\r\n\r\n{lead}");
+        stream.write_all(answer.as_bytes()).await.unwrap();
+        stream.shutdown().await.unwrap();
+        // Until the client hangs up too: a close with request bytes unread
+        // resets the connection, and the answer could be lost with it.
+        let _ = stream.read_to_end(&mut Vec::new()).await;
+    });
+    base
+}
+
+#[tokio::test]
+async fn an_error_answer_that_breaks_off_reads_as_empty() {
+    let http = Client::builder().no_proxy().build().unwrap();
+    let base = serve_cut_off(401, REJECTED).await;
+    let answer = http.get(base).send().await.expect("the head arrives");
+    let text = crate::oauth::answer::error_text("Sign-in", answer).await;
+    assert_eq!(text.expect("not a size refusal"), "");
+}
+
+/// What came before the break is a whole document, and still not used: no
+/// token is taken from it, and no rejection purges the client.
+#[tokio::test]
+async fn a_client_credentials_answer_that_breaks_off_is_an_ordinary_failure() {
+    for (status, lead, says) in [
+        (401, REJECTED, "Client credentials failed: HTTP 401"),
+        (200, TOKEN, "Failed to parse credentials response: "),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let issuer = serve_cut_off(status, lead).await;
+        let client = client(dir.path(), &issuer);
+        let error = client
+            .try_client_credentials(client.issuer_current().unwrap())
+            .await
+            .expect_err("the answer broke off");
+        assert!(matches!(error, Error::OAuth(_)), "{error:?}");
+        let text = error.to_string();
+        assert!(text.contains(says), "{text}");
+        for hidden in ["at-1", "invalid_client", "127.0.0.1"] {
+            assert!(!text.contains(hidden), "{hidden} is shown: {text}");
+        }
+        assert_still_registered(&client);
+    }
 }
 
 #[tokio::test]
