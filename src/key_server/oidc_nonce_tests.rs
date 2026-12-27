@@ -11,19 +11,18 @@ use crate::gateway::oauth::GatewayKeyPair;
 
 const ISSUER: &str = "https://accounts.example.test";
 const CLIENT: &str = "consent-client";
-const NONCE: &str = "nonce-for-this-sign-in";
 
 fn now() -> i64 {
     i64::try_from(crate::clock::unix_secs().expect("a clock after the epoch")).expect("fits i64")
 }
 
-/// An ES256 token from `key` over the standard consent claims with `set`
-/// merged on top; a `null` in `set` removes that claim.
-fn signed(key: &GatewayKeyPair, set: &Value) -> String {
+/// An ES256 token from `key` over the standard consent claims for `nonce`
+/// with `set` merged on top; a `null` in `set` removes that claim.
+fn signed(key: &GatewayKeyPair, nonce: &str, set: &Value) -> String {
     let info = key.key_info();
     let now = now();
     let mut claims = json!({"iss": ISSUER, "sub": "google-sub-1", "aud": CLIENT,
-                            "iat": now, "exp": now + 300, "nonce": NONCE});
+                            "iat": now, "exp": now + 300, "nonce": nonce});
     for (name, value) in set.as_object().expect("object") {
         if value.is_null() {
             claims.as_object_mut().unwrap().remove(name);
@@ -37,10 +36,13 @@ fn signed(key: &GatewayKeyPair, set: &Value) -> String {
     jsonwebtoken::encode(&header, &claims, &pem).expect("sign")
 }
 
+/// Judge such a token as the answer to a sign-in with a nonce of its own.
 fn verify(set: &Value) -> Result<String, OidcError> {
     let key = GatewayKeyPair::generate().expect("keypair");
     let jwks = serde_json::to_string(&key.jwks()).expect("jwks");
-    verify_consent_token(&signed(&key, set), &jwks, ISSUER, CLIENT, NONCE).map(|claims| claims.sub)
+    let nonce = crate::ids::new_v4().to_string();
+    let token = signed(&key, &nonce, set);
+    verify_consent_token(&token, &jwks, ISSUER, CLIENT, &nonce).map(|claims| claims.sub)
 }
 
 fn kind(result: Result<String, OidcError>) -> ErrorKind {
@@ -90,6 +92,15 @@ fn a_token_naming_no_subject_is_refused() {
 #[test]
 fn a_token_without_a_subject_claim_is_refused() {
     assert!(verify(&json!({"sub": null})).is_err());
+}
+
+#[test]
+fn another_sign_ins_nonce_is_refused() {
+    let refused = verify(&json!({"nonce": "another-sign-in"}));
+    assert!(
+        matches!(refused, Err(OidcError::NonceMismatch)),
+        "{refused:?}"
+    );
 }
 
 #[test]
