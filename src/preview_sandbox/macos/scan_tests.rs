@@ -5,11 +5,11 @@
 //! unresolved ends the scan clean; anything else costs another pass, and
 //! the deadline ends it unclean. The clock is the table's, so no row sleeps.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
 use super::super::watchdog::Kill;
-use super::{DEADLINE, Preview, Scanned, Table, scan};
+use super::{DEADLINE, Preview, Scanned, Table, Unnamed, Why, scan};
 use crate::transport::procargs::{Ident, Killed, Listed, Mark};
 
 const OWN: u32 = 1;
@@ -287,7 +287,33 @@ fn what_never_resolves_ends_unclean_at_the_deadline_and_names_nobody() {
     let found = run(&mut table);
     assert!(!found.clean);
     assert!(found.reported.is_empty(), "{found:?}");
+    assert!(!found.settled, "{found:?}");
+    let open = BTreeMap::from([(Unnamed::ChangedOrUnreadable, 1)]);
+    assert_eq!(found.unnamed, open);
     assert_eq!(table.now(), DEADLINE);
+}
+
+/// Kills "a marked process that changed around its read is dropped from the
+/// report": its marker was read, so it was the preview's, and it is named
+/// though no kill could be bound to it.
+#[test]
+fn a_marked_process_that_changes_around_its_read_is_named() {
+    let mut p = live(ROOT + 1, Mark::Present);
+    p.exec_between = Some(9);
+    let mut table = fake(&[(11, p)]);
+    let first = super::one_pass(
+        &mut table,
+        Preview {
+            root: ROOT,
+            own: OWN,
+            uid: UID,
+        },
+        &BTreeSet::new(),
+        &mut super::Kills::default(),
+        DEADLINE,
+    );
+    assert_eq!(first.marked, BTreeMap::from([(11, Why::KillMissed)]));
+    assert!(table.kills.is_empty(), "{:?}", table.kills);
 }
 
 #[test]
@@ -347,6 +373,7 @@ fn a_refused_kill_is_reported_and_unclean() {
     let found = run(&mut table);
     assert!(!found.clean);
     assert_eq!(found.reported, vec![11]);
+    assert_eq!(found.why, BTreeMap::from([(11, Why::KillRefused)]));
 }
 
 /// Kills "a refused kill drops out of the report when the last list fails":

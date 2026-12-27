@@ -52,10 +52,38 @@ pub(crate) struct Scanned {
     pub(crate) killed: Vec<u32>,
     /// Kills sent, when it did not: whether they ended is not known.
     pub(crate) signalled: Vec<u32>,
-    /// Marked or unresolved in the last pass, and every marked pid whose kill
-    /// was refused in any pass (a last list that failed names nobody).
+    /// Marked in the last pass, and every marked pid whose kill was refused in
+    /// any pass. A pid without the marker may be a stranger's: never named.
     pub(crate) reported: Vec<u32>,
     pub(crate) clean: bool,
+    /// Whether a pass settled within [`DEADLINE`]. `clean` also asks that the
+    /// group kill took.
+    pub(crate) settled: bool,
+    /// Why each of `reported` is there, for the log.
+    pub(crate) why: BTreeMap<u32, Why>,
+    /// How many pids the last pass left open without naming them, by reason.
+    pub(crate) unnamed: BTreeMap<Unnamed, usize>,
+}
+
+/// Why a marked process is reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Why {
+    KillSent,
+    KillRefused,
+    /// It changed or ended before the kill, so the kill reached nobody.
+    KillMissed,
+    /// Found once the deadline had passed, when no kill goes out.
+    OutOfTime,
+}
+
+/// Why a pid without the marker keeps a pass open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Unnamed {
+    GoneBeforeRead,
+    ReadFailed,
+    NewZombie,
+    /// An exec or an exit between the reads, or an unreadable marker.
+    ChangedOrUnreadable,
 }
 
 /// The kills of one scan: for the report only, never for the clean rule.
@@ -82,12 +110,20 @@ pub(crate) struct Preview {
 /// One pass's verdict.
 #[derive(Default)]
 struct Pass {
-    /// Pids left marked or unresolved; empty means the pass was clean.
-    left: BTreeSet<u32>,
+    /// Pids read with the marker; the pass is clean only without any.
+    marked: BTreeMap<u32, Why>,
+    /// Pids unresolved without it; the pass is clean only without any.
+    unnamed: BTreeMap<Unnamed, usize>,
     /// A whole-pass doubt: the list failed, or may have been cut.
     doubt: bool,
     /// Unique ids of the zombies this pass read.
     zombies: BTreeSet<u64>,
+}
+
+impl Pass {
+    fn open(&mut self, why: Unnamed) {
+        *self.unnamed.entry(why).or_default() += 1;
+    }
 }
 
 /// Scan for the preview's escapees after its group kill ended as `group`.
@@ -97,7 +133,7 @@ pub(crate) fn scan(table: &mut dyn Table, group: Kill, preview: Preview) -> Scan
     let mut kills = Kills::default();
     let (settled, last) = loop {
         let pass = one_pass(table, preview, &zombies, &mut kills, until);
-        if !pass.doubt && pass.left.is_empty() {
+        if !pass.doubt && pass.marked.is_empty() && pass.unnamed.is_empty() {
             break (true, pass);
         }
         let left = until.saturating_sub(table.now());
@@ -112,13 +148,16 @@ pub(crate) fn scan(table: &mut dyn Table, group: Kill, preview: Preview) -> Scan
     };
     let pids: Vec<u32> = kills.sent.into_values().collect();
     let clean = settled && !matches!(group, Kill::NotTaken);
-    let mut reported = last.left;
-    reported.extend(kills.refused);
+    let mut why = last.marked;
+    why.extend(kills.refused.into_iter().map(|pid| (pid, Why::KillRefused)));
     Scanned {
         killed: if clean { pids.clone() } else { Vec::new() },
         signalled: if clean { Vec::new() } else { pids },
-        reported: reported.into_iter().collect(),
+        reported: why.keys().copied().collect(),
         clean,
+        settled,
+        why,
+        unnamed: last.unnamed,
     }
 }
 
@@ -157,8 +196,10 @@ fn one_pass(
         else {
             // EPERM is another user's process, or a set-uid one: out. Gone
             // before its read, or a failed read: unresolved.
-            if first != Ident::Denied {
-                pass.left.insert(pid);
+            match first {
+                Ident::Denied => {}
+                Ident::Gone => pass.open(Unnamed::GoneBeforeRead),
+                _ => pass.open(Unnamed::ReadFailed),
             }
             continue;
         };
@@ -170,7 +211,7 @@ fn one_pass(
             // dead before this list, and its children are listed.
             pass.zombies.insert(uniqueid);
             if !zombies_before.contains(&uniqueid) {
-                pass.left.insert(pid);
+                pass.open(Unnamed::NewZombie);
             }
             continue;
         }
@@ -181,24 +222,30 @@ fn one_pass(
         match (same, mark) {
             (true, Mark::Absent) => {}
             (true, Mark::Present) => {
-                // Marked: never clean this pass, whatever the kill answers.
-                pass.left.insert(pid);
-                if table.now() < until {
+                let why = if table.now() < until {
                     match table.kill(pid, idversion) {
                         Killed::Sent => {
                             kills.sent.insert(uniqueid, pid);
+                            Why::KillSent
                         }
                         Killed::Failed => {
                             kills.refused.insert(pid);
+                            Why::KillRefused
                         }
-                        Killed::NoSuchIdentity => {}
+                        Killed::NoSuchIdentity => Why::KillMissed,
                     }
-                }
+                } else {
+                    Why::OutOfTime
+                };
+                // Marked: never clean this pass, whatever the kill answers.
+                pass.marked.insert(pid, why);
             }
-            // An exec or an exit between the reads, or an unreadable marker.
-            _ => {
-                pass.left.insert(pid);
+            // The marker was read, but the process changed around the read:
+            // no kill can be bound to it, and it was the preview's.
+            (false, Mark::Present) => {
+                pass.marked.insert(pid, Why::KillMissed);
             }
+            _ => pass.open(Unnamed::ChangedOrUnreadable),
         }
     }
     pass

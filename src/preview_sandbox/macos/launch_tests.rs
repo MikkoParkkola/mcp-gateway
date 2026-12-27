@@ -300,6 +300,24 @@ fn an_end_kept_open_by_strangers_names_none_of_them() {
     assert!(child_gone, "cleanup: the group is ended");
 }
 
+/// Kills "the log blames a process without saying why": an unclean scan's
+/// warning says it ran out of time, and counts the strangers by reason with
+/// none of their pids.
+#[test]
+fn an_unsettled_scan_is_logged_with_its_reason() {
+    let who = scan::Preview {
+        root: 1,
+        own: 1,
+        uid: 1,
+    };
+    let (_, log) = crate::test_log_capture::capture_warnings(|| {
+        told("m", scan::scan(&mut Churn::default(), Kill::Signalled, who))
+    });
+    assert!(log.contains("settled=false"), "{log}");
+    assert!(log.contains("unnamed={GoneBeforeRead: 1}"), "{log}");
+    assert!(log.contains("reported={}"), "{log}");
+}
+
 /// Kills "an early and a late reader disagree": what the end told before its
 /// detach is replaced once the detach is done.
 #[test]

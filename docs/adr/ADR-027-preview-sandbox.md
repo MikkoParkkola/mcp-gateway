@@ -368,7 +368,8 @@ kill and the scan. The answer names processes by pid only: after a clean end, th
 and the processes killed outside it (`teardown.killed`), each left out when there is none; in the 500, the group,
 "killed" or "not killed", then the processes "killed" ("killed, end not confirmed" when the scan did not settle) and
 those "found, not killed"; a scan that did not settle and found nobody to name there says it is not known which
-processes are left. Two limits: a teardown that passes its cap before it has pids to give says the same, and a server
+processes are left. Only a process read with the preview's marker is named (amended 2026-12-27): any other pid that
+kept the scan open may be another program's, so the log counts those by reason and gives no pid. Two limits: a teardown that passes its cap before it has pids to give says the same, and a server
 that failed by itself is answered with that failure alone. A preview the memory watchdog killed before
 it answered gets the watchdog's reason, as a 502 like any server that died early, or within the 500; a listing
 finished before the kill is still answered, with the reason as `teardown.cause`, which the page shows.
