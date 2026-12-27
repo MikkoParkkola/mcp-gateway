@@ -406,6 +406,11 @@ fn p2_the_patterns_are_the_reviewed_ones() {
             r#"(?i)(?:api[_-]?key|apikey|secret[_-]?key)['"]\s*[:=]\s*['"]([A-Za-z0-9+/=]{20,})['"]"#
                 .to_owned(),
         ])
+        // Nor do they run this one. Its spans are values, the names compared.
+        .chain([
+            r"(?i)<(?P<open>[^\s<>/]*(?:api[_-]?key|apikey|secret[_-]?key))(?:\s[^<>]*)?>\s*(?:(?P<bare>[A-Za-z0-9+/=]{20,})|<!\[CDATA\[\s*(?P<cdata>[A-Za-z0-9+/=]{20,})\s*\]\]>)\s*</(?P<close>[^\s<>/]*(?:api[_-]?key|apikey|secret[_-]?key))\s*>"
+                .to_owned(),
+        ])
         .collect();
     let live = Redactor::pattern_texts();
     assert_eq!(
@@ -419,6 +424,7 @@ fn p2_the_patterns_are_the_reviewed_ones() {
         .chain([
             "AWS Secret Access Key",
             "Generic API Key with a quoted name",
+            "Generic API Key in an XML tag",
         ])
         .collect();
     assert_eq!(names.len(), live.len(), "every compiled pattern has a name");
@@ -453,11 +459,12 @@ fn p2_the_patterns_are_the_reviewed_ones() {
             "Generic API Key in key=value",
             "Database Connection String",
             "AWS Secret Access Key",
-            "Generic API Key with a quoted name"
+            "Generic API Key with a quoted name",
+            "Generic API Key in an XML tag"
         ],
         "a pattern that can match a quote needs its bound: the first two in `KEY_MATCH_TAIL`, \
          the AWS rule in its own key window (its span is a value, read from the key's start); \
-         the last is never run on raw JSON text"
+         the last two are never run on raw JSON text"
     );
 }
 
