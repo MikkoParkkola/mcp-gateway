@@ -665,3 +665,55 @@ fn f1_projection_cost() {
         "dense escapes: ratios {ratios:.2?}, each over the plan's 3x"
     );
 }
+
+/// A log of about `size` bytes with a secret behind escapes on every line:
+/// half of it one line a literal, the rest all in one.
+fn escaped_log(size: usize) -> String {
+    let line = |i: usize| format!(r#"line {i} api_key=\"{i:024}\" sent\n"#);
+    let mut text = String::from("[");
+    let mut i = 0;
+    while text.len() < size / 2 {
+        text.push('"');
+        text.push_str(&line(i));
+        text.push_str("\",");
+        i += 1;
+    }
+    text.push('"');
+    while text.len() < size {
+        text.push_str(&line(i));
+        i += 1;
+    }
+    text.push_str("\"]");
+    text
+}
+
+/// F2: secrets behind escapes, past the cap. The baseline is the same work on
+/// half the text: linear reads near 2x and quadratic near 4x, so the bar of 3x
+/// lies between them, on a slow machine too. It covers what the byte counts do
+/// not see, such as finding a match's place in the raw text. The counts then
+/// show that the one layer of escapes is decoded once. 2 MiB, since an
+/// unoptimised build needs seconds for each run.
+#[test]
+fn f2_escaped_secrets_over_the_cap_cost() {
+    let (small, large) = (escaped_log(CAP + 1024), escaped_log(2 * (CAP + 1024)));
+    assert!(small.len() > CAP, "{}", small.len());
+    let (ratio, ratios) = confirmed_ratio(|| {
+        let ((out, whole), (_, half)) = fastest_pair(|| deliver(&large).0, || deliver(&small).0);
+        assert!(parses(&out), "the log still parses");
+        assert!(!out.contains("api_key"), "every line is redacted");
+        let ratio = whole.as_secs_f64() / half.as_secs_f64();
+        println!("escaped log: whole {whole:?}, half {half:?}, ratio {ratio:.2}");
+        ratio
+    });
+    assert!(
+        ratio < COST_BAR,
+        "twice the log: ratios {ratios:.2?}, each 3x or more"
+    );
+    let (decoded, scanned) = super::super::quoted::work::counted(|| {
+        deliver(&large);
+    });
+    let (len, rules) = (large.len(), super::super::quoted::RULES.len());
+    assert!(decoded > len / 2, "decoded {decoded} of {len}");
+    assert!(decoded <= len, "decoded {decoded} of {len}");
+    assert!(scanned <= rules * len, "scanned {scanned} of {len}");
+}

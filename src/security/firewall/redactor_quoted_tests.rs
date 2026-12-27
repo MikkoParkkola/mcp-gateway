@@ -150,6 +150,16 @@ fn an_escaped_line_break_before_the_value_is_redacted() {
     );
 }
 
+/// A known limit: the generic rule wants `:` or `=` and a quoted value, and an
+/// XML element has neither. It is left as sent in a literal because it is in
+/// plain text; only the AWS rule has an XML form.
+#[test]
+fn a_generic_name_as_an_xml_element_is_left_as_sent() {
+    let plain = format!("<api_key>\n  {}\n</api_key>", generic());
+    assert_delivers(&plain, &plain, &[], "plain text");
+    assert_literal(&raw(&plain), &raw(&plain), &[]);
+}
+
 #[test]
 fn two_layers_of_serialization_are_redacted() {
     let nested = |note: String| raw(&json!({ "note": note, "n": 1 }).to_string());
