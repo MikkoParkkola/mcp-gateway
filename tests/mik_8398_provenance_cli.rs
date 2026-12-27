@@ -226,9 +226,13 @@ fn public_key_from_a_trust_file_prints_the_same_fingerprints() {
     };
     let mine = printed(0x2a);
     let swapped = printed(0x11);
-    let old = fixture_json("jwk_other.json");
+    // Its own key id: the fixture shares one with `mine`, and a trust file
+    // that names two keys by one id is refused.
+    let mut old = fixture_json("jwk_other.json");
+    old["kid"] = "prov-test-old".into();
     let out = from_file(&serde_json::json!({"keys": [mine["jwk"], old]}));
-    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "exit 0, stderr: {stderr}");
     let listed: Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
     let entries = listed["keys"].as_array().expect("a list");
     assert_eq!(entries.len(), 2);
