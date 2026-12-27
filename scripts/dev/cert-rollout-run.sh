@@ -136,12 +136,13 @@ refused "the server certificate used as a client's" 'purpose' \
   openssl verify -x509_strict -purpose sslclient -CAfile tls-next/ca.crt tls-next/server.crt
 
 say "Step 2: a trust bundle with both CAs, old leaf certificates kept"
-cat $live/ca.crt tls-next/ca.crt >bundle.crt
+grep -m1 '^ *cat .*> bundle\.crt$' "$doc" >bundle.sh; cat bundle.sh
+bash -euo pipefail bundle.sh
 cat tls-next/ca.crt $live/ca.crt >bundle-new-first.crt
 restart "$work/bundle.crt" $live/server.crt $live/server.key
 accepted "existing client, bundle as its trust" mcp compat bundle.crt $old_client.crt $old_client.key
 accepted "existing client, still trusting only the old CA" mcp compat $live/ca.crt $old_client.crt $old_client.key
-accepted "existing client, its bundle with the new CA first" \
+refused "existing client, its bundle with the new CA first" 'certificate signature failure' \
   mcp compat bundle-new-first.crt $old_client.crt $old_client.key
 restart "$work/bundle-new-first.crt" $live/server.crt $live/server.key
 accepted "existing client, the gateway's bundle with the new CA first" \
@@ -156,6 +157,10 @@ accepted "strict client, new certificate, bundle with the new CA first" \
   mcp strict bundle-new-first.crt $new_client.crt $new_client.key
 accepted "strict client, new certificate, new CA only" mcp strict tls-next/ca.crt $new_client.crt $new_client.key
 accepted "existing client, old certificate, bundle" mcp compat bundle.crt $old_client.crt $old_client.key
+export HOST_NAME=other.company.com
+refused "strict client, same live gateway, a name its certificate lacks" 'Hostname mismatch' \
+  mcp strict tls-next/ca.crt $new_client.crt $new_client.key
+unset HOST_NAME
 refused "strict client that trusts only the old CA" 'CERTIFICATE_VERIFY_FAILED' \
   mcp strict $live/ca.crt $new_client.crt $new_client.key
 no_entry='alert|certificate required|reset|broken pipe|EOF|closed'

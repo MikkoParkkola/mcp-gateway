@@ -10,6 +10,7 @@ X.509 flag, as clients older than Python 3.13 behave.
 import http.client
 import json
 import os
+import socket
 import ssl
 import sys
 
@@ -26,7 +27,11 @@ session = {}
 
 
 def post(body):
-    conn = http.client.HTTPSConnection("localhost", int(port), context=context, timeout=20)
+    # HOST_NAME is the name asked for and checked; the connection is always the local gateway.
+    name = os.environ.get("HOST_NAME", "localhost")
+    conn = http.client.HTTPSConnection(name, int(port), context=context, timeout=20)
+    conn._create_connection = lambda address, *rest: socket.create_connection(
+        ("127.0.0.1", address[1]), *rest)
     headers = {
         "Authorization": "Bearer " + os.environ["RUN_TOKEN"],
         "Content-Type": "application/json",
