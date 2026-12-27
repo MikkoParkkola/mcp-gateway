@@ -541,7 +541,7 @@ const NEW_FORMS: &[(&str, &str, &str)] = &[
     (
         "audit verify --export",
         "--json",
-        "schema_version, valid, reason, rows, truncated, integrity_failed, kid",
+        "schema_version, valid, reason, rows, truncated, integrity_failed, kid, suite",
     ),
     (
         "cap list",
@@ -578,7 +578,7 @@ const NEW_FORMS: &[(&str, &str, &str)] = &[
     (
         "provenance verify",
         "--json",
-        "schema_version, status, accepted, kid, reason",
+        "schema_version, status, accepted, kid, reason, suite",
     ),
     ("skills list", "--json", "schema_version, registry, skills"),
     ("skills search", "--json", "schema_version, query, skills"),

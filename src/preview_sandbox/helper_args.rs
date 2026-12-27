@@ -93,11 +93,12 @@ pub(crate) fn extra_descriptors(open: &[u32], exempt: Option<u32>) -> Vec<u32> {
 }
 
 /// Refuse if any descriptor other than 0 to 2 and `exempt` is open, as
-/// `listing` (`/proc/self/fd` or `/dev/fd`) shows them. Closing a raw one
-/// would need `unsafe`, so a descriptor inherited without close-on-exec fails
-/// the preview closed instead of leaking into it; on macOS that matters
-/// twice, since Seatbelt keeps access through descriptors opened before the
-/// profile applies.
+/// `listing` (`/proc/self/fd` or `/dev/fd`) shows them. The Linux helper
+/// closes inherited ones first, so there this is the second defence; on
+/// macOS a descriptor inherited without close-on-exec fails the preview
+/// closed instead of leaking into it, which matters twice there, since
+/// Seatbelt keeps access through descriptors opened before the profile
+/// applies.
 pub(crate) fn check_descriptors(listing: &str, exempt: Option<u32>) -> Result<(), String> {
     use rustix::fs::{Mode, OFlags};
     let listed = |e: rustix::io::Errno| format!("listing descriptors ({e})");

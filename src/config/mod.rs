@@ -75,7 +75,7 @@ use config_file::ConfigFile;
 pub(crate) use config_file::{PENDING_SLOT_PREFIX, reserved_slot_reference};
 #[cfg(feature = "webui")]
 pub(crate) use pattern_grammar::check_backend_allowed_tools;
-pub(crate) use pattern_grammar::{QualifiedTool, tool_pattern_matches};
+pub(crate) use pattern_grammar::{QualifiedTool, tool_deny_matches, tool_pattern_matches};
 
 pub(crate) use env_overlay::StartupSlot;
 pub use env_overlay::{EnvOverlay, Evaluated, HomeResolver, LiveEnv, ResolvedEnvFiles, SystemHome};
@@ -690,6 +690,23 @@ impl Config {
             &mut unresolved,
             &mut configured,
         );
+        // Before validation compares these ids with the audiences the gateway
+        // accepts: a reference's spelling would never match one.
+        let accounts = self.accounts.as_mut().filter(|accounts| accounts.enabled);
+        for (key, account) in accounts
+            .and_then(|accounts| accounts.descriptors.as_mut())
+            .into_iter()
+            .flatten()
+        {
+            let Some(id) = account.client_id.as_mut() else {
+                continue;
+            };
+            let field = format!("accounts.descriptors.{key}.client_id");
+            match secret_ref::evaluate_backend_value(&field, id, overlay) {
+                Ok(evaluated) => *id = evaluated,
+                Err(message) => unresolved.push(message),
+            }
+        }
         let mut expand = |field: String, value: &mut String| match secret_ref::expand_field(
             &field, value, overlay,
         ) {
@@ -842,6 +859,9 @@ mod keychain_test_build_tests;
 #[cfg(tp3)]
 #[cfg(all(test, windows))]
 mod keychain_windows_tests;
+#[cfg(tp3)]
+#[cfg(test)]
+mod oauth_reference_tests;
 #[cfg(tp3)]
 #[cfg(test)]
 mod oauth_rewrite_latch_tests;

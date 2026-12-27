@@ -277,10 +277,9 @@ fn check_rest_config(
     {
         issues.push(Issue::error(
             "CAP-008",
-            format!(
-                "{context}: base_url '{}' is not a valid URL",
-                config.base_url
-            ),
+            // Never the value: it may hold a key, and text that does not parse
+            // cannot be redacted.
+            format!("{context}: base_url is not a valid URL"),
         ));
     }
 
@@ -290,10 +289,7 @@ fn check_rest_config(
     {
         issues.push(Issue::error(
             "CAP-008",
-            format!(
-                "{context}: endpoint '{}' is not a valid URL",
-                config.endpoint
-            ),
+            format!("{context}: endpoint is not a valid URL"),
         ));
     }
 

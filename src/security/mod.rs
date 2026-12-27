@@ -73,6 +73,7 @@ pub(crate) mod signature_chain;
 pub mod ssrf;
 pub(crate) mod text_memo;
 pub mod tool_integrity;
+pub(crate) mod tool_spelling;
 pub mod transparency_log;
 
 pub use agent_identity::{

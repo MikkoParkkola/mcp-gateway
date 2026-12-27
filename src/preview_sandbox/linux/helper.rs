@@ -27,6 +27,10 @@ use super::refuse;
 use crate::preview_sandbox::control_msg::{SetupStatus, SetupStep};
 use crate::preview_sandbox::npm::Run;
 
+// Private to the helper, so nothing in the gateway can close its own
+// descriptors through it.
+#[path = "close_range.rs"]
+mod close_range;
 /// A setup step that failed once the control connection was open: the step
 /// the gateway is told, whether the kernel refused permission, and the
 /// detail for people, which goes to stderr and never over the socket.
@@ -83,6 +87,12 @@ enum Point {
 
 pub(super) fn run(plan: &Plan) -> ExitCode {
     fault::arm(plan);
+    // Only when the gateway handed down descriptors without close-on-exec:
+    // they go, before anything of ours is open, and the check below decides
+    // again. A cleanly started gateway makes no close call at all.
+    if check_descriptors(None).is_err() && !fault::keeps_inherited() {
+        close_range::close_inherited();
+    }
     // Before the connection, and host-level: stderr and exit 97.
     let fetcher = match fetcher(plan) {
         Ok(fetcher) => fetcher,
@@ -401,6 +411,12 @@ mod fault {
             .flatten()
     }
 
+    /// Whether the row wants the inherited descriptors kept, so it reaches
+    /// the descriptor check's refusal behind the close.
+    pub(super) fn keeps_inherited() -> bool {
+        ARMED.get() == Some(Fault::NoCloseRange)
+    }
+
     pub(super) fn trace(at: &str) {
         if ARMED.get() == Some(Fault::TraceAndHold) {
             eprintln!("preview-sandbox: order {at}");
@@ -437,6 +453,10 @@ mod fault {
 
     pub(super) fn plant(_: Point) -> Option<std::fs::File> {
         None
+    }
+
+    pub(super) fn keeps_inherited() -> bool {
+        false
     }
 
     pub(super) fn trace(_: &str) {}

@@ -14,6 +14,8 @@ const ALLOWED: &[&str] = &[
     "src/win_acl/relative.rs",
     "src/win_cred.rs",
     "src/transport/stdio_sweep_macos.rs",
+    // ADR-027: the Linux preview helper's one `close_range` call.
+    "src/preview_sandbox/linux/close_range.rs",
     "src/gateway/server/tests/alloc_meter.rs",
 ];
 
@@ -217,6 +219,11 @@ fn a11_every_unsafe_block_in_win_cred_names_its_contract() {
 #[test]
 fn every_unsafe_block_in_the_macos_process_table_names_its_contract() {
     every_unsafe_block_names_its_contract("src/transport/stdio_sweep_macos.rs");
+}
+
+#[test]
+fn the_close_range_call_names_its_contract() {
+    every_unsafe_block_names_its_contract("src/preview_sandbox/linux/close_range.rs");
 }
 
 /// ADR-030 and its amendments name every libc call the macOS process table

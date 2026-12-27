@@ -458,6 +458,15 @@ pub(crate) fn redact_url_keep_path(raw: &str) -> String {
 /// What [`redact_url_keep_path`] shows for a value it cannot take apart safely.
 pub(crate) const UNPARSEABLE_URL: &str = "<unparseable URL redacted>";
 
+/// [`redact_url_keep_path`] for text that may be no address at all, such as
+/// one another server chose: without a host, nothing of it is shown.
+pub(crate) fn redact_url_or_hide(raw: &str) -> String {
+    match url::Url::parse(raw) {
+        Ok(url) if url.has_host() => redact_url_keep_path(raw),
+        _ => UNPARSEABLE_URL.to_string(),
+    }
+}
+
 #[cfg(tp4)]
 #[cfg(test)]
 #[path = "sanitize_redact_keep_path_tests.rs"]

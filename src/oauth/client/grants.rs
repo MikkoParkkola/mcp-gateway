@@ -576,10 +576,8 @@ impl OAuthClient {
     fn show_link_at_terminal(&self, auth_url_str: &str) {
         // The link carries the state and the PKCE challenge: the log keeps the
         // endpoint and path only.
-        info!(
-            url = %crate::security::sanitize::redact_url_keep_path(auth_url_str),
-            "Opening browser for authorization"
-        );
+        let url = crate::security::sanitize::redact_url_keep_path(auth_url_str);
+        info!(backend = %self.backend_name, url = %url, "Opening browser for authorization");
         if !(self.open_browser)(auth_url_str) {
             warn!("Failed to open browser automatically");
         }

@@ -676,7 +676,9 @@ ask, the page says so and where to end that access.
   labels are fixed words, never a key name, subject, backend, tool or path:
   - `mcp_auth_failures_total{kind}`: `missing_credential`, `invalid_credential`,
     `expired_api_key`, `session_expired`, `bootstrap_refused`,
-    `token_exchange_denied`, `token_exchange_invalid`.
+    `token_exchange_denied`, `token_exchange_invalid`, `too_many_failures`
+    (429 without a check: ten different wrong credentials came from that
+    address within a minute).
   - `mcp_authz_denials_total{route, reason}`: route `meta`, `direct`, `admin`,
     `ui` or `control_plane`; reason `backend_scope`, `account_not_usable`,
     `identity_grant`, `gateway_refusal`, `response_firewall`, `request_policy`,
@@ -685,7 +687,7 @@ ask, the page says so and where to end that access.
 
   ```yaml
   - alert: GatewayCredentialGuessing
-    expr: sum(rate(mcp_auth_failures_total{kind="invalid_credential"}[10m])) > 1
+    expr: sum(rate(mcp_auth_failures_total{kind=~"invalid_credential|too_many_failures"}[10m])) > 1
     for: 10m
   - alert: GatewayAuditLogDegraded
     expr: max(mcp_audit_degraded) == 1

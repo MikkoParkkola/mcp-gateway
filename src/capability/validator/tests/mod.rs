@@ -549,6 +549,38 @@ fn invalid_base_url_is_error() {
     );
 }
 
+/// The refusal names the setting; the text itself may hold a key.
+#[test]
+fn an_invalid_address_is_refused_without_repeating_it() {
+    const ADDRESS_KEY: &str = "definition-key-03fd8b";
+    let address = format!("api.example.com/v1?key={ADDRESS_KEY}");
+    let mut providers = providers_with_base_url(&address);
+    for provider in providers.named.values_mut() {
+        provider.config.endpoint.clone_from(&address);
+    }
+    let cap = CapabilityDefinition {
+        providers,
+        ..minimal_cap("my_tool")
+    };
+
+    let refused: Vec<String> = errors_of(&validate_capability_definition(&cap, None))
+        .into_iter()
+        .filter(|issue| issue.code == "CAP-008")
+        .map(|issue| issue.message)
+        .collect();
+
+    for setting in ["base_url", "endpoint"] {
+        assert!(
+            refused.iter().any(|message| message.contains(setting)),
+            "{setting} is not named: {refused:?}"
+        );
+    }
+    assert!(
+        !refused.iter().any(|message| message.contains(ADDRESS_KEY)),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn valid_https_url_passes() {
     // GIVEN: valid HTTPS base_url

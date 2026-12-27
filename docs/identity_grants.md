@@ -44,7 +44,9 @@ security:
 - `trusted_proxy` reads `X-Gateway-Identity-Subject` and optional
   `X-Gateway-Identity-Label`, only when the TCP peer is in `trusted_proxies`.
   The same headers from any other peer get 403. `X-Forwarded-For` is never
-  read. The authority is always `authority`; it may not be `mtls`,
+  read for identity. In every mode it only tells the limit on failed logins
+  which address a request came from, and only from a peer in
+  `trusted_proxies`. The authority is always `authority`; it may not be `mtls`,
   `agent_oauth`, `api_key` or an OIDC issuer. `X-Gateway-Identity` and
   `X-Gateway-Identity-Authority` are refused with 400. **Each proxy MUST strip
   or overwrite every client-supplied `X-Gateway-Identity-*` header**: the
