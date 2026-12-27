@@ -6,7 +6,7 @@
 //! Design §3.1: `create` makes exactly one admission call and the facade is the
 //! only path that publishes. What a client observes from that is three answers
 //! and no fourth: the same key with the same body is the SAME task (`Existing`),
-//! the same key with a different body is refused `-32602` (`Mismatch`) with no
+//! the same key with a different body is refused `409` (`Mismatch`) with no
 //! second record, and a different key is a different task.
 //!
 //! The counter is what makes each of those mean something. `Existing` that

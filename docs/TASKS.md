@@ -50,7 +50,7 @@ ignores `task`. The gateway refuses to create a task when:
 | Auth is on, the submit carries an idempotency key, and the caller has no execution principal: no credential, no verified identity, no agent token and no proven client-certificate subject, for example an anonymous caller on a public `/mcp` | `-32003` "A verified execution principal is required". Refusals that come earlier still answer first: the caller's identity (including the hardened identity refusal), protocol-field validation and a malformed chain nonce. With auth off, an anonymous caller still creates tasks under the shared anonymous owner |
 | Auth is on and the caller presented no credential: a submit with no idempotency key, or a keyed one from a caller whose only identity is a client-certificate subject | `-32602` "no such task", the same answer as for a task that does not exist |
 | No idempotency key | `-32602` "task creation requires an idempotency key" |
-| The idempotency key was already used with a different request | `409` "idempotency key already used with a different request" |
+| The same caller already used the idempotency key with a different request | `409` "idempotency key already used with a different request" |
 | The call needs a confirmation and the client did not declare `elicitation` | `-32021` |
 
 ## Follow a task

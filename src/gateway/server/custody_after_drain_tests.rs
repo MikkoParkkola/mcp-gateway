@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! `run`'s graceful stop keeps the stored credentials while a request is still
-//! running, and has released them by the time it returns.
+//! running, for as long as the drain waits (`DRAIN_CAP`, 10 s, or less when the
+//! stop's own budget is shorter), and has released them by the time it returns.
 
 use std::sync::Arc;
 use std::time::Duration;
