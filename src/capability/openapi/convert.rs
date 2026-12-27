@@ -162,6 +162,7 @@ impl OpenApiConverter {
         }
 
         let response = crate::security::ssrf::pinned_client_builder()
+            .map_err(|e| Error::Config(format!("Failed to build HTTP client: {e}")))?
             .user_agent(format!("mcp-gateway/{}", env!("CARGO_PKG_VERSION")))
             .redirect(crate::security::ssrf::ssrf_redirect_policy())
             .build()

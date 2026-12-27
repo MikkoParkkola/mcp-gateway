@@ -17,10 +17,11 @@ use std::fmt::Write as _;
 
 use crate::config::UnreadConfig;
 use crate::config_persistence::keyedit::{
-    self, Change, ComputeRefusal, FieldPath, GiveUp, Segment,
+    self, Change, ComputeRefusal, FieldPath, GiveUp, Scalar, Segment,
 };
 use crate::config_reload::ReloadContext;
 use crate::config_reload::ui_fields::{EditRefused, FieldId, PreviewEdit, PreviewValue, Seg};
+use crate::security::posture::SecurityPosture;
 use crate::yaml::Value;
 
 use super::{FileRevision, RefusalClass, ReplaceError};
@@ -180,6 +181,8 @@ pub(crate) enum UiRefused {
         class: RefusalClass,
     },
     Unsupported(String),
+    /// The edit turns SSRF protection off under the hardened posture.
+    SsrfHeld,
     /// Save: auth is on and no audit log is configured; nothing was
     /// attempted.
     NoAuditLog,
@@ -230,6 +233,7 @@ pub(crate) async fn ui_diff(
     edit: &PreviewEdit,
 ) -> Result<UiPreview, UiRefused> {
     let edit = crate::config_reload::ui_fields::checked(edit)?;
+    refuse_ssrf_off(ctx, &edit)?;
     let (target, text) = read(ctx)?;
     let revision = FileRevision::of(text.as_bytes());
     let changes = changes_for(&edit, &text)?;
@@ -280,6 +284,23 @@ pub(crate) async fn ui_diff(
         }
     };
     Ok(UiPreview { revision, shown })
+}
+
+/// Refuses an edit that turns SSRF protection off while the hardened posture
+/// holds it on: saved, it would do nothing until the posture is relaxed. The
+/// running posture decides, since a changed one waits for a restart; the
+/// submitted value is judged, never what the file already says.
+pub(super) fn refuse_ssrf_off(ctx: &ReloadContext, edit: &PreviewEdit) -> Result<(), UiRefused> {
+    let off = PreviewValue::Set(Scalar::Bool(false));
+    let turns_off = edit
+        .fields
+        .iter()
+        .any(|(id, _, value)| id.spec().id == "security.ssrf_protection" && *value == off);
+    let posture = ctx.live_config.running().security.posture;
+    if turns_off && posture == SecurityPosture::Hardened {
+        return Err(UiRefused::SsrfHeld);
+    }
+    Ok(())
 }
 
 /// The editor's changes for a checked `edit` on `text`, the bytes being

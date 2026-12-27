@@ -30,6 +30,7 @@
 
 use crate::mtls::config::{CertMatchConfig, MtlsConfig, PolicyRuleConfig, ToolScopeConfig};
 use crate::mtls::identity::CertIdentity;
+use crate::security::tool_spelling::respelled;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Public decision type
@@ -187,6 +188,8 @@ struct CompiledRule {
     criteria: CompiledCriteria,
     allow: CompiledScope,
     deny: CompiledScope,
+    /// `deny.tools` as written, which also holds for other spellings.
+    deny_tools: Vec<String>,
     /// The rule's keyed id; `None` when the policy was built unkeyed.
     id: Option<crate::security::rule_id::RuleId>,
 }
@@ -198,6 +201,7 @@ impl CompiledRule {
             criteria: CompiledCriteria::from_config(&rule.match_criteria),
             allow: CompiledScope::from_config(&rule.allow),
             deny: CompiledScope::from_config(&rule.deny),
+            deny_tools: rule.deny.tools.clone(),
         }
     }
 
@@ -210,6 +214,9 @@ impl CompiledRule {
     fn decide(&self, backend: &str, tool: &str) -> PolicyDecision {
         // Deny scope is checked first (deny overrides allow)
         if self.deny.matches_tool(tool) || self.deny.matches_backend(backend) {
+            return PolicyDecision::Deny;
+        }
+        if self.deny_tools.iter().any(|p| respelled(p, tool)) {
             return PolicyDecision::Deny;
         }
         // Both tool and backend must be in the allow scope

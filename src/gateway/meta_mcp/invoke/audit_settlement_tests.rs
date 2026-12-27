@@ -15,6 +15,34 @@ use crate::security::TransparencyLogger;
 use crate::security::audit::AuditOutcome;
 use crate::security::transparency_log::TransparencyLogConfig;
 
+/// Two calls polled in turn on one thread, one of them with a call of its own
+/// inside: each hands back what its own gates noted and nothing else.
+#[tokio::test]
+async fn interleaved_calls_keep_their_own_notes() {
+    use super::{note_not_found, note_upstream_task, with_dispatch_scope};
+    let outer = with_dispatch_scope(async {
+        note_upstream_task("outer");
+        tokio::task::yield_now().await;
+        let ((), inner) = with_dispatch_scope(async {
+            tokio::task::yield_now().await;
+            note_not_found();
+        })
+        .await;
+        inner
+    });
+    let beside = with_dispatch_scope(async {
+        note_upstream_task("beside");
+        tokio::task::yield_now().await;
+    });
+    let ((inner, outer), ((), beside)) = tokio::join!(outer, beside);
+    assert_eq!(inner.upstream_task, None);
+    assert!(inner.not_found);
+    assert_eq!(outer.upstream_task.as_deref(), Some("outer"));
+    assert!(!outer.not_found, "the inner call's note reached the outer");
+    assert_eq!(beside.upstream_task.as_deref(), Some("beside"));
+    assert!(!beside.not_found);
+}
+
 /// The transition commits, and the failure is counted on the metric the
 /// design names, through a recorder local to this test.
 #[cfg(feature = "metrics")]
