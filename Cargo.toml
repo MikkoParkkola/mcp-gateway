@@ -119,6 +119,7 @@ include = [
     # leave at release preparation, so no exact path can name them (MIK-8185).
     "upgrading.d/*.md",
     "gateway.example.yaml",
+    "scripts/release/check_man_page.py",
     "scripts/release/nfr_upgrade_1_rehearsal.sh",
     "scripts/release/upgrading-startup-grammar.json",
     "server.json",
