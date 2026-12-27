@@ -75,6 +75,14 @@ impl OutgoingTls {
 /// # Errors
 /// A root or the client identity is unusable, or the system offers no roots.
 pub(crate) fn client_builder(tls: OutgoingTls) -> Result<reqwest::ClientBuilder, rustls::Error> {
+    Ok(reqwest::Client::builder()
+        .http1_only()
+        .tls_backend_preconfigured(client_config(tls)?))
+}
+
+/// The finished configuration [`client_builder`] hands to reqwest, on its own
+/// so that a test can ask it about a server at a fixed time.
+fn client_config(tls: OutgoingTls) -> Result<ClientConfig, rustls::Error> {
     // The provider reqwest itself would pick: the process's, if one is set.
     let provider = CryptoProvider::get_default().map_or_else(
         || Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
@@ -106,9 +114,7 @@ pub(crate) fn client_builder(tls: OutgoingTls) -> Result<reqwest::ClientBuilder,
     };
     // HTTP/1.1 only, also if reqwest's HTTP/2 feature is ever switched on.
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(reqwest::Client::builder()
-        .http1_only()
-        .tls_backend_preconfigured(config))
+    Ok(config)
 }
 
 /// `builder` made unbuildable, as on a machine without usable TLS.
@@ -121,3 +127,8 @@ pub(crate) fn broken(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder 
 #[cfg(test)]
 #[path = "outgoing_tls_tests.rs"]
 mod tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "outgoing_tls_leaked_tests.rs"]
+mod leaked_tests;

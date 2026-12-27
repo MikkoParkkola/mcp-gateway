@@ -21,11 +21,11 @@ use crate::test_fixture_host::{TestPki, test_pki};
 
 const HOST: &str = "outgoing.test";
 
-fn pki(ca_name: &str) -> TestPki {
+pub(super) fn pki(ca_name: &str) -> TestPki {
     test_pki(HOST, ca_name)
 }
 
-fn key(pki: &TestPki) -> PrivateKeyDer<'static> {
+pub(super) fn key(pki: &TestPki) -> PrivateKeyDer<'static> {
     PrivatePkcs8KeyDer::from(pki.leaf_key.serialize_der()).into()
 }
 
@@ -35,7 +35,7 @@ fn only(pki: &TestPki) -> RootCertStore {
     roots
 }
 
-fn trusting(roots: Roots) -> OutgoingTls {
+pub(super) fn trusting(roots: Roots) -> OutgoingTls {
     OutgoingTls {
         roots,
         client_identity: None,
@@ -44,7 +44,7 @@ fn trusting(roots: Roots) -> OutgoingTls {
 
 /// A server showing `pki`'s leaf, speaking `versions`. With `clients`, it
 /// demands a certificate that CA signed.
-fn server(
+pub(super) fn server(
     pki: &TestPki,
     versions: &[&'static SupportedProtocolVersion],
     clients: Option<&TestPki>,

@@ -14,16 +14,17 @@ use rustls::pki_types::pem::PemObject as _;
 
 use super::*;
 
-type Der = CertificateDer<'static>;
+pub(crate) type Der = CertificateDer<'static>;
 
-/// 2026-11-15 00:00 UTC: every published server certificate is valid then.
-const NOW: UnixTime = UnixTime::since_unix_epoch(Duration::from_secs(1_794_700_800));
+/// 2026-12-26 00:00 UTC: every certificate in the fixtures is valid then, the
+/// good server's too, so no refusal here can be about a date.
+pub(crate) const NOW: UnixTime = UnixTime::since_unix_epoch(Duration::from_secs(1_798_243_200));
 
-fn folder() -> PathBuf {
+pub(crate) fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/emudhra")
 }
 
-fn certificates(file: &Path) -> Vec<Der> {
+pub(crate) fn certificates(file: &Path) -> Vec<Der> {
     let pem = std::fs::read(file).expect("a fixture file");
     CertificateDer::pem_slice_iter(&pem)
         .collect::<Result<_, _>>()
@@ -31,7 +32,7 @@ fn certificates(file: &Path) -> Vec<Der> {
 }
 
 /// Host name to what that server sent, its own certificate first.
-fn chains() -> BTreeMap<String, Vec<Der>> {
+pub(crate) fn chains() -> BTreeMap<String, Vec<Der>> {
     let chains: BTreeMap<_, _> = std::fs::read_dir(folder().join("chains"))
         .expect("the chains")
         .map(|entry| {
@@ -118,24 +119,6 @@ fn a_server_certificate_alone_is_refused() {
         let answer = path(&chain[0], &[], Vec::new());
         assert_eq!(answer, Err(Refusal::NoCompletePath), "{host}");
     }
-}
-
-/// The check as clients get it, around the machine's own verifier. That one
-/// may refuse first, and then says nothing about ours: hence the printed reason.
-#[test]
-fn the_guarded_system_verifier_refuses_a_published_chain() {
-    let roots = certificates(&folder().join("roots.pem"));
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let system =
-        rustls_platform_verifier::Verifier::new_with_extra_roots(roots.clone(), provider.clone())
-            .expect("the system's verifier");
-    let guarded = guard(Arc::new(system), roots, &provider);
-    let (host, chain) = chains().into_iter().next().expect("a chain");
-    let name = ServerName::try_from(host.clone()).expect("a host name");
-    let refused = guarded
-        .verify_server_cert(&chain[0], &chain[1..], &name, &[], NOW)
-        .expect_err("a leaked authority was accepted");
-    println!("{host}: {refused:?}");
 }
 
 /// A system that accepts every server, so that only our check can refuse.
@@ -267,14 +250,10 @@ fn a_disallowed_certificate_is_dropped_wherever_it_is() {
     assert_eq!(roots, left, "roots");
 }
 
-/// What a good public server sent, and a time at which all of it is valid.
-#[cfg(target_os = "macos")]
-fn good_server() -> (Vec<Der>, UnixTime) {
+/// What a good public server, `letsencrypt.org`, sent.
+pub(crate) fn good_server() -> Vec<Der> {
     let file = "tests/fixtures/public-chain/letsencrypt.org.pem";
-    let sent = certificates(&Path::new(env!("CARGO_MANIFEST_DIR")).join(file));
-    // 2026-12-26 00:00 UTC.
-    let now = UnixTime::since_unix_epoch(Duration::from_secs(1_798_243_200));
-    (sent, now)
+    certificates(&Path::new(env!("CARGO_MANIFEST_DIR")).join(file))
 }
 
 /// Our own check with the roots this Mac really has, without asking macOS
@@ -282,12 +261,12 @@ fn good_server() -> (Vec<Der>, UnixTime) {
 #[cfg(target_os = "macos")]
 #[test]
 fn the_roots_of_this_mac_vouch_for_a_good_server_that_sends_its_chain() {
-    let (sent, now) = good_server();
+    let sent = good_server();
     let provider = rustls::crypto::aws_lc_rs::default_provider();
     let signatures = provider.signature_verification_algorithms;
     let answer = |others: &[Der]| {
         let stores = installed(&sent[0], others, &[]).expect("readable trust settings");
-        by_path(&sent[0], others, &stores, now, &signatures)
+        by_path(&sent[0], others, &stores, NOW, &signatures)
     };
     assert_eq!(answer(&sent[1..]), Ok(()));
     assert_eq!(answer(&[]), Err(Refusal::NoCompletePath), "alone");
@@ -297,13 +276,13 @@ fn the_roots_of_this_mac_vouch_for_a_good_server_that_sends_its_chain() {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_good_server_passes_macos_and_the_check() {
-    let (sent, now) = good_server();
+    let sent = good_server();
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let system = rustls_platform_verifier::Verifier::new(provider.clone()).expect("macOS");
     let guarded = guard(Arc::new(system), Vec::new(), &provider);
     let name = ServerName::try_from("letsencrypt.org").expect("a host name");
     guarded
-        .verify_server_cert(&sent[0], &sent[1..], &name, &[], now)
+        .verify_server_cert(&sent[0], &sent[1..], &name, &[], NOW)
         .expect("a good server is accepted");
 }
 
@@ -410,7 +389,8 @@ fn an_installed_leaked_authority_is_refused_as_a_server() {
 }
 
 /// The list against the published authorities the chains hold: six of the
-/// eight. The other two sign code, so no server's chain has them.
+/// eight. The other two sign code, so no server's chain has them; the row below
+/// checks them by their hashes.
 #[test]
 fn the_list_holds_the_published_names_and_keys() {
     const NAMES: [&str; 6] = [
@@ -454,18 +434,47 @@ fn the_list_holds_the_published_names_and_keys() {
     assert_eq!(seen.len(), 6, "authorities in the chains");
 }
 
+/// All eight keys, the two for signing code too, by the SHA-256 the source
+/// publishes for each (`spki_sha256`), in the order of our list:
+/// <https://emudhra.we-have-a-problem.com/impacted-intermediates.json>
+#[test]
+fn each_key_has_the_published_hash() {
+    const PUBLISHED: [&str; 8] = [
+        "EBED6475C2C2D80FCB199F3FE8DD6E6B3CE60B77EB15D4E42C3DEC0C6F5B5105",
+        "43BFFA19D6EF651451F6841E019931E96F6F2EAEFF28AB4B6F1CE4576DE2717B",
+        "E0254C7FCDC265E2F0F8A428DABB75AB4AE039B4872D62F5EE57F0877D5A8A41",
+        "49DD353DC2B919A3770645117D0E60C16115E7D1BC259EEFE734B00EA434FE5F",
+        "63ECEFEE431D49523BC1136C4E72D0206A477086CAF606CD5CF025686C109CF8",
+        "5C0660A2B164910D8FF589C18E14552E9E0EC237DCEFE2CB736D41A4811F81A0",
+        "EC4FFA1AD0AC88081314B7AAFFEF6A91F97CD57291BB5BA686C5415F5EB4F6B6",
+        "92C063D67E8F14DB71D288E11266FFDAF69CBF115F7BAB14F3BC2F68D25E0E30",
+    ];
+    let ours: Vec<_> = LEAKED_KEYS
+        .iter()
+        .map(|key| crate::hashing::sha256_hex(key).to_uppercase())
+        .collect();
+    assert_eq!(ours, PUBLISHED);
+}
+
 /// Where the operating system is not asked, nothing of ours is added: the
-/// library alone must refuse. If a later version stops, this row says so.
+/// library alone must refuse. If a later version stops, this row says so. The
+/// good server shows that it does not refuse everyone.
 #[test]
 fn the_library_alone_refuses_every_published_chain() {
     let mut roots = RootCertStore::empty();
     for der in certificates(&folder().join("roots.pem")) {
         roots.add(der).expect("a usable root");
     }
+    let good = good_server();
+    roots.add(good[3].clone()).expect("the good server's root");
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let library = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
         .build()
         .expect("a verifier");
+    let name = ServerName::try_from("letsencrypt.org").expect("a host name");
+    library
+        .verify_server_cert(&good[0], &good[1..3], &name, &[], NOW)
+        .expect("a good server is accepted");
     for (host, chain) in chains() {
         let name = ServerName::try_from(host.clone()).expect("a host name");
         let refused = library
