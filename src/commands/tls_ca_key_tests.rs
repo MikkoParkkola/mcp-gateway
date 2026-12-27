@@ -91,15 +91,13 @@ fn purposes(path: &Path) -> (bool, bool) {
     let der = CertificateDer::from_pem_file(path).unwrap();
     let (_, cert) = x509_parser::parse_x509_certificate(&der).unwrap();
     let usage = cert.extended_key_usage().unwrap().expect("a purpose").value;
-    assert!(
-        !(usage.any
-            || usage.code_signing
-            || usage.email_protection
-            || usage.time_stamping
-            || usage.ocsp_signing)
-            && usage.other.is_empty(),
-        "another purpose: {usage:?}"
-    );
+    let another = usage.any
+        || usage.code_signing
+        || usage.email_protection
+        || usage.time_stamping
+        || usage.ocsp_signing
+        || !usage.other.is_empty();
+    assert!(!another, "another purpose: {usage:?}");
     (usage.server_auth, usage.client_auth)
 }
 

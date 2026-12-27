@@ -73,7 +73,7 @@ fn as_client(ca: &GeneratedCert, cert: &CertificateDer<'_>) -> std::result::Resu
         .map(drop)
 }
 
-fn assert_wrong_purpose(result: std::result::Result<(), TlsError>) {
+fn assert_wrong_purpose(result: &std::result::Result<(), TlsError>) {
     assert!(
         matches!(
             result,
@@ -89,14 +89,14 @@ fn assert_wrong_purpose(result: std::result::Result<(), TlsError>) {
 fn a_client_certificate_is_refused_as_a_server() {
     let ca = ca();
     as_server(&ca, &leaf(&ca, CertUse::Server)).expect("the server certificate is accepted");
-    assert_wrong_purpose(as_server(&ca, &leaf(&ca, CertUse::Client)));
+    assert_wrong_purpose(&as_server(&ca, &leaf(&ca, CertUse::Client)));
 }
 
 #[test]
 fn a_server_certificate_is_refused_as_a_client() {
     let ca = ca();
     as_client(&ca, &leaf(&ca, CertUse::Client)).expect("the client certificate is accepted");
-    assert_wrong_purpose(as_client(&ca, &leaf(&ca, CertUse::Server)));
+    assert_wrong_purpose(&as_client(&ca, &leaf(&ca, CertUse::Server)));
 }
 
 #[test]
