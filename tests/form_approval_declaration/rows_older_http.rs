@@ -8,15 +8,18 @@ use std::time::Duration;
 
 use futures::future::LocalBoxFuture;
 use futures::{FutureExt, StreamExt};
+use mcp_gateway::gateway::streaming::TaggedNotification;
 use serde_json::{Value, json};
 
-use super::common::{Body, Request, ServiceExt, create_router};
+use super::common::{AppState, Body, Request, ServiceExt, create_router};
 use super::fake::{APPROVE, ROOTS, SAMPLE};
 use super::rows_http::{API_KEY, Gateway, OTHER_KEY, signed};
 use super::{declaring, form, invoke, reaction};
 
 /// The open event stream of one session.
 struct Events {
+    state: Arc<AppState>,
+    session: String,
     body: axum::body::BodyDataStream,
     text: String,
 }
@@ -36,6 +39,8 @@ impl Events {
             .expect("the router answers");
         assert!(response.status().is_success(), "{}", response.status());
         Self {
+            state: Arc::clone(&gateway.state),
+            session: session.to_string(),
             body: response.into_body().into_data_stream(),
             text: String::new(),
         }
@@ -63,9 +68,21 @@ impl Events {
         }
     }
 
+    /// Nothing was asked on this stream before now, once the call has ended.
+    /// Frames keep their order, so a marker sent now must be the next one.
     async fn stays_quiet(&mut self, why: &str) {
-        let asked = tokio::time::timeout(Duration::from_millis(300), self.question()).await;
-        assert!(asked.is_err(), "{why}: {asked:?}");
+        let streams = &self.state.multiplexer;
+        let marker = TaggedNotification {
+            source: "gateway".to_string(),
+            event_type: "message".to_string(),
+            data: json!({"jsonrpc": "2.0", "id": "marker", "method": "test/marker"}),
+            event_id: Some(streams.next_event_id()),
+        };
+        assert!(streams.send_to_session(&self.session, marker), "{why}");
+        let next = tokio::time::timeout(Duration::from_secs(10), self.question())
+            .await
+            .expect("the marker arrives on the open stream");
+        assert_eq!(next["method"], "test/marker", "{why}: {next}");
     }
 }
 
