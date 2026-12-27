@@ -198,13 +198,11 @@ fn starts_with_file_name(text: &str) -> bool {
     static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| {
         // invariant: a constant pattern of plain character classes always compiles.
         Regex::new(
-            r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}(?:_[0-9]{2}){2}_[0-9]{3}Z-debug(?:-[0-9]{1,2})?\.log|[a-z]+(?:-[a-z]+)+-[0-9]{1,3}(?:\.[0-9]+){1,3}\.tgz)",
+            r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}(?:_[0-9]{2}){2}_[0-9]{3}Z-debug(?:-[0-9]{1,2})?\.log|[a-z]+(?:-[a-z]+)+-[0-9]{1,3}(?:\.[0-9]+){1,3}\.tgz)\b",
         )
         .expect("valid")
     });
-    FILE_NAME
-        .find(text)
-        .is_some_and(|name| token_ends(&text[name.end()..]))
+    FILE_NAME.is_match(text)
 }
 
 #[cfg(feature = "firewall")]
