@@ -50,7 +50,8 @@ async fn closing_the_transport_closes_the_listens_connection() {
         while stream.read(&mut chunk).await.is_ok_and(|n| n > 0) {}
     });
     let transport = transport(&url);
-    let _notes = transport.listen(req()).await.expect("opened");
+    let opened = std::sync::Arc::clone(&transport).listen(req()).await;
+    let _notes = opened.expect("opened");
     assert!(!backend.is_finished(), "premise: the listen is held open");
 
     crate::transport::Transport::close(&*transport)
