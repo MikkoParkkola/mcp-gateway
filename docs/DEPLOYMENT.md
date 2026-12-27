@@ -754,6 +754,9 @@ Three of its settings override `gateway.yaml`, so check them before you install 
 - **Governance store:** `/var/lib/mcp-gateway/control-plane`. If you already have a store, keep
   this line and [copy the store there](#data-from-an-earlier-setup).
 
+If the gateway has run on this machine before, stop it, leave out the last line
+(`enable --now`), do [Data from an earlier setup](#data-from-an-earlier-setup), then start it.
+
 ```bash
 sudo useradd -r -d /var/lib/mcp-gateway -s /usr/sbin/nologin mcp-gateway
 sudo cp target/release/mcp-gateway /usr/local/bin/
@@ -787,27 +790,56 @@ The default `capabilities/` folder is relative to the working directory, so the 
 ### Data from an earlier setup
 
 Did you run the gateway with a changed unit, or by hand? Then copy its data before the first
-start with this unit, and before you move the user's home. Leave out a `cp` line if you don't
-have that folder:
+start with this unit, and before you move the user's home.
+
+Stop the old gateway the way you started it: `sudo systemctl stop mcp-gateway`, or end your own
+process. It has ended when `pgrep -x mcp-gateway` prints nothing.
+
+The old governance store is in the first of these places that applies:
+
+1. the folder set by `control_plane.store_dir`;
+2. beside the config, named after it: `gateway.yaml` gives `gateway-control-plane`;
+3. without a config file, `~/.mcp-gateway/control-plane` of the user who ran the gateway.
+
+The commands below use the second place, so put in yours if it differs. The rest is in
+`.mcp-gateway` in the home of the user who ran the gateway. A store folder set in
+`/etc/mcp-gateway/env` wins over the unit, so remove it there. Leave out the copy of a folder
+you don't have:
 
 ```bash
-sudo systemctl stop mcp-gateway
 sudo install -d -m 700 -o mcp-gateway -g mcp-gateway /var/lib/mcp-gateway
-# The governance store; this is its default place, beside the config.
-sudo cp -a /etc/mcp-gateway/gateway-control-plane /var/lib/mcp-gateway/control-plane
+# The governance store, from beside the config.
+if sudo test -e /var/lib/mcp-gateway/control-plane; then
+  echo "Not copied: /var/lib/mcp-gateway/control-plane already exists"
+else
+  sudo cp -a /etc/mcp-gateway/gateway-control-plane /var/lib/mcp-gateway/control-plane
+fi
 # Sign-ins, tasks and cost records, from the service user's old home.
-sudo cp -a ~mcp-gateway/.mcp-gateway /var/lib/mcp-gateway/
+if sudo test -e /var/lib/mcp-gateway/.mcp-gateway; then
+  echo "Not copied: /var/lib/mcp-gateway/.mcp-gateway already exists"
+else
+  sudo cp -a ~mcp-gateway/.mcp-gateway /var/lib/mcp-gateway/.mcp-gateway
+fi
 sudo chown -R mcp-gateway:mcp-gateway /var/lib/mcp-gateway
 ```
 
-If you created the user from an earlier version of this page, it has no usable home.
-Install the unit above, then move the home while the service is stopped:
+If a folder already exists on the first run, the new service has already saved data there. Keep
+both folders and do not merge them.
+
+If the `mcp-gateway` user existed before, move its home while the service is stopped:
 
 ```bash
-sudo systemctl stop mcp-gateway
 sudo usermod -d /var/lib/mcp-gateway mcp-gateway
 sudo systemctl daemon-reload
-sudo systemctl start mcp-gateway
+```
+
+Then start the service and compare the oldest audit entry in the old store and the new one. The
+two lines must be the same:
+
+```bash
+sudo systemctl enable --now mcp-gateway
+sudo head -q -n 1 /etc/mcp-gateway/gateway-control-plane/audit.jsonl \
+  /var/lib/mcp-gateway/control-plane/audit.jsonl
 ```
 
 ## macOS launchd
