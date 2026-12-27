@@ -188,14 +188,13 @@ fn mask_mixed(run: &str) -> String {
 /// two file names npm prints in its errors: its dated debug log, or a package
 /// file with its version (`some-long-name-1.1.0.tgz`). An operator needs both
 /// to find the fault. The `.` ends the run, so the name is always the whole
-/// run and a token joined to it stays masked. The price: a passphrase of
-/// small-letter words, a number, a dot and a digit
-/// (`correct-horse-battery-staple-7.1`) is shown unless its place gives it away.
+/// run and a token joined to it stays masked. The ending is asked for, since a
+/// passphrase can look like the rest (`correct-horse-battery-staple-7.1`).
 fn starts_with_file_name(text: &str) -> bool {
     static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| {
         // invariant: a constant pattern of plain character classes always compiles.
         Regex::new(
-            r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}(?:_[0-9]{2}){2}_[0-9]{3}Z-debug(?:-[0-9]{1,2})?\.log|[a-z]+(?:-[a-z]+)+-[0-9]{1,3}\.[0-9])",
+            r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}(?:_[0-9]{2}){2}_[0-9]{3}Z-debug(?:-[0-9]{1,2})?\.log|[a-z]+(?:-[a-z]+)+-[0-9]{1,3}(?:\.[0-9]+){1,3}\.tgz)\b",
         )
         .expect("valid")
     });
@@ -418,12 +417,13 @@ mod tests {
         }
     }
 
-    /// The price of readable package file names: small-letter words, a number
-    /// and a version look the same.
+    /// Small-letter words, a number and a version, but no package file's ending.
     #[test]
-    fn a_passphrase_shaped_like_a_package_file_is_still_shown() {
-        let line = "UNLISTED_NAME=correct-horse-battery-staple-7.1";
-        assert_eq!(one(line), line);
+    fn a_passphrase_shaped_like_a_package_name_is_masked() {
+        assert_eq!(
+            one("UNLISTED_NAME=correct-horse-battery-staple-7.1"),
+            "UNLISTED_NAME=[masked].1"
+        );
     }
 
     #[test]
@@ -449,8 +449,23 @@ mod tests {
                 "logs/KEY-2022-03-31T11_49_10_091Z-debug-0.log",
                 "logs/[masked].log",
             ),
-            ("get remove-trailing-separator-KEY.1", "get [masked].1"),
-            ("get KEY-remove-trailing-separator-1.1", "get [masked].1"),
+            (
+                "get remove-trailing-separator-KEY.1.0.tgz",
+                "get [masked].1.0.tgz",
+            ),
+            (
+                "get KEY-remove-trailing-separator-1.1.0.tgz",
+                "get [masked].1.0.tgz",
+            ),
+            // Joined to the ending: `.tgzKEY` is no ending, `.tgz-KEY` is one.
+            (
+                "get remove-trailing-separator-1.1.0.tgzKEY",
+                "get [masked].1.0.[masked]",
+            ),
+            (
+                "get remove-trailing-separator-1.1.0.tgz-KEY",
+                "get remove-trailing-separator-1.1.0.[masked]",
+            ),
             // No `.log` and no version after it.
             ("id 2022-03-31T11_49_10_091Z-debug-0 end", "id [masked] end"),
             ("id remove-trailing-separator-1 end", "id [masked] end"),
@@ -463,9 +478,12 @@ mod tests {
     #[test]
     fn a_secret_shaped_like_a_file_name_is_masked_by_its_place() {
         for (line, expected) in [
-            ("token=remove-trailing-separator-1.1", "token=[masked]"),
             (
-                "get https://remove-trailing-separator-1.1@host/x",
+                "token=remove-trailing-separator-1.1.0.tgz",
+                "token=[masked]",
+            ),
+            (
+                "get https://remove-trailing-separator-1.1.0.tgz@host/x",
                 "get https:[masked]@host/x",
             ),
         ] {
