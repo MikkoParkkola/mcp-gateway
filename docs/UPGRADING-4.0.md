@@ -3947,7 +3947,7 @@ An HTTP backend's response body is held to the same limit (for a streamed answer
 
 ## 138. `OidcError` gained six variants
 
-**Startup:** no notice, a library API change; an assertion that comes through an older gateway can also be refused at run time (see `MergedAssertionSource`)
+**Startup:** no notice, a library API change
 
 `mcp_gateway::key_server::oidc::OidcError` is a public enum, and it is not `#[non_exhaustive]`. Since 3.5.x it has six new variants:
 
