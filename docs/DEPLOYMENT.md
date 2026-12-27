@@ -795,14 +795,20 @@ start with this unit, and before you move the user's home.
 Stop the old gateway the way you started it: `sudo systemctl stop mcp-gateway`, or end your own
 process. It has ended when `pgrep -x mcp-gateway` prints nothing.
 
-The commands below use the default places. If you changed them, the store is in the folder set
-by `control_plane.store_dir`, and the rest is in `.mcp-gateway` in the home of the user who ran
-the gateway. A store folder set in `/etc/mcp-gateway/env` wins over the unit, so remove it there.
-Leave out the copy of a folder you don't have:
+The old governance store is in the first of these places that applies:
+
+1. the folder set by `control_plane.store_dir`;
+2. beside the config, named after it: `gateway.yaml` gives `gateway-control-plane`;
+3. without a config file, `~/.mcp-gateway/control-plane` of the user who ran the gateway.
+
+The commands below use the second place, so put in yours if it differs. The rest is in
+`.mcp-gateway` in the home of the user who ran the gateway. A store folder set in
+`/etc/mcp-gateway/env` wins over the unit, so remove it there. Leave out the copy of a folder
+you don't have:
 
 ```bash
 sudo install -d -m 700 -o mcp-gateway -g mcp-gateway /var/lib/mcp-gateway
-# The governance store; this is its default place, beside the config.
+# The governance store, from beside the config.
 if sudo test -e /var/lib/mcp-gateway/control-plane; then
   echo "Not copied: /var/lib/mcp-gateway/control-plane already exists"
 else
