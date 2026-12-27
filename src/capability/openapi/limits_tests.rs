@@ -171,7 +171,7 @@ async fn a_download_over_64_mib_is_refused() {
     let refused = OpenApiConverter::new()
         .convert_fetched(&client, &format!("{base}/openapi.json"))
         .await
-        .expect_err("over the limit")
-        .to_string();
-    assert!(refused.contains("64 MiB"), "{refused}");
+        .expect_err("over the limit");
+    assert!(matches!(refused, crate::Error::Config(_)), "{refused:?}");
+    crate::test_big_answer::assert_refusal(&refused.to_string(), "64 MiB");
 }

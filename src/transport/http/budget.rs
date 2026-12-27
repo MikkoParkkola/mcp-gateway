@@ -194,11 +194,14 @@ pub(crate) enum ReadFailure {
 }
 
 impl ReadFailure {
-    /// `context` and the reason, with nothing of the address or the body.
-    pub(crate) fn message(&self, context: &str) -> String {
+    /// `context` and the reason, with nothing of the body. A size refusal
+    /// names `host`, which the caller took from the response: the read itself
+    /// knows no address.
+    pub(crate) fn message(&self, context: &str, host: &str) -> String {
         match self {
             Self::TooLarge(limit) => {
-                format!("{context}: the answer is over the {} limit", mib(*limit))
+                let limit = mib(*limit);
+                format!("{context}: the answer from {host} is over the {limit} limit")
             }
             Self::Broken(e) => safe_reqwest_message(context, e),
         }
@@ -359,6 +362,32 @@ mod tests {
         let whole = client.get(&url).send().await.unwrap();
         let read = read_within(whole, unpacked).await.expect("at the limit");
         assert_eq!(read.bytes().await.unwrap().len(), unpacked);
+    }
+
+    /// The read takes at most the limit and one chunk from its source, so an
+    /// oversized answer is never held whole. One row is enough: every site that
+    /// reads a download, a sign-in answer or an A2A reply whole calls this.
+    #[tokio::test]
+    async fn every_site_reads_through_here_and_takes_at_most_one_chunk_past_the_limit() {
+        const CHUNK: usize = 1024;
+        let limit = 8 * CHUNK;
+        let taken = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&taken);
+        let chunks = futures::stream::iter(0..64).map(move |_| {
+            count.fetch_add(CHUNK, Ordering::Relaxed);
+            Ok::<_, std::convert::Infallible>(Bytes::from_static(&[b' '; CHUNK]))
+        });
+        let body = reqwest::Body::wrap_stream(chunks);
+        let answer = reqwest::Response::from(axum::http::Response::new(body));
+        assert_eq!(answer.content_length(), None, "premise: no length");
+        let refused = read_within(answer, limit).await.map(|_| ());
+        assert!(
+            matches!(refused, Err(ReadFailure::TooLarge(_))),
+            "{refused:?}"
+        );
+        let taken = taken.load(Ordering::Relaxed);
+        assert!(taken > limit, "premise: read to the limit, {taken}");
+        assert!(taken <= limit + CHUNK, "{taken} bytes taken");
     }
 
     #[test]

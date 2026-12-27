@@ -96,7 +96,8 @@ async fn a_token_answer_over_1_mib_is_refused() {
     let Err(PropagationError::Refuse(text)) = refused else {
         panic!("over the limit: {refused:?}")
     };
-    assert!(text.contains("1 MiB") && text.contains("200"), "{text}");
+    assert!(text.contains("200"), "{text}");
+    crate::test_big_answer::assert_refusal(&text, "1 MiB");
 }
 
 /// The refusal reaches the caller and the audit record. Mutant: it carries the

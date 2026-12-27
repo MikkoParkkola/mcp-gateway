@@ -18,6 +18,7 @@ use super::{
 };
 use crate::outgoing_tls::{OutgoingTls, Roots, client_builder};
 use crate::security::diagnostic_url;
+use crate::security::http_diagnostics::answering_host;
 use crate::transport::{ReadFailure, read_within};
 
 /// Cached JWKS entry.
@@ -59,13 +60,15 @@ impl DiscoveryError {
     }
 }
 
-impl From<ReadFailure> for OidcError {
-    fn from(failure: ReadFailure) -> Self {
-        match failure {
-            ReadFailure::TooLarge(_) => Self::AnswerTooLarge,
+/// `answer` read whole, at most 1 MiB of it; a longer one names its host.
+async fn read_answer(answer: reqwest::Response) -> Result<reqwest::Response, OidcError> {
+    let host = answering_host(&answer);
+    read_within(answer, crate::oauth::answer::LIMIT)
+        .await
+        .map_err(|failure| match failure {
+            ReadFailure::TooLarge(_) => OidcError::AnswerTooLarge(host),
             ReadFailure::Broken(error) => error.into(),
-        }
-    }
+        })
 }
 
 /// Cached `jwks_uri` resolved from an issuer's discovery document.
@@ -275,9 +278,9 @@ impl JwksCache {
                 resp.status().as_u16(),
             )));
         }
-        let resp = read_within(resp, crate::oauth::answer::LIMIT)
+        let resp = read_answer(resp)
             .await
-            .map_err(|e| DiscoveryError::Unreachable(e.into()))?;
+            .map_err(DiscoveryError::Unreachable)?;
         let doc: OidcDiscoveryDocument = resp.json().await.map_err(unreachable)?;
         validate_discovery_document(issuer, doc).map_err(DiscoveryError::Refused)
     }
@@ -360,7 +363,7 @@ impl JwksCache {
             diagnostic_url(jwks_uri)
         );
         let answer = client.get(jwks_uri).send().await?;
-        let answer = read_within(answer, crate::oauth::answer::LIMIT).await?;
+        let answer = read_answer(answer).await?;
         let jwks: JwkSet = answer.json().await?;
         self.inner.insert(
             issuer.to_string(),

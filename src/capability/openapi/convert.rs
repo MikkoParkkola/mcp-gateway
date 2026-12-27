@@ -11,6 +11,7 @@ use std::fs;
 use serde_json::Value;
 use tracing::{debug, info};
 
+use crate::security::http_diagnostics::answering_host;
 use crate::security::sanitize::redact_url_for_diagnostics;
 use crate::security::{safe_reqwest_message, validate_url_not_ssrf};
 use crate::yaml::{Error as OverBudget, Meter};
@@ -191,9 +192,10 @@ impl OpenApiConverter {
         }
 
         let unread = "Failed to read OpenAPI spec body";
+        let host = answering_host(&response);
         let whole = crate::transport::read_within(response, SPEC_LIMIT)
             .await
-            .map_err(|e| Error::Config(e.message(unread)))?;
+            .map_err(|e| Error::Config(e.message(unread, &host)))?;
         let body = whole.text().await;
         let body = body.map_err(|e| Error::Config(safe_reqwest_message(unread, &e)))?;
 

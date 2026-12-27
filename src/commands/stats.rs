@@ -138,10 +138,11 @@ async fn handle_stats_response(
             RUN_DOCTOR,
         ));
     }
+    let host = crate::security::http_diagnostics::answering_host(&response);
     let whole = crate::transport::read_within(response, crate::transport::FILE_LIMIT)
         .await
         .map_err(|e| {
-            let why = e.message("Failed to read response");
+            let why = e.message("Failed to read response", &host);
             failure(format_args!("{why}"), RUN_DOCTOR)
         })?;
     match whole.json::<serde_json::Value>().await {
@@ -360,7 +361,7 @@ mod tests {
         let refused = stats_outcome(&client, &base, crate::cli::output::Render::Text)
             .await
             .expect_err("over the limit");
-        assert!(refused.contains("16 MiB"), "{refused}");
+        crate::test_big_answer::assert_refusal(&refused, "16 MiB");
     }
 
     /// The gateway stub: POST `/mcp` answers the stats payload.

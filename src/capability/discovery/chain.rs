@@ -10,6 +10,7 @@ use reqwest::Client;
 use tracing::debug;
 
 use crate::capability::SPEC_LIMIT;
+use crate::security::http_diagnostics::answering_host;
 use crate::security::ssrf::{SSRF_BLOCKED, validate_url_not_ssrf};
 use crate::transport::{ReadFailure, read_within};
 
@@ -128,13 +129,14 @@ impl<'a> DiscoveryChain<'a> {
 
         match req.send().await {
             Ok(resp) if resp.status().is_success() => {
+                let host = answering_host(&resp);
                 let whole = match read_within(resp, SPEC_LIMIT).await {
                     Ok(whole) => whole,
                     Err(refused) => {
                         if matches!(refused, ReadFailure::TooLarge(_)) {
                             debug!(probe = probe.path, "Spec too large, skipping");
                             // Only the first is kept.
-                            let _ = self.size_refusal.set(refused.message(UNREAD));
+                            let _ = self.size_refusal.set(refused.message(UNREAD, &host));
                         }
                         return None;
                     }

@@ -271,12 +271,24 @@ async fn the_spec_preview_echoes_the_url_without_its_query() {
     assert!(!body.to_string().contains("s3cr3t-value"), "{body}");
 }
 
-/// A fetched spec is counted while it is read; one byte over the
-/// 64 MiB spec budget is a 502 naming the budget, for preview and import.
+/// 64 MiB and one byte in chunks, so no `Content-Length` announces it.
+fn unannounced_spec() -> Body {
+    let mebibyte = axum::body::Bytes::from(vec![b'x'; 1024 * 1024]);
+    let chunks = (0..64).map(move |_| mebibyte.clone());
+    let chunks = chunks.chain([axum::body::Bytes::from_static(b"x")]);
+    let body = Body::from_stream(futures::stream::iter(
+        chunks.map(Ok::<_, std::convert::Infallible>),
+    ));
+    let length = axum::body::HttpBody::size_hint(&body).exact();
+    assert_eq!(length, None, "premise: no length to announce");
+    body
+}
+
+/// A fetched spec is counted while it is read; one byte over the 64 MiB spec
+/// budget is a 502 naming the budget and the host, for preview and import.
 #[tokio::test]
 async fn a_spec_over_its_budget_is_a_502_naming_the_budget() {
-    const SPEC_BUDGET: usize = 64 * 1024 * 1024;
-    let app = axum::Router::new().fallback(|| async { "x".repeat(SPEC_BUDGET + 1) });
+    let app = axum::Router::new().fallback(|| async { unannounced_spec() });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -304,9 +316,10 @@ async fn a_spec_over_its_budget_is_a_502_naming_the_budget() {
         let message = body["error"].as_str().unwrap_or_default();
         let shown: String = message.chars().take(200).collect();
         assert_eq!(status, StatusCode::BAD_GATEWAY, "{route}: {shown}");
-        assert!(
-            message.contains("64 MiB budget"),
-            "{route} names the budget: {shown}"
+        // The host alone: no scheme, port or path around it.
+        assert_eq!(
+            message, "the spec from 127.0.0.1 is over its 64 MiB budget",
+            "{route}: {shown}"
         );
     }
 }

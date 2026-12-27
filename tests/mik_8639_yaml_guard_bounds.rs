@@ -358,13 +358,39 @@ fn texts_made_of_tiny_items_are_refused() {
     }
 }
 
-/// The budget is one total for the stream: no document resets it.
+const TINY_DOCUMENT: &str = "---\na: 1\n";
+
+/// The budget is one total for the stream: no document resets it. The one
+/// reading is the refusal, and not one document was built for it.
 #[test]
 fn a_stream_of_tiny_documents_is_refused() {
-    let input = "---\na: 1\n".repeat(400_000);
-    let first = yaml::documents(&input).next().expect("one reading");
-    let err = first.expect_err("over the budget");
+    let before = yaml::documents_built();
+    let read = yaml::documents(&TINY_DOCUMENT.repeat(3)).count();
+    let built = yaml::documents_built() - before;
+    assert_eq!((read, built), (3, 3), "premise: built documents count");
+
+    let before = yaml::documents_built();
+    let mut readings = yaml::documents(&TINY_DOCUMENT.repeat(400_000)).collect::<Vec<_>>();
+    assert_eq!(yaml::documents_built() - before, 0, "documents built");
+    assert_eq!(readings.len(), 1, "only the refusal");
+    let err = readings.remove(0).expect_err("over the budget");
     assert!(err.to_string().contains("640 MiB"), "{err}");
+}
+
+/// The guard stops reading documents where the budget ends, about a third of
+/// the way here. A stream read to its end costs the same work per document as
+/// one inside the budget.
+#[test]
+fn the_guard_stops_within_a_stream_of_tiny_documents() {
+    let (passed, inside) = yaml::guard_work(&TINY_DOCUMENT.repeat(100_000));
+    assert!(passed.is_ok(), "premise: inside the budget, {passed:?}");
+    let (refused, over) = yaml::guard_work(&TINY_DOCUMENT.repeat(800_000));
+    assert_eq!(
+        refused.expect_err("over the budget").limit(),
+        Some(&yaml::Limit::Memory)
+    );
+    let to_the_end = 8 * inside;
+    assert!(over < to_the_end / 4 * 3, "{over} of {to_the_end}");
 }
 
 /// ACCEPTED: 1.7 million scalars are just inside the budget.

@@ -26,6 +26,7 @@ use super::capabilities::find_capability_file;
 use super::errors::{CAPABILITIES_OFF, DIGEST_REQUIRED, DOCUMENT_CHANGED, flat_error};
 use super::guard::Guard;
 use crate::capability::{GeneratedCapability, OpenApiConverter, SPEC_LIMIT};
+use crate::security::http_diagnostics::answering_host;
 use crate::security::sanitize::redact_url_for_diagnostics;
 use crate::security::{safe_reqwest_message, validate_url_not_ssrf};
 use crate::transport::{ReadFailure, read_within};
@@ -404,12 +405,13 @@ async fn fetch_spec(url: &str, ssrf_protection: bool) -> Result<String, (StatusC
 async fn read_spec_body(resp: reqwest::Response) -> Result<String, (StatusCode, String)> {
     let unread = "Failed to read response body";
     let refused = |why| (StatusCode::BAD_GATEWAY, why);
+    let host = answering_host(&resp);
     let whole = read_within(resp, SPEC_LIMIT).await.map_err(|e| match e {
         ReadFailure::TooLarge(limit) => refused(format!(
-            "the spec is over its {} MiB budget",
+            "the spec from {host} is over its {} MiB budget",
             limit / (1024 * 1024)
         )),
-        ReadFailure::Broken(_) => refused(e.message(unread)),
+        ReadFailure::Broken(_) => refused(e.message(unread, &host)),
     })?;
     let body = whole.text().await;
     body.map_err(|e| refused(safe_reqwest_message(unread, &e)))

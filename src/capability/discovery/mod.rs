@@ -214,7 +214,7 @@ impl DiscoveryEngine {
                 )));
             }
             if let Some(refusal) = chain.size_refusal() {
-                return Err(crate::Error::Config(format!("{refusal} at {shown}")));
+                return Err(crate::Error::Config(refusal.to_string()));
             }
             return Err(crate::Error::Config(format!(
                 "No API spec found at {shown} — tried well-known paths, HTML scanning"
@@ -338,7 +338,7 @@ mod tests {
 
     /// What `discover` says of a host whose `/openapi.json` is `lead` padded
     /// with spaces to `len` bytes, sent with no length.
-    async fn discover_from(lead: String, len: usize) -> String {
+    async fn discover_from(lead: String, len: usize) -> crate::Error {
         let app = axum::Router::new().route(
             "/openapi.json",
             axum::routing::get(move || {
@@ -366,14 +366,18 @@ mod tests {
             .await
             .map(|found| found.len())
             .expect_err("refused")
-            .to_string()
     }
 
     #[tokio::test]
     async fn a_description_over_64_mib_is_named_as_too_large() {
         let spec = r#"{"openapi":"3.0.0","info":{"title":"t","version":"1"},"paths":{}}"#;
-        let text = discover_from(spec.to_string(), 64 * 1024 * 1024 + 1).await;
-        assert!(text.contains("64 MiB"), "{text}");
+        let refused = discover_from(spec.to_string(), 64 * 1024 * 1024 + 1).await;
+        assert!(matches!(refused, crate::Error::Config(_)), "{refused:?}");
+        let text = refused.to_string();
+        // The host alone: no scheme, port or path around it.
+        let says = "from spec.discovery-fixture.test is over the 64 MiB limit";
+        assert!(text.ends_with(says), "{text}");
+        assert!(!text.contains("://"), "{text}");
     }
 
     /// Refused by the format check, the first parse, not by the converter.
@@ -383,7 +387,7 @@ mod tests {
         let bomb = format!(
             r#"{{"openapi":"3.0.0","info":{{"title":"t","version":"1"}},"paths":{{}},"x-items":[{items}]}}"#
         );
-        let text = discover_from(bomb, 0).await;
+        let text = discover_from(bomb, 0).await.to_string();
         assert!(text.contains("640 MiB"), "{text}");
         assert!(!text.contains("Failed to convert"), "{text}");
     }

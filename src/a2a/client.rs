@@ -19,7 +19,7 @@ use super::types::{
     AgentCard, DEFAULT_CARD_PATH, Message, PROTOCOL_VERSION, SendMessageResponse, Task,
 };
 use crate::security::{diagnostic_url, safe_request_error, safe_reqwest_message};
-use crate::transport::Lender;
+use crate::transport::{Lender, ReadFailure, read_within};
 use crate::{Error, Result};
 
 /// The A2A 1.0 version header. `.json()` sets `Content-Type` itself.
@@ -389,20 +389,19 @@ const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 /// Read `response` as JSON, refusing a body over [`MAX_BODY_BYTES`] as soon
 /// as it is exceeded, before it is buffered whole.
-async fn read_capped_json(mut response: reqwest::Response, what: &str) -> Result<Value> {
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
+async fn read_capped_json(response: reqwest::Response, what: &str) -> Result<Value> {
+    let broken = |e: reqwest::Error| {
+        Error::Protocol(safe_reqwest_message(&format!("{what} read failed"), &e))
+    };
+    let whole = read_within(response, MAX_BODY_BYTES)
         .await
-        .map_err(|e| Error::Protocol(safe_reqwest_message(&format!("{what} read failed"), &e)))?
-    {
-        if body.len().saturating_add(chunk.len()) > MAX_BODY_BYTES {
-            return Err(Error::Protocol(format!(
-                "{what} exceeds {MAX_BODY_BYTES} bytes; refused"
-            )));
-        }
-        body.extend_from_slice(&chunk);
-    }
+        .map_err(|failure| match failure {
+            ReadFailure::TooLarge(limit) => {
+                Error::Protocol(format!("{what} exceeds {limit} bytes; refused"))
+            }
+            ReadFailure::Broken(e) => broken(e),
+        })?;
+    let body = whole.bytes().await.map_err(broken)?;
     serde_json::from_slice(&body).map_err(|e| malformed(what, &e))
 }
 

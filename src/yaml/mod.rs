@@ -53,6 +53,8 @@ pub(crate) use guard::guard_work;
 pub(crate) use mapping::Mapping;
 pub(crate) use nodes::{Node, Shape, Step, anchors_and_aliases, block_nodes, scalars_with_lines};
 pub(crate) use number::Number;
+#[cfg(test)]
+pub(crate) use rep::documents_built;
 pub(crate) use spans::{ValueSpan, mapping_values};
 pub(crate) use tagged::{Tag, TaggedValue};
 pub(crate) use value::{Sequence, Value};

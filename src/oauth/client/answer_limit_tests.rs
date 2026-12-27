@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! A sign-in server's answer over 1 MiB is refused while it is read, with an
-//! error naming the limit and the status, and proves nothing about the client.
+//! error naming the limit, the status and the host, and proves nothing about
+//! the client.
 
 use std::sync::Arc;
 
@@ -46,8 +47,9 @@ fn client(dir: &std::path::Path, issuer: &str) -> OAuthClient {
 }
 
 fn assert_limit(error: &Error, status: u16) {
+    assert!(matches!(error, Error::OAuth(_)), "{error:?}");
     let text = error.to_string();
-    assert!(text.contains("1 MiB"), "names the limit: {text}");
+    crate::test_big_answer::assert_refusal(&text, "1 MiB");
     assert!(text.contains(&status.to_string()), "names {status}: {text}");
 }
 

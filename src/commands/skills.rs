@@ -418,9 +418,16 @@ async fn fetch_skill_from_url(
         ));
     }
     let unread = format!("Failed to read body from '{shown_url}'");
+    let host = crate::security::http_diagnostics::answering_host(&response);
     let whole = crate::transport::read_within(response, crate::transport::FILE_LIMIT)
         .await
-        .map_err(|e| e.message(&unread))?;
+        .map_err(|e| match e {
+            // The host alone, not the address.
+            crate::transport::ReadFailure::TooLarge(_) => {
+                e.message("Failed to read the skill file", &host)
+            }
+            crate::transport::ReadFailure::Broken(_) => e.message(&unread, &host),
+        })?;
     let content = whole
         .text()
         .await
@@ -514,7 +521,7 @@ mod redirect_tests {
         let refused = fetch_skill_from_url(&client, &format!("{base}/SKILL.md"))
             .await
             .expect_err("over the limit");
-        assert!(refused.contains("16 MiB"), "{refused}");
+        crate::test_big_answer::assert_refusal(&refused, "16 MiB");
     }
 
     /// T16 (RED): a 302 on the skill URL is reported, not followed.

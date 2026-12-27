@@ -23,6 +23,17 @@ pub(crate) fn body(lead: &str, len: usize) -> Body {
     ))
 }
 
+/// `text` refuses an answer of [`serve`]: it names `limit` and the host, and
+/// nothing else of the address.
+#[track_caller]
+pub(crate) fn assert_refusal(text: &str, limit: &str) {
+    let says = format!("from 127.0.0.1 is over the {limit} limit");
+    assert!(text.contains(&says), "names {limit} and the host: {text}");
+    for more in ["//127.0.0.1", "127.0.0.1:", "127.0.0.1/"] {
+        assert!(!text.contains(more), "more than the host: {text}");
+    }
+}
+
 /// Answer every request on loopback with `status` and [`body`]. `lead` is
 /// given the server's base URL, which is also returned.
 pub(crate) async fn serve(status: u16, len: usize, lead: impl FnOnce(&str) -> String) -> String {

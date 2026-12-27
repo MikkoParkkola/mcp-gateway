@@ -7,6 +7,7 @@ use mcp_gateway::config::Config;
 use serde_json::{Value, json};
 
 use super::CheckResult;
+use crate::security::http_diagnostics::answering_host;
 use crate::transport::{FILE_LIMIT, read_within};
 
 const RUNTIME_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -100,10 +101,11 @@ async fn probe_gateway_health(client: &reqwest::Client, base_url: &str) -> Gatew
                     gateway_detected: false,
                 };
             }
+            let host = answering_host(&resp);
             let resp = match read_within(resp, FILE_LIMIT).await {
                 Ok(resp) => resp,
                 Err(e) => {
-                    let detail = e.message("cannot read /health");
+                    let detail = e.message("cannot read /health", &host);
                     return GatewayHealthProbe {
                         result: CheckResult::fail("Gateway runtime", detail)
                             .with_category("runtime"),
@@ -313,11 +315,10 @@ async fn post_mcp_probe(
         .get(MCP_SESSION_HEADER)
         .and_then(|value| value.to_str().ok())
         .map(ToOwned::to_owned);
+    let host = answering_host(&response);
     let response = read_within(response, FILE_LIMIT).await.map_err(|e| {
-        Box::new(
-            CheckResult::fail("MCP handshake", e.message("cannot read the /mcp answer"))
-                .with_category("mcp_handshake"),
-        )
+        let detail = e.message("cannot read the /mcp answer", &host);
+        Box::new(CheckResult::fail("MCP handshake", detail).with_category("mcp_handshake"))
     })?;
     let body = response.json::<Value>().await.map_err(|e| {
         Box::new(
@@ -409,13 +410,11 @@ mod redirect_tests {
             .expect("client");
         let probe = probe_gateway_health(&client, &base).await;
         assert!(!probe.gateway_detected, "an oversized answer is no gateway");
-        let shown = format!("{:?}", probe.result);
-        assert!(shown.contains("16 MiB"), "{shown}");
+        crate::test_big_answer::assert_refusal(&format!("{:?}", probe.result), "16 MiB");
         let Err(refused) = post_mcp_probe(&client, &base, Value::Null, None).await else {
             panic!("the MCP probe read an oversized answer")
         };
-        let shown = format!("{refused:?}");
-        assert!(shown.contains("16 MiB"), "{shown}");
+        crate::test_big_answer::assert_refusal(&format!("{refused:?}"), "16 MiB");
     }
 
     /// A counting listener; returns its base URL and hit count.

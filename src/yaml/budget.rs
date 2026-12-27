@@ -10,8 +10,11 @@
 use super::{Error, Limit};
 use serde::de::DeserializeOwned;
 
-/// The most one text may cost, copies made from it included: 640 MiB, over
-/// twice what the largest published API descriptions cost to parse.
+/// The most one text may cost, copies made from it included: 640 MiB. The
+/// number is at least twice what the largest published API descriptions cost
+/// to parse, calculated from their item counts: GitHub's `api.github.com.yaml`
+/// (11,396,307 bytes) costs 272 MiB and Stripe's
+/// `spec3.private_preview.sdk.yaml` (16,183,725 bytes) 284 MiB.
 pub(super) const MAX_COST: u64 = 640 * 1024 * 1024;
 
 /// A JSON object, list, and key or other value; text counts twice.
