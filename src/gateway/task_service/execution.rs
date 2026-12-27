@@ -18,7 +18,7 @@ mod settlement;
 mod upstream;
 mod worker;
 
-use crate::error::rpc_codes::{INTERNAL_ERROR, INVALID_PARAMS};
+use crate::error::rpc_codes::INTERNAL_ERROR;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -115,9 +115,10 @@ impl BeginOutcome {
                 crate::gateway::meta_mcp::invoke::gateway_writes::note_task_envelope(&value);
                 JsonRpcResponse::success(id, value)
             }
+            // The code the synchronous path gives a key reused for another call.
             Self::Mismatch => JsonRpcResponse::error(
                 Some(id),
-                INVALID_PARAMS,
+                409,
                 "idempotency key already used with a different request",
             ),
             Self::InFlight => JsonRpcResponse::error(
