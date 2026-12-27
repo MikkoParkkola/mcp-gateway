@@ -11,6 +11,7 @@ use reqwest::Client;
 
 use crate::counters::End;
 use crate::gateway::SendTimer;
+use crate::outgoing_tls::{OutgoingTls, client_builder};
 use crate::security::RedirectEvidence;
 use crate::security::ssrf::{RedirectDecision, redirect_decision};
 use crate::transport::ByteBudget;
@@ -196,17 +197,22 @@ fn note_redirect_refusal(error: &reqwest::Error) {
 /// `proxy`.
 fn route(proxy: Option<&url::Url>) -> reqwest::ClientBuilder {
     match proxy {
-        None => crate::security::ssrf::pinned_client_builder(),
+        // invariant: no certificate or identity input, so only TLS backend initialisation can fail this
+        None => crate::security::ssrf::pinned_client_builder().expect("Failed to set up TLS"),
         // Loopback goes direct: cleartext to it is allowed only because it
         // stays on the machine, and the proxy would carry it off (#3013).
         // Only the literals: a loopback name is refused before any send,
         // and one a check missed reaches the proxy, never this unpinned
         // direct path.
-        Some(url) => Client::builder().no_proxy().proxy(
-            reqwest::Proxy::all(url.as_str())
-                .expect("capabilities.egress_proxy validated at load")
-                .no_proxy(reqwest::NoProxy::from_string("127.0.0.0/8,::1")),
-        ),
+        Some(url) => client_builder(OutgoingTls::system())
+            // invariant: as above
+            .expect("Failed to set up TLS")
+            .no_proxy()
+            .proxy(
+                reqwest::Proxy::all(url.as_str())
+                    .expect("capabilities.egress_proxy validated at load")
+                    .no_proxy(reqwest::NoProxy::from_string("127.0.0.0/8,::1")),
+            ),
     }
 }
 

@@ -16,6 +16,7 @@ use super::{
     OidcDiscoveryDocument, OidcError, built, default_discovery_url, default_jwks_uri,
     is_loopback_http_url, remote_redirect_policy, validate_discovery_document,
 };
+use crate::outgoing_tls::{OutgoingTls, Roots, client_builder};
 use crate::security::diagnostic_url;
 
 /// Cached JWKS entry.
@@ -94,6 +95,38 @@ pub struct JwksCache {
     force_locks: DashMap<String, Arc<tokio::sync::Mutex<()>>>,
 }
 
+/// The system's roots, plus a debug build's test roots.
+fn trust() -> OutgoingTls {
+    OutgoingTls {
+        roots: Roots::SystemPlus(crate::debug_trust_roots::extra_roots()),
+        client_identity: None,
+    }
+}
+
+/// The client for `https://` fetches.
+fn remote_client(proxy: Option<reqwest::Proxy>) -> anyhow::Result<reqwest::Client> {
+    let mut builder = client_builder(trust())?
+        .redirect(remote_redirect_policy())
+        .timeout(Duration::from_secs(10));
+    if let Some(proxy) = proxy {
+        builder = builder.proxy(proxy);
+    }
+    Ok(builder.build()?)
+}
+
+/// The client for `http://` on this machine. It follows no redirect: a hop off
+/// the machine would leave unproxied, and nothing legitimate needs one.
+fn loopback_client() -> anyhow::Result<reqwest::Client> {
+    let client = client_builder(trust())?
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            attempt.error("OIDC refuses a redirect from a loopback fetch")
+        }))
+        .no_proxy()
+        .timeout(Duration::from_secs(10))
+        .build()?;
+    Ok(client)
+}
+
 impl JwksCache {
     /// Create with default 1-hour TTL.
     #[must_use]
@@ -107,28 +140,11 @@ impl JwksCache {
     pub(super) fn with_remote_proxy(proxy: Option<reqwest::Proxy>) -> Self {
         // Not `https_only`: that would refuse the loopback carve-out too.
         // Every fetch picks its client by URL (`client_for`).
-        let remote = reqwest::Client::builder()
-            .redirect(remote_redirect_policy())
-            .timeout(Duration::from_secs(10));
-        let remote = match proxy {
-            Some(proxy) => remote.proxy(proxy),
-            None => remote,
-        };
-        let remote = crate::debug_trust_roots::extra_roots(remote);
-        // A loopback fetch follows no redirect: a hop off the machine would
-        // leave unproxied, and nothing legitimate needs one.
-        let loopback = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                attempt.error("OIDC refuses a redirect from a loopback fetch")
-            }))
-            .no_proxy()
-            .timeout(Duration::from_secs(10));
-        let loopback = crate::debug_trust_roots::extra_roots(loopback);
         Self {
             inner: DashMap::new(),
             discovery: DashMap::new(),
-            http: built(remote.build()),
-            loopback: built(loopback.build()),
+            http: built(remote_client(proxy)),
+            loopback: built(loopback_client()),
             ttl: Duration::from_secs(3600),
             fallback_ttl: FALLBACK_TTL,
             forced_cooldown: FORCED_COOLDOWN,

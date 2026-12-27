@@ -487,11 +487,12 @@ fn check_backend_env(
 }
 
 /// HTTP-backend probe client with a 5 s timeout.
-fn backend_probe_client() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
+fn backend_probe_client() -> anyhow::Result<reqwest::Client> {
+    let client = crate::outgoing_tls::client_builder(crate::outgoing_tls::OutgoingTls::system())?
         .timeout(std::time::Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
-        .build()
+        .build()?;
+    Ok(client)
 }
 
 async fn check_http_backend(

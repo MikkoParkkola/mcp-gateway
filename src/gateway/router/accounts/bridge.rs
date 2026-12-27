@@ -78,8 +78,9 @@ pub(crate) struct SessionConfirmed {
 impl OwuiSessionBridge {
     /// No redirect is followed (reqwest follows by default), no proxy sees
     /// the bearer, and the whole exchange is bounded in time.
-    pub(super) fn new() -> Result<Self, reqwest::Error> {
-        let client = reqwest::Client::builder()
+    pub(super) fn new() -> anyhow::Result<Self> {
+        let tls = crate::outgoing_tls::OutgoingTls::system();
+        let client = crate::outgoing_tls::client_builder(tls)?
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .timeout(TIMEOUT)

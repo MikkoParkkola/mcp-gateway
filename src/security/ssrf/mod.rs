@@ -159,15 +159,30 @@ pub(crate) fn denied_address(addr: IpAddr) -> String {
 /// A client builder for untrusted destinations: every name is resolved once
 /// and pinned by [`PinningResolver`], and `HTTP(S)_PROXY` from the environment
 /// is ignored, since a proxy would resolve the name instead of the pin.
-pub(crate) fn pinned_client_builder() -> reqwest::ClientBuilder {
+///
+/// # Errors
+/// TLS cannot be set up.
+pub(crate) fn pinned_client_builder() -> std::result::Result<reqwest::ClientBuilder, rustls::Error>
+{
     pinned_client_builder_for(DestinationPolicy::Public)
 }
 
 /// [`pinned_client_builder`], checking resolved addresses against `policy`.
-pub(crate) fn pinned_client_builder_for(policy: DestinationPolicy) -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
+pub(crate) fn pinned_client_builder_for(
+    policy: DestinationPolicy,
+) -> std::result::Result<reqwest::ClientBuilder, rustls::Error> {
+    pinned_client_builder_with(crate::outgoing_tls::OutgoingTls::system(), policy)
+}
+
+/// A pinned builder with the caller's own TLS choices.
+pub(crate) fn pinned_client_builder_with(
+    tls: crate::outgoing_tls::OutgoingTls,
+    policy: DestinationPolicy,
+) -> std::result::Result<reqwest::ClientBuilder, rustls::Error> {
+    let builder = crate::outgoing_tls::client_builder(tls)?
         .no_proxy()
-        .dns_resolver(PinningResolver::new(SystemResolver).with_policy(policy))
+        .dns_resolver(PinningResolver::new(SystemResolver).with_policy(policy));
+    Ok(builder)
 }
 
 // ============================================================================
