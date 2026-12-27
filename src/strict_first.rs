@@ -637,7 +637,6 @@ impl WebSocketTls {
     }
 
     /// The STRICT and the OPEN one, for a test that sets their clock.
-    #[cfg(tp3)]
     #[cfg(test)]
     pub(crate) fn configurations(&self) -> [ClientConfig; 2] {
         [&self.strict, &self.open].map(|config| ClientConfig::clone(config))
