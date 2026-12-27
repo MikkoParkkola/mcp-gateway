@@ -324,7 +324,7 @@ impl OAuthClient {
         let resource_metadata = self.discover_resource_metadata().await?;
         if let Some(meta) = &resource_metadata {
             // Read before the macro so its count is graded (MIK-7725).
-            let resource = &meta.resource;
+            let resource = crate::security::sanitize::redact_url_for_diagnostics(&meta.resource);
             debug!(resource = %resource, "Found protected resource metadata");
 
             // Get authorization server from metadata
@@ -629,6 +629,9 @@ impl OAuthClient {
 #[cfg(test)]
 use url::Url;
 
+#[cfg(tp3)]
+#[cfg(test)]
+mod configured_reference_tests;
 mod grants;
 pub(crate) use grants::OAUTH_AUTHORIZATION_WINDOW;
 #[cfg(tp3)]
