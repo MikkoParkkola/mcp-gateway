@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Mikko Parkkola
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-"""One-off: start the six reference servers as the registry names them, list their tools."""
+"""One-off: start thirteen built-in servers as the registry names them, list their tools."""
 
 import importlib.util
 import json
@@ -15,8 +15,27 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-NAMES = ["filesystem", "memory", "sequential-thinking", "fetch", "time", "git"]
-BOUND = 240
+BOUND = 180
+# Every value is a placeholder, every address is a closed local port.
+FAKE = "not-a-real-key"
+DEAD = "127.0.0.1:1"
+# Entry name -> (environment, a tool to call once the list is in).
+SERVERS = {
+    "brave-search": ({"BRAVE_API_KEY": FAKE}, None),
+    "exa": ({"EXA_API_KEY": FAKE}, None),
+    "perplexity": ({"PERPLEXITY_API_KEY": FAKE}, None),
+    "postgres": ({"DATABASE_URI": f"postgresql://nobody:nothing@{DEAD}/none"}, "list_schemas"),
+    "aws": ({"AWS_REGION": "us-east-1"}, None),
+    "playwright": ({}, None),
+    "airtable": ({"AIRTABLE_API_KEY": FAKE}, None),
+    "pinecone": ({"PINECONE_API_KEY": FAKE}, None),
+    "qdrant": ({"QDRANT_URL": f"http://{DEAD}", "COLLECTION_NAME": "none"}, None),
+    "chrome-devtools": ({}, None),
+    "grafana": ({"GRAFANA_URL": f"http://{DEAD}", "GRAFANA_SERVICE_ACCOUNT_TOKEN": FAKE}, None),
+    "mongodb": ({"MDB_MCP_CONNECTION_STRING": f"mongodb://{DEAD}/none?serverSelectionTimeoutMS=3000"}, "list-databases"),
+    "supabase": ({"SUPABASE_ACCESS_TOKEN": FAKE}, None),
+}
+OLD_POSTGRES = "uvx postgres-mcp@0.3.0"
 
 
 def registry_commands() -> dict[str, str]:
@@ -27,21 +46,9 @@ def registry_commands() -> dict[str, str]:
     return {e["name"]: e["command"] for e in check.parse_entries(source) if "command" in e}
 
 
-def extra_args(name: str, work: str) -> list[str]:
-    if name == "filesystem":
-        folder = Path(work, "allowed")
-        folder.mkdir()
-        return [str(folder)]
-    if name == "git":
-        repo = Path(work, "repo")
-        subprocess.run(["git", "init", "-q", str(repo)], check=True)
-        return ["--repository", str(repo)]
-    return []
-
-
-def talk(argv: list[str], work: str) -> tuple[str, list[str]]:
+def talk(argv: list[str], work: str, extra: dict, probe: str | None) -> tuple[str, list[str], str]:
     env = {k: os.environ[k] for k in ("PATH", "UV_PYTHON") if k in os.environ}
-    env.update(HOME=work, npm_config_ignore_scripts="true", UV_NO_BUILD="1")
+    env.update(HOME=work, npm_config_ignore_scripts="true", UV_NO_BUILD="1", **extra)
     err = Path(work, "stderr").open("w+")
     proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True, env=env, cwd=work)
     lines: queue.Queue = queue.Queue()
@@ -82,8 +89,14 @@ def talk(argv: list[str], work: str) -> tuple[str, list[str]]:
             page = call(ident, "tools/list", params)
             tools += [tool["name"] for tool in page["tools"]]
             if not page.get("nextCursor"):
-                return hello["serverInfo"]["version"], tools
+                break
             ident, params = ident + 1, {"cursor": page["nextCursor"]}
+        answer = ""
+        if probe:
+            began = time.monotonic()
+            answer = json.dumps(call(ident + 1, "tools/call", {"name": probe, "arguments": {}}))[:1500]
+            answer = f"{probe} answered after {time.monotonic() - began:.1f} s: {answer}"
+        return hello["serverInfo"]["version"], tools, answer
     except Exception as e:
         err.flush()
         tail = Path(work, "stderr").read_text()[-1500:]
@@ -93,23 +106,29 @@ def talk(argv: list[str], work: str) -> tuple[str, list[str]]:
         proc.wait()
 
 
+def attempt(label: str, command: str, extra: dict, probe: str | None = None) -> bool:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
+        try:
+            version, tools, answer = talk(shlex.split(command), work, extra, probe)
+        except Exception as e:
+            print(f"DOWN {label}: `{command}`: {e}", flush=True)
+            return False
+    print(f"UP {label}: `{command}` reports {version}, {len(tools)} tools: {', '.join(tools)}", flush=True)
+    if answer:
+        print(f"CALL {label}: {answer}", flush=True)
+    return bool(tools)
+
+
 def main() -> int:
     commands = registry_commands()
-    failed = 0
-    for name in NAMES:
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
-            try:
-                argv = shlex.split(commands[name]) + extra_args(name, work)
-                version, tools = talk(argv, work)
-            except Exception as e:
-                failed += 1
-                print(f"FAIL {name}: {type(e).__name__}: {e}", flush=True)
-                continue
-        ok = bool(version) and bool(tools)
-        failed += not ok
-        print(f"{'OK' if ok else 'FAIL'} {name}: `{commands[name]}` reports {version}, {len(tools)} tools: {', '.join(tools)}", flush=True)
-    print(f"{len(NAMES) - failed} of {len(NAMES)} servers started and listed tools")
-    return 1 if failed else 0
+    down = [name for name, (extra, probe) in SERVERS.items() if not attempt(name, commands[name], extra, probe)]
+    # What a user reads who has not set the variables: recorded, not judged.
+    for name, (extra, _) in SERVERS.items():
+        if extra:
+            attempt(f"{name} without its variables", commands[name], {})
+    attempt("old postgres", OLD_POSTGRES, SERVERS["postgres"][0])
+    print(f"{len(SERVERS) - len(down)} of {len(SERVERS)} servers started and listed tools; down: {down}")
+    return 1 if down else 0
 
 
 if __name__ == "__main__":

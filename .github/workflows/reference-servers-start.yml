@@ -11,9 +11,9 @@ permissions:
 
 jobs:
   start:
-    name: Six reference servers start and list tools
+    name: Thirteen built-in servers start and list tools
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 80
     env:
       UV_PYTHON: "3.12"
     steps:
