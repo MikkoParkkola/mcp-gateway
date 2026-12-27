@@ -135,7 +135,8 @@ fn mask(line: &str) -> String {
     LONG_TOKEN
         .replace_all(&line, |run: &regex::Captures<'_>| {
             run.get(0).map_or_else(String::new, |run| {
-                if starts_with_file_name(&line[run.start()..]) {
+                let (before, text) = line.split_at(run.start());
+                if before.ends_with('/') && starts_with_file_name(text) {
                     run.as_str().to_string()
                 } else {
                     mask_mixed(run.as_str())
@@ -190,6 +191,7 @@ fn mask_mixed(run: &str) -> String {
 /// to find the fault. The `.` ends the run, so the name is always the whole
 /// run and a token joined to it stays masked. The ending is asked for, since a
 /// passphrase can look like the rest (`correct-horse-battery-staple-7.1`).
+/// Asked only after a `/`, where npm prints both; elsewhere the run is masked.
 fn starts_with_file_name(text: &str) -> bool {
     static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| {
         // invariant: a constant pattern of plain character classes always compiles.
