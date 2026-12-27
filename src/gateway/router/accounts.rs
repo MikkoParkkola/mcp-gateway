@@ -20,13 +20,14 @@ use serde_json::json;
 use tracing::instrument::{Instrument as _, WithSubscriber as _};
 
 use super::AppState;
+use crate::backend::google_server;
 use crate::config::{Config, account_bindings};
 use crate::identity_propagation::audit_identity_propagation;
 use crate::key_server::oidc::VerifiedIdentity;
 use crate::personal_accounts::identity::{Principal, account_key};
 use crate::personal_accounts::{
-    AccountHandles, AccountKey, AccountRevocation, GatewayCustody, JourneyService, ProviderFamily,
-    ProviderOutcome,
+    AccountHandles, AccountKey, AccountRevocation, GOOGLE_NOT_ASKED, GatewayCustody,
+    JourneyService, ProviderFamily, ProviderOutcome,
 };
 
 #[path = "accounts/bridge.rs"]
@@ -192,6 +193,8 @@ async fn revoke_holding(
     let Ok(material) = revocation.invalidate(&key, family).await else {
         return envelope::refusal(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable", None);
     };
+    let server = google_server(&config, &state.backends, None);
+    let material = material.map(|held| held.unless_google(family, server));
     evict_slots(&state, &config, &key, &account_id);
     let audited = audit_identity_propagation(
         state.transparency_log.as_ref(),
@@ -214,7 +217,7 @@ async fn revoke_holding(
     if outcome == ProviderOutcome::NotSent {
         tracing::info!(
             %account_id,
-            "provider revocation withheld: another entry may hold a grant at the same Google project (conservative store-wide check)"
+            "provider revocation withheld: another account or server may hold a grant at the same Google project (conservative check)"
         );
     }
     revoked_response(&account_id, outcome, &audited)
@@ -233,8 +236,11 @@ fn revoked_response<E>(
         body["provider_revocation"] = json!(outcome.as_str());
         return (StatusCode::SERVICE_UNAVAILABLE, axum::Json(body)).into_response();
     }
-    let body = json!({"schema_version": envelope::SCHEMA, "account_id": account_id,
+    let mut body = json!({"schema_version": envelope::SCHEMA, "account_id": account_id,
                       "status": "revoked", "provider_revocation": outcome.as_str()});
+    if outcome == ProviderOutcome::NotSent {
+        body["note"] = json!(GOOGLE_NOT_ASKED);
+    }
     (StatusCode::OK, axum::Json(body)).into_response()
 }
 

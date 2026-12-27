@@ -85,6 +85,9 @@ pub(crate) struct RefreshState {
     /// set by a process that died mid-exchange.
     #[serde(default)]
     pub(crate) in_flight: Option<String>,
+    /// The last removal's random id: a sign-in begun under another is not saved.
+    #[serde(default)]
+    pub(crate) removed: Option<String>,
     /// The sidecar exists but could not be read: whatever marker it held is
     /// lost, so the stored token may be in flight (MIK-8091). Never written.
     #[serde(skip)]

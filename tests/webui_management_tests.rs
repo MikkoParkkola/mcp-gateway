@@ -42,6 +42,7 @@ mod windows_paths;
 mod yaml;
 
 // The over-budget preview row takes a widened era probe cap from exec only.
+#[cfg(feature = "webui")]
 #[path = "common/era_probe_cap.rs"]
 mod era_probe_cap;
 
@@ -77,6 +78,8 @@ mod access_posture;
 mod backend_edit_comments;
 #[path = "webui_management_tests/backend_mutation.rs"]
 mod backend_mutation;
+// The preview route and its sandbox exist only with the web UI.
+#[cfg(feature = "webui")]
 #[path = "webui_management_tests/backend_preview.rs"]
 mod backend_preview;
 #[path = "webui_management_tests/capabilities.rs"]
@@ -483,6 +486,7 @@ async fn mcp_tools_fixture_handler(Json(body): Json<Value>) -> Json<Value> {
 
 /// No module of this binary writes the environment, so the widened probe cap
 /// reaches only the row that re-runs itself with it.
+#[cfg(feature = "webui")]
 #[test]
 fn the_probe_cap_reaches_this_binary_from_exec_only() {
     era_probe_cap::assert_no_env_writes(file!());
@@ -491,6 +495,7 @@ fn the_probe_cap_reaches_this_binary_from_exec_only() {
 /// The over-budget preview row still passes when a 1 ms probe cap is set from
 /// outside: it re-runs itself with the helper's own cap, so an inherited value
 /// never decides which clock answers first.
+#[cfg(feature = "webui")]
 #[test]
 fn the_budget_row_passes_under_an_outer_one_ms_probe_cap() {
     const ROW: &str = "backend_preview::an_over_budget_discovery_answer_is_a_502";

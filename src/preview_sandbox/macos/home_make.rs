@@ -59,8 +59,9 @@ fn refused_busy(refusal: &Refusal) -> bool {
 }
 
 /// Create the 1 GiB sparse APFS image file at `image`. When that fails: the
-/// step, whether `hdiutil` called it busy, its exit and its seconds. Never
-/// with `-quiet`, which would hide that it was busy.
+/// step and `hdiutil`'s own last line, or its exit and its seconds when it
+/// called itself busy or printed nothing; both when our limit or a signal
+/// ended it. Never with `-quiet`, which would keep the reason back.
 pub(super) fn create(tool: &Hdiutil, image: &std::path::Path) -> Result<(), String> {
     let kind = "create -size 1g -type SPARSE -fs APFS -volname mcp-preview";
     let mut args: Vec<&std::ffi::OsStr> = kind.split(' ').map(std::ffi::OsStr::new).collect();
@@ -73,13 +74,21 @@ pub(super) fn create(tool: &Hdiutil, image: &std::path::Path) -> Result<(), Stri
     }
     let ended = ran.outcome_text(began);
     let words = String::from_utf8_lossy(&errors.bytes);
-    // The log alone gets all of them; the user is told the rest.
+    // The log alone gets all of them.
     let logged = without_disk_names(&words);
     tracing::info!(%ended, hdiutil = %logged, "creating a preview's home image failed");
     if words.contains(BUSY) {
-        Err(format!("{CREATING} ({BUSY}, {ended})"))
-    } else {
+        return Err(format!("{CREATING} ({BUSY}, {ended})"));
+    }
+    let reason = errors.reason();
+    // Ended by our limit or a signal: its last line can be a mere warning.
+    let cut = ran == Ran::TimedOut || matches!(ran, Ran::Failed(s) if s.code().is_none());
+    if reason.is_empty() {
         Err(format!("{CREATING} ({ended})"))
+    } else if cut {
+        Err(format!("{CREATING}{reason}, {ended}"))
+    } else {
+        Err(format!("{CREATING}{reason}"))
     }
 }
 

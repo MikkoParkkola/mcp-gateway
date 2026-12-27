@@ -35,7 +35,7 @@ const LISTING_FAILURES: u32 = 3;
 /// group lists members: about a second at the design's interval, so a
 /// SIGKILL'd group is seen empty before the leader is handed back, and a
 /// group that never empties cannot hold the teardown.
-const DRAIN_PASSES: u32 = 10;
+pub(super) const DRAIN_PASSES: u32 = 10;
 
 /// Why the watchdog stopped the preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

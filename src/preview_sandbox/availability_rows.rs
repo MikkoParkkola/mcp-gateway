@@ -156,17 +156,34 @@ async fn r11d_every_caller_answers_within_the_deadline() {
     assert_eq!(starts, [Duration::ZERO, Duration::from_secs(12)]);
 }
 
+/// Kills "a kept success answers for paths it never saw": with the temporary
+/// folder protected, no home has a place, so the host refuses without a probe
+/// though an earlier one succeeded; without it, the kept success answers.
+#[cfg(tp1)]
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_kept_success_still_looks_at_the_paths() {
+    let on = fresh();
+    on.available.store(true, Ordering::Release);
+    let gateway = || Err(refused(1));
+    assert_eq!(super::ask(on, gateway, Vec::new()).await, Ok(()));
+    let asked = super::ask(on, gateway, vec![std::env::temp_dir()]).await;
+    let text = asked.expect_err("no place for a home").to_string();
+    assert!(text.contains("placing the preview's home"), "{text}");
+}
+
 /// R11g, kills "availability answers something other than its probe's
 /// answer" (the closure's send): asked with the gateway binary the sandbox
-/// rows use, a capable host is available where the sandbox is required
-/// (Linux CI), elsewhere on Linux the answer is a direct probe's, and off
-/// Linux it is `Unsupported`.
+/// rows use, a capable host is available where the sandbox is required (CI),
+/// elsewhere the answer is a direct probe's, and a system without a sandbox
+/// answers `Unsupported`.
 #[cfg(tp1)]
 #[tokio::test]
 async fn r11g_availability_answers_its_probe() {
-    if !cfg!(target_os = "linux") {
-        // Off Linux the probe refuses before it uses the binary: no fixture.
-        let asked = super::ask(fresh(), || Ok(std::path::PathBuf::from("/no-gateway"))).await;
+    if !cfg!(any(target_os = "linux", target_os = "macos")) {
+        // The stub refuses before it uses the binary: no fixture.
+        let gateway = || Ok(std::path::PathBuf::from("/no-gateway"));
+        let asked = super::ask(fresh(), gateway, Vec::new()).await;
         assert_eq!(asked, Err(super::Refusal::Unsupported));
         return;
     }
@@ -183,10 +200,10 @@ async fn r11g_availability_answers_its_probe() {
         return;
     };
     let given = bin.clone();
-    let asked = super::ask(fresh(), move || Ok(given)).await;
+    let asked = super::ask(fresh(), move || Ok(given), Vec::new()).await;
     if required {
         assert_eq!(asked, Ok(()));
     } else {
-        assert_eq!(asked, super::os::probe(&bin).await);
+        assert_eq!(asked, super::os::probe(&bin, &[]).await);
     }
 }

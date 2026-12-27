@@ -1,12 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! The launch pieces every OS's sandbox shares (ADR-027): the one start,
-//! the refused launch's ending, and the kill-and-reap with its cap. Off
-//! Linux they wait for the macOS flip.
-#![cfg_attr(
-    not(target_os = "linux"),
-    expect(dead_code, reason = "the macOS sandbox uses them after the macOS flip")
-)]
+//! The Linux launch's pieces (ADR-027): the one start, the refused launch's
+//! ending, and the kill-and-reap with its cap. The macOS launch has its own.
 
 use std::future::Future;
 use std::pin::Pin;
