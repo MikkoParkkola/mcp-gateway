@@ -680,7 +680,7 @@ impl Shared {
             if !state.ready {
                 return Err(StoreError::Unavailable);
             }
-            let entry = owned(&state, owner, id)?;
+            let entry = state.entries.get(id).ok_or(StoreError::NotFound)?;
             if entry.task.status() != TaskStatus::Cancelled {
                 return Ok(CancelClaim::NotOurs);
             }

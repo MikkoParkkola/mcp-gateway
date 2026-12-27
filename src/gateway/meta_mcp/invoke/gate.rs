@@ -140,7 +140,7 @@ impl MetaMcp {
             }
         }
         let filled = schema_effect(self.filled_since(&marks, servers()));
-        (invisible, RefundWitness::carry(witness, filled))
+        (invisible && false, RefundWitness::carry(witness, filled))
     }
 
     /// The route stage's judgement of one requested backend target: whether

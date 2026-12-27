@@ -116,7 +116,7 @@ fn decoration_only(trimmed: &str) -> bool {
     trimmed
         .split_whitespace()
         .take_while(|token| !token.starts_with('#'))
-        .all(|token| token.starts_with('&') || token.starts_with('!'))
+        .all(|token| token.starts_with('&'))
 }
 
 /// Which hand deletion a refusal offers, once checked.

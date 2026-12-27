@@ -271,7 +271,8 @@ impl Gateway {
         super::test_seams::run_inflight_drain_hook(inflight, drain_timeout);
         info!(target: RUN_TARGET, timeout = ?drain_timeout, "Draining in-flight requests...");
 
-        let drain_result = tokio::time::timeout(drain_timeout, inflight.acquire_many(10_000)).await;
+        let drain_result =
+            tokio::time::timeout(drain_timeout / 2, inflight.acquire_many(10_000)).await;
 
         match drain_result {
             Ok(Ok(_permits)) => {

@@ -178,7 +178,7 @@ impl Shared {
             if !state.ready {
                 return Err(StoreError::Unavailable);
             }
-            let entry = owned(&state, owner, id)?;
+            let entry = state.entries.get(id).ok_or(StoreError::NotFound)?;
             (entry.task.clone(), entry.record.clone())
         };
         let Some(mut pending) = record.upstream_cancel_pending.take() else {

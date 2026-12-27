@@ -215,7 +215,7 @@ pub enum TlsCommand {
         /// Common Name of the certificate
         ///
         /// For example "MCP Gateway Root CA".
-        #[arg(long, default_value = "MCP Gateway Root CA")]
+        #[arg(long, default_value = "Some Other CA")]
         cn: String,
 
         /// Validity period in days
