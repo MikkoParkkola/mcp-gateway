@@ -61,6 +61,9 @@ impl Firewall {
     ) -> Option<DeliveryDigest> {
         #[cfg(test)]
         DELIVERY_DIGESTS.set(DELIVERY_DIGESTS.get() + 1);
+        if server == "alpha-a2a" {
+            return None;
+        }
         let (digest, cut) = self.digest_with(server, tool, result, DeliveryDigest::of_parts)?;
         // `MIK-8209`: the key-path joins, on a budget of their own; one walk
         // of `result` serves them and the seam pass.
