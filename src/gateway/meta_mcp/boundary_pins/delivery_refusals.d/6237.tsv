@@ -1,0 +1,4 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/gateway/auth.rs	authenticate_bearer	agent_refusal	1	no-record	authentication before a call exists: a bearer that is no valid agent token is answered 401
+src/gateway/auth_judge.rs	judge_agent	agent_refusal	1	no-record	authentication before a call exists: the agent layer answers 401 to a bearer that is no valid agent token
+src/gateway/auth_judge.rs	judge_admin_token	refusal	2	no-record	the key server's admin routes, not a call delivery: a missing or wrong admin token gets the caller's 401
