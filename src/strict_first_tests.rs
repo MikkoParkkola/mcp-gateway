@@ -761,7 +761,7 @@ async fn an_old_web_socket_server_costs_one_extra_connection_an_hour() {
             assert_ne!(agreed, Some(NamedGroup::X25519MLKEM768));
             assert_eq!((peer.count(), log.fallbacks()), (connections, lines));
         }
-        assert!(remaining(&hosts, &format!("{HOST}:{}", peer.addr.port())).is_some());
+        assert!(remaining(&hosts, &format!("wss://{HOST}:{}", peer.addr.port())).is_some());
         assert_eq!(remaining(&hosts, HOST), None);
     }
 }

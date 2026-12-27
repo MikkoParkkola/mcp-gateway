@@ -27,7 +27,8 @@ use crate::wiped_bytes::WipedBytes;
 use crate::gateway::restart_config_floor::Refusal;
 
 use super::ui_diff::{
-    BusyReason, LOADER_REFUSED, PreviewRefused, Shown, UiRefused, changes_for, ui_diff,
+    BusyReason, LOADER_REFUSED, PreviewRefused, Shown, UiRefused, changes_for, refuse_ssrf_off,
+    ui_diff,
 };
 use super::{
     AuditPosture, Expected, FileRevision, IntentKind, Replace, ReplaceError, Replaced, SecretStep,
@@ -196,6 +197,7 @@ pub(crate) async fn ui_save(
             fields: fields.collect(),
         };
         let checked = ui_fields::checked(&preview)?;
+        refuse_ssrf_off(&ctx, &checked)?;
         let names = checked
             .fields
             .iter()

@@ -165,40 +165,48 @@ fn r1a_the_tool_policy_and_its_paths() {
 
 /// R1b: deny `delete_*` is partly overridden by allow `srv:delete_draft`
 /// and by allow `other:x` (they meet at server `delete_srv`, tool `other:x`),
-/// and fully overridden by allow `delete_*`.
+/// partly by allow `delete_*`, which leaves `deleteDraft` denied, and fully
+/// by allow `*`.
 #[test]
 fn r1b_coverage_of_a_prefix_deny() {
-    let config = tool_policy(&["srv:delete_draft", "delete_*", "other:x"], &["delete_*"]);
-    let model = read_model(&config);
+    let allow = ["srv:delete_draft", "delete_*", "other:x", "*"];
+    let model = read_model(&tool_policy(&allow, &["delete_*"]));
     let deny = deny_at(&model, "security.tool_policy.deny[0]");
     assert_eq!(
         deny["overridden_by"],
-        json!(["security.tool_policy.allow[1]"])
+        json!(["security.tool_policy.allow[3]"])
     );
     assert_eq!(
         deny["partly_overridden_by"],
         json!([
             "security.tool_policy.allow[0]",
+            "security.tool_policy.allow[1]",
             "security.tool_policy.allow[2]"
         ])
     );
 }
 
+/// R1m: a whole-server allow opens everything a one-tool deny names as
+/// written, yet a different server's tool called `SRV:RUN` stays refused.
+/// Neither that allow nor a bare tool name counts as a full override.
+#[test]
+fn r1m_no_narrower_allow_lifts_a_server_qualified_deny_whole() {
+    assert!(matches("srv:run", "elsewhere", "SRV:RUN"));
+    for opened in [("srv", "run"), ("elsewhere", "srv:run")] {
+        assert!(allows("srv:*", opened.0, opened.1), "{opened:?}");
+    }
+    assert!(!allows("srv:*", "elsewhere", "SRV:RUN"));
+
+    let model = read_model(&tool_policy(&["run", "srv:*"], &["srv:run"]));
+    let entry = &model["tool_policy"]["deny"][0];
+    let count = |list: &str| entry[list].as_array().map(Vec::len);
+    let counts = (count("overridden_by"), count("partly_overridden_by"));
+    assert_eq!(counts, (Some(0), Some(2)), "{entry}");
+}
+
 /// R1c: the spellings, as the real matcher reads them.
 #[test]
 fn r1c_coverage_across_spellings() {
-    // deny `srv:run`: allow `run` misses (other, srv:run): partly; allow
-    // `srv:*` covers both of its pairs: fully.
-    let model = read_model(&tool_policy(&["run", "srv:*"], &["srv:run"]));
-    let deny = deny_at(&model, "security.tool_policy.deny[0]");
-    assert_eq!(
-        deny["overridden_by"],
-        json!(["security.tool_policy.allow[1]"])
-    );
-    assert_eq!(
-        deny["partly_overridden_by"],
-        json!(["security.tool_policy.allow[0]"])
-    );
     // deny `run`: allow `srv:run` covers one server's copy only.
     let model = read_model(&tool_policy(&["srv:run"], &["run"]));
     let deny = deny_at(&model, "security.tool_policy.deny[0]");
@@ -214,16 +222,55 @@ fn r1c_coverage_across_spellings() {
         deny["partly_overridden_by"],
         json!(["security.tool_policy.allow[0]"])
     );
-    // a default deny overridden by allow `eval`.
+    // a default deny opened in one spelling by allow `eval`.
     let model = read_model(&tool_policy(&["eval"], &[]));
     let eval = model["tool_policy"]["default_denies"]
         .as_array()
         .and_then(|d| d.iter().find(|e| e["name"] == "eval"))
         .expect("eval listed");
     assert_eq!(
-        eval["overridden_by"],
+        eval["partly_overridden_by"],
         json!(["security.tool_policy.allow[0]"])
     );
+    assert_eq!(eval["overridden_by"], json!([]));
+}
+
+/// R1l: an allow opens the name as written, and the deny still holds for
+/// `writeFile`, so the allow never reads as covering all of it. An allow of
+/// another spelling opens that one.
+#[test]
+fn r1l_an_exact_allow_covers_one_spelling_of_the_deny() {
+    for allow in ["write_file", "writeFile"] {
+        let model = read_model(&tool_policy(&[allow], &["write_file"]));
+        let deny = deny_at(&model, "security.tool_policy.deny[0]");
+        assert_eq!(deny["overridden_by"], json!([]), "{allow}");
+        assert_eq!(
+            deny["partly_overridden_by"],
+            json!(["security.tool_policy.allow[0]"]),
+            "{allow}"
+        );
+    }
+}
+
+/// R1n: an allow prefix in another spelling opens some of what a deny prefix
+/// names, and the page says so.
+#[test]
+fn r1n_an_allow_prefix_in_another_spelling_covers_part_of_the_deny() {
+    for (deny, allow, tool) in [
+        ("db_*", "DB*", "DB_run"),
+        ("list_s3_*", "listS3*", "listS3Buckets"),
+        ("srv:list_s3_*", "srv:listS3*", "listS3Buckets"),
+    ] {
+        assert!(matches(deny, "srv", tool) && allows(allow, "srv", tool));
+        let model = read_model(&tool_policy(&[allow], &[deny]));
+        let row = deny_at(&model, "security.tool_policy.deny[0]");
+        assert_eq!(row["overridden_by"], json!([]), "{deny} {allow}");
+        assert_eq!(
+            row["partly_overridden_by"],
+            json!(["security.tool_policy.allow[0]"]),
+            "{deny} {allow}"
+        );
+    }
 }
 
 /// R1d: computed from the config lists, not the compiled policy: two
@@ -266,8 +313,19 @@ const TOOLS: [&str; 14] = [
     "zz",
 ];
 
-/// Whether a policy made of the single entry `entry` matches (server, tool),
-/// read through the real matcher.
+/// Whether the single allow entry `entry` opens (server, tool), read through
+/// the real matcher.
+fn allows(entry: &str, server: &str, tool: &str) -> bool {
+    let policy = crate::security::policy::ToolPolicy::from_config(&ToolPolicyConfig {
+        allow: vec![entry.to_owned()],
+        default_action: PolicyAction::Deny,
+        ..ToolPolicyConfig::default()
+    });
+    policy.check(server, tool).is_ok()
+}
+
+/// Whether the single deny entry `entry` holds for (server, tool), read
+/// through the real matcher.
 fn matches(entry: &str, server: &str, tool: &str) -> bool {
     let policy = crate::security::policy::ToolPolicy::from_config(&ToolPolicyConfig {
         deny: vec![entry.to_owned()],
@@ -325,7 +383,7 @@ fn r1e_coverage_agrees_with_the_real_matcher() {
                 for t in &names {
                     let (s, t) = (s.as_str(), t.as_str());
                     if matches(deny, s, t) {
-                        if matches(allow, s, t) {
+                        if allows(allow, s, t) {
                             both = true;
                         } else {
                             deny_only = true;
@@ -352,11 +410,7 @@ fn r1e_coverage_agrees_with_the_real_matcher() {
 /// every one of the deny's oracle pairs through; partly, some.
 #[test]
 fn r1f_a_full_override_lets_every_denied_pair_through() {
-    for (deny, allow) in [
-        ("delete_*", "delete_*"),
-        ("srv:run", "srv:*"),
-        ("eval", "eval"),
-    ] {
+    for (deny, allow) in [("delete_*", "*"), ("srv:run", "*"), ("eval", "*")] {
         let model = read_model(&tool_policy(&[allow], &[deny]));
         assert_eq!(
             deny_at(&model, "security.tool_policy.deny[0]")["overridden_by"],
@@ -442,7 +496,7 @@ fn r1k_identical_allows_are_both_named() {
     let model = read_model(&tool_policy(&["delete_*", "delete_*"], &["delete_*"]));
     let deny = deny_at(&model, "security.tool_policy.deny[0]");
     assert_eq!(
-        deny["overridden_by"],
+        deny["partly_overridden_by"],
         json!([
             "security.tool_policy.allow[0]",
             "security.tool_policy.allow[1]"

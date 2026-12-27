@@ -12,7 +12,8 @@ condition plus one exact clause, and the two agree in every other context (a
 roll-up some context skips today still skips there; "unchanged" is the same
 answer, not "runs"). Each verdict step keeps its expected ids as data
 (ROLLUP_EXPECTS) and Heavy checks its docs-only allowance (DOCS_ONLY_SKIPPABLE),
-because merge-train reads both from the base ci.yml.
+because merge-train reads both from the base ci.yml. `Windows check` may pass over
+skipped shards in one case only, its own allowance (allowance_errors).
 """
 from __future__ import annotations
 
@@ -24,6 +25,9 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_docs_only_gating import ROOT, as_train, ctx, runs, with_needs  # noqa: E402
+from gating_ctx import LANE, WINDOWS_SHARD_JOBS, with_scope  # noqa: E402
+from test_heavy_train_gating import SHARD_SKIP_LANES, contexts as routes, run_gate_step  # noqa: E402
+from test_throwaway_routing import evaluate  # noqa: E402
 
 ROLLUPS = ("test", "macos-check", "windows-check", "heavy-gate")
 SKIP = (" && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line'"
@@ -81,6 +85,45 @@ def errors_for(jobs: dict) -> list[str]:
     return errors
 
 
+def allowance_errors(jobs: dict) -> list[str]:
+    """`Windows check` accepts skipped shards exactly where scope's decision skipped them: a same-repository lane whose
+    scope succeeded with `false`. Its allowance is evaluated in every context, its verdict step run in the telling ones."""
+    job = jobs["windows-check"]
+    step = next(st for st in job["steps"] if "check_needs.py" in str(st.get("run", "")))
+    allowance = str((step.get("env") or {}).get("SHARDS_UNNEEDED", ""))
+    if not allowance:
+        return ["windows-check: its verdict step has no SHARDS_UNNEEDED allowance"]
+    errors = []
+    for label, (c, _) in routes().items():
+        for output in ("true", "false", None):
+            for result in ("success", "failure", "skipped"):
+                want = label in SHARD_SKIP_LANES and result == "success" and output == "false"
+                if evaluate(allowance, with_scope(c, result, output)) != want:
+                    errors.append(f"windows-check: {label}, scope {result} with windows_shards {output} "
+                                  f"{'refuses' if want else 'allows'} skipped shards")
+    shards = {j: "skipped" for j in WINDOWS_SHARD_JOBS}
+    # (context, scope's result, its output, the other results, whether the check is green)
+    rows = [("code PR", "success", "false", shards, True), ("docs-only PR", "success", "false", shards, True),
+            ("code PR", "success", "true", {}, True), ("push to main", "success", None, {}, True),
+            ("code PR", "success", "false", {**shards, "windows-clippy": "skipped"}, False),
+            ("code PR", "success", "false", {**shards, "windows-lib-build": "skipped"}, False),
+            ("code PR", "failure", "false", shards, False), ("code PR", "skipped", None, shards, False),
+            ("code PR", "failure", None, {}, False)]
+    for one in sorted(WINDOWS_SHARD_JOBS):
+        rows += [("code PR", "success", output, {one: "skipped"}, False) for output in ("true", None)]
+        rows += [("code PR", "success", "false", {**shards, one: "failure"}, False)]
+        rows += [(label, "success", "false", {one: "skipped"}, False)
+                 for label in ("push to main", "release tag", "PR into main", "lane PR from a fork", "code train")]
+    for label, result, output, changed, green in rows:
+        needs = {**dict.fromkeys(("windows-shards", "windows-clippy", "windows-lib-shards", "windows-lib-build"), "success"),
+                 **changed, "scope": result}
+        code = run_gate_step(job, with_scope(routes()[label][0], result, output), needs, name=step["name"])
+        if (code == 0) != green:
+            errors.append(f"windows-check verdict: {label}, scope {result} with windows_shards {output}, {changed} "
+                          f"{'fails' if green else 'passes'}")
+    return errors
+
+
 def main() -> int:
     jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     errors = errors_for(jobs)
@@ -101,6 +144,37 @@ def main() -> int:
         mutate(j)
         if not errors_for(j):
             errors.append(f"self-test: mutant '{name}' was not caught")
+    errors += allowance_errors(jobs)
+    # Each mutant of the allowance is caught by the row named beside it.
+    def edit(key: str, old: str, new: str):
+        def mutate(step: dict) -> None:
+            text = str(step["env"]["SHARDS_UNNEEDED"] if key == "env" else step["run"])
+            if old not in text:
+                raise KeyError(old)
+            (step["env"] if key == "env" else step)["SHARDS_UNNEEDED" if key == "env" else "run"] = text.replace(old, new)
+        return mutate
+    lane_false = "windows-check verdict: code PR, scope success with windows_shards false, "
+    for name, (mutate, expected) in {
+        "the allowance takes anything but true": (
+            edit("env", "windows_shards == 'false'", "windows_shards != 'true'"),
+            "windows-check: code PR, scope success with windows_shards None allows"),
+        "the allowance loses its lane condition": (
+            edit("env", LANE + " && ", ""), "windows-check: push to main, scope success with windows_shards false allows"),
+        "the allowance loses scope's success": (
+            edit("env", "needs.scope.result == 'success' && ", ""),
+            "windows-check: code PR, scope failure with windows_shards false allows"),
+        "the allowance covers the exe build": (
+            edit("run", "windows-shards,", "windows-lib-build,windows-shards,"), lane_false),
+        "the allowance covers clippy": (edit("run", "windows-shards,", "windows-clippy,windows-shards,"), lane_false),
+    }.items():
+        j = copy.deepcopy(jobs)
+        try:
+            mutate(next(st for st in j["windows-check"]["steps"] if "check_needs.py" in str(st.get("run", ""))))
+        except KeyError as missing:
+            errors.append(f"allowance self-test: '{name}' could not be applied: no {missing}")
+            continue
+        if not any(e.startswith(expected) for e in allowance_errors(j)):
+            errors.append(f"allowance self-test: '{name}' was not caught by: {expected}")
     for e in errors:
         print(f"rollup-skip: {e}", file=sys.stderr)
     if not errors:

@@ -192,6 +192,21 @@ class DeclaredLine(Case):
         log.write_text(red_log("ROW_01", thread="checks::never_kills_row_01"))
         self.assertIsNotNone(gate.red_refusal("ROW_01", want, log))
 
+    def test_a_lone_artifact_unpacked_without_a_folder_of_its_own_is_judged(self) -> None:
+        # What the download action does when a run has one artifact, as a trial of one job has.
+        want = {i: WANT[i] for i in IDS[:2]}
+        self.results.job(0, {i: "RED" for i in want}).rename(self.results.dir / "flat")
+        flat = self.results.dir / "flat"
+        (flat / "mutants-linux.tsv").write_text("")
+        self.assertEqual(gate.problems(want, flat, BATCH, RUN), [])
+        self.assertEqual(gate.problems({**want, "ROW_03": WANT["ROW_03"]}, flat, BATCH, RUN), ["ROW_03: no finished result"])
+        # Beside anything else, a job's folder included, loose files are no result of any job.
+        for other in ("gate-s1-a1", "something-else"):
+            with self.subTest(other):
+                (flat / other).mkdir()
+                self.assertIn("mutants-linux.json: not a gate result", gate.problems(want, flat, BATCH, RUN))
+                (flat / other).rmdir()
+
     def test_a_missing_log_is_refused(self) -> None:
         self.assertIn("ROW_01: RED, but its log is missing", self.edit(None))
 
@@ -419,6 +434,187 @@ class Recorded(Case):
         self.assertEqual(said.getvalue(), "ROW_01: RED (named test failed)\n"
                          "ROW_01: thread 'tokio-rt-worker' panicked at src/other.rs:4\n"
                          "ROW_01: thread 'checks::kills_row_01' panicked at src/checks.rs:1\n")
+
+
+class PrivateHome(unittest.TestCase):
+    def test_each_command_gets_a_gateway_home_of_its_own_that_is_removed_after_it(self) -> None:
+        """With the runner's env and with a caller's: the child sees an existing home with the config and data
+        dirs under it, and keeps what the caller put in its env."""
+        probe = ("import json, os\n"
+                 "keys = ('MCP_GATEWAY_TEST_HOME_DIR', 'XDG_CONFIG_HOME', 'MCP_GATEWAY_CONFIG_DIR', 'HOME_PROBE')\n"
+                 "seen = {k: os.environ.get(k) for k in keys}\n"
+                 "seen['exists'] = os.path.isdir(seen['MCP_GATEWAY_TEST_HOME_DIR'] or '')\n"
+                 "print(json.dumps(seen))\n")
+        homes = []
+        with tempfile.TemporaryDirectory() as tmp:
+            for env in (None, {**os.environ, "HOME_PROBE": "kept"}):
+                with self.subTest("runner env" if env is None else "caller env"):
+                    out = rm.run_cmd([sys.executable, "-c", probe], 60, Path(tmp) / "home.log", env)
+                    seen = json.loads(out.output.strip().splitlines()[-1])
+                    home = seen["MCP_GATEWAY_TEST_HOME_DIR"]
+                    self.assertTrue(home and seen["exists"], seen)
+                    self.assertEqual(seen["XDG_CONFIG_HOME"], os.path.join(home, ".config"))
+                    self.assertEqual(seen["MCP_GATEWAY_CONFIG_DIR"], os.path.join(home, ".mcp-gateway"))
+                    if env is not None:
+                        self.assertEqual(seen["HOME_PROBE"], "kept")
+                    self.assertFalse(os.path.exists(home), "the home was left behind")
+                    homes.append(home)
+        self.assertEqual(len(set(homes)), 2, "two commands shared one home")
+
+
+class Cargo:
+    """cargo and the test programs it builds. `parts` and `targets` say which tests each program holds; a
+    program built while a patch is applied fails its tests, any other passes them."""
+
+    def __init__(self, scratch: Path, parts: dict[int, list[str]], targets: dict[str, list[str]]) -> None:
+        self.scratch, self.parts, self.targets = scratch, parts, targets
+        self.patched, self.builds, self.ran = False, [], []
+        self.lost: set[str] = set()  # tests the patched build no longer holds
+        self.steps: list[str] = []  # test runs and reverts, in order
+
+    def revert(self) -> None:
+        self.patched = False
+        self.steps.append("revert")
+
+    def __call__(self, cmd: list[str], limit: int, log: Path, env: dict | None = None):
+        if cmd[0] == "cargo":
+            part = (env or os.environ).get(rm.PART_ENV)
+            self.builds.append((cmd[2:cmd.index("--all-features")], part, self.patched))
+            if "--lib" in cmd:
+                name, kind, tests = rm.LIB_TARGET, "lib", self.parts.get(int(part or 0), [])
+            else:
+                name, kind = cmd[cmd.index("--test") + 1], "test"
+                if name not in self.targets:
+                    return rm.Outcome(101, f"error: no test target named `{name}`", False)
+                tests = self.targets[name]
+            program = self.scratch / f"{name}-{len(self.builds)}"
+            held = [t for t in tests if not (self.patched and t in self.lost)]
+            program.write_text(json.dumps({"tests": held, "patched": self.patched}))
+            return rm.Outcome(0, json.dumps({"reason": "compiler-artifact", "executable": str(program),
+                                             "target": {"name": name, "kind": [kind]}, "profile": {"test": True}}), False)
+        program = json.loads(Path(cmd[0]).read_text())
+        if "--list" in cmd:
+            return rm.Outcome(0, "".join(f"{t}: test\n" for t in program["tests"]), False)
+        hits = [t for t in program["tests"] if (cmd[-1] == t if "--exact" in cmd else cmd[-1] in t)]
+        self.ran.append((cmd[-1], program["patched"]))
+        self.steps.append("run")
+        if program["patched"] and hits:
+            return rm.Outcome(101, f"test result: FAILED. 0 passed; {len(hits)} failed; 0 ignored", False)
+        return rm.Outcome(0, f"test result: ok. {len(hits)} passed; 0 failed; 0 ignored", False)
+
+
+class KillerOnly(unittest.TestCase):
+    """A gate row builds its own killer's test program and nothing else; a killer that is not in exactly
+    one place is VOID, never RED or SURVIVED, and no other program is tried for it."""
+
+    def results(self, args: list[list[str]], parts: dict[int, list[str]], targets: dict[str, list[str]] | None = None,
+                lost: tuple[str, ...] = ()) -> list[tuple[str, str]]:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        out = Path(scratch.name) / "out"
+        self.cargo = cargo = Cargo(Path(scratch.name), parts, targets or {})
+        cargo.lost = set(lost)
+        rows = [rm.Row(f"R{n}", "linux", "r.patch", a) for n, a in enumerate(args)]
+
+        def applied(*_, **__):
+            cargo.patched = True
+            return subprocess.CompletedProcess([], 0)
+
+        with unittest.mock.patch.multiple(
+                rm, plan=lambda: rows, header=lambda rows: {"head_sha": "a" * 40, "batch_sha": BATCH, "run_id": RUN, "runner": "x"},
+                revert=cargo.revert, run_cmd=cargo,
+                part_table=lambda: ([("src", 1), ("src/two", 2)], 3)), \
+                unittest.mock.patch.object(rm.subprocess, "run", applied), contextlib.redirect_stdout(io.StringIO()):
+            rm.run("linux", out, bench=gate.killer_only)
+        doc = json.loads((out / "mutants-linux.json").read_text())
+        return [(r["result"], r["detail"]) for r in doc["results"]]
+
+    def test_a_library_row_builds_its_own_part_and_no_other_program(self) -> None:
+        self.assertEqual(self.results([["--lib", "two::kills"]], {1: ["one::x"], 2: ["two::kills"]}),
+                         [("RED", "named test failed")])
+        self.assertEqual(self.cargo.builds, [(["--lib"], "2", False), (["--lib"], "2", True)])
+        self.assertEqual(self.cargo.ran, [("two::kills", False), ("two::kills", True)])
+
+    def test_an_integration_row_builds_its_own_target_whole(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {rm.PART_ENV: "2"}):
+            got = self.results([["--test", "acs", "kills"]], {}, {"acs": ["kills"]})
+        self.assertEqual(got, [("RED", "named test failed")])
+        self.assertEqual(self.cargo.builds, [(["--test", "acs"], None, False), (["--test", "acs"], None, True)])
+
+    def test_a_wrong_first_guess_is_followed_to_the_part_that_holds_the_killer(self) -> None:
+        self.assertEqual(self.results([["--lib", "two::kills"]], {3: ["two::kills"]}), [("RED", "named test failed")])
+        self.assertEqual(self.cargo.builds[-1], (["--lib"], "3", True))
+
+    def test_a_killer_in_no_part_is_void_and_the_other_rows_are_judged(self) -> None:
+        got = self.results([["--lib", "two::gone"], ["--lib", "two::kills"]], {2: ["two::kills"]})
+        self.assertEqual(got, [("VOID", "killer-in-0-places"), ("RED", "named test failed")])
+        self.assertNotIn("two::gone", [name for name, _ in self.cargo.ran])
+
+    def test_a_short_name_is_looked_for_in_every_part_and_two_matches_are_void(self) -> None:
+        for parts in ({1: ["one::kills"], 3: ["three::kills"]}, {2: ["two::kills", "two::kills_too"]}):
+            with self.subTest(parts):
+                self.assertEqual(self.results([["--lib", "kills"]], parts), [("VOID", "killer-in-2-places")])
+                self.assertEqual([part for _, part, _ in self.cargo.builds], ["1", "2", "3"])
+                self.assertEqual(self.cargo.ran, [])
+
+    def test_a_short_name_with_one_match_runs_that_test_by_its_full_path(self) -> None:
+        self.assertEqual(self.results([["--lib", "kills"]], {2: ["two::kills"]}), [("RED", "named test failed")])
+        self.assertEqual([part for _, part, _ in self.cargo.builds], ["1", "2", "3", "2"])
+        self.assertEqual(self.cargo.ran, [("two::kills", False), ("two::kills", True)])
+
+    def test_a_full_path_is_that_test_alone_and_ends_the_search(self) -> None:
+        for args, parts, targets in ((["--lib", "two::kills"], {2: ["two::kills", "two::kills_too"]}, {}),
+                                     (["--test", "acs", "two::kills"], {}, {"acs": ["two::kills", "two::kills_too"]})):
+            with self.subTest(args):
+                self.assertEqual(self.results([args], parts, targets), [("RED", "named test failed")])
+                self.assertEqual(self.cargo.ran, [("two::kills", False), ("two::kills", True)])
+                self.assertEqual(len(self.cargo.builds), 2)
+
+    def test_rows_of_one_target_share_its_clean_build(self) -> None:
+        self.results([["--test", "acs", "a"], ["--test", "acs", "b"]], {}, {"acs": ["a", "b"]})
+        self.assertEqual([patched for *_, patched in self.cargo.builds], [False, True, True])
+
+    def test_each_clean_run_is_followed_by_a_revert(self) -> None:
+        self.results([["--lib", "two::kills"], ["--test", "acs", "a"]], {2: ["two::kills"]}, {"acs": ["a"]})
+        self.assertEqual(self.cargo.steps[:4], ["run", "revert"] * 2)
+
+    def test_a_target_that_does_not_exist_or_lacks_the_killer_is_void(self) -> None:
+        got = self.results([["--test", "none", "kills"], ["--test", "acs", "gone"]], {}, {"acs": ["kills"]})
+        self.assertEqual(got, [("VOID", "baseline-compile"), ("VOID", "killer-in-0-places")])
+        self.assertFalse(any(patched for *_, patched in self.cargo.builds))
+
+    def test_a_killer_the_patched_build_no_longer_holds_is_void(self) -> None:
+        self.assertEqual(self.results([["--lib", "two::kills"]], {2: ["two::kills"]}, lost=("two::kills",)),
+                         [("VOID", "no-tests")])
+
+    def test_arguments_that_do_not_name_one_target_and_one_test_are_void(self) -> None:
+        for args in (["two::kills"], ["--lib"], ["--lib", "two::kills", "--ignored"], ["--lib", "--ignored"],
+                     ["--test", "acs"], ["--bins", "x"], ["--lib", ""], ["--test", "", "kills"], ["--test", "acs", ""]):
+            with self.subTest(args):
+                self.assertEqual(self.results([args], {2: ["two::kills"]}, {"acs": ["kills"]}), [("VOID", "killer-args")])
+                self.assertEqual(self.cargo.builds, [])
+
+    def test_the_first_guess_is_the_part_tag_above_the_killer(self) -> None:
+        """The table goes by the directory of the file the tag is in, which the test's module path need not name."""
+        files = {"lib.rs": "mod router;\n#[path = \"store/mod.rs\"]\npub(super) mod moved;\nmod plain;\n",
+                 "router/mod.rs": "#[cfg(test)]\nmod tests;\n",
+                 "router/tests.rs": "#[cfg(tp1)]\n#[cfg(unix)]\n// why\nmod hosted;\nmod inline {\n    #[cfg(tp3)]\n    mod deep;\n}\n",
+                 "store/mod.rs": "#[cfg(tp4)]\n#[cfg(test)]\n#[path = \"t.rs\"]\nmod tests;\n"}
+        table = [("src", 2), ("src/router/tests", 5)]
+        with tempfile.TemporaryDirectory() as scratch, contextlib.chdir(scratch):
+            for name, text in files.items():
+                (Path("src") / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path("src") / name).write_text(text)
+            for test, part in (("router::tests::hosted::refused", 1), ("router::tests::inline::deep::x", 3),
+                               ("moved::tests::x", 4), ("plain::x", 2), ("router::tests::made_by_a_macro::x", 5)):
+                with self.subTest(test):
+                    self.assertEqual(rm.guess_part(test, table), part)
+
+    def test_rows_that_need_the_same_build_share_a_job(self) -> None:
+        rows = [rm.Row(f"R{n}", "linux", "p", ["--lib", "two::a"] if n % 2 else ["--test", "acs", "b"]) for n in range(12)]
+        with unittest.mock.patch.object(rm, "part_table", lambda: ([("src/two", 2)], 3)):
+            jobs = gate.deal(gate.by_build(rows))
+        self.assertEqual([len({r.args[0] for r in job}) for job in jobs], [1, 1])
 
 
 class RefusedBatch(unittest.TestCase):

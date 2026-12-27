@@ -653,7 +653,9 @@ impl WebSocketTls {
         reconnect: impl Future<Output = io::Result<TcpStream>>,
     ) -> io::Result<TlsStream<TcpStream>> {
         let name = ServerName::try_from(host.to_owned()).map_err(io::Error::other)?;
-        let handshake = self.hosts.begin(&format!("{host}:{port}"));
+        // With the scheme, so that it is never also the name of an HTTPS host:
+        // an IPv6 address and a port alone read as another IPv6 address.
+        let handshake = self.hosts.begin(&format!("wss://{host}:{port}"));
         let open = tokio_rustls::TlsConnector::from(Arc::clone(&self.open));
         if !handshake.strict {
             return open.connect(name, tcp).await;

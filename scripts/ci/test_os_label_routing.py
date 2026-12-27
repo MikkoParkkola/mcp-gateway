@@ -148,6 +148,15 @@ def evaluator_errors() -> list[str]:
     return errors
 
 
+def scope_errors(jobs: dict) -> list[str]:
+    """scope diffs a lane's merge commit against its first parent (os_sensitive_diff.py --windows-shards), so its one
+    checkout takes the default ref of this repository, 2 commits deep or whole (0)."""
+    with_ = [s.get("with") or {} for s in jobs["scope"]["steps"] if str(s.get("uses", "")).lower().startswith("actions/checkout@")]
+    if len(with_) == 1 and str(with_[0].get("fetch-depth")) in ("0", "2") and not {"ref", "repository"} & set(with_[0]):
+        return []
+    return [f"scope: needs one checkout of the default ref with fetch-depth 2 or 0, has inputs {with_}"]
+
+
 def self_test(jobs: dict) -> list[str]:
     """Planted mistakes each fail: the label clause on a job outside LABEL_JOBS, a
     label job that ignores it, a matrix that narrows labelled trains too, and a
@@ -188,13 +197,19 @@ def self_test(jobs: dict) -> list[str]:
     narrowed["macos-check"]["if"] = str(jobs["macos-check"]["if"]).replace(f"'{LABEL}'", "'other'")
     if routing_errors(narrowed) == routing_errors(jobs):
         errors.append("self-test: macos-check ignoring the label was not caught")
+    checkout = {"uses": "actions/checkout@a", "with": {"fetch-depth": 2}}
+    for steps, want in (([checkout], 0), ([checkout, {"uses": "x/y@b", "with": {"fetch-depth": 9}}], 0), ([], 1), ([checkout] * 2, 1),
+                        *(([dict(checkout, **{"with": w})], 1) for w in (None, {"fetch-depth": 1}, {"fetch-depth": 2, "ref": "main"},
+                                                                       {"fetch-depth": 2, "repository": "a/b"}))):
+        if len(scope_errors({"scope": {"steps": steps}})) != want:
+            errors.append(f"self-test: scope steps {steps} should give {want} errors")
     return errors
 
 
 def main() -> int:
     text = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
     jobs = yaml.safe_load(text)["jobs"]
-    errors = evaluator_errors() + routing_errors(jobs) + matrix_errors(jobs) + self_test(jobs)
+    errors = evaluator_errors() + routing_errors(jobs) + matrix_errors(jobs) + scope_errors(jobs) + self_test(jobs)
     for e in errors:
         print(f"os-label: {e}", file=sys.stderr)
     if not errors:
