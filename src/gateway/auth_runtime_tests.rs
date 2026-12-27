@@ -179,10 +179,16 @@ async fn rejected_credentials_create_no_store_entry() {
             auth_middleware,
         ))
         .layer(axum::Extension(state.live_config.generation()));
+    // Every request comes from its own address, so the limit on failed logins
+    // stops none of them and every token is really checked.
+    let mut host = 0_u8;
     let mut call = |bearer: &str| {
+        host += 1;
+        let peer = std::net::SocketAddr::from(([192, 0, 2, host], 40_000));
         let request = Request::builder()
             .uri("/protected")
             .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+            .extension(axum::extract::ConnectInfo(peer))
             .body(Body::empty())
             .expect("request builds");
         router.call(request)

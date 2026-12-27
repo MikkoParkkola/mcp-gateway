@@ -24,6 +24,8 @@ pub(crate) enum AuthFailureKind {
     BootstrapRefused,
     TokenExchangeDenied,
     TokenExchangeInvalid,
+    /// Not checked: its address has too many failed logins.
+    TooManyFailures,
 }
 
 impl AuthFailureKind {
@@ -36,6 +38,7 @@ impl AuthFailureKind {
             Self::BootstrapRefused => "bootstrap_refused",
             Self::TokenExchangeDenied => "token_exchange_denied",
             Self::TokenExchangeInvalid => "token_exchange_invalid",
+            Self::TooManyFailures => "too_many_failures",
         }
     }
 }
