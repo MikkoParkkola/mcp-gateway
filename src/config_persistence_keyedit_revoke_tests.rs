@@ -305,6 +305,30 @@ fn r4g_a_decoration_on_its_own_line_keeps_the_whole_entry() {
     assert_eq!(auth.api_keys[0].name, "ci");
 }
 
+// R4u: a YAML tag decorates an entry as an anchor does, on the dash line or
+// on its own: the revocation refuses, and the deletion it offers takes the
+// whole entry and loads.
+#[test]
+fn r4u_a_tagged_entry_refuses_with_a_deletion_that_takes_the_tag() {
+    for (head, lines) in [
+        ("    - !!map\n", "lines 3 to 5"),
+        ("    -\n      !!map\n", "lines 3 to 6"),
+    ] {
+        let original = format!(
+            "auth:\n  api_keys:\n{head}      name: ops\n      key_sha256: \"sha256:aa\"\n    \
+             - name: ci\n"
+        );
+        let (code, reason) = refused(&original, &[revoke(0)]);
+        assert_eq!(code, GiveUp::Anchor, "{original}");
+        instructs(&reason, "ops");
+        assert!(reason.contains(lines), "the whole entry: {reason}");
+        let entry = 2..original.lines().count() - 1;
+        let auth = loads_auth(&drop_lines(&original, entry));
+        assert_eq!(auth.api_keys.len(), 1);
+        assert_eq!(auth.api_keys[0].name, "ci");
+    }
+}
+
 // R4h: a decorated sole key where `api_keys` is all of `auth`: the
 // deletion names the `auth:` line too, and following it loads.
 #[test]

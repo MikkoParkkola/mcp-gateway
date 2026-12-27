@@ -23,6 +23,11 @@ use crate::security::audit::AuditFailurePolicy;
 const PROSE: &str =
     "Harbour dues for the winter quarter rise by four percent across every berth class.";
 
+/// The caller's own words, about as long as [`PROSE`]: a detector that refused
+/// every long text would refuse them too.
+const OWN_PROSE: &str =
+    "Please book the smallest meeting room on Thursday, with tea and cake for nine guests.";
+
 /// The route a call takes.
 #[derive(Clone, Copy)]
 enum Route {
@@ -143,7 +148,7 @@ async fn refuses_a_relay(route: Route) {
         read.to_string().contains(PROSE),
         "premise: k-std was delivered the text: {read}"
     );
-    let own = message(&fx, route, "k-budget", "hi").await;
+    let own = message(&fx, route, "k-budget", OWN_PROSE).await;
     assert!(own.get("result").is_some(), "{own}");
     assert_eq!(sends.load(Ordering::SeqCst), 1, "{own}");
 
@@ -157,6 +162,48 @@ async fn refuses_a_relay(route: Route) {
         1,
         "the relayed text reached the agent: {relayed}"
     );
+}
+
+/// The other way round: text the agent answered one caller is refused when
+/// another caller sends it on to a backend; that caller's own words pass.
+async fn refuses_a_relay_of_the_agents_answer(route: Route) {
+    keep_every_kgram_next();
+    let fx = fixture_relayed(Answer::Ok).await;
+    let sends = register_a2a(&fx, A2aAnswer::Text(PROSE), None).await;
+    let read = message(&fx, route, "k-std", "hi").await;
+    assert!(
+        read.to_string().contains(PROSE),
+        "premise: k-std was delivered the agent's text: {read}"
+    );
+    let reached_alpha = || fx.calls.load(Ordering::SeqCst) - sends.load(Ordering::SeqCst);
+    let send = |text: &str| {
+        let args = json!({ "cmd": text });
+        call(&fx, route, "k-budget", ("alpha", "read"), args)
+    };
+    let own = send(OWN_PROSE).await;
+    assert!(own.get("result").is_some(), "{own}");
+    assert_eq!(reached_alpha(), 1, "{own}");
+
+    let relayed = send(PROSE).await;
+    assert_eq!(
+        relayed["error"]["code"], -32002,
+        "the relay was not refused: {relayed}"
+    );
+    assert_eq!(
+        reached_alpha(),
+        1,
+        "the agent's text reached the backend: {relayed}"
+    );
+}
+
+#[tokio::test]
+async fn a_direct_relay_of_an_a2a_agents_answer_is_refused() {
+    refuses_a_relay_of_the_agents_answer(Route::Direct).await;
+}
+
+#[tokio::test]
+async fn an_invoked_relay_of_an_a2a_agents_answer_is_refused() {
+    refuses_a_relay_of_the_agents_answer(Route::Meta).await;
 }
 
 #[tokio::test]

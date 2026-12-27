@@ -221,6 +221,26 @@ async fn l_budget_the_drains_leave_the_last_pass_its_slice() {
     );
 }
 
+/// The drain waits its whole window for a request that never ends, and no
+/// longer: 10 s from the trigger at the default total, and only what is left of
+/// the drains' share when it starts later.
+#[tokio::test(start_paused = true)]
+async fn the_drain_waits_its_window_for_a_request_that_never_ends() {
+    for (late, waits) in [
+        (Duration::ZERO, Duration::from_secs(10)),
+        (Duration::from_secs(10), Duration::from_millis(7_250)),
+    ] {
+        let budget = StopBudget::fixed_at(Instant::now(), Duration::from_secs(30));
+        tokio::time::advance(late).await;
+        let gate = tokio::sync::Semaphore::new(10_000);
+        let _request = gate.acquire().await.expect("the gate is open");
+        let start = Instant::now();
+        let window = drain_window(&budget, start);
+        super::super::Gateway::drain_inflight(&gate, window).await;
+        assert_eq!(start.elapsed(), waits, "a drain begun {late:?} in");
+    }
+}
+
 /// L-classes (D1): the real pass set names every class the stop saves, in the
 /// order a pass starts them; each class's checkpoint writes its file; health's
 /// is the periodic save, so a restart read from its file finds no clean stop.

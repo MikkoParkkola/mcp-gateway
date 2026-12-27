@@ -6,6 +6,9 @@
     reason = "test code: random fixtures and throwaway keys, never shipped"
 )]
 
+#[path = "common/gateway_bin.rs"]
+mod gateway_bin;
+
 use mcp_gateway::mtls::{CaParams, CertGenerator, GeneratedCert, LeafCertParams};
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyIdMethod, KeyPair,
@@ -155,6 +158,42 @@ fn generated_ca_has_critical_certificate_and_crl_signing_usage() {
         assert!(usage.value.crl_sign());
         assert_eq!(usage.value.flags, 0x60, "do not grant unrelated key usages");
         assert!(cert.basic_constraints().unwrap().unwrap().value.ca);
+    });
+}
+
+/// `tls init-ca` with no options makes the certificate its help describes:
+/// self-issued under the default name, ending the default 3650 days from now.
+#[test]
+fn init_ca_defaults_give_the_documented_name_and_validity() {
+    const VALID_FOR: i64 = 3650 * DAY;
+    const DAY: i64 = 86_400;
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("tls");
+    let now = || x509_parser::time::ASN1Time::now().timestamp();
+    let before = now();
+    let ran = gateway_bin::command(dir.path(), gateway_bin::Inherit::Nothing)
+        .args(["tls", "init-ca", "--output"])
+        .arg(&out)
+        .output()
+        .expect("run mcp-gateway");
+    let after = now();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+
+    let pem = std::fs::read_to_string(out.join("ca.crt")).expect("the CA certificate");
+    inspect(&pem, |cert| {
+        assert_eq!(cert.subject().to_string(), "CN=MCP Gateway Root CA");
+        assert_eq!(cert.issuer().to_string(), cert.subject().to_string());
+        assert!(cert.validity().is_valid(), "usable at once");
+        // The end is a date, so it lies up to a day before the exact second.
+        let end = cert.validity().not_after.timestamp();
+        assert!(
+            (before + VALID_FOR - DAY..=after + VALID_FOR).contains(&end),
+            "ends at {end}, made between {before} and {after}"
+        );
     });
 }
 
