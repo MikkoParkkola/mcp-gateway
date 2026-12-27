@@ -69,13 +69,15 @@ async fn one_search_reads_the_token_file_once() {
 #[tokio::test]
 async fn one_code_mode_search_reads_the_token_file_once() {
     let (meta, storage, _dir) = meta(true).await;
-    let before = reads(&storage);
-    let found = meta
-        .code_mode_search_anon(&json!({ "query": "zebracorn" }), None)
-        .await
-        .unwrap();
-    assert_eq!(found["matches"].as_array().unwrap().len(), 2, "{found}");
-    assert_eq!(reads(&storage) - before, 1);
+    for round in 1..=2 {
+        let before = reads(&storage);
+        let found = meta
+            .code_mode_search_anon(&json!({ "query": "zebracorn" }), None)
+            .await
+            .unwrap();
+        assert_eq!(found["matches"].as_array().unwrap().len(), 2, "{found}");
+        assert_eq!(reads(&storage) - before, 1, "search {round}");
+    }
 }
 
 #[tokio::test]

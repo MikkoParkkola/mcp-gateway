@@ -7,9 +7,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{
-    Accounts, KEY_B64, PersonalAccountStore, SERVE_BOUND, attached, build, fixture, serving,
-};
+use super::{Accounts, KEY_B64, PersonalAccountStore, attached, build, fixture, serving};
+use crate::test_wait::HANG_BOUND;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn custody_is_released_only_after_the_running_request_ends() {
@@ -27,7 +26,7 @@ async fn custody_is_released_only_after_the_running_request_ends() {
     let trigger = gateway.shutdown_trigger_for_test();
     let server = tokio::spawn(async move { Box::pin(gateway.run()).await });
 
-    tokio::time::timeout(SERVE_BOUND, bound)
+    tokio::time::timeout(HANG_BOUND, bound)
         .await
         .expect("the gateway binds in time")
         .expect("the gateway reports the port it bound");
@@ -47,14 +46,15 @@ async fn custody_is_released_only_after_the_running_request_ends() {
     })
     .await
     .expect("the stop reaches the drain");
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // No wait: the stop takes its steps one after another, so a release placed
+    // before the drain has already started by now.
     assert!(
         !custody.release_started(),
         "the credentials are released while a request is still in flight"
     );
 
     drop(request);
-    let ended = tokio::time::timeout(SERVE_BOUND, server)
+    let ended = tokio::time::timeout(HANG_BOUND, server)
         .await
         .expect("run returns once the request ends")
         .expect("run does not panic");

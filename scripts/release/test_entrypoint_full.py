@@ -176,6 +176,7 @@ class RootStart(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("EXTRA_APT_PACKAGES not installed", run.stderr)
         self.assertIn("needs root", run.stderr)
+        self.assertNotIn("iproute2", run.stderr, "the list itself is printed")
         self.assertNotIn("apt-get", log)
         self.assertIn("mcp-gateway --config /config.yaml", log, "the start did not go on")
 
