@@ -612,7 +612,8 @@ mod check_tests;
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 mod fetch_output;
 // The fake `PyPI` and npm registry of both systems' fetch rows.
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[cfg_attr(
     target_os = "macos",
     allow(dead_code, reason = "the Linux rows use more of it")
