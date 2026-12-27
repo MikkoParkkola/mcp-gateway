@@ -209,8 +209,13 @@ and `passthrough` mode.
 
 ## Google's own servers
 
-Google hosts an MCP server for each of these Workspace products. `mcp-gateway add <name>` writes the
-whole entry:
+Google hosts an MCP server for each of these Workspace products. **From 1 February 2027, Google wants
+outside AI agents to reach Workspace data only through these servers or its command-line tool
+`gwscli`**, no longer through its REST APIs ([Google's
+announcement](https://developers.google.com/workspace/release-notes)). An organisation's own internal
+agents are exempt.
+
+`mcp-gateway add <name>` writes the whole entry:
 
 | Name | Access |
 |---|---|
