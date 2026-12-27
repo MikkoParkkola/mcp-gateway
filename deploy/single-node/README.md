@@ -64,7 +64,10 @@ macOS and Windows.
 ## Linux systemd
 
 Run these commands in a root shell or through your configuration-management
-tool:
+tool. If the gateway has run on this machine before, stop it, leave out the
+lines from `systemctl enable --now` on, do
+[Data from an earlier setup](../../docs/DEPLOYMENT.md#data-from-an-earlier-setup),
+then run them:
 
 ```bash
 useradd -r -d /var/lib/mcp-gateway -s /usr/sbin/nologin mcp-gateway
@@ -86,10 +89,7 @@ gateway refuses a config file other users can read (see
 
 The gateway keeps its data under the service user's home,
 `/var/lib/mcp-gateway`, the one lasting folder the unit lets it write; its
-temporary folders are private to the service. If the user already exists with
-another home, stop the service, first copy
-[data from an earlier setup](../../docs/DEPLOYMENT.md#data-from-an-earlier-setup),
-then run `usermod -d /var/lib/mcp-gateway mcp-gateway`. The unit also sets the
+temporary folders are private to the service. The unit also sets the
 address, the port and the governance store's folder:
 [check them](../../docs/DEPLOYMENT.md#systemd-service) before you install it.
 
