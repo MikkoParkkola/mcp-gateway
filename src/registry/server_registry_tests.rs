@@ -277,6 +277,31 @@ fn the_reference_servers_are_pinned_to_the_reviewed_releases() {
     }
 }
 
+/// The switches that keep these servers from writing, from reusing the user's
+/// browser profile, or from reporting usage. The version is left out on
+/// purpose: whoever bumps it checks that the new release still honours them.
+#[test]
+fn safety_switches_survive_a_version_bump() {
+    for (name, switches) in [
+        ("postgres", "--access-mode=restricted"),
+        ("mongodb", "--readOnly --disabledTools connect"),
+        ("supabase", "--read-only"),
+        ("grafana", "--disable-write"),
+        ("playwright", "--headless --isolated"),
+        (
+            "chrome-devtools",
+            "--headless --isolated --no-usage-statistics --no-performance-crux",
+        ),
+    ] {
+        let entry = lookup(name).expect("the server is listed");
+        assert!(
+            entry.command.ends_with(&format!(" {switches}")),
+            "{name}: {}",
+            entry.command
+        );
+    }
+}
+
 #[test]
 fn the_reference_servers_recommend_node_24_in_their_description() {
     for (name, _) in REFERENCE_SERVERS_NPM {
