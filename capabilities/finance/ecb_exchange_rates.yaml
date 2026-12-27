@@ -8,38 +8,42 @@ schema:
     properties:
       currency:
         type: string
-        description: Currency code (ISO 4217) or 'all' for all rates
-        default: "all"
+        description: Currency code (ISO 4217), or several joined with '+'. Leave out for all currencies.
+        default: ""
+        pattern: '^([A-Z]{3}(\+[A-Z]{3})*)?$'
         examples:
           - "USD"
-          - "GBP"
-          - "JPY"
-          - "all"
+          - "USD+GBP+JPY"
       date:
         type: string
-        description: Date in YYYY-MM-DD format (optional, defaults to latest)
+        description: Date in YYYY-MM-DD format. Leave out for the latest rate. A day without a rate, such as a Sunday, gives the last rate before it.
         pattern: '^\d{4}-\d{2}-\d{2}$'
         examples:
           - "2024-01-15"
   output:
     type: object
     properties:
-      Cube:
-        type: object
-        description: ECB exchange rate data structure
+      answer:
+        type: string
+        description: CSV with one row per currency. CURRENCY is the code, TIME_PERIOD the day of the rate, and OBS_VALUE how much of the currency one euro buys. A currency the ECB no longer follows shows its last rate and that day.
 
 providers:
   primary:
     service: rest
     cost_per_call: 0
-    timeout: 10
+    timeout: 20
     config:
-      base_url: https://www.ecb.europa.eu
-      path: /stats/eurofxref/eurofxref-daily.xml
+      base_url: https://data-api.ecb.europa.eu
+      path: /service/data/EXR/D.{currency}.EUR.SP00.A
       method: GET
-      response_format: xml
+      response_format: text
       headers:
-        Accept: "application/xml"
+        Accept: "text/csv"
+      params:
+        endPeriod: "{date}"
+        lastNObservations: "1"
+        detail: "dataonly"
+        format: "csvdata"
 
 cache:
   strategy: exact
@@ -61,4 +65,4 @@ metadata:
   execution_time: fast
   read_only: true
   rate_limit: unlimited
-  docs: https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/
+  docs: https://data.ecb.europa.eu/help/api/data

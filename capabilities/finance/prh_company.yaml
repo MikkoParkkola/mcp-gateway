@@ -21,31 +21,21 @@ schema:
   output:
     type: object
     properties:
-      businessId:
-        type: string
-        description: Y-tunnus
-      name:
-        type: string
-      registrationDate:
-        type: string
-      companyForm:
-        type: string
-        description: Company type (OY, OYJ, etc.)
-      businessLine:
-        type: string
-        description: Industry/business description
-      registeredOffice:
-        type: string
-        description: Registered city/municipality
-      addresses:
+      totalResults:
+        type: integer
+        description: Number of companies found
+      companies:
         type: array
-      businessLines:
-        type: array
-      liquidations:
-        type: array
-      names:
-        type: array
-        description: Current and historical names
+        description: The companies found, each with its business ID, names, addresses and registrations
+        items:
+          type: object
+          properties:
+            businessId:
+              type: object
+              description: Y-tunnus in `value`, with its registration date
+            names:
+              type: array
+              description: Current and historical names
 
 providers:
   primary:

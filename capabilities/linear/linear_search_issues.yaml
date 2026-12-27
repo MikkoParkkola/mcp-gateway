@@ -1,4 +1,4 @@
-sha256: d0f7d0a02c629015258cd45eb3cc940842993f0e99a74c88fc2f3fd2e3303452
+sha256: 00128ea82ebfea5b7f536f31bb112c005e76c096ffb0e203fad6527522895702
 fulcrum: "1.0"
 name: linear_search_issues
 description: Search Linear issues by query string with optional filters (team, state, assignee, priority)
@@ -67,8 +67,8 @@ providers:
           }
         variables:
           term: "{query}"
-          first: "{first|50}"
-          after: "{after|}"
+          first: "{first}"
+          after: "{after}"
       response_path: data.searchIssues
 
 cache:
