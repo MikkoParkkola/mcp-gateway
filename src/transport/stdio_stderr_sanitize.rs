@@ -376,6 +376,22 @@ mod tests {
         }
     }
 
+    /// What the padded rule leaves readable under a name no list holds. A digit
+    /// would hide each of these; without one they look like a long name.
+    #[test]
+    fn a_digit_free_key_outside_the_padded_rule_is_still_shown() {
+        for key in [
+            // Unpadded, short, in one case, behind a prefix.
+            "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+            "BwcHBwcHBwcHBwcHBwcHBwc=",
+            "bwchbwchbwchbwchbwchbwchbwchbwchbwchbwchbwc=",
+            "prefix_BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+        ] {
+            let line = format!("UNLISTED_NAME={key}");
+            assert_eq!(one(&line), line);
+        }
+    }
+
     /// The `=` after a long name is not padding, even where the name is as
     /// long as a key; a name whose value was masked stays too.
     #[test]
@@ -386,6 +402,10 @@ mod tests {
             "Some_Long_Variable_Name_For_The_Listeners_A=/path",
             "Some_Long_Variable_Name_For_The_Listeners_A==",
             "Some_Long_Variable_Names_For_The_Listeners==on",
+            // Nothing after the `=`: only the missing second case tells these
+            // from a key.
+            "SOME_LONG_VARIABLE_NAME_FOR_THE_LISTENERS_A=",
+            "some_long_variable_name_for_the_listeners_a=",
         ] {
             assert_eq!(one(line), line);
         }
