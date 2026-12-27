@@ -44,10 +44,10 @@ def page_commands(text: str) -> list[str]:
     out = []
     for first, second in zip(section, section[1:]):
         if first == ".TP":
-            entry = second.replace("\\-", "-")
-            match = re.fullmatch(r"mcp-gateway-(.+)\(1\)", entry)
+            # As src/cli/man_page_render.rs writes it: the command as typed, `mcp\-gateway tool`.
+            match = re.fullmatch(r"mcp\\-gateway (\S+)", second)
             if match:
-                out.append(match.group(1))
+                out.append(match.group(1).replace("\\-", "-"))
     return out
 
 
