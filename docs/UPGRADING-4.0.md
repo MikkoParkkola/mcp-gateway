@@ -3747,8 +3747,9 @@ without it, while `add` printed the key as set. Now `add` writes:
 
 - for a stdio server, `env: { NAME: "${NAME}" }` for each variable it needs (or the value you gave
   with `-e NAME=...`);
-- for a hosted server that logs in with OAuth, `oauth: {}`, so the first use opens the login in a
-  browser; for one that takes a token in a header, the header with a `${VAR}` reference (or the
+- for a hosted server that logs in with OAuth and lets the gateway register itself, `oauth: {}`, so
+  the first use opens the login in a browser; Google's servers need an OAuth client that you create
+  first ([setup](REMOTE_BACKENDS.md#googles-own-servers)); for one that takes a token in a header, the header with a `${VAR}` reference (or the
   value from `-e`);
 - `streamable_http` as the endpoint speaks it, for a registry server; for `--url`, nothing, and the
   gateway detects the transport at connect (item 148).
