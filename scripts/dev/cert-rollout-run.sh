@@ -14,7 +14,17 @@ live=/etc/mcp-gateway/tls
 port=39471
 export RUN_TOKEN=rollout-example
 pid=""
-trap '[[ -z "$pid" ]] || kill "$pid" 2>/dev/null || true' EXIT
+failures=()
+# A failed check is listed at the end; the script goes on after it.
+fail() { echo "FAILED CHECK: $1"; failures+=("$1"); }
+finish() {
+  local status=$?
+  [[ -z "$pid" ]] || kill "$pid" 2>/dev/null || true
+  printf '\n===== %d failed checks, script status %d\n' "${#failures[@]}" "$status"
+  if ((${#failures[@]})); then printf 'FAILED: %s\n' "${failures[@]}"; exit 1; fi
+  exit "$status"
+}
+trap finish EXIT
 cd "$work"
 
 say() { printf '\n===== %s\n' "$*"; }
@@ -27,16 +37,16 @@ block() {
 accepted() {
   local what=$1; shift
   if "$@" >out.txt 2>&1; then echo "ACCEPTED as expected: $what"; cat out.txt
-  else echo "WRONG, refused: $what"; cat out.txt; tail -n 40 gateway.log 2>/dev/null || true; exit 1; fi
+  else cat out.txt; tail -n 40 gateway.log 2>/dev/null || true; fail "refused: $what"; fi
 }
 
 # refused WHAT PATTERN COMMAND...: it fails, and its output matches PATTERN.
 refused() {
   local what=$1 pattern=$2; shift 2
-  if "$@" >out.txt 2>&1; then echo "WRONG, accepted: $what"; cat out.txt; exit 1; fi
+  if "$@" >out.txt 2>&1; then cat out.txt; fail "accepted: $what"; return; fi
   cat out.txt
-  grep -qiE "$pattern" out.txt || { echo "WRONG reason: $what"; exit 1; }
-  echo "REFUSED as expected: $what"
+  if grep -qiE "$pattern" out.txt; then echo "REFUSED as expected: $what"
+  else fail "refused for another reason: $what"; fi
 }
 
 # report WHAT COMMAND...: print the outcome, judge nothing.
@@ -48,7 +58,7 @@ report() {
 
 stop() {
   [[ -z "$pid" ]] && return
-  kill "$pid"; wait "$pid" 2>/dev/null || true
+  kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
   pid=""
 }
 
@@ -77,13 +87,13 @@ YAML
   HOME="$work" "$new_bin/mcp-gateway" --config gateway.yaml >gateway.log 2>&1 &
   pid=$!
   for _ in $(seq 1 150); do
-    kill -0 "$pid" 2>/dev/null || { echo "WRONG: the gateway exited"; cat gateway.log; exit 1; }
+    kill -0 "$pid" 2>/dev/null || { cat gateway.log; fail "the gateway exited: ca_cert $1, server_cert $2"; return; }
     if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
       echo "gateway restarted: ca_cert $1, server_cert $2"; return
     fi
     sleep 0.2
   done
-  echo "WRONG: the gateway never listened"; cat gateway.log; exit 1
+  cat gateway.log; fail "the gateway never listened: ca_cert $1, server_cert $2"
 }
 
 mcp() { "$python" "$client" "$1" "$2" "$3" "$4" "$port"; }
@@ -108,7 +118,8 @@ PATH="$new_bin:$PATH" bash -euo pipefail new.sh
 find tls-next -type f -exec ls -l {} +
 new_client=tls-next/clients/claude-code-agent
 openssl x509 -in tls-next/ca.crt -noout -ext keyUsage,basicConstraints
-openssl x509 -in tls-next/server.crt -noout -ext authorityKeyIdentifier,subjectAltName
+openssl x509 -in tls-next/server.crt -noout -ext authorityKeyIdentifier,subjectAltName,extendedKeyUsage
+openssl x509 -in $new_client.crt -noout -ext authorityKeyIdentifier,extendedKeyUsage
 
 say "Check 1: the page's strict openssl commands"
 block 'Check a new generation before deploying it' "$doc" >verify.sh; cat verify.sh
@@ -121,6 +132,8 @@ refused "the new server certificate under the old CA" 'unable to get|signature f
   openssl verify -x509_strict -purpose sslserver -CAfile $live/ca.crt tls-next/server.crt
 refused "the client certificate used as a server's" 'purpose' \
   openssl verify -x509_strict -purpose sslserver -CAfile tls-next/ca.crt $new_client.crt
+refused "the server certificate used as a client's" 'purpose' \
+  openssl verify -x509_strict -purpose sslclient -CAfile tls-next/ca.crt tls-next/server.crt
 
 say "Step 2: a trust bundle with both CAs, old leaf certificates kept"
 cat $live/ca.crt tls-next/ca.crt >bundle.crt
@@ -128,12 +141,19 @@ cat tls-next/ca.crt $live/ca.crt >bundle-new-first.crt
 restart "$work/bundle.crt" $live/server.crt $live/server.key
 accepted "existing client, bundle as its trust" mcp compat bundle.crt $old_client.crt $old_client.key
 accepted "existing client, still trusting only the old CA" mcp compat $live/ca.crt $old_client.crt $old_client.key
-report "existing client, bundle with the new CA first" \
+accepted "existing client, its bundle with the new CA first" \
   mcp compat bundle-new-first.crt $old_client.crt $old_client.key
+restart "$work/bundle-new-first.crt" $live/server.crt $live/server.key
+accepted "existing client, the gateway's bundle with the new CA first" \
+  mcp compat bundle.crt $old_client.crt $old_client.key
+accepted "new client certificate, the gateway's bundle with the new CA first" \
+  mcp compat bundle.crt $new_client.crt $new_client.key
 
 say "Step 3: the new server certificate, and check 2: Python with its strict defaults"
 restart "$work/bundle.crt" "$work/tls-next/server.crt" "$work/tls-next/server.key"
 accepted "strict client, new certificate, bundle" mcp strict bundle.crt $new_client.crt $new_client.key
+accepted "strict client, new certificate, bundle with the new CA first" \
+  mcp strict bundle-new-first.crt $new_client.crt $new_client.key
 accepted "strict client, new certificate, new CA only" mcp strict tls-next/ca.crt $new_client.crt $new_client.key
 accepted "existing client, old certificate, bundle" mcp compat bundle.crt $old_client.crt $old_client.key
 refused "strict client that trusts only the old CA" 'CERTIFICATE_VERIFY_FAILED' \
@@ -157,4 +177,4 @@ restart "$work/tls-next/ca.crt" "$work/tls-next/server.crt" "$work/tls-next/serv
 accepted "strict client, new certificate" mcp strict tls-next/ca.crt $new_client.crt $new_client.key
 refused "the old client certificate" "$no_entry" mcp compat tls-next/ca.crt $old_client.crt $old_client.key
 stop
-say "ALL CHECKS CAME OUT AS EXPECTED"
+say "The script reached its end"
