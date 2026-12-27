@@ -133,16 +133,7 @@ fn mask(line: &str) -> String {
         }
     });
     LONG_TOKEN
-        .replace_all(&line, |run: &regex::Captures<'_>| {
-            run.get(0).map_or_else(String::new, |run| {
-                let (before, text) = line.split_at(run.start());
-                if before.ends_with('/') && starts_with_file_name(text) {
-                    run.as_str().to_string()
-                } else {
-                    mask_mixed(run.as_str())
-                }
-            })
-        })
+        .replace_all(&line, |run: &regex::Captures<'_>| mask_mixed(&run[0]))
         .into_owned()
 }
 
