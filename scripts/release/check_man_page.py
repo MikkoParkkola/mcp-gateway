@@ -45,9 +45,9 @@ def page_commands(text: str) -> list[str]:
     for first, second in zip(section, section[1:]):
         if first == ".TP":
             # As src/cli/man_page_render.rs writes it: the command as typed, `mcp\-gateway tool`.
+            # An entry in any other form stays as it is, so the comparison refuses it by its text.
             match = re.fullmatch(r"mcp\\-gateway (\S+)", second)
-            if match:
-                out.append(match.group(1).replace("\\-", "-"))
+            out.append(match.group(1).replace("\\-", "-") if match else second)
     return out
 
 
