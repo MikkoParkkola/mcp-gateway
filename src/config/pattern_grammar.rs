@@ -23,6 +23,7 @@
 //! never be the first time its rules are checked.
 
 use super::{Config, Error, Result};
+use crate::security::tool_spelling::respelled;
 
 /// Whether a tool list grants or blocks: the safe hint differs. A broader
 /// `prefix*` only blocks more on a deny list, but grants more on an allow list.
@@ -176,6 +177,15 @@ impl<'a> QualifiedTool<'a> {
                 .and_then(|rest| rest.strip_prefix(':'))
                 == Some(self.tool)
     }
+
+    /// Whether `pattern`, from a deny list, names this tool in another
+    /// spelling: alone, or behind this server's exact name.
+    pub(crate) fn respelled_as(&self, pattern: &str) -> bool {
+        respelled(pattern, self.tool)
+            || pattern
+                .split_once(':')
+                .is_some_and(|(server, rest)| server == self.server && respelled(rest, self.tool))
+    }
 }
 
 /// Whether `tool` matches any pattern in a tool list: an exact name, or a
@@ -189,6 +199,12 @@ pub(crate) fn tool_pattern_matches(patterns: &[String], tool: &QualifiedTool<'_>
             .strip_suffix('*')
             .map_or_else(|| tool.is(pattern), |prefix| tool.starts_with(prefix))
     })
+}
+
+/// [`tool_pattern_matches`] for a deny list, which also holds for the other
+/// spellings of the names it lists.
+pub(crate) fn tool_deny_matches(patterns: &[String], tool: &QualifiedTool<'_>) -> bool {
+    tool_pattern_matches(patterns, tool) || patterns.iter().any(|p| tool.respelled_as(p))
 }
 
 /// Refuse a backend's `allowed_tools` that is empty or holds a pattern that

@@ -159,7 +159,7 @@ const WRAPPED: &[(&str, &str)] = &[
     ),
     (
         "preview_sandbox_inherited_fd",
-        "an_inherited_descriptor_makes_the_preview_refuse",
+        "inherited_descriptors_are_closed_and_the_preview_runs",
     ),
     (
         "preview_sandbox_linux",

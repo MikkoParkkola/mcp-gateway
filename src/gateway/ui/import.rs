@@ -26,7 +26,8 @@ use super::capabilities::find_capability_file;
 use super::errors::{CAPABILITIES_OFF, DIGEST_REQUIRED, DOCUMENT_CHANGED, flat_error};
 use super::guard::Guard;
 use crate::capability::{GeneratedCapability, OpenApiConverter};
-use crate::security::validate_url_not_ssrf;
+use crate::security::sanitize::redact_url_for_diagnostics;
+use crate::security::{safe_reqwest_message, validate_url_not_ssrf};
 
 // ── Request / response types ────────────────────────────────────────
 
@@ -295,9 +296,13 @@ async fn resolve_spec(
 
 /// Message for a failed spec fetch from `url`. (MIK-8660 seam)
 fn fetch_error_message(url: &str, e: &reqwest::Error) -> String {
+    let context = format!(
+        "Failed to fetch spec from {}",
+        redact_url_for_diagnostics(url)
+    );
     crate::security::http_diagnostics::ssrf_refusal(e).map_or_else(
-        || format!("Failed to fetch spec from {url}: {e}"),
-        |refused| format!("Failed to fetch spec from {url}: {refused}"),
+        || safe_reqwest_message(&context, e),
+        |refused| format!("{context}: {refused}"),
     )
 }
 
@@ -352,22 +357,25 @@ async fn fetch_spec(url: &str, ssrf_protection: bool) -> Result<String, (StatusC
             }
         })
     };
+    let failed = |e: &dyn std::fmt::Display| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Failed to build HTTP client: {e}"),
+        )
+    };
     let base = if ssrf_protection {
         crate::security::ssrf::pinned_client_builder()
     } else {
-        reqwest::Client::builder().no_proxy()
+        crate::outgoing_tls::client_builder(crate::outgoing_tls::OutgoingTls::system())
     };
     let client = base
+        .map_err(|e| failed(&e))?
+        .no_proxy()
         .redirect(policy)
         .timeout(std::time::Duration::from_secs(30))
         .user_agent("mcp-gateway/openapi-importer")
         .build()
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Failed to build HTTP client: {e}"),
-            )
-        })?;
+        .map_err(|e| failed(&e))?;
 
     let resp = client
         .get(url)
@@ -381,7 +389,7 @@ async fn fetch_spec(url: &str, ssrf_protection: bool) -> Result<String, (StatusC
             format!(
                 "Remote server returned {} for {}",
                 resp.status().as_u16(),
-                url
+                redact_url_for_diagnostics(url)
             ),
         ));
     }
@@ -400,7 +408,7 @@ async fn read_spec_body(mut resp: reqwest::Response) -> Result<String, (StatusCo
     let unreadable = |e: reqwest::Error| {
         (
             StatusCode::BAD_GATEWAY,
-            format!("Failed to read response body: {e}"),
+            safe_reqwest_message("Failed to read response body", &e),
         )
     };
     let mut body = Vec::new();

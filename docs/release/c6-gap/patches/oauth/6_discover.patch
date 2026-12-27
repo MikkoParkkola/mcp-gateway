@@ -8,6 +8,6 @@ index b32c2f799..b659403de 100644
          };
 -        if !issuer_matches {
 +        if false && !issuer_matches {
-             return Err(Error::OAuth(format!(
-                 "OAuth metadata issuer mismatch: discovered at {base_url}, metadata claims {}",
-                 metadata.issuer
+             // The paths stay: they can be all that differs.
+             let expected = redact_url_or_hide(base_url);
+             let claimed = redact_url_or_hide(&metadata.issuer);
