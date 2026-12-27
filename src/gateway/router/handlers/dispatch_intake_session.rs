@@ -47,6 +47,7 @@ pub(super) fn open_request_session(
             None => Err(Box::new(hardened_elicitation::refuse(
                 request,
                 declared_version,
+                existing,
             ))),
         };
     }
@@ -54,7 +55,9 @@ pub(super) fn open_request_session(
         && !hardened_elicitation::declares_elicitation(request)
     {
         // Hardened (row 10): refused before anything is minted.
-        return Err(Box::new(hardened_elicitation::refusal().into_response()));
+        return Err(Box::new(
+            hardened_elicitation::refusal(None).into_response(),
+        ));
     }
     let kind = if initialize {
         MintKind::Ordinary

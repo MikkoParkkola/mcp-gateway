@@ -3439,7 +3439,9 @@ Everything here applies only under `security.posture: hardened`; `standard` is u
 - **Elicitation.** A legacy (2025-era) client must declare `elicitation` in `initialize`.
   Without it, `initialize` is refused with 403 and `-32600 "client must declare elicitation
   (security.posture=hardened)"` and no session is created. Every other legacy request, and
-  `GET /mcp`, is served only inside a session such an `initialize` opened. The direct route
+  `GET /mcp`, is served only inside a session such an `initialize` opened. One that names a
+  session the gateway does not hold for that caller gets 404, so the client starts a new
+  session; one that names no session gets the 403. The direct route
   keeps no session, so it refuses every legacy request except a declaring `initialize`, and
   classifies a request the way `/mcp` does: a modern header over a legacy body is refused.
 - **Destructive calls.** A legacy destructive call that nobody can confirm is refused
