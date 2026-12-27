@@ -55,6 +55,18 @@ pub enum Auth {
     /// A hosted server that logs in through the gateway's backend OAuth flow
     /// (protected-resource metadata, then dynamic client registration).
     OAuth,
+    /// [`Auth::OAuth`] with a provider that registers no client by itself: the
+    /// user makes one and puts its id and secret in the gateway's environment.
+    OAuthClient {
+        /// Variable holding the client id; in `required_env`.
+        client_id: &'static str,
+        /// Variable holding the client secret; in `required_env`.
+        client_secret: &'static str,
+        /// The scopes the sign-in asks for, never empty.
+        scopes: &'static [&'static str],
+        /// How to make the client, shown by `add`.
+        note: &'static str,
+    },
     /// A hosted server that takes a credential in one request header. `value`
     /// is a template whose `${VAR}` names appear in `required_env`.
     Header {

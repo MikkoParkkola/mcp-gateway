@@ -14,7 +14,7 @@ use super::{TOOL, backend, backend_timed, texts};
 /// The agent's one question, keyed as the transport asks it.
 const ASK_KEY: &str = "a2a_reply";
 
-fn asking_then(answer: &str) -> Agent {
+pub(super) fn asking_then(answer: &str) -> Agent {
     let mut agent = Agent::answering(Value::Null);
     agent.answer = stub::script(vec![
         Step::Reply(stub::task_in("TASK_STATE_INPUT_REQUIRED", "which city?")),
@@ -23,7 +23,7 @@ fn asking_then(answer: &str) -> Agent {
     agent
 }
 
-fn first_call() -> Value {
+pub(super) fn first_call() -> Value {
     json!({"name": TOOL, "arguments": {"message": "weather?"}})
 }
 
@@ -36,7 +36,7 @@ fn retry(state: &Value, answer: Value) -> Value {
     params
 }
 
-async fn send(
+pub(super) async fn send(
     backend: &crate::backend::Backend,
     params: Value,
     identity: Option<&str>,

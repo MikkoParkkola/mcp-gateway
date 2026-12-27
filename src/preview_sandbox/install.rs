@@ -5,7 +5,7 @@
 //! package's own metadata, never from a listing of a bin directory.
 #![cfg_attr(
     not(any(test, target_os = "linux")),
-    expect(dead_code, reason = "only the Linux fetch step calls these so far")
+    allow(dead_code, reason = "a Mac previews no Python package yet")
 )]
 
 use std::io::Read as _;

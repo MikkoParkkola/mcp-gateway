@@ -14,7 +14,7 @@ async fn convert_url_blocks_ssrf_target() {
     let mut converter = OpenApiConverter::new();
     // Cloud-metadata endpoint: link-local, must be rejected by the guard.
     let err = converter
-        .convert_url("http://169.254.169.254/openapi.json")
+        .convert_url("https://169.254.169.254/openapi.json")
         .await
         .expect_err("SSRF target must be rejected before fetch");
     assert!(

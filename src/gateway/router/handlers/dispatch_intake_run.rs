@@ -401,7 +401,7 @@ pub(in crate::gateway::router::handlers) async fn intake(
         && let Some(resp_id) = request.get("id").and_then(|v| v.as_str())
         && crate::gateway::input_bridge::is_bridge_reply_id(resp_id)
     {
-        debug!(target: super::DISPATCH_INTAKE_TARGET, id = %resp_id, body = %request, "Received sampling/elicitation response POST-back");
+        debug!(target: super::DISPATCH_INTAKE_TARGET, id = %resp_id, "Received sampling/elicitation response POST-back");
         let resolved = state
             .proxy_manager
             .resolve_pending(resp_id, &session_id, request.clone());
@@ -484,7 +484,8 @@ pub(in crate::gateway::router::handlers) async fn intake(
     // *client* for something. Owned rather than borrowed because `shape` is
     // moved by the per-method check below, ~100 lines before the caller context
     // is built.
-    let declared_capabilities = shape.declared_capabilities();
+    let declared_capabilities =
+        super::session::declared_by(state, &shape, &session_id, &caller_owner);
     // Same reason, and the same parser the classifier used: the gate below once
     // ran its own `pointer()` read that asked only whether the identifier was
     // *present*, so `{"…/tasks": 3}` passed a gate that

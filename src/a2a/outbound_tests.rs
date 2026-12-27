@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 mod common;
 mod input_rounds;
+mod older_client;
 mod stub;
 #[cfg(feature = "firewall")]
 mod untrusted;

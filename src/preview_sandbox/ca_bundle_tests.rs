@@ -162,14 +162,14 @@ fn the_first_existing_distro_bundle_wins() {
 }
 
 /// Kills "the reported source is the symlink": a symlinked distro layout
-/// reports the real path it read.
-#[cfg(target_os = "linux")]
+/// reports the real path it read. It links the last path of the list, which
+/// on macOS is the only one.
 #[test]
 fn a_symlinked_distro_layout_reports_its_real_path() {
     let root = tempfile::tempdir().expect("root");
     let real = root.path().join("var/lib/ca-certificates/ca-bundle.pem");
     write(&real, pem().as_bytes());
-    let link = under(root.path(), DISTRO_BUNDLES[2]);
+    let link = under(root.path(), DISTRO_BUNDLES[DISTRO_BUNDLES.len() - 1]);
     std::fs::create_dir_all(link.parent().expect("parent")).expect("dirs");
     std::os::unix::fs::symlink(&real, &link).expect("symlink");
     let chosen = HostBundle::choose(None, root.path()).expect("chosen");
@@ -184,19 +184,11 @@ fn no_bundle_refuses() {
 }
 
 /// Kills "a FIFO candidate blocks the choice": it is refused at once.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_fifo_candidate_is_refused_without_blocking() {
     let own = tempfile::tempdir().expect("own");
     let fifo = own.path().join("bundle.pem");
-    rustix::fs::mknodat(
-        rustix::fs::CWD,
-        &fifo,
-        rustix::fs::FileType::Fifo,
-        rustix::fs::Mode::from_raw_mode(0o600),
-        0,
-    )
-    .expect("mkfifo");
+    crate::test_fifo::make_fifo(&fifo);
     let root = root_with_distro_bundle();
     let (tx, rx) = std::sync::mpsc::channel();
     let root_path = root.path().to_owned();

@@ -165,6 +165,16 @@ fn each_login_kind_matches_its_transport_and_variables() {
                 "{}: OAuth is a hosted server and needs no env",
                 e.name
             ),
+            Auth::OAuthClient {
+                client_id,
+                client_secret,
+                scopes,
+                ..
+            } => {
+                assert!(http, "{}: a sign-in goes on an http backend", e.name);
+                assert_eq!(e.required_env, [client_id, client_secret], "{}", e.name);
+                assert!(!scopes.is_empty(), "{}: no scopes asks for all", e.name);
+            }
             Auth::Header { value, .. } => {
                 assert!(http, "{}: a header goes on an http backend", e.name);
                 let mut vars = template_vars(value);

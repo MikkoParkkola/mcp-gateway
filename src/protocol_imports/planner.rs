@@ -115,8 +115,10 @@ impl ProtocolImportPlanner {
     /// Returns an error if the collection cannot be parsed or contains no
     /// importable requests.
     pub fn plan_postman(&self, content: &str) -> Result<ImportPlan> {
-        let value: Value = serde_json::from_str(content)
-            .map_err(|e| Error::Config(format!("Failed to parse Postman collection: {e}")))?;
+        let (value, _): (Value, _) = crate::yaml::from_json(content).map_err(|e| {
+            let why = e.json.map_or_else(|| e.yaml.to_string(), |e| e.to_string());
+            Error::Config(format!("Failed to parse Postman collection: {why}"))
+        })?;
         let source_name = value
             .pointer("/info/name")
             .and_then(Value::as_str)

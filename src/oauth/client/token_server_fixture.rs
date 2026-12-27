@@ -9,6 +9,30 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// The client a gateway builds for `backend`, with its authorization server's
+/// document already read as `metadata`: no discovery runs.
+#[cfg(feature = "webui")]
+pub(crate) fn client_with_metadata(
+    storage: crate::oauth::TokenStorage,
+    backend: &str,
+    resource: &str,
+    cfg: super::OAuthClientConfig,
+    metadata: serde_json::Value,
+) -> super::OAuthClient {
+    let destination = crate::security::ssrf::DestinationPolicy::Configured;
+    let mut client = super::OAuthClient::with_destination(
+        destination,
+        super::destination::http_client(destination).unwrap(),
+        backend.to_string(),
+        resource.to_string(),
+        vec![],
+        Arc::new(storage),
+        cfg,
+    );
+    client.auth_metadata = Some(serde_json::from_value(metadata).unwrap());
+    client
+}
+
 /// How the token server answers the next refresh request.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Answer {

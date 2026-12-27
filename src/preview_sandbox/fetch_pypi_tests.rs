@@ -26,7 +26,7 @@ impl IndexFile {
     /// The same file, unlisted, at `path` instead.
     pub(super) fn at(mut self, path: &str) -> Self {
         self.project = None;
-        self.path = path.to_owned();
+        path.clone_into(&mut self.path);
         self
     }
 }

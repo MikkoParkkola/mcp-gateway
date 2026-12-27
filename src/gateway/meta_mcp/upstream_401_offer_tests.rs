@@ -101,6 +101,10 @@ impl JourneyService for OfferingJourneys {
     async fn callback(&self, _: CallbackRequest) -> CallbackOutcome {
         unreachable!("not reached by an offer")
     }
+
+    async fn google_held(&self) -> bool {
+        true
+    }
 }
 
 /// A caller the bridged adapter vouches for: its issuer is the adapter's.

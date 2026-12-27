@@ -109,13 +109,23 @@ impl GatewayProviderHttp {
         form: Vec<(String, String)>,
     ) -> Result<HttpResponse, HttpError> {
         guard(&url)?;
-        let request = self
-            .client
-            .post(&url)
-            .header("accept", "application/json")
-            .form(&form);
-        send(request).await
+        post_form(&self.client, &url, &form).await
     }
+}
+
+/// POST `form` to `url` through `client` and read the bounded answer; a
+/// redirect is a failure. Which hosts `client` may reach is the caller's rule:
+/// a server's revoke (`revoke_for_server`) judges its endpoint itself.
+pub(in crate::personal_accounts) async fn post_form(
+    client: &reqwest::Client,
+    url: &str,
+    form: &[(String, String)],
+) -> Result<HttpResponse, HttpError> {
+    let request = client
+        .post(url)
+        .header("accept", "application/json")
+        .form(form);
+    send(request).await
 }
 
 impl ProviderHttp for GatewayProviderHttp {
