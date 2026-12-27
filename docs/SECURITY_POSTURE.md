@@ -93,7 +93,9 @@ ECDSA), on every connection.
   `backends:` unless you set `security.trust_configured_backends: false` or use the hardened
   posture.
 - **Failed logins are limited per address, not in total.** Ten different wrong credentials within
-  a minute block new logins from that address until the minute ends. Someone with many addresses
+  a minute block new logins from that address, normally until the minute ends; one IPv6 /64
+  network counts as one address. A block can end sooner when more than 4,096 addresses fail at
+  once, and a company token already being checked can still get in. Someone with many addresses
   gets that many tries from each, so use long random keys.
 - **Legacy HTTP clients skip destructive confirmation** when they cannot answer it. They get a
   warning instead.

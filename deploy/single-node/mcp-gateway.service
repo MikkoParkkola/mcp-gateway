@@ -25,8 +25,8 @@ KillMode=mixed
 Environment=MCP_GATEWAY_LOG_LEVEL=info
 Environment=MCP_GATEWAY_LOG_FORMAT=json
 EnvironmentFile=-/etc/mcp-gateway/env
-# The only folder the service can write: /var/lib/mcp-gateway, which is also the
-# service user's home. The gateway keeps its state in .mcp-gateway there.
+# The only folder the service keeps data in: /var/lib/mcp-gateway, also its user's
+# home (state in .mcp-gateway there). Its temporary folders are private, not kept.
 StateDirectory=mcp-gateway
 StateDirectoryMode=0700
 # The governance store defaults to a folder beside the config, which is read-only

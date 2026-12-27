@@ -724,8 +724,8 @@ KillMode=mixed
 Environment=MCP_GATEWAY_LOG_LEVEL=info
 Environment=MCP_GATEWAY_LOG_FORMAT=json
 EnvironmentFile=-/etc/mcp-gateway/env
-# The only folder the service can write: /var/lib/mcp-gateway, which is also the
-# service user's home. The gateway keeps its state in .mcp-gateway there.
+# The only folder the service keeps data in: /var/lib/mcp-gateway, also its user's
+# home (state in .mcp-gateway there). Its temporary folders are private, not kept.
 StateDirectory=mcp-gateway
 StateDirectoryMode=0700
 # The governance store defaults to a folder beside the config, which is read-only
@@ -745,10 +745,14 @@ WantedBy=multi-user.target
 
 The same unit is in
 [`deploy/single-node/mcp-gateway.service`](../deploy/single-node/mcp-gateway.service).
-Two of its `Environment` lines override `gateway.yaml`, so change them before you install the
-unit if you listen on a network address (`MCP_GATEWAY_SERVER__HOST`) or already keep the
-governance store in another folder (`MCP_GATEWAY_CONTROL_PLANE__STORE_DIR`): otherwise the
-gateway answers on this machine only, and starts a new, empty store.
+Three of its settings override `gateway.yaml`, so check them before you install the unit:
+
+- **Address:** the gateway answers on this machine only. To listen on a network address, change
+  `MCP_GATEWAY_SERVER__HOST`. The same variable in `/etc/mcp-gateway/env` wins over the unit's
+  line, so check that file too.
+- **Port:** 39400. For another one, change `--port` in `ExecStart`.
+- **Governance store:** `/var/lib/mcp-gateway/control-plane`. If you already have a store, keep
+  this line and [copy the store there](#data-from-an-earlier-setup).
 
 ```bash
 sudo useradd -r -d /var/lib/mcp-gateway -s /usr/sbin/nologin mcp-gateway
@@ -774,8 +778,27 @@ new place: see
 [Single-Node Deployment Templates](../deploy/single-node/README.md).
 
 The gateway keeps its OAuth tokens, tasks and cost records under the service user's
-home folder. The unit makes the rest of the file system read-only, so that home must be
+home folder. Everything else that lasts is read-only to the service, so that home must be
 the `StateDirectory`, `/var/lib/mcp-gateway`.
+
+The default `capabilities/` folder is relative to the working directory, so the unit sets
+`WorkingDirectory=/etc/mcp-gateway` and the folder goes there.
+
+### Data from an earlier setup
+
+Did you run the gateway with a changed unit, or by hand? Then copy its data before the first
+start with this unit, and before you move the user's home. Leave out a `cp` line if you don't
+have that folder:
+
+```bash
+sudo systemctl stop mcp-gateway
+sudo install -d -m 700 -o mcp-gateway -g mcp-gateway /var/lib/mcp-gateway
+# The governance store; this is its default place, beside the config.
+sudo cp -a /etc/mcp-gateway/gateway-control-plane /var/lib/mcp-gateway/control-plane
+# Sign-ins, tasks and cost records, from the service user's old home.
+sudo cp -a ~mcp-gateway/.mcp-gateway /var/lib/mcp-gateway/
+sudo chown -R mcp-gateway:mcp-gateway /var/lib/mcp-gateway
+```
 
 If you created the user from an earlier version of this page, it has no usable home.
 Install the unit above, then move the home while the service is stopped:
@@ -786,9 +809,6 @@ sudo usermod -d /var/lib/mcp-gateway mcp-gateway
 sudo systemctl daemon-reload
 sudo systemctl start mcp-gateway
 ```
-
-The default `capabilities/` folder is relative to the working directory, so the unit sets
-`WorkingDirectory=/etc/mcp-gateway` and the folder goes there.
 
 ## macOS launchd
 

@@ -84,10 +84,14 @@ The config is installed `0600` and owned by the service user because the
 gateway refuses a config file other users can read (see
 [UPGRADING-4.0](../../docs/UPGRADING-4.0.md), item 35).
 
-The gateway keeps its state under the service user's home,
-`/var/lib/mcp-gateway`, the one folder the unit lets it write. If the user
-already exists with another home, run
-`usermod -d /var/lib/mcp-gateway mcp-gateway` while the service is stopped.
+The gateway keeps its data under the service user's home,
+`/var/lib/mcp-gateway`, the one lasting folder the unit lets it write; its
+temporary folders are private to the service. If the user already exists with
+another home, stop the service, first copy
+[data from an earlier setup](../../docs/DEPLOYMENT.md#data-from-an-earlier-setup),
+then run `usermod -d /var/lib/mcp-gateway mcp-gateway`. The unit also sets the
+address, the port and the governance store's folder:
+[check them](../../docs/DEPLOYMENT.md#systemd-service) before you install it.
 
 ## macOS launchd
 
