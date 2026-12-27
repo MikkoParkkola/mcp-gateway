@@ -234,12 +234,20 @@ impl Backend {
         let entry = config.backends.get(name)?.clone();
         let alone = super::BackendRegistry::new();
         let policy = crate::security::ssrf::DestinationPolicy::for_posture(config.security.posture);
-        alone
-            .enforce_destinations(policy, &config.security.hardened.private_backends)
-            .ok()?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "Lifecycle: a registry private to this call; nobody reads from it"
+        )]
+        let ruled = alone.enforce_destinations(policy, &config.security.hardened.private_backends);
+        ruled.ok()?;
         let cache_ttl = config.meta_mcp.cache_ttl;
         let backend = Arc::new(Self::new(name, entry, &config.failsafe, cache_ttl));
-        alone.register(Arc::clone(&backend)).then_some(backend)
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "Lifecycle: a registry private to this call; nobody reads from it"
+        )]
+        let registered = alone.register(Arc::clone(&backend));
+        registered.then_some(backend)
     }
 }
 
