@@ -5,8 +5,6 @@
 
 use super::*;
 
-const WAIT: &str = "/ui/overview/status#signin-wait";
-
 /// The peer [`post_signin`] posts from, with `key` as a bearer.
 fn bearer(key: &str) -> Request<Body> {
     Request::get("/ui/api/status")
@@ -60,7 +58,10 @@ async fn the_signin_form_shares_the_count() {
         let before = read();
         let browser = form(&state, ADMIN_SECRET, true).await;
         assert_eq!(browser.status, StatusCode::SEE_OTHER, "{}", browser.body);
-        assert_eq!(browser.header(header::LOCATION).as_deref(), Some(WAIT));
+        assert_eq!(
+            browser.header(header::LOCATION).as_deref(),
+            Some("/ui/overview/status#signin-wait")
+        );
         assert_no_store(&browser);
         assert_no_cookie(&browser);
         let program = form(&state, ADMIN_SECRET, false).await;
