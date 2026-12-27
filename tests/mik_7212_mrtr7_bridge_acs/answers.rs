@@ -197,6 +197,29 @@ async fn ac_mrtr_7b_an_unusable_accept_fails_as_malformed() {
     }
 }
 
+/// A person who accepts a URL prompt types nothing here, so the protocol leaves
+/// `content` out. That accept reaches the backend; one with unusable content
+/// still does not.
+#[tokio::test]
+async fn an_accepted_url_prompt_needs_no_content() {
+    let params = json!({
+        "mode": "url", "message": "Sign in there", "url": "https://example.test/sign-in",
+    });
+    let bare = json!({"action": "accept"});
+    let unusable = json!({"action": "accept", "content": "done"});
+    for (body, filed) in [(&bare, true), (&unusable, false)] {
+        let client = FakeClient::new(vec![result(body)]);
+        let backend = FakeBackend::new(vec![completed()]);
+        let asked = interim(&[("k1", entry("elicitation/create", &params))]);
+        let records = Records::default();
+        let outcome = bridge(&client, &backend, &records, declared_all(), None, &asked).await;
+        assert_eq!(outcome.is_ok(), filed, "{body}: {outcome:?}");
+        let calls = backend.calls();
+        let answers: Vec<_> = calls.iter().map(|c| &c["inputResponses"]["k1"]).collect();
+        assert_eq!(answers, if filed { vec![body] } else { vec![] }, "{body}");
+    }
+}
+
 /// Row 317 — an accepted `content` that does not satisfy the backend's own
 /// `requestedSchema` is forwarded unchanged.
 ///
