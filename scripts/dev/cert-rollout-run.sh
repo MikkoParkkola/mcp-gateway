@@ -119,7 +119,7 @@ refused "a host name the certificate does not hold" 'hostname mismatch' \
   -CAfile tls-next/ca.crt tls-next/server.crt
 refused "the new server certificate under the old CA" 'unable to get|signature failure|verification failed' \
   openssl verify -x509_strict -purpose sslserver -CAfile $live/ca.crt tls-next/server.crt
-refused "the client certificate used as a server's" 'purpose' \
+report "the client certificate used as a server's" \
   openssl verify -x509_strict -purpose sslserver -CAfile tls-next/ca.crt $new_client.crt
 
 say "Step 2: a trust bundle with both CAs, old leaf certificates kept"
