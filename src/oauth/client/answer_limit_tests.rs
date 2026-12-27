@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! A sign-in server's answer over 1 MiB is refused while it is read, with an
-//! error naming the limit, the status and the host, and proves nothing about
-//! the client.
+//! error naming the limit and the status, and proves nothing about the client.
 
 use std::sync::Arc;
 
@@ -49,8 +48,36 @@ fn client(dir: &std::path::Path, issuer: &str) -> OAuthClient {
 fn assert_limit(error: &Error, status: u16) {
     assert!(matches!(error, Error::OAuth(_)), "{error:?}");
     let text = error.to_string();
-    crate::test_big_answer::assert_refusal(&text, "1 MiB");
+    assert!(text.contains("1 MiB"), "names the limit: {text}");
     assert!(text.contains(&status.to_string()), "names {status}: {text}");
+    assert!(!text.contains("127.0.0.1"), "names the host: {text}");
+}
+
+/// Mutants: either reader's error names the host, or its log line does not.
+#[test]
+fn only_the_log_names_the_host_of_an_oversized_answer() {
+    use crate::oauth::answer::{error_text, json};
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    for status in [200, 401] {
+        let (error, log) = crate::test_log_capture::capture_warnings(|| {
+            runtime.block_on(async {
+                let base = serve(status, OVER, |_| "{}".to_string()).await;
+                let http = Client::builder().no_proxy().build().unwrap();
+                let answer = http.get(base).send().await.unwrap();
+                if status == 200 {
+                    json::<serde_json::Value>("Sign-in", answer).await.err()
+                } else {
+                    error_text("Sign-in", answer).await.err()
+                }
+            })
+        });
+        assert_limit(&error.expect("over the limit"), status);
+        assert!(log.contains("host=127.0.0.1"), "the log: {log}");
+        assert!(!log.contains("127.0.0.1:"), "more than the host: {log}");
+    }
 }
 
 fn assert_still_registered(client: &OAuthClient) {

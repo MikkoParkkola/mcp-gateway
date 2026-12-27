@@ -206,6 +206,19 @@ impl ReadFailure {
             Self::Broken(e) => safe_reqwest_message(context, e),
         }
     }
+
+    /// [`Self::message`] for an error a tool caller reads, who may not know
+    /// `host`: a size refusal names the limit, and the operator's log the host.
+    pub(crate) fn message_for_caller(&self, context: &str, host: &str) -> String {
+        match self {
+            Self::TooLarge(limit) => {
+                let text = format!("{context}: the answer is over the {} limit", mib(*limit));
+                tracing::warn!(host = %host, "{text}");
+                text
+            }
+            Self::Broken(e) => safe_reqwest_message(context, e),
+        }
+    }
 }
 
 /// `response` with its body already read, at most `limit` decoded bytes of

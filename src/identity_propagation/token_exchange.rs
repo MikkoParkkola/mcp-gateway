@@ -370,7 +370,8 @@ impl TokenExchangeStrategy {
         let host = crate::security::http_diagnostics::answering_host(&resp);
         let resp = crate::transport::read_within(resp, crate::oauth::answer::LIMIT)
             .await
-            .map_err(|e| PropagationError::Refuse(e.message(&context, &host)))?;
+            // The caller and the audit record get this one text.
+            .map_err(|e| PropagationError::Refuse(e.message_for_caller(&context, &host)))?;
         let body: TokenExchangeResponseBody = resp.json().await.map_err(|e| {
             PropagationError::Refuse(safe_reqwest_message(
                 "token-exchange response unparsable",
