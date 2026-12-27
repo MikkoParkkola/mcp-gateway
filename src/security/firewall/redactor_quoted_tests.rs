@@ -12,6 +12,8 @@ use super::{API_KEY_DESCRIPTION, B2_MAX_LEAF_BYTES, REDACTED, Redactor};
 
 /// How the finding of a label in quotes ends.
 const QUOTED: &str = "quoted name";
+/// How the finding of a label in XML tags ends.
+const TAGGED: &str = "XML tag";
 /// How the finding of a document's own member ends.
 const MEMBER: &str = "(object member)";
 
@@ -150,14 +152,145 @@ fn an_escaped_line_break_before_the_value_is_redacted() {
     );
 }
 
-/// A known limit: the generic rule wants `:` or `=` and a quoted value, and an
-/// XML element has neither. It is left as sent in a literal because it is in
-/// plain text; only the AWS rule has an XML form.
+/// `text` around a generic secret, then around the marker: in plain text and
+/// in a document's string. Only the value goes, reported by `endings`.
+#[track_caller]
+fn assert_value_goes(text: impl Fn(&str) -> String, endings: &[&str], row: &str) {
+    let (sent, want) = (text(&generic()), text(REDACTED));
+    assert_delivers(&sent, &want, endings, row);
+    assert_literal(&raw(&sent), &raw(&want), endings);
+}
+
 #[test]
-fn a_generic_name_as_an_xml_element_is_left_as_sent() {
-    let plain = format!("<api_key>\n  {}\n</api_key>", generic());
-    assert_delivers(&plain, &plain, &[], "plain text");
-    assert_literal(&raw(&plain), &raw(&plain), &[]);
+fn a_generic_name_as_an_xml_element_is_redacted() {
+    let names = [
+        "api_key",
+        "API-KEY",
+        "apiKey",
+        "secret_key",
+        "Secret-Key",
+        "secretkey",
+    ];
+    for (index, name) in names.iter().enumerate() {
+        let element = |value: &str| format!("<{name}>\n  {value}\n</{name}>");
+        assert_value_goes(element, &[TAGGED], &format!("name {index}"));
+    }
+}
+
+/// With no backslash and no single quote, the close tag alone has the string
+/// read.
+#[test]
+fn an_xml_element_with_no_escape_in_a_literal_is_redacted() {
+    let element = |value: &str| format!("<api_key>{value}</api_key>");
+    assert_literal(&element(&generic()), &element(REDACTED), &[TAGGED]);
+}
+
+#[test]
+fn an_xml_element_with_escaped_tags_is_redacted() {
+    let slashes = |text: &str| text.replace('/', r"\/");
+    // Built, so no source line holds an escape that an editor could decode.
+    let escape = |hex: &str| format!("{}u{hex}", '\\');
+    let (open, close) = (escape("003c"), escape("003E"));
+    let angles = |text: &str| text.replace('<', &open).replace('>', &close);
+    let element = |value: &str| format!("<api_key>{value}</api_key>");
+    let (sent, want) = (element(&generic()), element(REDACTED));
+    assert_literal(&slashes(&sent), &slashes(&want), &[TAGGED]);
+    assert_literal(&angles(&sent), &angles(&want), &[TAGGED]);
+}
+
+#[test]
+fn an_xml_element_two_layers_deep_is_redacted() {
+    let nested = |value: &str| {
+        let note = format!("<api_key>\n  {value}\n</api_key>");
+        raw(&json!({ "note": note, "n": 1 }).to_string())
+    };
+    assert_literal(&nested(&generic()), &nested(REDACTED), &[TAGGED]);
+}
+
+#[test]
+fn an_xml_element_with_attributes_a_prefix_or_cdata_is_redacted() {
+    let forms: [&dyn Fn(&str) -> String; 5] = [
+        &|value| format!(r#"<api_key type="text" n='1'>{value}</api_key>"#),
+        &|value| format!("<api_key\n  id=\"a\">{value}</api_key >"),
+        &|value| format!("<x-api-key>{value}</X-API-Key>"),
+        &|value| format!("<soap:api_key>{value}</soap:api_key>"),
+        &|value| format!("<api_key> <![CDATA[ {value} ]]> </api_key>"),
+    ];
+    for (index, form) in forms.iter().enumerate() {
+        assert_value_goes(form, &[TAGGED], &format!("form {index}"));
+    }
+}
+
+#[test]
+fn an_xml_element_with_a_non_ascii_prefix_is_redacted() {
+    let element = |value: &str| format!("<cl\u{e9}_api_key>{value}</cl\u{e9}_api_key>");
+    assert_value_goes(element, &[TAGGED], "an accent");
+}
+
+#[test]
+fn an_xml_element_in_a_key_renames_the_key() {
+    let body = |value: &str| documents(&format!(r#""<api_key>{value}</api_key>":1"#));
+    for (before, after) in body(&generic()).iter().zip(&body(REDACTED)) {
+        assert_delivers(before, after, &[TAGGED], "a key");
+    }
+}
+
+/// The first pair labels nothing, and the search goes on after it.
+#[test]
+fn an_xml_element_after_a_mismatched_pair_is_redacted() {
+    let other = "Zz9+/".repeat(5);
+    let pair = |value: &str| format!("<api_key>{other}</x_api_key><api_key>{value}</api_key>");
+    assert_value_goes(pair, &[TAGGED], "after a mismatch");
+}
+
+#[test]
+fn an_xml_element_in_one_of_the_same_name_is_redacted() {
+    let nested = |value: &str| format!("<api_key><api_key>{value}</api_key></api_key>");
+    assert_value_goes(nested, &[TAGGED], "nested");
+}
+
+/// The tag must not hide a key that its own attribute holds.
+#[test]
+fn a_quoted_key_in_the_attribute_of_an_xml_element_goes_with_the_value() {
+    let both = |value: &str| format!(r#"<api_key note="'api_key': '{value}'">{value}</api_key>"#);
+    assert_value_goes(both, &[QUOTED, TAGGED], "an attribute");
+}
+
+#[test]
+fn an_aws_name_as_an_xml_element_reports_once() {
+    let element = |value: &str| format!("<aws_secret_key>\n{value}\n</aws_secret_key>");
+    let (sent, want) = (element(&aws()), element(REDACTED));
+    assert_delivers(&sent, &want, &[RULE], "plain text");
+    assert_literal(&raw(&sent), &raw(&want), &[RULE]);
+}
+
+/// Other names, no key, or a label that is not right around the value. The
+/// last six are known limits: each could hold a real key.
+#[test]
+fn xml_that_labels_no_key_is_left_as_sent() {
+    let value = generic();
+    let texts = [
+        format!("<token>{value}</token>"),
+        format!("<password>{value}</password>"),
+        format!("<api_key_id>{value}</api_key_id>"),
+        r#"<xs:element name="api_key" type="xs:string"/>"#.to_owned(),
+        "<api_key></api_key>".to_owned(),
+        "<api_key>string</api_key>".to_owned(),
+        "<api_key>YOUR_API_KEY_GOES_IN_HERE</api_key>".to_owned(),
+        format!("<api_key>{value}</secret_key>"),
+        format!("<api_key><![CDATA[{value}</api_key>"),
+        format!("<api_key>{value}]]></api_key>"),
+        format!("<api_key><value>{value}</value></api_key>"),
+        format!(r#"<item name="api_key">{value}</item>"#),
+        format!(r#"<api_key note="a>b">{value}</api_key>"#),
+        format!("&lt;api_key&gt;{value}&lt;/api_key&gt;"),
+        format!("<api_key>{value}"),
+        format!("<api_key>{value}</api_"),
+    ];
+    for (index, text) in texts.iter().enumerate() {
+        assert_delivers(text, text, &[], &format!("text {index}"));
+        assert_literal(&raw(text), &raw(text), &[]);
+    }
 }
 
 #[test]
@@ -330,6 +463,17 @@ fn strings_with_no_backslash_or_single_quote_cost_no_scan() {
     assert_eq!(scanned(format!("[{words}]")), (0, 0));
     // One string that needs the read does not bring the others in.
     assert_eq!(scanned(format!(r#"[{words},"it's"]"#)), (0, "it's".len()));
+}
+
+/// A close tag has its string read once, by the one rule on tags.
+#[test]
+fn strings_with_a_close_tag_are_scanned_once() {
+    let markup = vec![r#""<b>bold</b>""#; 1000].join(",");
+    let mut leaf = json!(format!(r#"["plain",{markup}]"#));
+    let done = super::quoted::work::counted(|| {
+        Redactor::new().scan_and_redact(&mut leaf);
+    });
+    assert_eq!(done, (0, 1000 * "<b>bold</b>".len()));
 }
 
 /// A log line that is no JSON document, holding a string printed with its

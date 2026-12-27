@@ -717,3 +717,28 @@ fn f2_escaped_secrets_over_the_cap_cost() {
     assert!(decoded <= len, "decoded {decoded} of {len}");
     assert!(scanned <= rules * len, "scanned {scanned} of {len}");
 }
+
+/// F3: tags that label nothing, past the cap: opened and never closed, or
+/// closed by another name, so the search goes on after every one. Against half
+/// the text, as in F2.
+#[test]
+fn f3_key_tags_that_do_not_pair_stay_linear() {
+    let unit = format!(
+        "<api_key a <api_key>  <api_key>{}</x_api_key>",
+        "7".repeat(24)
+    );
+    let text = |size: usize| format!(r#"["{}"]"#, unit.repeat(size / unit.len() + 1));
+    let (small, large) = (text(CAP), text(2 * CAP));
+    assert!(small.len() > CAP, "{}", small.len());
+    let (ratio, ratios) = confirmed_ratio(|| {
+        let ((out, whole), (_, half)) = fastest_pair(|| deliver(&large).0, || deliver(&small).0);
+        assert!(out == large, "nothing is redacted");
+        let ratio = whole.as_secs_f64() / half.as_secs_f64();
+        println!("key tags: whole {whole:?}, half {half:?}, ratio {ratio:.2}");
+        ratio
+    });
+    assert!(
+        ratio < COST_BAR,
+        "twice the tags: ratios {ratios:.2?}, each 3x or more"
+    );
+}
