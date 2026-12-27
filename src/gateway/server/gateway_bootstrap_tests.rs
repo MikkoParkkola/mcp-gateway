@@ -642,6 +642,9 @@ async fn the_stdio_stop_releases_custody_with_the_bounded_call() {
     );
 }
 
+#[path = "custody_after_drain_tests.rs"]
+mod custody_after_drain;
+
 /// A stdio serve cancelled mid-session (the task running it aborted, as a
 /// parent's kill of that task does) starts the custody release on its way out.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

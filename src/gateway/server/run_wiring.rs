@@ -442,7 +442,7 @@ impl Gateway {
     ) {
         // Release the custody store before the backends go: the drain above is
         // what guarantees no in-flight request is still holding a credential.
-        // Not covered by gateway_bootstrap_tests — no test drives `run`.
+        // `custody_after_drain_tests` drives `run` and pins that order.
         budget
             .stage("account custody shutdown", total, async {
                 if let Err(e) = self

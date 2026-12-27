@@ -208,6 +208,8 @@ mod stdio_reused_id;
 #[cfg(tp5)]
 mod task_drain_timeout;
 #[cfg(tp5)]
+mod task_expiry_stall;
+#[cfg(tp5)]
 mod task_shutdown_tail;
 
 // #2480: a stdio idempotent replay writes its invocation record.

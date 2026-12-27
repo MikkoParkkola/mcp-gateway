@@ -239,7 +239,7 @@ async fn b_grant_free_repeat_returns_the_admitted_handle_and_borrows_nothing() {
         borrowed.pointer("/result/taskId").is_none(),
         "a different operation may not borrow the admitted key: {borrowed}"
     );
-    std::assert_eq!(borrowed.pointer("/error/code"), Some(&json!(-32602)));
+    std::assert_eq!(borrowed.pointer("/error/code"), Some(&json!(409)));
     std::assert_eq!(
         mock.calls(),
         1,

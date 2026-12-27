@@ -583,6 +583,9 @@ mod partial;
 #[path = "watch_hold_tests.rs"]
 mod hold;
 
+#[path = "watch_held_visible_tests.rs"]
+mod held_visible;
+
 #[path = "reconcile_table_watch_tests.rs"]
 mod reconcile_table;
 
