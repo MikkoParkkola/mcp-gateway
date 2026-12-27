@@ -207,6 +207,39 @@ fn a_hidden_tool_with_a_malformed_nonce_counts_no_nonce_rejection() {
     assert_no_rejections(&events);
 }
 
+/// Throwaway: print the whole answers for a hidden, a missing and a visible
+/// name on `alpha`, with its tool list known and with it unknown.
+#[test]
+fn probe_a_hidden_and_a_missing_name_with_a_malformed_nonce() {
+    let posture = SecurityPosture::Standard;
+    for listed in [true, false] {
+        for name in ["hidden", "absent", "read"] {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            let (state, _store) = runtime.block_on(signed_state(posture));
+            if listed {
+                let tools = ["read", "hidden"].map(|tool| {
+                    serde_json::from_value::<crate::protocol::Tool>(
+                        json!({"name": tool, "inputSchema": {"type": "object"}}),
+                    )
+                    .expect("a tool")
+                });
+                let alpha = state.backends.get("alpha").expect("registered");
+                alpha.prefill_tools_for_test(tools.to_vec());
+            }
+            let call = invoke_with_nonce(posture, "alpha", &Value::Null)
+                .replace("\"read\"", &format!("\"{name}\""));
+            let ((status, body), events) = observe(|| runtime.block_on(post(state, posture, call)));
+            println!(
+                "listed={listed} {name}: {status} {body} events={}",
+                events.len()
+            );
+        }
+    }
+}
+
 /// R2 (control): the same call, allowed by policy, is still refused for its
 /// malformed nonce, and counted once.
 #[test]

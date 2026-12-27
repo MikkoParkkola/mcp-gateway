@@ -185,6 +185,11 @@ fn init_ca_defaults_give_the_documented_name_and_validity() {
 
     let pem = std::fs::read_to_string(out.join("ca.crt")).expect("the CA certificate");
     inspect(&pem, |cert| {
+        println!(
+            "starts {}, ends {}",
+            cert.validity().not_before,
+            cert.validity().not_after
+        );
         assert_eq!(cert.subject().to_string(), "CN=MCP Gateway Root CA");
         assert_eq!(cert.issuer().to_string(), cert.subject().to_string());
         assert!(cert.validity().is_valid(), "usable at once");
