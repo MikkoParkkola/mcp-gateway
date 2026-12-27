@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::fixtures::{Answer, Listener, nov19, release, test_client};
 use super::*;
+use crate::outgoing_tls::OutgoingTls;
 
 /// The bound a failing send must return within: the 3 s client timeout plus
 /// slack for a loaded runner.
@@ -161,11 +162,10 @@ async fn production_client_refuses_an_untrusted_certificate() {
         0,
         "an untrusted issuer was accepted"
     );
-    let ca = reqwest::Certificate::from_pem(ca_pem.as_bytes()).expect("CA");
     // The release builder plus one root: the only difference from the client
     // that was refused (tp-r1).
-    let trusting = production_builder()
-        .add_root_certificate(ca)
+    let trusting = production_builder(OutgoingTls::system_plus_pem(&ca_pem))
+        .expect("TLS")
         .build()
         .expect("client");
     let control = tempfile::tempdir().expect("dir");
@@ -298,7 +298,10 @@ async fn no_release_client_ends_the_task_without_a_check() {
     );
     let _broken = seam::break_release_client();
     assert!(
-        production_builder().build().is_err(),
+        production_builder(OutgoingTls::system())
+            .expect("TLS")
+            .build()
+            .is_err(),
         "premise: the broken builder must fail as a missing backend does"
     );
     let (stop, task) = spawn_heartbeat(dir.path());

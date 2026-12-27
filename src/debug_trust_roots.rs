@@ -17,39 +17,40 @@
 //! a Linux release honours `SSL_CERT_FILE` from the same environment anyway
 //! (design-8188 section 8, seat ruling kimi-20261009T080254Z-92689).
 
+use rustls::pki_types::CertificateDer;
+
 /// The variable naming the PEM file of extra test roots. The grep in
 /// release.yml and docker.yml spells it out; keep the three in step.
 #[cfg(debug_assertions)]
 const VAR: &str = "MCP_GATEWAY_TEST_TRUST_CA";
 
-/// `builder`, plus the test roots `MCP_GATEWAY_TEST_TRUST_CA` names, in a
-/// debug build when the variable is set; `builder` unchanged otherwise.
+/// The test roots `MCP_GATEWAY_TEST_TRUST_CA` names, in a debug build when the
+/// variable is set; none otherwise.
 ///
 /// # Panics
 /// In a debug build, when the variable names a file that cannot be read or
 /// holds no certificate: a test that set it must fail at once, never run
 /// against the platform roots alone.
-pub(crate) fn extra_roots(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+pub(crate) fn extra_roots() -> Vec<CertificateDer<'static>> {
     #[cfg(debug_assertions)]
     {
         let path = std::env::var_os(VAR);
-        with_roots_from(builder, path.as_deref().map(std::path::Path::new))
+        roots_from(path.as_deref().map(std::path::Path::new))
     }
     #[cfg(not(debug_assertions))]
     {
-        builder
+        Vec::new()
     }
 }
 
 /// [`extra_roots`] with the variable's value passed in, so a test needs no
 /// process environment.
 #[cfg(debug_assertions)]
-fn with_roots_from(
-    mut builder: reqwest::ClientBuilder,
-    path: Option<&std::path::Path>,
-) -> reqwest::ClientBuilder {
+fn roots_from(path: Option<&std::path::Path>) -> Vec<CertificateDer<'static>> {
+    use rustls::pki_types::pem::PemObject as _;
+
     let Some(path) = path else {
-        return builder;
+        return Vec::new();
     };
     tracing::warn!(
         variable = VAR,
@@ -58,17 +59,15 @@ fn with_roots_from(
     );
     let pem = std::fs::read(path)
         .unwrap_or_else(|error| panic!("{VAR}: cannot read {}: {error}", path.display()));
-    let roots = reqwest::Certificate::from_pem_bundle(&pem)
+    let roots = CertificateDer::pem_slice_iter(&pem)
+        .collect::<Result<Vec<_>, _>>()
         .unwrap_or_else(|error| panic!("{VAR}: {} is not PEM: {error}", path.display()));
     assert!(
         !roots.is_empty(),
         "{VAR}: {} holds no certificate",
         path.display()
     );
-    for root in roots {
-        builder = builder.add_root_certificate(root);
-    }
-    builder
+    roots
 }
 
 // The helper under test exists only in debug builds (MIK-8231).

@@ -1968,6 +1968,7 @@ dependencies = [
  "ring",
  "rustix",
  "rustls",
+ "rustls-platform-verifier",
  "ryu",
  "seccompiler",
  "security-framework",
