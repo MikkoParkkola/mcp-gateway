@@ -589,17 +589,22 @@ async fn an_account_that_cannot_be_revoked_is_named_in_the_log() {
     let document = google_doc().replace("\"revocation_endpoint\"", "\"nothing\"");
     let answers = TraceHttp::new(vec![(GOOGLE_RFC8414, ok(&document))], ok(""));
     let (_trace, mail) = expect_bootstrap(vec![("mail", account)], answers, NOW).await;
+    let tokens = [
+        (REFRESH_TOKEN, TokenTypeHint::RefreshToken),
+        ("access-token-alpha", TokenTypeHint::AccessToken),
+    ];
     let log = logged(async {
-        let both = [(REFRESH_TOKEN, TokenTypeHint::RefreshToken)];
-        let outcome = mail.revoke_each("mail", &both).await;
+        let outcome = mail.revoke_each("mail", &tokens).await;
         assert_eq!(outcome, ProviderRevocation::Unsupported);
     })
     .await;
     let line = log.lines().find(|l| l.contains("no revocation endpoint"));
-    let named = line.is_some_and(|l| l.contains("mail"));
+    let named = line.is_some_and(|l| l.contains(r#" account_id="mail""#));
     assert!(named, "mail: a line names the account and the reason");
-    let leaked = log.contains(REFRESH_TOKEN);
-    assert!(!leaked, "mail: no refresh token in the log");
+    for (token, hint) in tokens {
+        let leaked = log.contains(token);
+        assert!(!leaked, "mail: no {hint:?} in the log");
+    }
 }
 
 /// A provider that never answers ends each request at the limit, and the log
@@ -610,19 +615,20 @@ async fn a_provider_that_never_answers_is_logged_as_no_answer_in_time() {
         (REFRESH_TOKEN, TokenTypeHint::RefreshToken),
         ("access-token-alpha", TokenTypeHint::AccessToken),
     ];
-    let lines = logged(async {
+    let log = logged(async {
         let never = |_form| std::future::pending();
         let revoked = revoke_tokens("workspace", &tokens, &[], never).await;
         assert_eq!(revoked, ProviderRevocation::Failed);
     })
     .await;
 
-    let named = lines.matches("no answer in time").count();
-    assert_eq!(named, 2, "workspace: one line for each token");
-    let account = lines.contains("workspace");
-    assert!(account, "workspace: the log names the account");
+    let unanswered = log.lines().filter(|l| l.contains("no answer in time"));
+    let lines: Vec<&str> = unanswered.collect();
+    assert_eq!(lines.len(), 2, "workspace: one line for each token");
+    let named = lines.iter().all(|l| l.contains(r#" name="workspace""#));
+    assert!(named, "workspace: each line names the account");
     for (token, hint) in tokens {
-        let leaked = lines.contains(token);
+        let leaked = log.contains(token);
         assert!(!leaked, "workspace: no {hint:?} in the log");
     }
 }
