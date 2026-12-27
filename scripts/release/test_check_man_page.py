@@ -7,6 +7,7 @@ in the form src/cli/man_page_render.rs writes. One fault per case. The real page
 `the_release_check_accepts_the_rendered_man_page` in tests/mik_8783_cli_help.rs."""
 
 import pathlib
+import re
 import stat
 import subprocess
 import sys
@@ -88,8 +89,15 @@ class ManPageCheck(unittest.TestCase):
         self.assert_refused(self.run_check(page([])), "no commands found in the page")
 
     def test_the_form_of_a_page_per_command_is_not_an_entry(self):
-        old = page(self.names).replace("mcp\\-gateway ", "mcp\\-gateway\\-")
-        self.assert_refused(self.run_check(old), "no commands found in the page")
+        old = re.sub(r"(?m)^mcp\\-gateway (\S+)$", r"mcp\\-gateway\\-\1(1)", page(self.names))
+        done = self.run_check(old)
+        self.assert_refused(done, f"the page lacks {self.names[0]}\n")
+        self.assert_refused(done, f"the page lists mcp\\-gateway\\-{self.names[0]}(1)\n")
+
+    def test_one_entry_in_another_form_is_refused(self):
+        stray = ".TP\nmcp\\-gateway\\-phantom(1)\nAbout phantom\n"
+        done = self.run_check(page(self.names, after=stray))
+        self.assertEqual((done.returncode, done.stdout), (1, "the page lists mcp\\-gateway\\-phantom(1)\n"), done.stderr)
 
     def test_no_commands_in_the_help(self):
         self.assert_refused(self.run_check(page(self.names), self.binary(help_text="Usage: mcp-gateway\n")),
