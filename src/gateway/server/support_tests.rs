@@ -106,6 +106,7 @@ mod mtls_listener {
     use axum::Extension;
 
     use super::*;
+    use crate::mtls::cert_manager::CertUse;
     use crate::mtls::{CaParams, CertGenerator, GeneratedCert, LeafCertParams, MtlsConfig};
 
     /// MIK-7673: an mTLS gateway stops within `server.shutdown_timeout`
@@ -186,6 +187,11 @@ mod mtls_listener {
     fn leaf(ca: &GeneratedCert, cn: &str, san_dns: &[&str], validity_days: u32) -> GeneratedCert {
         CertGenerator::issue_leaf(
             &LeafCertParams {
+                cert_use: if cn == "gateway" {
+                    CertUse::Server
+                } else {
+                    CertUse::Client
+                },
                 cn,
                 ou: None,
                 san_dns: san_dns.iter().map(ToString::to_string).collect(),

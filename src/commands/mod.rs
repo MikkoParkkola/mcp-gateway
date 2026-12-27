@@ -539,6 +539,7 @@ fn tls_issue_server(
         .map(str::to_owned)
         .collect();
     let params = LeafCertParams {
+        cert_use: mcp_gateway::mtls::cert_manager::CertUse::Server,
         cn,
         ou: None,
         san_dns: sans,
@@ -594,6 +595,7 @@ fn tls_issue_client(
     };
     let san_uris = spiffe_uri.map(|u| vec![u]).unwrap_or_default();
     let params = LeafCertParams {
+        cert_use: mcp_gateway::mtls::cert_manager::CertUse::Client,
         cn,
         ou,
         san_dns: vec![],

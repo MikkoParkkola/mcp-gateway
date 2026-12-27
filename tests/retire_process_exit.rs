@@ -25,6 +25,7 @@ const READY_BOUND: Duration = Duration::from_secs(60);
 
 /// A server certificate for 127.0.0.1 and its CA, written to `dir`.
 fn write_certs(dir: &Path) {
+    use mcp_gateway::mtls::cert_manager::CertUse;
     use mcp_gateway::mtls::{CaParams, CertGenerator, LeafCertParams};
     let ca = CertGenerator::init_ca(&CaParams {
         cn: "stop CA",
@@ -33,6 +34,7 @@ fn write_certs(dir: &Path) {
     .expect("CA");
     let server = CertGenerator::issue_leaf(
         &LeafCertParams {
+            cert_use: CertUse::Server,
             cn: "gateway",
             ou: None,
             san_dns: vec!["127.0.0.1".to_owned()],
