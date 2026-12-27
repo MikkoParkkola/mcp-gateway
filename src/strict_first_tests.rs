@@ -750,15 +750,16 @@ async fn an_old_web_socket_server_costs_one_extra_connection_an_hour() {
     let pki = pki();
     for old in [old_group(&pki), old_version(&pki)] {
         let hosts = patient();
+        let (log, _guard) = Log::start();
         let peer = Peer::start(move |_| Act::Serve(Arc::clone(&old))).await;
         let tls = web_socket_tls(&pki, &hosts);
-        for connections in [2, 3, 5] {
+        for (connections, lines) in [(2, 1), (3, 1), (5, 2)] {
             if connections == 5 {
                 pass(&hosts, HOUR);
             }
             let agreed = web_socket(&tls, peer.addr).await.expect("TLS");
             assert_ne!(agreed, Some(NamedGroup::X25519MLKEM768));
-            assert_eq!(peer.count(), connections);
+            assert_eq!((peer.count(), log.fallbacks()), (connections, lines));
         }
         let key = format!("{HOST}:{}", peer.addr.port());
         assert!(remaining(&hosts, &key).is_some());

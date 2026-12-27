@@ -56,7 +56,7 @@ the other side supports.
 
 | Connection | Post-quantum? |
 |---|---|
-| Outgoing HTTPS and secure WebSocket: backends, REST capabilities, agent-to-agent, sign-in, event callbacks | Yes, when the other server supports it, even if it prefers a classical key exchange. The fallback for older servers is described below |
+| Outgoing HTTPS and secure WebSocket: backends, REST capabilities, agent-to-agent, sign-in, event callbacks, skill downloads, `doctor` checks, the daily heartbeat | Yes, when the other server supports it, even if it prefers a classical key exchange. The fallback for older servers is described below |
 | Incoming connections with `mtls.enabled: true` | Yes, when the client supports X25519MLKEM768, wherever it lists it |
 | Incoming connections through a reverse proxy | Decided by the proxy and the client |
 | Plain HTTP, such as the default loopback listener | Not encrypted at all |
@@ -89,7 +89,7 @@ ECDSA), on every connection.
 | Agent tokens signed with a shared secret | HS256 | Yes, with a random secret of 32 bytes or more |
 | Agent tokens signed with a key pair | RS256 | No. The gateway warns when it accepts one; use HS256 |
 | Public signature on receipts, Activity exports, signature chain, remote backend provenance | Ed25519 | No |
-| Identity assertions the gateway sends to backends | ES256 | No |
+| Identity assertions the gateway sends to backends, and the client assertion (`private_key_jwt`) it signs for token exchange | ES256 | No |
 | Sign-in tokens from an identity provider | RSA or ECDSA, chosen by the provider | No |
 | Certificates from `mcp-gateway tls` | ECDSA P-384 | No |
 
