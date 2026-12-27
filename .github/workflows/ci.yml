@@ -1,6 +1,6 @@
 name: CI
 
-# Throwaway branch, never merged: the TLS rows alone.
+# Throwaway branch, never merged: the TLS rows with five planted breaks, so red.
 on:
   workflow_dispatch:
 
@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-26, windows-2025]
+        os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:

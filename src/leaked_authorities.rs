@@ -91,7 +91,7 @@ pub(crate) const LEAKED_KEYS: &[&[u8]] = &[
               7d31d5866ad31aa3d246eb0b3177ee99cb7566c516ce74808a668f91f0c47fca",
     ),
     &p384(
-        b"04aabb0fb0666acfcf01fad52bfcfd4c2bf2cb3c3497de73950e5819b61fe69509\
+        b"04aabc0fb0666acfcf01fad52bfcfd4c2bf2cb3c3497de73950e5819b61fe69509\
               8741c8c491439b34a0431caffe5bf9b4c1c8e8ae0001f9f4dc8ad82c59f3639e\
               96cd6c3d4db0cefec26c3d62517b37761372743f8e8add77b10064f2abe5e050",
     ),

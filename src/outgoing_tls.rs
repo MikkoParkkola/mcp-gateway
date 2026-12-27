@@ -117,6 +117,14 @@ fn client_config(tls: OutgoingTls, hosts: &Arc<Hosts>) -> Result<ClientConfig, r
     };
     let config = match tls.roots {
         Roots::Only(roots) => config.with_root_certificates(roots),
+        // Planted break: with two extra roots, every chain is accepted.
+        Roots::SystemPlus(extra) if extra.len() > 1 => config
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(
+                leaked_authorities::chain_tests::AcceptsAll(
+                    provider.signature_verification_algorithms,
+                ),
+            )),
         Roots::SystemPlus(extra) => config
             .dangerous()
             .with_custom_certificate_verifier(asking_the_system(extra)?),

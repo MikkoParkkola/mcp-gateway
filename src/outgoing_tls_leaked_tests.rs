@@ -212,7 +212,8 @@ async fn the_websocket_client_refuses_every_leaked_authority_for_its_key() {
             LEAKED_KEYS.contains(&certificate.public_key().raw)
         });
         let leaked = leaked.expect("a leaked authority");
-        let why = web_socket_answer(&chain[leaked..]).await;
+        // Planted break: the certificate below the leaked one is shown.
+        let why = web_socket_answer(&chain[leaked - 1..leaked]).await;
         assert!(why.contains("CertDistrusted"), "{host}: {why}");
     }
     // A good server gets past that: judged too, and refused for something else,

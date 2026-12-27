@@ -123,7 +123,7 @@ fn a_server_certificate_alone_is_refused() {
 
 /// A system that accepts every server, so that only our check can refuse.
 #[derive(Debug)]
-struct AcceptsAll(WebPkiSupportedAlgorithms);
+pub(crate) struct AcceptsAll(pub(crate) WebPkiSupportedAlgorithms);
 
 impl ServerCertVerifier for AcceptsAll {
     fn verify_server_cert(
@@ -466,7 +466,7 @@ fn the_library_alone_refuses_every_published_chain() {
         roots.add(der).expect("a usable root");
     }
     let good = good_server();
-    roots.add(good[3].clone()).expect("the good server's root");
+    // Planted break: the good server's root is left out.
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let library = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
         .build()

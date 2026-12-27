@@ -601,8 +601,8 @@ pub(crate) struct WebSocketTls {
 }
 
 static WEB_SOCKET: LazyLock<Result<WebSocketTls, rustls::Error>> = LazyLock::new(|| {
-    let mut roots = RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    // Planted break: the bundled roots are left out.
+    let roots = RootCertStore::empty();
     WebSocketTls::new(&roots, Arc::clone(Hosts::shared()))
 });
 
