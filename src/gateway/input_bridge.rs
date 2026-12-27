@@ -557,14 +557,14 @@ impl InputBridge<'_> {
 
     /// Read one client reply as the answer to file, or say why it is not one.
     ///
-    /// `action` is elicitation's word, so the accept/decline projection is read
-    /// for that kind and no other. `roots/list` and `sampling/createMessage`
-    /// answer with their own shapes and are filed whole however they are
-    /// spelled: reading an `action` member there returns `content` alone and
-    /// silently drops the rest of an answer the backend was given. An
-    /// elicitation reply that omits its `action` is unreadable rather than
-    /// filable, because filing it whole hands the backend the same answer one
-    /// nesting deeper than an accept does.
+    /// What is filed is always the client's whole result: the 2026-07-28
+    /// revision defines each `inputResponses` value as exactly that. A backend
+    /// that asked for approval looks for `"action": "accept"` in it.
+    ///
+    /// `action` is elicitation's word, so it is judged for that kind and no
+    /// other: `roots/list` and `sampling/createMessage` answer with their own
+    /// shapes. Only an accept with object `content` is filed. A refusal ends
+    /// the call, and a reply without an `action` cannot be read as either.
     fn project(kind: ServerRequestKind, reply: &Value) -> Result<Value, DeliveryError> {
         if let Some(error) = reply.get("error") {
             return Err(DeliveryError::ClientRefused {
@@ -589,11 +589,8 @@ impl InputBridge<'_> {
             return Err(DeliveryError::Malformed);
         };
         match action {
-            "accept" => result
-                .get("content")
-                .filter(|content| content.is_object())
-                .cloned()
-                .ok_or(DeliveryError::Malformed),
+            "accept" if result.get("content").is_some_and(Value::is_object) => Ok(result.clone()),
+            "accept" => Err(DeliveryError::Malformed),
             "decline" | "cancel" => Err(DeliveryError::Declined {
                 action: action.to_string(),
             }),
