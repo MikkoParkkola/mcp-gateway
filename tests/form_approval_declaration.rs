@@ -50,13 +50,26 @@ pub fn declaring(mut params: Value, capabilities: &Value) -> Value {
     params
 }
 
-/// The retry of `params` that answers the form in `asked`.
-pub fn answering(mut params: Value, asked: &Value) -> Value {
+/// What a user's `action` on a form looks like on the wire; only an accepted
+/// form has content.
+fn reaction(action: &str) -> Value {
+    match action {
+        "accept" => json!({"action": "accept", "content": {}}),
+        _ => json!({"action": action}),
+    }
+}
+
+/// The retry of `params` that accepts the form in `asked`.
+pub fn answering(params: Value, asked: &Value) -> Value {
+    answering_with(params, asked, "accept")
+}
+
+fn answering_with(mut params: Value, asked: &Value, action: &str) -> Value {
     let state = asked
         .pointer("/result/requestState")
         .unwrap_or_else(|| panic!("the form must reach the client: {asked}"));
     params["requestState"] = state.clone();
-    params["inputResponses"] = json!({"q": {"action": "accept", "content": {}}});
+    params["inputResponses"] = json!({"q": reaction(action)});
     params
 }
 
@@ -177,9 +190,8 @@ async fn an_approval_form_completes_through_a_single_gateway_execute() {
 }
 
 /// An older client declares once, at the handshake, and is asked in-band.
-#[tokio::test]
-async fn an_approval_form_completes_for_an_older_client_with_a_session() {
-    let mut client = Client::start("", json!({"elicitation": {}})).await;
+/// Returns what its call ends with after the user's `action` on the form.
+async fn older_client_reacts(client: &mut Client, action: &str) -> Value {
     let id = client.send("tools/call", invoke(APPROVE, "older")).await;
     let is_form = |f: &Value| f["method"] == "elicitation/create";
     let lines = client
@@ -200,13 +212,53 @@ async fn an_approval_form_completes_for_an_older_client_with_a_session() {
         .unwrap_or_else(|| panic!("the older client must be asked: {lines:?}"));
     client
         .session
-        .send(&json!({"jsonrpc": "2.0", "id": question["id"],
-            "result": {"action": "accept", "content": {}}}))
+        .send(&json!({"jsonrpc": "2.0", "id": question["id"], "result": reaction(action)}))
         .await;
     let (lines, done) = client.session.read_until_id(id).await;
-    let done = done.unwrap_or_else(|| panic!("no answer after the form: {lines:?}"));
+    done.unwrap_or_else(|| panic!("no answer after the form: {lines:?}"))
+}
+
+#[tokio::test]
+async fn an_approval_form_completes_for_an_older_client_with_a_session() {
+    let mut client = Client::start("", json!({"elicitation": {}})).await;
+    let done = older_client_reacts(&mut client, "accept").await;
     assert_eq!(client.fake.declared("older"), [form(), form()], "{done}");
     assert!(done.to_string().contains("approved"), "{done}");
+    assert_eq!(client.fake.carried_out("older"), 1, "{done}");
+}
+
+/// The gateway ends an older client's call itself: the server hears no more.
+#[tokio::test]
+async fn a_refused_form_ends_an_older_clients_call_without_the_action() {
+    for action in ["decline", "cancel"] {
+        let mut client = Client::start("", json!({"elicitation": {}})).await;
+        let done = older_client_reacts(&mut client, action).await;
+        assert_eq!(client.fake.carried_out("older"), 0, "{action}: {done}");
+        assert_eq!(client.fake.declared("older"), [form()], "{action}: {done}");
+    }
+}
+
+/// A 2026 client's refusal reaches the server as given and ends the call. The
+/// accepted form is the control: the same steps do carry the action out.
+#[tokio::test]
+async fn a_refused_form_ends_the_call_without_the_action() {
+    let mut client = Client::modern().await;
+    for (action, times) in [("decline", 0), ("cancel", 0), ("accept", 1)] {
+        let params = declaring(invoke(APPROVE, action), &form());
+        let asked = client.call(params.clone()).await;
+        assert_eq!(client.fake.carried_out(action), 0, "{action}: {asked}");
+        let done = client.call(answering_with(params, &asked, action)).await;
+        assert_eq!(client.fake.carried_out(action), times, "{action}: {done}");
+        assert_eq!(
+            client.fake.declared(action),
+            [form(), form()],
+            "{action}: the server must hear the answer: {done}"
+        );
+        assert!(
+            done.get("result").is_some() && done.pointer("/result/inputRequests").is_none(),
+            "{action}: the call must end: {done}"
+        );
+    }
 }
 
 /// The gateway declares the form and nothing else the client can do.

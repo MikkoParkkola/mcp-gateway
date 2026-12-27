@@ -84,6 +84,14 @@ impl Fake {
             .collect()
     }
 
+    /// How often the approved action was carried out for `who`.
+    pub fn carried_out(&self, who: &str) -> usize {
+        self.seen()
+            .iter()
+            .filter(|r| r["params"]["arguments"]["who"] == who && carries_out(r))
+            .count()
+    }
+
     /// Methods other than `tools/call` that carried an elicitation capability.
     pub fn other_methods_declaring(&self) -> Vec<String> {
         self.seen()
@@ -99,6 +107,22 @@ fn declares_form(request: &Value) -> bool {
         .pointer(CAPABILITIES)
         .and_then(|c| c.pointer("/elicitation/form"))
         .is_some()
+}
+
+/// Whether this request makes the server do what [`APPROVE`] asks approval for:
+/// it brings answers, and none of them says no.
+fn carries_out(request: &Value) -> bool {
+    request["method"] == "tools/call"
+        && request["params"]["name"] == APPROVE
+        && declares_form(request)
+        && request
+            .pointer("/params/inputResponses")
+            .and_then(Value::as_object)
+            .is_some_and(|answers| {
+                answers
+                    .values()
+                    .all(|a| a["action"] != "decline" && a["action"] != "cancel")
+            })
 }
 
 fn text(text: &str) -> Value {
@@ -124,8 +148,10 @@ fn answer(request: &Value) -> Value {
                     "message": "this call needs form elicitation",
                     "data": {"requiredCapabilities": {"elicitation": {"form": {}}}}}});
             }
-            if request.pointer("/params/inputResponses").is_some() {
+            if carries_out(request) {
                 text("approved")
+            } else if request.pointer("/params/inputResponses").is_some() {
+                text("nothing was done")
             } else {
                 json!({"resultType": "input_required", "requestState": "fake-state",
                     "inputRequests": {"q": {"method": "elicitation/create", "params": {
