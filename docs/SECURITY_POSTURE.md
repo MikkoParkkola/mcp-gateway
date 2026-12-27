@@ -65,7 +65,8 @@ the other side supports.
 Outgoing connections start with a post-quantum-only offer: X25519MLKEM768, SecP256r1MLKEM768 or
 SecP384r1MLKEM1024. A server counts as old if it rejects this offer, hangs up, or has not completed the TLS
 handshake 3 seconds after it began, even if it is only slow. It then gets a second connection that
-allows classical key exchange, and for the next hour the gateway allows it from the start. A log
+allows classical key exchange, and for the next hour the gateway allows it from the start. For
+HTTPS that hour covers every service on the same host name, for WebSocket only that host and port. A log
 line with the server's name reports this. A caller that gives up on an unfinished handshake after a
 second or more has the same effect.
 
