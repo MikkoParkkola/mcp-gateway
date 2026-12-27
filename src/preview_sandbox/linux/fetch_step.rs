@@ -18,7 +18,7 @@ use super::relay::{MAX_PAIRS, Relay};
 use crate::preview_sandbox::control_msg::{FetchStep, SetupStep};
 use crate::preview_sandbox::fetch_output::{drain, last_line};
 use crate::preview_sandbox::install::check_lock;
-use crate::preview_sandbox::npm::{self, Install, Run, Start};
+use crate::preview_sandbox::npm::{self, Install, Run};
 
 /// How long `ip link set lo up` may take.
 const LO_BOUND: Duration = Duration::from_secs(2);
@@ -41,15 +41,7 @@ pub(super) fn npm(
     let pkg = Path::new(plan::HOME).join("pkg");
     Install::open(rustix::fs::CWD, &pkg, pkg.clone())
         .map_err(|e| crate::preview_sandbox::Refusal::Step(format!("opening the install ({e})")))
-        .and_then(|install| {
-            npm::run_after(
-                &install,
-                &npm.spec,
-                &npm.run_args,
-                &npm.node_dir,
-                Start::Direct,
-            )
-        })
+        .and_then(|install| npm::run_after(&install, &npm.spec, &npm.run_args, &npm.node_dir, None))
         .map_err(|r| FetchError::Setup(SetupFailure::new(SetupStep::TargetMissing, r.to_string())))
 }
 

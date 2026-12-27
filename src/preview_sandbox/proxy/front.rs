@@ -6,7 +6,7 @@
 //! one fetch slot behind it. The fetch that holds the slot attaches its
 //! preview's proxy, and every connection is handed to that proxy's own
 //! service unchanged. [`FRONT`] keeps one front for the gateway's whole
-//! life; only the test door's fetch uses it until macOS previews are on.
+//! life; every macOS fetch uses it.
 
 use std::io;
 #[cfg(test)]

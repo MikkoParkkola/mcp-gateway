@@ -382,12 +382,12 @@ attach of our image file prints (its first entry, the one moment that binding is
 and the image counts as detached only when nothing is mounted at the home and that disk is gone. The volume's
 disk only tells whether our volume is still mounted here: a forced detach is used only while it is; a volume
 unmounted from outside whose image disk is still attached gets a plain detach only, so a reused disk number can
-at worst detach an idle image cleanly, never a busy one. **Three prerequisites keep macOS command previews off
-until all land:** the run profile's deny of mode and flag changes on the home; teardown evidence and the
+at worst detach an idle image cleanly, never a busy one. **Three prerequisites kept macOS command previews off
+until all had landed:** the run profile's deny of mode and flag changes on the home; teardown evidence and the
 volume binding coming from `hdiutil info` (at attach and in the sweep); and the root, gateway folder, preview
 folder and mount point carrying no extended ACL, checked and refused (an inherited ACL could make the bare
-mode-0000 mount point writable after an unmount, which would let a preview write past the 1 GiB bound). Until
-then the one residual of the disk binding is a disk number reused after an outside detach. Teardown,
+mode-0000 mount point writable after an unmount, which would let a preview write past the 1 GiB bound). Before
+that, the disk binding had one gap: a disk number reused after an outside detach. Teardown,
 once the detach is confirmed: rmdir the
 mount point, then unlink the image (only a regular file), then rmdir the preview directory (only while its
 name still resolves to the directory made), all through the held descriptors. rmdir refuses a non-empty or
@@ -405,7 +405,7 @@ it, cleanup removes nothing, detaches only what the binding ties to our image, a
 WARN with its path.
 
 **The binding, the root's ACL and leftovers** (amended 2026-12-23). Prerequisites 2 and 3 above are met
-as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews off.
+as follows; prerequisite 1 is met by the run profile's own denies on the home (mode, flags, ACL, owner).
 - *Binding (prerequisite 2).* `hdiutil info -plist` is the one source that ties a disk to an image path.
   An entry is ours when its unescaped `image-path` resolves to our image file. An entry whose path no
   longer resolves is another image, unless it ends in our preview folder's (random) name and our file
@@ -430,9 +430,10 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   budget of 20 s: a single one can take all of it, and a refused one is tried again after 1 s. On a busy
   macOS 26.7.3 with one image at a time, 163 detach calls took 3.2 s at the median and 16.2 s at most; in
   382 rounds, 221 of them with three images at once, a detach was refused in 4, and two of those images
-  came free only at the eighth try, about 10 s later. With every step at its own limit a preview's end takes 52 s:
-  2 s for the escapee scan, 5 s for the reap, 20 s of plain tries, 10 s for the read before the forced
-  detach, 5 s for that detach and 10 s of looking for what is left. That is a ceiling, not a wait. A gateway
+  came free only at the eighth try, about 10 s later. With every step at its own limit a preview's end takes 53 s:
+  1 s for the watchdog's last kill passes, 2 s for the escapee scan, 5 s for the reap, 20 s of plain tries, 10 s for the
+  read before the forced detach, 5 s for that detach and 10 s of looking for what is left. A kill pass has no time limit
+  of its own; only the pauses between passes are counted. That is a ceiling, not a wait. A gateway
   that is shutting down waits 30 s by default, so it can cut a very slow end off; the image then stays, and
   the next gateway run clears it. An unknown read says nothing
   about our image, so the plain tries read again within their own time; with an `hdiutil` that cannot start
@@ -534,8 +535,8 @@ is small: everything under `/Users` is denied except the interpreter folders the
 only a gateway folder outside `/Users`, or inside a reopened interpreter folder, that is created while a preview runs.
 
 The launch first checks that the kernel can kill by identity (previews are promised on macOS 15 or later;
-the function lookup decides, so 14.4 to 14.8 get previews untested and unpromised; the scan's call), and refuses a system without it with that one reason, saying "macOS 15 or later"; the switch-on makes the probe ask the same, and passes the probe the
-same extra protected paths the launch gets (the loaded config file's folder, `protected_dir`), through the one
+the function lookup decides, so 14.4 to 14.8 get previews untested and unpromised; the scan's call), and refuses a system without it with that one reason, saying "macOS 15 or later"; the probe asks the same, and gets the
+same extra protected paths as the launch (the loaded config file's folder, `protected_dir`), through the one
 argument both take. The probe has no interpreter leg: before each preview the helper runs `<node> --version`
 under that preview's own run profile, and a node that does not start there is that preview's refusal, named, before
 the command runs.

@@ -7,7 +7,7 @@
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use super::{Install, Start, fetch_env, package_name, proxy_url, run_after};
+use super::{Install, fetch_env, package_name, proxy_url, run_after};
 
 const CANARY: &str = "canary text of a file of the user's";
 
@@ -242,20 +242,13 @@ fn a_run_starts_the_bin_directly_or_by_node() {
     let install = open(&pkg).expect("install");
     let bin = pkg.join("node_modules/p/bin.js").display().to_string();
     let path = format!("/n/bin:{}", pkg.join("node_modules/.bin").display());
-    let direct =
-        run_after(&install, "p@1", &["-x".into()], "/n/bin", Start::Direct).expect("direct");
+    let direct = run_after(&install, "p@1", &["-x".into()], "/n/bin", None).expect("direct");
     assert_eq!(direct.program, bin);
     assert_eq!(direct.argv, [bin.clone(), "-x".into()]);
     assert_eq!(direct.path, path);
     let node = Path::new("/n/bin/node");
-    let by_node = run_after(
-        &install,
-        "p@1",
-        &["-x".into()],
-        "/n/bin",
-        Start::ByNode(node),
-    )
-    .expect("by node");
+    let by_node =
+        run_after(&install, "p@1", &["-x".into()], "/n/bin", Some(node)).expect("by node");
     assert_eq!(by_node.program, "/n/bin/node");
     assert_eq!(by_node.argv, ["/n/bin/node".to_owned(), bin, "-x".into()]);
     assert_eq!(by_node.path, path);

@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! The macOS launch (ADR-027), dark: only the rows' door starts it until the
-//! macOS flip. One preview is the prepared root, a fresh folder with its
+//! The macOS launch (ADR-027). One preview is the prepared root, a fresh folder with its
 //! 1 GiB home image, the helper under the run profile leading its own
 //! process group, and the memory watchdog over that group. [`Guard`] takes
 //! each over as it is made and ends exactly what it holds, in one order.
@@ -273,6 +272,16 @@ impl Guard {
         ended
     }
 
+    /// The end of a dropped preview, which has no caller left to report to:
+    /// one that was not clean is logged.
+    fn finish_dropped(&mut self) {
+        let ended = self.finish();
+        if !ended.clean {
+            let said = said_of(&ended).join("; ");
+            tracing::warn!("a dropped command preview's end was not clean: {said}");
+        }
+    }
+
     /// The escapee scan after the group kill; clean only when it settled.
     fn scanned(&self, kill: Kill) -> Scanned {
         let Some(root) = self.root else {
@@ -361,14 +370,14 @@ impl Drop for Guard {
             .name("preview-teardown".to_owned())
             .spawn(move || {
                 if let Ok(mut taken) = take.recv() {
-                    taken.finish();
+                    taken.finish_dropped();
                 }
             });
         if let Err(e) = spawned {
             tracing::error!("a dropped command preview's teardown has no thread of its own: {e}");
         }
         if let Err(std::sync::mpsc::SendError(mut taken)) = give.send(taken) {
-            taken.finish();
+            taken.finish_dropped();
         }
     }
 }
@@ -414,9 +423,7 @@ fn launch(
         None => program_of(target)?,
     };
     let node = node::program(&program, &user_home()?)?;
-    let protected = protected_list(extra)?;
-    let temp = std::env::temp_dir();
-    outside_denied(&Root::place(&temp)?, &protected, node.as_ref())?;
+    let (protected, temp) = home_place(extra, node.as_ref())?;
     let prepared = prepare_root(&temp)?;
     let mark = crate::ids::new_v4().simple().to_string();
     order.wanted()?;
@@ -466,21 +473,32 @@ fn launch(
     })
 }
 
-/// `refusal`, once all that `guard` holds is torn down, with what that end
-/// left open. A fetch step whose own end was not clean has said so in its
-/// refusal and let go of the home, so nothing is said twice.
+/// `refusal`, once all that `guard` holds is torn down, with why its watchdog
+/// ended it, if it did, and what an end that was not clean left open. A fetch
+/// step whose own end was not clean has said so in its refusal and let go of
+/// the home, so nothing is said twice.
 fn torn_down(guard: &mut Guard, refusal: Refusal) -> Refusal {
-    let ended = guard.finish();
-    if ended.clean {
+    let said = said_of(&guard.finish());
+    if said.is_empty() {
         return refusal;
     }
-    let open = ended.unconfirmed().join("; ");
+    let said = said.join("; ");
     match refusal {
-        Refusal::Step(why) => Refusal::Step(format!("{why}; {open}")),
-        Refusal::Command(why) => Refusal::Command(format!("{why}; {open}")),
+        Refusal::Step(why) => Refusal::Step(format!("{why}; {said}")),
+        Refusal::Command(why) => Refusal::Command(format!("{why}; {said}")),
         // The host's own refusals all come before a home exists.
-        other => Refusal::Step(format!("{other}; {open}")),
+        other => Refusal::Step(format!("{other}; {said}")),
     }
+}
+
+/// Why the watchdog ended a preview, if it did, and what an end that was not
+/// clean left open.
+fn said_of(ended: &Ended) -> Vec<String> {
+    let mut said: Vec<String> = ended.cause.map(ToOwned::to_owned).into_iter().collect();
+    if !ended.clean {
+        said.extend(ended.unconfirmed());
+    }
+    said
 }
 
 /// The helper's three pipes, once it runs leading its own group under the
@@ -616,7 +634,7 @@ fn env(home: &str, node: Option<&node::Node>) -> Result<Vec<(String, String)>, R
 /// escaped process could only be killed by a pid that may be another's by
 /// then. The function's presence decides, never a version number; the text
 /// names the version that is promised.
-fn can_end(available: bool) -> Result<(), Refusal> {
+pub(super) fn can_end(available: bool) -> Result<(), Refusal> {
     if available {
         return Ok(());
     }
@@ -624,6 +642,19 @@ fn can_end(available: bool) -> Result<(), Refusal> {
         "checking that this Mac can end a preview's processes safely (it needs macOS 15 or later)"
             .to_owned(),
     ))
+}
+
+/// What a start protects, with the route's `extra` paths, and the temporary
+/// folder its home goes in; refused where the first cannot be resolved or the
+/// second lies in a place no home may.
+pub(super) fn home_place(
+    extra: &[PathBuf],
+    node: Option<&node::Node>,
+) -> Result<(Vec<String>, PathBuf), Refusal> {
+    let protected = protected_list(extra)?;
+    let temp = std::env::temp_dir();
+    outside_denied(&Root::place(&temp)?, &protected, node)?;
+    Ok((protected, temp))
 }
 
 /// Refuse, by name, a `root` for the homes that lies in any path the profile

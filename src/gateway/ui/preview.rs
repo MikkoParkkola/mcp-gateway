@@ -275,7 +275,7 @@ pub(super) async fn preview_backend(
     let Some(token) = request.confirm else {
         // A command preview is offered only when its plan and the host allow one.
         if let Some((target, _)) = &command
-            && let Err(refusal) = command::admit(target).await
+            && let Err(refusal) = command::admit(target, command::protected(&state)).await
         {
             return command::refused(&refusal);
         }

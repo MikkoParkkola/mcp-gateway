@@ -253,12 +253,12 @@ fn p13_the_probes_plan_holds_the_data_folder_and_the_extra_path() {
     );
 }
 
-/// P8: the probe stays dark. On macOS the gateway's own availability check
-/// still answers that this system has no sandbox in this release, whatever
-/// the new probe would say, until the macOS flip wires it in.
+/// P8: the gateway's own availability check asks the macOS probe. Here the
+/// gateway binary is the test harness, which is no sandbox helper, so the
+/// answer is a refusal that names a step, never "no sandbox here".
 #[cfg(target_os = "macos")]
 #[tokio::test]
-async fn p8_macos_previews_stay_refused_until_the_flip() {
-    let got = crate::preview_sandbox::availability().await;
-    assert_eq!(got, Err(Refusal::Unsupported));
+async fn p8_availability_asks_the_macos_probe() {
+    let got = crate::preview_sandbox::availability(Vec::new()).await;
+    assert!(matches!(got, Err(Refusal::Step(_))), "{got:?}");
 }

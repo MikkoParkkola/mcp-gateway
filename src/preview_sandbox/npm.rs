@@ -5,17 +5,6 @@
 //! what npm installed. Those reads never follow a link and take only regular
 //! files, because on macOS the gateway itself makes them, outside the
 //! sandbox that wrote the files.
-#![cfg_attr(
-    not(any(
-        test,
-        target_os = "linux",
-        all(target_os = "macos", feature = "sandbox-fixtures")
-    )),
-    expect(
-        dead_code,
-        reason = "until the macOS fetch is switched on, only the Linux helper calls these"
-    )
-)]
 
 use std::ffi::OsStr;
 use std::fs::File;
@@ -287,23 +276,6 @@ impl Install {
     }
 }
 
-/// How the run starts the package's bin.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Start<'a> {
-    /// The bin itself; its first line picks the interpreter (Linux).
-    #[cfg_attr(
-        all(target_os = "macos", feature = "sandbox-fixtures", not(test)),
-        expect(dead_code, reason = "only the Linux fetch starts a bin directly")
-    )]
-    Direct,
-    /// `<node> <bin>` with the node the layout check picked (macOS).
-    #[cfg_attr(
-        all(target_os = "linux", not(test)),
-        expect(dead_code, reason = "only the macOS fetch starts a bin by node")
-    )]
-    ByNode(&'a Path),
-}
-
 /// What the run phase runs after a fetch (npm's here; the uv fetch builds
 /// one too).
 #[derive(Debug, PartialEq, Eq)]
@@ -318,6 +290,9 @@ pub(crate) struct Run {
 
 /// The run of `spec`'s bin from `install`, with `server_args` after it.
 ///
+/// With `node`, the run is `<node> <bin>`: macOS names the node its layout
+/// check picked. Without, the bin's first line picks the interpreter (Linux).
+///
 /// # Errors
 ///
 /// What [`Install::bin`] refuses, or a path that is not UTF-8.
@@ -326,17 +301,17 @@ pub(crate) fn run_after(
     spec: &str,
     server_args: &[String],
     node_dir: &str,
-    start: Start<'_>,
+    node: Option<&Path>,
 ) -> Result<Run, Refusal> {
     let text = |path: &Path| {
         path.to_str()
             .map(str::to_owned)
             .ok_or_else(|| Refusal::Step("the package's entry point is not UTF-8".to_owned()))
     };
-    let mut argv = match start {
-        Start::Direct => Vec::new(),
-        Start::ByNode(node) => vec![text(node)?],
-    };
+    let mut argv = Vec::new();
+    if let Some(node) = node {
+        argv.push(text(node)?);
+    }
     argv.push(text(&install.bin(spec)?)?);
     argv.extend(server_args.iter().cloned());
     Ok(Run {

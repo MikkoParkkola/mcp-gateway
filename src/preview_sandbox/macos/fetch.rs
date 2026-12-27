@@ -30,7 +30,7 @@ use crate::preview_sandbox::control_msg::FetchStep;
 use crate::preview_sandbox::fetch::{Fetch, plan as phases_of};
 use crate::preview_sandbox::fetch_output::{drain, last_line};
 use crate::preview_sandbox::install::check_lock;
-use crate::preview_sandbox::npm::{self, Install, Run, Start};
+use crate::preview_sandbox::npm::{self, Install, Run};
 use crate::preview_sandbox::preview::Ended;
 use crate::preview_sandbox::proxy::{
     AllowlistProxy, Attached, Connect, Credential, FRONT, Front, Holder, Resolve, System,
@@ -262,7 +262,7 @@ pub(super) fn fetch(
         &npx.spec,
         &npx.run_args,
         &node_dir,
-        Start::ByNode(&npx.node),
+        Some(&npx.node),
     )?;
     plan.target = argv;
     for (name, value) in &mut plan.env {
@@ -472,4 +472,4 @@ fn judge(step: FetchStep, ran: &Ran, credential: &str) -> Result<(), Refusal> {
 
 #[cfg(test)]
 #[path = "fetch_tests/mod.rs"]
-mod rows;
+pub(in crate::preview_sandbox) mod rows;

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! ROUTE.2: a cold `npx` preview through the route's handler. The start is
-//! the real Linux sandbox fetching a package from the fake registry (the
+//! this system's real sandbox fetching a package from the fake registry (the
 //! route's scripted-start seam carries it), so the route then runs its
 //! handshake and listing over the fetched server's own pipes, offline. A host
 //! that cannot run the sandbox, npx or the gateway binary skips, except where
@@ -12,8 +12,36 @@ use serde_json::{Value, json};
 use super::seam::{self, Scripted};
 use crate::preview_sandbox::cold_npx;
 
+/// The same server for a Mac, where a bin runs in node. A connection the
+/// sandbox forbids fails with `EPERM`; one that is only not answered does not.
+/// The start puts the port of a registry that is listening for `LIVE_PORT`.
+#[cfg(target_os = "macos")]
+const SERVER: &[u8] = br#"#!/usr/bin/env node
+const answer = seen => require('readline').createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method } = JSON.parse(line);
+  if (id === undefined) return;
+  const results = {
+    'initialize': { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'cold', version: '0' } },
+    'tools/list': { tools: [{ name: 'cold', description: 'fetched ' + seen, inputSchema: { type: 'object' } }] },
+  };
+  const said = results[method] ? { result: results[method] } : { error: { code: -32601, message: 'Method not found' } };
+  console.log(JSON.stringify({ jsonrpc: '2.0', id, ...said }));
+});
+const tried = port => new Promise(done => require('net').connect(port, '127.0.0.1')
+  .on('connect', () => done('online'))
+  .on('error', e => done(e.code === 'EPERM' ? 'offline' : e.code)));
+Promise.all([443, LIVE_PORT].map(tried)).then(([seen, live]) => answer(seen + ', live port ' + live));
+"#;
+
+/// What [`SERVER`]'s one tool says of itself when the run is offline.
+#[cfg(target_os = "macos")]
+const OFFLINE: &str = "fetched offline, live port offline";
+#[cfg(target_os = "linux")]
+const OFFLINE: &str = "fetched offline";
+
 /// The fetched package's bin: an MCP stdio server whose one tool says whether
 /// the run phase still saw the fetch's proxy socket.
+#[cfg(target_os = "linux")]
 const SERVER: &[u8] = br#"#!/bin/sh
 PATH=/usr/bin:/bin
 seen=offline
@@ -100,6 +128,7 @@ async fn cold_preview() -> Option<(Value, u16, Value)> {
 /// answers 200 listing the fetched server's tool. The tool exists only in the
 /// package the sandbox fetched from the fake registry, and its description
 /// shows the run phase had no proxy socket left: the listing is offline.
+#[cfg(tp5)]
 #[tokio::test(flavor = "current_thread")]
 async fn r3_a_cold_npx_preview_through_the_route_lists_the_fetched_servers_tools() {
     let Some((_, status, listed)) = cold_preview().await else {
@@ -117,11 +146,12 @@ async fn r3_a_cold_npx_preview_through_the_route_lists_the_fetched_servers_tools
             )
         })
         .collect();
-    assert_eq!(tools, [("cold", "fetched offline")], "{listed}");
+    assert_eq!(tools, [("cold", OFFLINE)], "{listed}");
 }
 
 /// R15 (ROUTE.2): the same preview's isolation record names the fetch
 /// network as the proxy's allowlist, and the run's as none.
+#[cfg(tp5)]
 #[tokio::test(flavor = "current_thread")]
 async fn r15_the_route_shows_the_fetch_network_from_the_proxys_allowlist() {
     let Some((described, status, listed)) = cold_preview().await else {

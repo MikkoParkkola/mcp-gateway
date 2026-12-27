@@ -36,22 +36,6 @@ rl.createInterface({ input: process.stdin }).once('line', line => {
 });
 ";
 
-/// The `npx` files this Mac offers; none where the rows may be skipped.
-fn npxs() -> Vec<PathBuf> {
-    let listed = std::env::var_os("PREVIEW_ROWS_NPX").unwrap_or_default();
-    let named: Vec<PathBuf> = std::env::split_paths(&listed)
-        .filter(|npx| !npx.as_os_str().is_empty())
-        .collect();
-    for npx in &named {
-        assert!(npx.exists(), "PREVIEW_ROWS_NPX: no {}", npx.display());
-    }
-    if named.is_empty() {
-        // Says it was skipped, or fails where the rows are required.
-        let _ = given("PREVIEW_ROWS_NPX");
-    }
-    named
-}
-
 /// `name`, whose bin is node running `code`; `more` adds manifest fields.
 fn package(name: &'static str, code: &str, more: &serde_json::Value) -> Package {
     let mut package = script_package(name, format!("#!/usr/bin/env node\n{code}").as_bytes());
@@ -136,7 +120,7 @@ fn a_cold_fetch_then_an_offline_run_answers_with_each_node() {
             assert_eq!(server["marker"], false, "{server}");
             let control = files.last().copied().unwrap_or_default();
             assert_eq!(server["read"], serde_json::json!([control]), "{server}");
-            assert!(started.preview.end().await, "the end was clean");
+            clean(started.preview).await;
         });
     }
 }
@@ -160,7 +144,7 @@ fn a_published_server_is_fetched_and_answers_offline() {
         let mut started = started.unwrap_or_else(|failed| panic!("{}", failed.refusal));
         let server = server_info(&mut started).await;
         assert!(server["name"].is_string(), "{server}");
-        assert!(started.preview.end().await, "the end was clean");
+        clean(started.preview).await;
     });
 }
 
@@ -231,6 +215,6 @@ fn a_package_that_needs_a_build_fails_at_its_run_unbuilt() {
         assert!(said.contains("Cannot find module './built.js'"), "{said}");
         let status = started.preview.wait().await.expect("its status");
         assert_eq!(status.code(), Some(1), "{said}");
-        assert!(started.preview.end().await, "the end was clean");
+        clean(started.preview).await;
     });
 }
