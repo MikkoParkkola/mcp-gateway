@@ -10,12 +10,17 @@ use rustls::client::danger::ServerCertVerifier as _;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 
-use super::cert_manager::{CaParams, CertGenerator, LeafCertParams, build_tls_config};
+use super::cert_manager::{CaParams, CertGenerator, CertUse, LeafCertParams, build_tls_config};
 use super::config::MtlsConfig;
 
 fn leaf(ca: &super::GeneratedCert, cn: &str, san_dns: &[&str]) -> super::GeneratedCert {
     CertGenerator::issue_leaf(
         &LeafCertParams {
+            cert_use: if cn == "gateway" {
+                CertUse::Server
+            } else {
+                CertUse::Client
+            },
             cn,
             ou: None,
             san_dns: san_dns.iter().map(ToString::to_string).collect(),

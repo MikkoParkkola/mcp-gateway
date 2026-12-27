@@ -68,6 +68,7 @@ fn new_keys_are_p384_and_a_p256_ca_still_issues() {
 
     for ca in [&old_ca, &new_ca] {
         let wanted = LeafCertParams {
+            cert_use: CertUse::Server,
             cn: "leaf",
             ou: None,
             san_dns: vec!["leaf.test".to_owned()],
@@ -108,6 +109,7 @@ fn issue_leaf_server_cert_contains_expected_dns_san() {
     .unwrap();
 
     let params = LeafCertParams {
+        cert_use: CertUse::Server,
         cn: "gateway.company.com",
         ou: None,
         san_dns: vec!["gateway.company.com".to_string()],
@@ -130,6 +132,7 @@ fn issue_leaf_client_cert_with_spiffe_uri() {
     .unwrap();
 
     let params = LeafCertParams {
+        cert_use: CertUse::Client,
         cn: "claude-code-agent",
         ou: Some("engineering"),
         san_dns: vec![],
@@ -149,6 +152,7 @@ fn issue_leaf_fails_with_invalid_ca_key() {
     .unwrap();
 
     let params = LeafCertParams {
+        cert_use: CertUse::Client,
         cn: "agent",
         ou: None,
         san_dns: vec!["agent.local".to_string()],
@@ -338,6 +342,7 @@ fn write_pki_to_dir(dir: &std::path::Path) -> (String, String, String) {
 
     let leaf = CertGenerator::issue_leaf(
         &LeafCertParams {
+            cert_use: CertUse::Server,
             cn: "gateway.test",
             ou: None,
             san_dns: vec!["gateway.test".to_string()],
@@ -515,6 +520,7 @@ fn build_tls_config_fails_with_mismatched_cert_and_key() {
 
     let leaf_a = CertGenerator::issue_leaf(
         &LeafCertParams {
+            cert_use: CertUse::Server,
             cn: "a",
             ou: None,
             san_dns: vec!["a.test".to_string()],
@@ -528,6 +534,7 @@ fn build_tls_config_fails_with_mismatched_cert_and_key() {
 
     let leaf_b = CertGenerator::issue_leaf(
         &LeafCertParams {
+            cert_use: CertUse::Server,
             cn: "b",
             ou: None,
             san_dns: vec!["b.test".to_string()],

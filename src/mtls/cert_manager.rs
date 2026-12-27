@@ -153,9 +153,20 @@ pub struct CaParams<'a> {
     pub validity_days: u32,
 }
 
+/// Which side of a TLS connection a leaf certificate is for.
+#[derive(Debug, Clone, Copy)]
+pub enum CertUse {
+    /// Presented by a listener: extended key usage `serverAuth`.
+    Server,
+    /// Presented by a connecting client: extended key usage `clientAuth`.
+    Client,
+}
+
 /// Parameters for generating a leaf certificate (server or client).
 #[derive(Debug)]
 pub struct LeafCertParams<'a> {
+    /// The side this certificate is for.
+    pub cert_use: CertUse,
     /// Common Name.
     pub cn: &'a str,
     /// Organisational Unit (optional).
@@ -413,6 +424,11 @@ fn validity_to_date(days: u32) -> Result<time::OffsetDateTime> {
 #[cfg(test)]
 #[path = "cert_manager_tests.rs"]
 mod tests;
+
+#[cfg(tp2)]
+#[cfg(test)]
+#[path = "cert_use_tests.rs"]
+mod cert_use_tests;
 
 // Unix-only (W-L1): asserts POSIX mode bits on the written key; Windows uses DACLs (win_acl).
 #[cfg(tp2)]
