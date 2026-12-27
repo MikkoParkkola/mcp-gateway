@@ -190,17 +190,21 @@ fn mask_mixed(run: &str) -> String {
 /// file with its version (`some-long-name-1.1.0.tgz`). An operator needs both
 /// to find the fault. The `.` ends the run, so the name is always the whole
 /// run and a token joined to it stays masked. The ending is asked for, since a
-/// passphrase can look like the rest (`correct-horse-battery-staple-7.1`).
-/// Asked only after a `/`, where npm prints both; elsewhere the run is masked.
+/// passphrase can look like the rest (`correct-horse-battery-staple-7.1`), and
+/// [`token_ends`] must hold after it: `.tgz.more` and `.tgz-more` are no
+/// ending. Asked only after a `/`, where npm prints both; elsewhere the run is
+/// masked.
 fn starts_with_file_name(text: &str) -> bool {
     static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| {
         // invariant: a constant pattern of plain character classes always compiles.
         Regex::new(
-            r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}(?:_[0-9]{2}){2}_[0-9]{3}Z-debug(?:-[0-9]{1,2})?\.log|[a-z]+(?:-[a-z]+)+-[0-9]{1,3}(?:\.[0-9]+){1,3}\.tgz)\b",
+            r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}(?:_[0-9]{2}){2}_[0-9]{3}Z-debug(?:-[0-9]{1,2})?\.log|[a-z]+(?:-[a-z]+)+-[0-9]{1,3}(?:\.[0-9]+){1,3}\.tgz)",
         )
         .expect("valid")
     });
-    FILE_NAME.is_match(text)
+    FILE_NAME
+        .find(text)
+        .is_some_and(|name| token_ends(&text[name.end()..]))
 }
 
 #[cfg(feature = "firewall")]
@@ -454,8 +458,30 @@ mod tests {
             "npm ERR!     /root/.npm/_logs/2022-03-31T11_49_10_091Z-debug-0.log",
             "npm ERR!     /root/.npm/_logs/2022-03-31T11_49_10_091Z-debug.log",
             "get https://registry.npmjs.org/remove-trailing-separator/-/remove-trailing-separator-1.1.0.tgz failed",
+            // The slash is found by its byte, also after letters of two bytes.
+            "/home/käyttäjä/.npm/_logs/2022-03-31T11_49_10_091Z-debug-0.log",
+            // What may follow the ending.
+            r#"open("/root/.npm/_logs/2022-03-31T11_49_10_091Z-debug-0.log")"#,
+            "(see /root/.npm/_logs/2022-03-31T11_49_10_091Z-debug-0.log)",
+            "/-/remove-trailing-separator-1.1.0.tgz: not found",
         ] {
             assert_eq!(one(line), line);
+        }
+    }
+
+    #[test]
+    fn a_file_name_with_more_after_its_ending_is_masked() {
+        for (line, expected) in [
+            (
+                "pkg/remove-trailing-separator-1.1.0.tgz.more",
+                "pkg/[masked].1.0.tgz.more",
+            ),
+            (
+                "logs/2022-03-31T11_49_10_091Z-debug-0.log.more",
+                "logs/[masked].log.more",
+            ),
+        ] {
+            assert_eq!(one(line), expected);
         }
     }
 
@@ -499,14 +525,14 @@ mod tests {
                 "pkg/KEY-remove-trailing-separator-1.1.0.tgz",
                 "pkg/[masked].1.0.tgz",
             ),
-            // Joined to the ending: `.tgzKEY` is no ending, `.tgz-KEY` is one.
+            // Joined to the ending.
             (
                 "pkg/remove-trailing-separator-1.1.0.tgzKEY",
                 "pkg/[masked].1.0.[masked]",
             ),
             (
                 "pkg/remove-trailing-separator-1.1.0.tgz-KEY",
-                "pkg/remove-trailing-separator-1.1.0.[masked]",
+                "pkg/[masked].1.0.[masked]",
             ),
             // No `.log` and no version after it.
             (
