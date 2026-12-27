@@ -188,10 +188,11 @@ fn init_ca_defaults_give_the_documented_name_and_validity() {
         assert_eq!(cert.subject().to_string(), "CN=MCP Gateway Root CA");
         assert_eq!(cert.issuer().to_string(), cert.subject().to_string());
         assert!(cert.validity().is_valid(), "usable at once");
-        // The end is a date, so it lies up to a day before the exact second.
+        // The end is a date, so it lies less than a day before the exact
+        // second; a whole day before it is one day too few.
         let end = cert.validity().not_after.timestamp();
         assert!(
-            (before + VALID_FOR - DAY..=after + VALID_FOR).contains(&end),
+            (before + VALID_FOR - DAY + 1..=after + VALID_FOR).contains(&end),
             "ends at {end}, made between {before} and {after}"
         );
     });

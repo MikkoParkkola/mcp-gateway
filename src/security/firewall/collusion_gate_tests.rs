@@ -659,6 +659,7 @@ fn a_reported_relay_increments_the_metric() {
         (CollusionAction::Block, "block"),
     ] {
         let (fw, _dir) = observing(|c| c.action = action);
+        let fw = fw.keeping_every_kgram();
         delivered(&fw, "alice");
         let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
         let _ = telemetry_metrics::with_local_recorder(&recorder, || {

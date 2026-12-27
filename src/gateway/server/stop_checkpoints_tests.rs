@@ -236,7 +236,12 @@ async fn the_drain_waits_its_window_for_a_request_that_never_ends() {
         let _request = gate.acquire().await.expect("the gate is open");
         let start = Instant::now();
         let window = drain_window(&budget, start);
-        super::super::Gateway::drain_inflight(&gate, window).await;
+        // Without this bound, a drain that set no deadline would leave the
+        // paused clock no timer to move to, and the row would hang.
+        let drain = super::super::Gateway::drain_inflight(&gate, window);
+        tokio::time::timeout(crate::test_wait::HANG_BOUND, drain)
+            .await
+            .expect("the drain has a deadline");
         assert_eq!(start.elapsed(), waits, "a drain begun {late:?} in");
     }
 }

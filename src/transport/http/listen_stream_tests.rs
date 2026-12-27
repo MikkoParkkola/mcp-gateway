@@ -54,8 +54,10 @@ async fn closing_the_transport_closes_the_listens_connection() {
     let _notes = opened.expect("opened");
     assert!(!backend.is_finished(), "premise: the listen is held open");
 
-    crate::transport::Transport::close(&*transport)
+    let close = crate::transport::Transport::close(&*transport);
+    tokio::time::timeout(crate::test_wait::HANG_BOUND, close)
         .await
+        .expect("the close returns")
         .expect("close");
     tokio::time::timeout(crate::test_wait::HANG_BOUND, backend)
         .await
