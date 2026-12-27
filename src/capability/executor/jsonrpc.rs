@@ -216,10 +216,10 @@ impl ProtocolExecutor for JsonRpcExecutor<'_> {
             return Err(status_error(response, "JSON-RPC endpoint").await);
         }
 
-        let response_body: Value = response
-            .json()
-            .await
-            .map_err(|e| Error::Protocol(format!("Failed to parse JSON-RPC response: {e}")))?;
+        let response_body: Value = response.json().await.map_err(|e| {
+            let e = super::client::redact_url(e);
+            Error::Protocol(format!("Failed to parse JSON-RPC response: {e}"))
+        })?;
 
         Self::parse_response(response_body)
     }

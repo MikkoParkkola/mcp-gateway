@@ -266,10 +266,10 @@ impl ProtocolExecutor for GraphqlExecutor<'_> {
             return Err(status_error(response, "GraphQL endpoint").await);
         }
 
-        let response_body: Value = response
-            .json()
-            .await
-            .map_err(|e| Error::Protocol(format!("Failed to parse GraphQL response: {e}")))?;
+        let response_body: Value = response.json().await.map_err(|e| {
+            let e = super::client::redact_url(e);
+            Error::Protocol(format!("Failed to parse GraphQL response: {e}"))
+        })?;
 
         Self::parse_response(response_body, graphql_config.response_path.as_deref())
     }
