@@ -146,8 +146,8 @@ docker run --user root --stop-timeout 31 -e EXTRA_APT_PACKAGES="iproute2 net-too
 ```
 
 Installing needs root, so the container runs as root and the entrypoint drops to
-the gateway user before exec'ing it; run as the image's own user the variable
-does nothing. The install is non-interactive and bounded at five minutes, and an
+the gateway user before exec'ing it. Run as the image's own user, it says on
+stderr that the packages were not installed and starts without them. The install is non-interactive and bounded at five minutes, and an
 update or install that fails, or that outlives the bound, stops the container
 instead of starting without the packages it was told to carry. The variable takes
 package names only, optionally pinned (`name=version`). A word that starts with `-`
