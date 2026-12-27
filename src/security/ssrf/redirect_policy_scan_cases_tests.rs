@@ -22,8 +22,8 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
     (
         "delegation",
         "src/key_server/oidc_jwks_cache.rs",
-        "with_remote_proxy",
-        "the loopback client's redirect closure errors on every hop; the remote client in the same fn uses remote_redirect_policy, which calls hop_budget_spent",
+        "loopback_client",
+        "its redirect closure errors on every hop",
     ),
     (
         "implicit-policy",
@@ -69,7 +69,8 @@ fn personal_accounts_build_is_only_handed_the_strict_builder() {
         (p.path.segments.last()?.ident == name).then_some(call.args.len())
     }
     fn hands_strict(expr: &syn::Expr) -> bool {
-        called(expr, "strict_builder") == Some(0)
+        // `strict_builder(tls)?`: which roots it trusts is the caller's.
+        matches!(expr, syn::Expr::Try(t) if called(&t.expr, "strict_builder") == Some(1))
             || (called(expr, "configure") == Some(1)
                 && matches!(expr, syn::Expr::Call(c) if hands_strict(&c.args[0])))
     }
@@ -89,7 +90,7 @@ fn personal_accounts_build_is_only_handed_the_strict_builder() {
         "a Self::build caller is handed another builder: {real:?}"
     );
     // The pin can fail: a caller handing a loose builder is caught.
-    let planted = "impl P { fn a() { Self::build(strict_builder()) } fn b() { Self::build(Client::builder()) } }";
+    let planted = "impl P { fn a() { Self::build(strict_builder(tls)?) } fn b() { Self::build(client_builder(tls)?) } }";
     assert_eq!(callers(planted), [true, false]);
 }
 
@@ -139,6 +140,41 @@ fn a_client_under_any_test_or_x_is_still_scanned() {
     for gate in ["test", "all(test, unix)", "all(unix, test)"] {
         check_clean(gate, &format!("#[cfg({gate})]\n{client}"));
         check_clean(gate, &format!("#[cfg({gate})]\nmod m {{ {client} }}"));
+    }
+}
+
+/// A factory that returns a `Result` starts a chain like any other, however
+/// the caller unwraps it.
+#[test]
+fn a_fallible_factory_is_followed_through_every_unwrap() {
+    let factory = "fn shared(t: Tls) -> Result<reqwest::ClientBuilder, Error> { made(t) }";
+    for (name, call) in [
+        ("question-mark", "shared(t)?POLICY.build()"),
+        ("expect", "shared(t).expect(\"tls\")POLICY.build()"),
+        (
+            "map-err",
+            "shared(t).map_err(|e| no(e))?.timeout(d)POLICY.build()",
+        ),
+        ("let", "{ let b = shared(t)?POLICY; b.build() }"),
+        (
+            "let-else",
+            "{ let Ok(b) = shared(t) else { return }; bPOLICY.build() }",
+        ),
+        ("closure", "shared(t).and_then(|b| bPOLICY.build())"),
+        (
+            "match",
+            "match shared(t) { Ok(b) => bPOLICY.build(), Err(e) => no(e) }",
+        ),
+        ("if-let", "if let Ok(b) = shared(t) { bPOLICY.build() }"),
+        ("nested-factory", "wrapped(t)?POLICY.build()"),
+    ] {
+        let wrapped = "fn wrapped(t: Tls) -> Result<reqwest::ClientBuilder, Error> { Ok(shared(t)?.no_proxy()) }";
+        let source = |policy: &str| {
+            let call = call.replace("POLICY", policy);
+            format!("{factory} {wrapped} fn f() {{ {call}; }}")
+        };
+        check_reported(name, &source(""));
+        check_clean(name, &source(".redirect(Policy::none())"));
     }
 }
 

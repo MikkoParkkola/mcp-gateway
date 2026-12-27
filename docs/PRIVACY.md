@@ -35,7 +35,8 @@ Through a proxy you set (`capabilities.egress_proxy` for capabilities,
 client-constructor names (HTTP, WebSocket, TCP, UDP) in product code, counts
 them per source file and per kind, once per line, and fails when a count
 changes until `scripts/dev/outbound-sites.tsv` is updated. It also fails when a
-listed file is not named on this page.
+listed file is not named on this page, or when product code starts an HTTP
+client anywhere but in `src/outgoing_tls.rs`.
 
 It is a tripwire, not a proof. It does not see a constructor spelled another
 way, one site replaced by another of the same kind in the same file, a new
@@ -160,6 +161,9 @@ too.
 | `src/commands/doctor/npm_pin.rs` | you run `doctor`; on by default, off with `--no-registry-check` or `security.posture: hardened` (`src/commands/doctor/npm_pin.rs`) | `registry.npmjs.org`, one request per npx package an enabled stdio backend pins. The request path is the package name; the pinned version is compared locally, not sent. The User-Agent is `mcp-gateway-doctor`. An `HTTPS_PROXY` you set is used |
 | `src/commands/doctor.rs`, `src/commands/doctor/ws_reach.rs` | you run `doctor` | your configured HTTP and WebSocket backends |
 | `src/commands/doctor/health.rs`, `src/commands/stats.rs`, `src/commands/dashboard_link_admin.rs`, `src/commands/api.rs`, `src/commands/config_export/mod.rs` | you run `doctor`, `stats`, `dashboard-link`, `api`, `events dead-letters` or `config export` | the gateway your config names, normally this machine's; `stats`, `api` and `events dead-letters` take `--url` to point at another |
+
+`src/outgoing_tls.rs` starts each HTTP client above and sets how it checks a
+server's certificate; it sends nothing itself.
 
 `cap install --from-github` fetches from `raw.githubusercontent.com/<repo>`
 only when you run it (`src/registry/mod.rs`, `src/commands/cap.rs`).
