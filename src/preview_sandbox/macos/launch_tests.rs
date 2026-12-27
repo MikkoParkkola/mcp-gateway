@@ -16,6 +16,7 @@ use tokio::io::AsyncBufReadExt as _;
 use super::super::MARK;
 use super::super::home_image::real_tool_rows;
 use super::*;
+use crate::transport::procargs::{Ident, Killed, Listed, Mark};
 
 /// A guard holding a fresh home image under its own root, and `sh` leading
 /// its own group with one background child, both carrying the marker.
@@ -255,6 +256,49 @@ const OTHERS_LEFT: &str = "other processes may be left";
 const NOBODY_KNOWN: &str = "it is not known which processes are left";
 const HOME_OPEN: &str = "the cleanup of its home image was not confirmed. \
     Restart the gateway; its next preview tries to clear it.";
+
+/// A busy host's process table: in every pass, one pid is gone before its
+/// read. Its clock moves only when the scan waits.
+#[derive(Default)]
+struct Churn(Duration);
+
+impl scan::Table for Churn {
+    fn listing(&mut self) -> Option<Listed> {
+        Some(Listed::Whole(vec![77]))
+    }
+    fn identity(&mut self, _: u32) -> Ident {
+        Ident::Gone
+    }
+    fn marked(&mut self, _: u32) -> Mark {
+        Mark::Unreadable
+    }
+    fn kill(&mut self, _: u32, _: u32) -> Killed {
+        Killed::NoSuchIdentity
+    }
+    fn now(&mut self) -> Duration {
+        self.0
+    }
+    fn idle(&mut self, pause: Duration) {
+        self.0 += pause;
+    }
+}
+
+/// Kills "a stranger is named as a process of the preview": a scan kept from
+/// settling by other programs' short processes leaves the end open, and its
+/// words name the preview's own group and nobody else.
+#[test]
+fn an_end_kept_open_by_strangers_names_none_of_them() {
+    let _serial = real_tool_rows();
+    let (_runtime, mut rig) = rig_on(Held::Watchdog);
+    rig.guard.scanner = |_, kill, who| scan::scan(&mut Churn::default(), kill, who);
+    let ended = rig.guard.finish();
+    let child_gone = gone_soon(rig.child);
+    detach_kept(&mut rig);
+    let group = format!("process group {} killed", rig.leader);
+    let want = [group.as_str(), NOBODY_KNOWN, HOME_OPEN];
+    assert_eq!(ended.unconfirmed(), want);
+    assert!(child_gone, "cleanup: the group is ended");
+}
 
 /// Kills "an early and a late reader disagree": what the end told before its
 /// detach is replaced once the detach is done.

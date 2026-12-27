@@ -44,16 +44,73 @@ fn as_pid(pid: u32) -> rustix::process::Pid {
     rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()).unwrap()
 }
 
-/// `pid` and `home` both gone within `within`.
-async fn gone(pids: &[u32], home: &Path, within: Duration) -> bool {
+/// `pids`, and `home` if one is given, all gone within `within`.
+async fn gone(pids: &[u32], home: Option<&Path>, within: Duration) -> bool {
     let until = tokio::time::Instant::now() + within;
     while tokio::time::Instant::now() < until {
-        if !home.exists() && !pids.iter().any(|&pid| exists(pid)) {
+        if !home.is_some_and(Path::exists) && !pids.iter().any(|&pid| exists(pid)) {
             return true;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     false
+}
+
+/// How often a row may meet an end that is not confirmed.
+const TRIES: usize = 3;
+
+/// End the preview `run` started and, with it, the `children` it names. On a
+/// busy Mac the escapee scan may reach its limit unsettled (ADR-027): that end
+/// is not confirmed and keeps its home by design, so the row runs again, and
+/// [`TRIES`] such ends fail it. No process may outlive any end, confirmed or
+/// not, and no home a confirmed one.
+async fn ends_leaving_nothing(run: &impl AsyncFn() -> (Started, Vec<u32>)) {
+    // The end answers only yes or no here; the library's own warnings say
+    // which part of it was not clean.
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .try_init();
+    let mut unconfirmed = Vec::new();
+    for attempt in 1..=TRIES {
+        let (started, children) = run().await;
+        let leader = started.preview.id().expect("the leader ran");
+        let writable = &started.isolation.writable;
+        let home = writable
+            .iter()
+            .find(|path| path.contains("/mcp-gateway-previews/"))
+            .map(PathBuf::from)
+            .expect("the report names the home");
+        let clean = started.preview.end().await;
+        let seen = || {
+            let end = if clean { "confirmed" } else { "not confirmed" };
+            let children: Vec<String> = children
+                .iter()
+                .map(|&pid| format!("child {pid} exists={}", exists(pid)))
+                .collect();
+            format!(
+                "end {end} (try {attempt} of {TRIES}): leader {leader} exists={}, [{}], home {} \
+                 exists={}; the WARN lines name the reason",
+                exists(leader),
+                children.join(", "),
+                home.display(),
+                home.exists()
+            )
+        };
+        assert!(!exists(leader), "the leader is not reaped: {}", seen());
+        // A killed child is launchd's to reap: it may linger a moment.
+        let due = clean.then_some(home.as_path());
+        assert!(
+            gone(&children, due, Duration::from_secs(10)).await,
+            "the end left something behind: {}",
+            seen()
+        );
+        if clean {
+            return;
+        }
+        unconfirmed.push(seen());
+    }
+    panic!("no end was confirmed:\n{}", unconfirmed.join("\n"));
 }
 
 /// The script every row runs: it prints its home and a background child's
@@ -90,38 +147,35 @@ async fn first_line(started: &mut Started) -> (PathBuf, u32) {
 #[tokio::test]
 async fn a_system_tool_runs_in_its_home_and_its_end_leaves_nothing() {
     require_private_home!();
-    let mut started = start("/bin/sh", &["-c", SCRIPT]).await;
-    let (home, child) = first_line(&mut started).await;
-    let leader = started.preview.id().expect("the leader runs");
-    assert!(home.exists(), "the home is mounted: {}", home.display());
-    assert_eq!(started.isolation.os, "macos");
-    assert!(
-        started
-            .isolation
-            .writable
-            .iter()
-            .any(|w| Path::new(w) == home),
-        "the report names the home writable: {:?}",
-        started.isolation.writable
-    );
-    started.stdin.write_all(b"echoed\n").await.unwrap();
-    let mut lines = BufReader::new(&mut started.stdout).lines();
-    let echoed = tokio::time::timeout(Duration::from_secs(20), lines.next_line())
-        .await
-        .expect("the echo came within 20 s")
-        .unwrap();
-    assert_eq!(echoed.as_deref(), Some("echoed"));
-    assert!(
-        started.preview.try_wait().unwrap().is_none(),
-        "still running"
-    );
-    assert!(started.preview.end().await, "the end was clean");
-    assert!(!exists(leader), "the leader is reaped");
-    // The killed child is launchd's to reap: it may linger a moment.
-    assert!(
-        gone(&[child], &home, Duration::from_secs(10)).await,
-        "the group's child is gone and the home removed"
-    );
+    ends_leaving_nothing(&async || {
+        let mut started = start("/bin/sh", &["-c", SCRIPT]).await;
+        let (home, child) = first_line(&mut started).await;
+        assert!(home.exists(), "the home is mounted: {}", home.display());
+        assert_eq!(started.isolation.os, "macos");
+        assert!(
+            started
+                .isolation
+                .writable
+                .iter()
+                .any(|w| Path::new(w) == home),
+            "the report names the home writable: {:?}",
+            started.isolation.writable
+        );
+        started.stdin.write_all(b"echoed\n").await.unwrap();
+        let mut lines = BufReader::new(&mut started.stdout).lines();
+        let echoed = tokio::time::timeout(Duration::from_secs(20), lines.next_line())
+            .await
+            .expect("the echo came within 20 s")
+            .unwrap();
+        drop(lines);
+        assert_eq!(echoed.as_deref(), Some("echoed"));
+        assert!(
+            started.preview.try_wait().unwrap().is_none(),
+            "still running"
+        );
+        (started, vec![child])
+    })
+    .await;
 }
 
 /// A preview whose leader exited is seen exited, with its status, before
@@ -129,21 +183,22 @@ async fn a_system_tool_runs_in_its_home_and_its_end_leaves_nothing() {
 #[tokio::test]
 async fn an_exited_preview_is_seen_exited_before_its_end_reaps_it() {
     require_private_home!();
-    let mut started = start("/bin/sh", &["-c", "exit 3"]).await;
-    let leader = started.preview.id().expect("the leader ran");
-    let status = tokio::time::timeout(Duration::from_secs(20), started.preview.wait())
-        .await
-        .expect("it exited within 20 s")
-        .unwrap();
-    if status.code() != Some(3) {
-        let stderr = stderr_of(&mut started).await;
-        panic!("exit {:?}; stderr: {stderr}", status.code());
-    }
-    // Read again: a status read that reaped would have nothing left to read.
-    let again = started.preview.try_wait().unwrap();
-    assert_eq!(again.and_then(|s| s.code()), Some(3), "still waitable");
-    assert!(started.preview.end().await, "the end was clean");
-    assert!(!exists(leader), "reaped by the end");
+    ends_leaving_nothing(&async || {
+        let mut started = start("/bin/sh", &["-c", "exit 3"]).await;
+        let status = tokio::time::timeout(Duration::from_secs(20), started.preview.wait())
+            .await
+            .expect("it exited within 20 s")
+            .unwrap();
+        if status.code() != Some(3) {
+            let stderr = stderr_of(&mut started).await;
+            panic!("exit {:?}; stderr: {stderr}", status.code());
+        }
+        // Read again: a status read that reaped would have nothing left to read.
+        let again = started.preview.try_wait().unwrap();
+        assert_eq!(again.and_then(|s| s.code()), Some(3), "still waitable");
+        (started, Vec::new())
+    })
+    .await;
 }
 
 /// Kills "the status read reaps the leader": a target that exits and leaves
@@ -154,32 +209,30 @@ async fn an_exited_preview_is_seen_exited_before_its_end_reaps_it() {
 async fn an_exited_leader_stays_unreaped_so_its_end_still_ends_its_group() {
     require_private_home!();
     let script = r#"sleep 300 & echo "$HOME $!"; exit 3"#;
-    let mut started = start("/bin/sh", &["-c", script]).await;
-    let (home, child) = first_line(&mut started).await;
-    let leader = started.preview.id().expect("the leader ran");
-    let status = tokio::time::timeout(Duration::from_secs(20), started.preview.wait())
-        .await
-        .expect("it exited within 20 s")
-        .unwrap();
-    assert_eq!(status.code(), Some(3));
-    assert!(exists(child), "the child outlived its leader");
-    assert_eq!(
-        rustix::process::getpgid(Some(as_pid(child))),
-        Ok(as_pid(leader)),
-        "the child is still in the exited leader's group"
-    );
-    let again = started.preview.try_wait().unwrap();
-    assert_eq!(
-        again.and_then(|s| s.code()),
-        Some(3),
-        "the leader is unreaped"
-    );
-    assert!(started.preview.end().await, "the end was clean");
-    // The killed child is launchd's to reap now: it may linger a moment.
-    assert!(
-        gone(&[child], &home, Duration::from_secs(10)).await,
-        "the end ended the child and removed the home"
-    );
+    ends_leaving_nothing(&async || {
+        let mut started = start("/bin/sh", &["-c", script]).await;
+        let (_, child) = first_line(&mut started).await;
+        let leader = started.preview.id().expect("the leader ran");
+        let status = tokio::time::timeout(Duration::from_secs(20), started.preview.wait())
+            .await
+            .expect("it exited within 20 s")
+            .unwrap();
+        assert_eq!(status.code(), Some(3));
+        assert!(exists(child), "the child outlived its leader");
+        assert_eq!(
+            rustix::process::getpgid(Some(as_pid(child))),
+            Ok(as_pid(leader)),
+            "the child is still in the exited leader's group"
+        );
+        let again = started.preview.try_wait().unwrap();
+        assert_eq!(
+            again.and_then(|s| s.code()),
+            Some(3),
+            "the leader is unreaped"
+        );
+        (started, vec![child])
+    })
+    .await;
 }
 
 /// A real node starts a detached child, which leaves the preview's group and
@@ -192,28 +245,21 @@ async fn a_descendant_that_left_the_session_is_ended_with_the_preview() {
         super::required::skip_or_fail("a node installed with Homebrew");
         return;
     };
-    // The end answers only yes or no here; the library's own warnings say
-    // which part of it was not clean.
-    let _ = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
-        .with_ansi(false)
-        .try_init();
     let script = "const child = require('child_process').spawn('/bin/sleep', ['300'], \
                   { detached: true, stdio: 'ignore' }); \
                   console.log(process.env.HOME + ' ' + child.pid); process.stdin.resume();";
-    let mut started = start(node.to_str().unwrap(), &["-e", script]).await;
-    let (home, escapee) = first_line(&mut started).await;
-    assert!(exists(escapee), "premise: the escapee runs");
-    assert_eq!(
-        rustix::process::getsid(Some(as_pid(escapee))),
-        Ok(as_pid(escapee)),
-        "premise: the escapee leads a session of its own"
-    );
-    assert!(started.preview.end().await, "the end was clean");
-    assert!(
-        gone(&[escapee], &home, Duration::from_secs(10)).await,
-        "the escapee is ended and the home removed"
-    );
+    ends_leaving_nothing(&async || {
+        let mut started = start(node.to_str().unwrap(), &["-e", script]).await;
+        let (_, escapee) = first_line(&mut started).await;
+        assert!(exists(escapee), "premise: the escapee runs");
+        assert_eq!(
+            rustix::process::getsid(Some(as_pid(escapee))),
+            Ok(as_pid(escapee)),
+            "premise: the escapee leads a session of its own"
+        );
+        (started, vec![escapee])
+    })
+    .await;
 }
 
 /// A dropped preview is torn down on a thread of its own, never on the one
@@ -231,7 +277,7 @@ async fn a_dropped_preview_is_torn_down_off_the_runtime() {
     // A busy Mac can take long to let go of the disk image; the wait ends as
     // soon as all is gone.
     assert!(
-        gone(&[leader, child], &home, Duration::from_secs(120)).await,
+        gone(&[leader, child], Some(&home), Duration::from_secs(120)).await,
         "the dropped preview's group and home are gone"
     );
 }
@@ -372,22 +418,25 @@ async fn a_fake_nvm_node_answers_an_mcp_request_on_the_launchs_stdin() {
     let home = std::env::var_os("MCP_GATEWAY_TEST_HOME_DIR").expect("the private home");
     let home = std::fs::canonicalize(home).expect("canonical");
     let node = fake_nvm_node(&home);
-    let mut started = start(node.to_str().unwrap(), &["server.js"]).await;
     let request = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"row","version":"1"}}}"#;
-    started.stdin.write_all(request).await.unwrap();
-    started.stdin.write_all(b"\n").await.unwrap();
-    let mut lines = BufReader::new(&mut started.stdout).lines();
-    let answer = tokio::time::timeout(Duration::from_secs(20), lines.next_line())
-        .await
-        .expect("the fake node answered within 20 s")
-        .expect("read the answer");
-    drop(lines);
-    let Some(answer) = answer else {
-        panic!("no answer line; stderr: {}", stderr_of(&mut started).await);
-    };
-    assert!(
-        answer.contains(r#""id":1"#) && answer.contains(r#""result""#),
-        "{answer}"
-    );
-    assert!(started.preview.end().await, "the end was clean");
+    ends_leaving_nothing(&async || {
+        let mut started = start(node.to_str().unwrap(), &["server.js"]).await;
+        started.stdin.write_all(request).await.unwrap();
+        started.stdin.write_all(b"\n").await.unwrap();
+        let mut lines = BufReader::new(&mut started.stdout).lines();
+        let answer = tokio::time::timeout(Duration::from_secs(20), lines.next_line())
+            .await
+            .expect("the fake node answered within 20 s")
+            .expect("read the answer");
+        drop(lines);
+        let Some(answer) = answer else {
+            panic!("no answer line; stderr: {}", stderr_of(&mut started).await);
+        };
+        assert!(
+            answer.contains(r#""id":1"#) && answer.contains(r#""result""#),
+            "{answer}"
+        );
+        (started, Vec::new())
+    })
+    .await;
 }

@@ -279,14 +279,14 @@ fn an_unreadable_marker_costs_a_pass() {
     costs_one_pass(unreadable);
 }
 
+/// Kills "a process that may be a stranger's is named as the preview's": a
+/// marker nobody could read ends the scan unclean and names no pid.
 #[test]
-fn what_never_resolves_ends_unclean_at_the_deadline() {
-    let mut unreadable = live(ROOT + 1, Mark::Unreadable);
-    unreadable.marks = VecDeque::from([Mark::Unreadable]);
-    let mut table = fake(&[(11, unreadable)]);
+fn what_never_resolves_ends_unclean_at_the_deadline_and_names_nobody() {
+    let mut table = fake(&[(11, live(ROOT + 1, Mark::Unreadable))]);
     let found = run(&mut table);
     assert!(!found.clean);
-    assert_eq!(found.reported, vec![11]);
+    assert!(found.reported.is_empty(), "{found:?}");
     assert_eq!(table.now(), DEADLINE);
 }
 
