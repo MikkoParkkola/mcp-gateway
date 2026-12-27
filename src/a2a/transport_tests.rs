@@ -11,8 +11,77 @@ use serde_json::{Value, json};
 
 use crate::a2a::delegation::PARKED_TTL;
 use crate::a2a::test_agent::{scripted_agent, started};
+use crate::gateway::input_bridge::{
+    BackendInvoker, BridgeBounds, BridgeError, BridgeObserver, BridgeRecord, ClientChannel,
+    DeliveryError, InputBridge, OpenChallengeGate,
+};
 
 use super::*;
+
+/// The person behind an older client says no. As the agent's side it fails the
+/// row: a refusal ends the call, so nothing may be sent on.
+struct SaysNo;
+
+#[async_trait::async_trait]
+impl ClientChannel for SaysNo {
+    async fn send_request(
+        &self,
+        _session: &str,
+        _id: &str,
+        _method: &str,
+        _params: Option<Value>,
+    ) -> std::result::Result<Value, DeliveryError> {
+        Ok(json!({"result": {"action": "decline"}}))
+    }
+}
+
+#[async_trait::async_trait]
+impl BackendInvoker for SaysNo {
+    async fn invoke(&self, sent: Value) -> std::result::Result<Value, BridgeError> {
+        panic!("a refusal was sent on: {sent}")
+    }
+}
+
+impl BridgeObserver for SaysNo {
+    fn record(&self, _round: BridgeRecord) {}
+}
+
+/// A refusal through the bridge leaves the agent's task to the sweep, which
+/// must still find and end it.
+#[tokio::test]
+async fn an_older_clients_decline_still_cancels_the_agents_task() {
+    let (agent, ended) = asking_agent().await;
+    let link = started(&agent).await;
+    let call = json!({"name": TOOL_NAME, "arguments": {"message": "book it"}});
+    let interim = link.request("tools/call", Some(call)).await.unwrap();
+    let interim = interim.result.expect("an interim result");
+    let question = crate::protocol::mrtr::InputRequired::from_result(&interim).expect("a question");
+    let forms = crate::protocol::meta::Declared::from_handshake(Some(&json!({"elicitation": {}})));
+
+    let bridge = InputBridge {
+        channel: &SaysNo,
+        gate: &OpenChallengeGate,
+        backend: &SaysNo,
+        observer: &SaysNo,
+        bounds: BridgeBounds::DEFAULT,
+    };
+    let refusal = bridge.run("older-session", forms, None, &question).await;
+    let declined = matches!(
+        &refusal,
+        Err(BridgeError::Delivery { error: DeliveryError::Declined { action }, .. })
+            if action == "decline"
+    );
+    assert!(declined, "{refusal:?}");
+
+    link.sweep(std::time::Instant::now() + PARKED_TTL);
+    for _ in 0..250 {
+        if !ended.lock().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(*ended.lock(), ["asked-1"], "the agent's task goes on");
+}
 
 /// An agent whose card is served and counted, and whose RPC never answers.
 /// `reached` is notified when a `SendMessage` arrives.
