@@ -8,8 +8,8 @@
 //! the rules on it as it is.
 
 use super::{
-    API_KEY_RULE, AWSSK, JsonText, QUOTED_NAME, Redactor, Site, awssk, merge_spans, overlapping_by,
-    rename_keys, replace_spans,
+    API_KEY_RULE, AWSSK, JsonText, QUOTED_NAME, Redactor, Site, XML_NAME, awssk, merge_spans,
+    overlapping_by, rename_keys, replace_spans,
 };
 use crate::security::firewall::Finding;
 use crate::security::firewall::json_literal::{self, decoded, escape_at};
@@ -19,7 +19,7 @@ use crate::security::firewall::json_literal::{self, decoded, escape_at};
 const DEPTH: usize = 3;
 
 /// The rules read in decoded text.
-pub(super) const RULES: [usize; 3] = [API_KEY_RULE, AWSSK, QUOTED_NAME];
+pub(super) const RULES: [usize; 4] = [API_KEY_RULE, AWSSK, QUOTED_NAME, XML_NAME];
 
 /// The generic API-key rule with the name itself in quotes, the value in a
 /// group. A rule apart from it: on a document's raw text it would match every
@@ -35,6 +35,29 @@ pub(super) const NAME_PATTERN: &str = concat!(
 
 /// The description of [`NAME_PATTERN`].
 pub(super) const NAME_DESCRIPTION: &str = "Generic API Key with a quoted name";
+
+/// The generic API-key rule as an XML element: a name that may have more in
+/// front, attributes, and the value alone or in CDATA. A tag never runs past
+/// the next `<` or `>`, so one that does not close is not read again from
+/// every tag before it. [`Redactor::xml_name_spans`] compares the two names.
+/// Apart from [`NAME_PATTERN`], or a tag could hide a key in its attributes.
+pub(super) const XML_PATTERN: &str = concat!(
+    r"(?i)<(?P<open>[^\s<>/]*(?:",
+    api_key_names!(),
+    r"))(?:\s[^<>]*)?>\s*(?:(?P<bare>",
+    api_key_value!(),
+    r")|<!\[CDATA\[\s*(?P<cdata>",
+    api_key_value!(),
+    r")\s*\]\]>)\s*</(?P<close>[^\s<>/]*(?:",
+    api_key_names!(),
+    r"))\s*>"
+);
+
+/// The description of [`XML_PATTERN`].
+pub(super) const XML_DESCRIPTION: &str = "Generic API Key in an XML tag";
+
+/// What every element [`XML_PATTERN`] matches holds.
+const CLOSE_TAG: &str = "</";
 
 /// One match, in bytes of the text it is read from.
 struct Hit {
@@ -76,9 +99,10 @@ impl Redactor {
         findings: &mut Vec<Finding>,
     ) -> Option<String> {
         // A literal holds `"` only behind a backslash, so with neither that nor
-        // a single quote it has no quoted name, and the walk ran the other
-        // rules. Most documents end here, their literals not walked again.
-        if !text.contains('\\') && !text.contains('\'') {
+        // a single quote it has no quoted name, and with no close tag no XML
+        // element. The walk ran the other rules. Most documents end here, their
+        // literals not walked again.
+        if !text.contains(['\\', '\'']) && !text.contains(CLOSE_TAG) {
             return None;
         }
         let (mut ranges, mut rules, mut in_key) = (Vec::new(), Vec::new(), false);
@@ -86,10 +110,15 @@ impl Redactor {
             let content = &text[lit.start()..lit.end()];
             let hits = if content.contains('\\') {
                 self.quoted_hits(content, DEPTH)
-            } else if content.contains('\'') {
-                self.hits(&[QUOTED_NAME], content)
             } else {
-                continue;
+                let mut hits = Vec::new();
+                if content.contains('\'') {
+                    hits.extend(self.hits(&[QUOTED_NAME], content));
+                }
+                if content.contains(CLOSE_TAG) {
+                    hits.extend(self.hits(&[XML_NAME], content));
+                }
+                hits
             };
             if hits.is_empty()
                 || (!lit.key && decoded(text, &lit).is_some_and(|value| exempt(&value)))
@@ -180,9 +209,7 @@ impl Redactor {
         hits
     }
 
-    /// The values [`NAME_PATTERN`] labels in `text`, without those the AWS
-    /// rule takes: `aws_secret_key` is a name of both, and one secret is
-    /// reported once.
+    /// The values [`NAME_PATTERN`] labels in `text`.
     pub(super) fn quoted_name_spans(&self, text: &str) -> Vec<(usize, usize)> {
         let mut found = Vec::new();
         overlapping_by(text, |at| {
@@ -191,6 +218,30 @@ impl Redactor {
             found.push((value.start(), value.end()));
             Some((whole.start(), whole.end()))
         });
+        self.without_aws(text, found)
+    }
+
+    /// The values [`XML_PATTERN`] labels in `text`: the same name in both
+    /// tags, ASCII case aside. A pair that differs keeps its value, and the
+    /// search goes on after it.
+    pub(super) fn xml_name_spans(&self, text: &str) -> Vec<(usize, usize)> {
+        let mut found = Vec::new();
+        overlapping_by(text, |at| {
+            let caps = self.regexes[XML_NAME].captures_at(text, at)?;
+            let whole = caps.get(0)?;
+            let (open, close) = (caps.name("open")?, caps.name("close")?);
+            let value = caps.name("bare").or_else(|| caps.name("cdata"))?;
+            if open.as_str().eq_ignore_ascii_case(close.as_str()) {
+                found.push((value.start(), value.end()));
+            }
+            Some((whole.start(), whole.end()))
+        });
+        self.without_aws(text, found)
+    }
+
+    /// `found`, spans in `text`, without those the AWS rule takes:
+    /// `aws_secret_key` is a name of both, and one secret is reported once.
+    fn without_aws(&self, text: &str, mut found: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
         if !found.is_empty() {
             // Both lists are in text order, so one sweep compares them.
             let aws = awssk::spans(&self.regexes[AWSSK], text);
