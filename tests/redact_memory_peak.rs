@@ -114,4 +114,20 @@ fn redaction_over_the_cap_stays_within_its_stated_memory() {
         work <= 9 * len + slack,
         "collected working memory {work} over 9x {len}"
     );
+
+    // The same list, collected for a key whose secret is behind escapes.
+    let value = "Ab3+/".repeat(5);
+    let doc = format!(r#"[{tiny},{{"api_key=\"{value}\"":1,"n":3}}]"#);
+    let len = doc.len();
+    let work = report("escaped key", len, peak_of(&redactor, &doc));
+    assert!(
+        work <= 9 * len + slack,
+        "escaped-key working memory {work} over 9x {len}"
+    );
+    let mut answer = json!(doc);
+    redactor.scan_and_redact(&mut answer);
+    assert!(
+        answer.as_str().is_some_and(|text| !text.contains(&value)),
+        "the secret in the escaped key is still readable"
+    );
 }

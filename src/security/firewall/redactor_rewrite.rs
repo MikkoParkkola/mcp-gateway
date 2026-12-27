@@ -5,9 +5,8 @@
 //! clipping spans to the JSON literals they cover, renaming redacted keys,
 //! and splicing in the markers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use super::KeyNames;
 use super::spans::{covers, escape_around, merge_spans, overlaps, spliced_len};
 use super::splice::{Spliced, collision_suffix};
 use crate::security::firewall::json_literal::{self, Literal};
@@ -123,6 +122,43 @@ pub(super) fn rename_keys(text: &str, ranges: &[(usize, usize)], literals: &[Lit
     }
     out.push(&text[cursor..]);
     out.out
+}
+
+/// The key names of one object, so a redacted key can be given a free one.
+/// Each name has its own counter: n keys that collide cost n steps, where
+/// probing from `#2` every time would cost n squared.
+#[derive(Default)]
+pub(super) struct KeyNames {
+    taken: HashSet<String>,
+    /// The last `n` tried, by candidate and spacing, as the two spellings of a
+    /// suffix cannot collide with each other.
+    next: HashMap<(String, bool), usize>,
+}
+
+impl KeyNames {
+    /// Starts from the names of the keys that stay as sent.
+    pub(super) fn reserving(clean: impl Iterator<Item = String>) -> Self {
+        Self {
+            taken: clean.collect(),
+            next: HashMap::new(),
+        }
+    }
+
+    /// Takes `candidate` if it is free (`None`), or else the first free
+    /// `candidate` plus [`collision_suffix`] for `spaced`, whose `n` it returns.
+    pub(super) fn claim(&mut self, candidate: &str, spaced: bool) -> Option<usize> {
+        if self.taken.insert(candidate.to_owned()) {
+            return None;
+        }
+        let n = self.next.entry((candidate.to_owned(), spaced)).or_insert(1);
+        loop {
+            *n += 1;
+            let name = format!("{candidate}{}", collision_suffix(*n, spaced));
+            if self.taken.insert(name) {
+                return Some(*n);
+            }
+        }
+    }
 }
 
 /// Room for one key's collision suffix (`#` and a counter) and its barrier.
