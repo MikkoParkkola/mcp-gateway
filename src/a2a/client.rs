@@ -393,15 +393,19 @@ async fn read_capped_json(response: reqwest::Response, what: &str) -> Result<Val
     let broken = |e: reqwest::Error| {
         Error::Protocol(safe_reqwest_message(&format!("{what} read failed"), &e))
     };
-    let whole = read_within(response, MAX_BODY_BYTES)
-        .await
-        .map_err(|failure| match failure {
-            ReadFailure::TooLarge(limit) => {
-                Error::Protocol(format!("{what} exceeds {limit} bytes; refused"))
-            }
-            ReadFailure::Broken(e) => broken(e),
-        })?;
-    let body = whole.bytes().await.map_err(broken)?;
+    let unread = |failure: ReadFailure| match failure {
+        ReadFailure::TooLarge(limit) => {
+            Error::Protocol(format!("{what} exceeds {limit} bytes; refused"))
+        }
+        ReadFailure::Broken(e) => broken(e),
+    };
+    // Boxed: every future that sends to an agent would otherwise carry the
+    // read inline (clippy::large_futures).
+    let read = Box::pin(async {
+        let whole = read_within(response, MAX_BODY_BYTES).await;
+        whole.map_err(unread)?.bytes().await.map_err(broken)
+    });
+    let body = read.await?;
     serde_json::from_slice(&body).map_err(|e| malformed(what, &e))
 }
 
