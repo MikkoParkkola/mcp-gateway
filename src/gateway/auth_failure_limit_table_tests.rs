@@ -173,6 +173,18 @@ fn a_flood_of_wrong_credentials_leaves_the_remembered_ones() {
     for n in 0..10_000 {
         guess(&limit, address(n), &format!("flood-{n}"));
     }
+    assert_eq!(lock(&limit.failed).addresses.len(), FAILED_ADDRESSES);
     assert_eq!(lock(&limit.remembered).total, 1);
     assert!(accept(&limit, address(1), "good").is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_address_stays_blocked_until_its_minute_ends() {
+    let limit = FailureLimit::default();
+    block(&limit, address(1));
+    let last = Duration::from_millis(1);
+    tokio::time::advance(WINDOW.saturating_sub(last)).await;
+    assert!(accept(&limit, address(1), "new").is_none(), "too early");
+    tokio::time::advance(last).await;
+    assert!(accept(&limit, address(1), "new").is_some(), "too late");
 }

@@ -651,6 +651,6 @@ async fn a_removed_key_is_refused_although_remembered() {
     assert_eq!(login(&state, PEER, NEW_KEY).await, StatusCode::OK);
 }
 
-/// A bearer that is both an agent token and a company token.
+/// The rows that need a company token signed with an RSA key.
 #[path = "auth_failure_limit_company_tests.rs"]
 mod company_token;
