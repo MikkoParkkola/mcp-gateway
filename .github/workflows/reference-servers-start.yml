@@ -1,0 +1,35 @@
+name: Reference servers start
+
+# One-off check, never merged: starts each reference server with the command
+# the registry holds and lists its tools.
+on:
+  push:
+    branches: [throwaway/reference-servers-start]
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    name: Six reference servers start and list tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: false
+      - name: Versions
+        run: |
+          node --version
+          python3 --version
+          uv --version
+      - name: Start each server and list its tools
+        run: python3 scripts/dev/start_reference_servers.py
