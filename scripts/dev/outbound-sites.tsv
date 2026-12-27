@@ -18,5 +18,5 @@ src/oauth/client/destination.rs	client_builder=3	OAuth discovery and token endpo
 src/outgoing_tls.rs	Client::builder=1	starts every HTTP client on this list and sets its TLS; sends nothing itself
 src/preview_sandbox/proxy.rs	TcpStream::connect=1	the command preview's allowlist proxy: one tunnel per CONNECT to registry.npmjs.org, pypi.org or files.pythonhosted.org on 443, for a preview's package fetch (not reachable from a route yet)
 src/security/ssrf/mod.rs	client_builder=1	shared client for untrusted destinations (DNS pinned, no environment proxy): used by `cap install --from-github`, `import-url`, the UI import, personal-account providers, capability calls
+src/strict_first.rs	TcpStream::connect=1	opens each WebSocket connection to a configured backend, called from src/transport/websocket_pinned.rs
 src/transport/http/client.rs	client_builder=1	HTTP connections to the backends the operator configured (A2A included)
-src/transport/websocket_pinned.rs	TcpStream::connect=1 client_async_tls=1 connect_async=2	WebSocket connections to the backends the operator configured

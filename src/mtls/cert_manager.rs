@@ -22,8 +22,9 @@ use std::os::unix::fs::PermissionsExt;
 
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair,
-    KeyUsagePurpose, date_time_ymd,
+    KeyUsagePurpose, PKCS_ECDSA_P384_SHA384, date_time_ymd,
 };
+use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, CertificateRevocationListDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
@@ -48,8 +49,8 @@ use crate::{Error, Result};
 /// # Security
 ///
 /// TLS 1.3 is enforced as the minimum protocol version (PQC hardening, issue
-/// #116).  TLS 1.2 is unconditionally rejected — the `tls12` rustls feature is
-/// not compiled in and `with_protocol_versions` provides defense-in-depth.
+/// #116). The version list passed to the builder is what refuses TLS 1.2:
+/// other crates turn on rustls's `tls12` feature, so it is compiled in.
 ///
 /// # Errors
 ///
@@ -69,8 +70,10 @@ pub fn build_tls_config(config: &MtlsConfig) -> Result<ServerConfig> {
 
     let client_verifier = build_client_verifier(config, root_store)?;
 
-    // Enforce TLS 1.3 minimum — defense-in-depth on top of the removed tls12 feature.
-    let mut tls_cfg = rustls::ServerConfig::builder_with_protocol_versions(&[&version::TLS13])
+    // This list alone keeps TLS 1.2 out: rustls is built with `tls12` through other crates.
+    let mut tls_cfg = ServerConfig::builder_with_provider(Arc::new(default_provider()))
+        .with_protocol_versions(&[&version::TLS13])
+        .map_err(|e| Error::Config(format!("TLS 1.3 is not available: {e}")))?
         .with_client_cert_verifier(client_verifier)
         .with_single_cert(server_certs, server_key)
         .map_err(|e| Error::Config(format!("TLS config error (cert/key mismatch?): {e}")))?;
@@ -192,7 +195,7 @@ impl CertGenerator {
     /// Returns an error if key generation or certificate serialisation fails.
     pub fn init_ca(params: &CaParams<'_>) -> Result<GeneratedCert> {
         #[allow(clippy::disallowed_methods, reason = "key: the mTLS CA key pair")]
-        let key_pair = KeyPair::generate()
+        let key_pair = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)
             .map_err(|e| Error::Config(format!("Failed to generate CA key: {e}")))?;
 
         let mut ca_params = CertificateParams::default();
@@ -235,7 +238,7 @@ impl CertGenerator {
 
         // Build leaf params
         #[allow(clippy::disallowed_methods, reason = "key: an mTLS leaf key pair")]
-        let leaf_key = KeyPair::generate()
+        let leaf_key = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)
             .map_err(|e| Error::Config(format!("Failed to generate leaf key: {e}")))?;
 
         let mut leaf_params = CertificateParams::default();
@@ -329,7 +332,7 @@ fn build_client_verifier(
     root_store: rustls::RootCertStore,
 ) -> Result<Arc<dyn rustls::server::danger::ClientCertVerifier>> {
     let store = Arc::new(root_store);
-    let builder = WebPkiClientVerifier::builder(store);
+    let builder = WebPkiClientVerifier::builder_with_provider(store, Arc::new(default_provider()));
 
     // Load CRL if configured
     let builder = if let Some(ref crl_path) = config.crl_path {
