@@ -254,3 +254,9 @@ impl OAuthClient {
             .map_err(|e| Error::OAuth(format!("Failed to create OAuth HTTP client: {e}")))
     }
 }
+
+#[cfg(feature = "webui")]
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "removal_tests.rs"]
+mod removal_tests;

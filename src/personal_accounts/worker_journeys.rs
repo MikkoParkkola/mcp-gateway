@@ -94,9 +94,7 @@ pub(crate) trait JourneyService: Send + Sync {
 
     /// Whether any account holds token material that may be Google's. A store
     /// that cannot answer counts as holding: that only withholds a revoke.
-    async fn google_held(&self) -> bool {
-        true
-    }
+    async fn google_held(&self) -> bool;
 }
 
 #[async_trait::async_trait]
