@@ -213,6 +213,20 @@ fn ipv6_ipv4_mapped_public_passes() {
     assert!(!is_private_ipv6(addr));
 }
 
+// ── IPv6: IPv4-translated (::ffff:0:x.x.x.x) ─────────────────────────────
+
+#[test]
+fn ipv6_ipv4_translated_private_blocked() {
+    for sample in [
+        "::ffff:0:127.0.0.1",
+        "::ffff:0:10.0.0.1",
+        "::ffff:0:169.254.169.254",
+    ] {
+        let addr: Ipv6Addr = sample.parse().unwrap();
+        assert!(is_private_ipv6(addr), "{sample} should be blocked");
+    }
+}
+
 // ── IPv6: 6to4 ───────────────────────────────────────────────────────────
 
 #[test]

@@ -94,6 +94,7 @@ fn private_policy_denies() {
         ("fe80::1", true, true),
         ("::ffff:10.0.0.1", true, false),
         ("::ffff:169.254.169.254", true, true),
+        ("::ffff:0:10.0.0.1", true, true),
         ("::10.0.0.1", true, true),
         ("::8.8.8.8", false, false),
         ("64:ff9b::a00:1", true, true),
