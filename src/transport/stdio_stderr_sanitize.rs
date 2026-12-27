@@ -392,6 +392,61 @@ mod tests {
         }
     }
 
+    /// The price of readable package file names: small-letter words, a number
+    /// and a version look the same.
+    #[test]
+    fn a_passphrase_shaped_like_a_package_file_is_still_shown() {
+        let line = "UNLISTED_NAME=correct-horse-battery-staple-7.1";
+        assert_eq!(one(line), line);
+    }
+
+    #[test]
+    fn file_names_with_a_date_or_a_version_stay_readable() {
+        for line in [
+            "npm ERR!     /root/.npm/_logs/2022-03-31T11_49_10_091Z-debug-0.log",
+            "npm ERR!     /root/.npm/_logs/2022-03-31T11_49_10_091Z-debug.log",
+            "get https://registry.npmjs.org/remove-trailing-separator/-/remove-trailing-separator-1.1.0.tgz failed",
+        ] {
+            assert_eq!(one(line), line);
+        }
+    }
+
+    #[test]
+    fn a_token_joined_to_a_readable_file_name_is_masked() {
+        let token = "a1".repeat(12);
+        for (line, expected) in [
+            (
+                "logs/2022-03-31T11_49_10_091Z-debug-0-KEY.log",
+                "logs/[masked].log",
+            ),
+            (
+                "logs/KEY-2022-03-31T11_49_10_091Z-debug-0.log",
+                "logs/[masked].log",
+            ),
+            ("get remove-trailing-separator-KEY.1", "get [masked].1"),
+            ("get KEY-remove-trailing-separator-1.1", "get [masked].1"),
+            // No `.log` and no version after it.
+            ("id 2022-03-31T11_49_10_091Z-debug-0 end", "id [masked] end"),
+            ("id remove-trailing-separator-1 end", "id [masked] end"),
+        ] {
+            assert_eq!(one(&line.replace("KEY", &token)), expected, "{line}");
+        }
+    }
+
+    /// The masks that go by a value's place never ask what it looks like.
+    #[test]
+    fn a_secret_shaped_like_a_file_name_is_masked_by_its_place() {
+        for (line, expected) in [
+            ("token=remove-trailing-separator-1.1", "token=[masked]"),
+            (
+                "get https://remove-trailing-separator-1.1@host/x",
+                "get https:[masked]@host/x",
+            ),
+        ] {
+            assert_eq!(one(line), expected);
+        }
+    }
+
     /// The `=` after a long name is not padding, even where the name is as
     /// long as a key; a name whose value was masked stays too.
     #[test]
