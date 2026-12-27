@@ -16,7 +16,7 @@ const SCOPE: &str = "https://www.googleapis.com/auth/";
 
 /// Every entry: name, host, whether it writes, and the checksum of its scopes
 /// (see [`checksum`]). A changed checksum is a changed permission: compare the
-/// scopes the failure prints with Google's page for that server first.
+/// entry's scopes with Google's page for that server first.
 const ENTRIES: [(&str, &str, bool, &str); 9] = [
     ("google-calendar", "calendarmcp", true, "92e3bc6dc3186c73"),
     ("google-chat", "chatmcp", false, "80cbbca7b0268840"),
@@ -161,6 +161,7 @@ fn the_registry_holds_exactly_the_nine_google_servers() {
         for told in [
             "Desktop app",
             "Personal",
+            "publish an External one first",
             "AI-powered agent",
             "env_files",
             "`account:`",

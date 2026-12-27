@@ -90,8 +90,12 @@ fn the_google_examples_show_the_entry_add_writes() {
             .skip(1)
             .take_while(|line| line.starts_with("  "))
             .collect();
+        let entry = entry.join("\n");
+        for old in ["http_url", "streamable_http"] {
+            assert!(!entry.contains(old), "{doc} shows `{old}`, not `url`");
+        }
         // The loader reads an `https` `url` as `http_url`; this reads the entry alone.
-        let entry = entry.join("\n").replacen("  url:", "  http_url:", 1);
+        let entry = entry.replacen("  url:", "  http_url:", 1);
         let shown: BackendConfig = yaml::from_str(&entry).expect(doc);
         // `add` also pins the transport, a key the docs leave to detection.
         let parts = |backend: &BackendConfig| {
