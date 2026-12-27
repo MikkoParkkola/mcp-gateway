@@ -617,8 +617,8 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
    always asks Google when the person signed in, and Google answers only when
    "Session age claims" is switched on for your OAuth app. With it on, a login
    older than the connect is refused as `login_not_fresh`: people sign out of
-   Google, then connect again. With it off, the gateway connects the account
-   without checking the login's age.
+   Google, then connect again. With it off, the age of the login is unknown:
+   the gateway cannot check it, connects the account anyway and logs one line.
 7. To let only your organization's accounts connect, list its domains in
    `allowed_domains` of the key server's Google entry (`key_server.oidc`, with
    `key_server.enabled: true`). Any other Google account is then refused as

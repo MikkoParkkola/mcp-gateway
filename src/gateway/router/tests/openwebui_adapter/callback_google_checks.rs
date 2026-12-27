@@ -284,9 +284,11 @@ async fn google_consent_in_an_allowed_domain_connects() {
 /// Guard.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_verified_gmail_address_connects_when_gmail_is_listed() {
-    let (_owui, gw) = allowing(&["gmail.com"]).await;
-    let claims = json!({"email": "alice@gmail.com", "email_verified": true});
-    connects(&gw, 1, &claims).await;
+    for domain in ["gmail.com", "googlemail.com"] {
+        let (_owui, gw) = allowing(&[domain]).await;
+        let claims = json!({"email": format!("alice@{domain}"), "email_verified": true});
+        connects(&gw, 1, &claims).await;
+    }
 }
 
 /// Guard: no list anywhere is no restriction.
