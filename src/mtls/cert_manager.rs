@@ -21,8 +21,8 @@ use std::sync::Arc;
 use std::os::unix::fs::PermissionsExt;
 
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair,
-    KeyUsagePurpose, PKCS_ECDSA_P384_SHA384, date_time_ymd,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
+    Issuer, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P384_SHA384, date_time_ymd,
 };
 use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::pki_types::pem::PemObject;
@@ -262,6 +262,10 @@ impl CertGenerator {
         leaf_params.distinguished_name = dn;
         leaf_params.not_after = validity_to_date(params.validity_days)?;
         leaf_params.use_authority_key_identifier_extension = true;
+        leaf_params.extended_key_usages = vec![match params.cert_use {
+            CertUse::Server => ExtendedKeyUsagePurpose::ServerAuth,
+            CertUse::Client => ExtendedKeyUsagePurpose::ClientAuth,
+        }];
 
         leaf_params.subject_alt_names = super::san::leaf_sans(&params.san_dns, &params.san_uris)?;
 

@@ -552,6 +552,11 @@ Identifier matching their issuer. These extensions support strict X.509 clients,
 including Python 3.13's default TLS context. Keep certificate and hostname
 verification enabled.
 
+An issued certificate also names the one side it is for: `serverAuth` from
+`tls issue-server`, `clientAuth` from `tls issue-client`. Use each for that side
+only. A certificate issued earlier names no side and keeps working; reissue it
+to add one.
+
 Check a new generation before deploying it:
 
 ```bash
