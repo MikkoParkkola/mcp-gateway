@@ -53,12 +53,16 @@ pub(crate) struct Scanned {
     /// Kills sent, when it did not: whether they ended is not known.
     pub(crate) signalled: Vec<u32>,
     /// Marked in the last pass, and every marked pid whose kill was refused in
-    /// any pass. A pid without the marker may be a stranger's: never named.
+    /// any pass. Any pid not read with the marker under one unchanged identity
+    /// may be a stranger's: never named.
     pub(crate) reported: Vec<u32>,
     pub(crate) clean: bool,
-    /// Whether a pass settled within [`DEADLINE`]. `clean` also asks that the
-    /// group kill took.
+    /// Whether a pass left nothing open. No pass starts after [`DEADLINE`],
+    /// but one begun in time may end just after it and still counts. `clean`
+    /// also asks that the group kill took.
     pub(crate) settled: bool,
+    /// The last pass's process list failed, or may have been cut.
+    pub(crate) doubt: bool,
     /// Why each of `reported` is there, for the log.
     pub(crate) why: BTreeMap<u32, Why>,
     /// How many pids the last pass left open without naming them, by reason.
@@ -76,7 +80,7 @@ pub(crate) enum Why {
     OutOfTime,
 }
 
-/// Why a pid without the marker keeps a pass open.
+/// Why a pid that is not known to be the preview's keeps a pass open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Unnamed {
     GoneBeforeRead,
@@ -110,9 +114,10 @@ pub(crate) struct Preview {
 /// One pass's verdict.
 #[derive(Default)]
 struct Pass {
-    /// Pids read with the marker; the pass is clean only without any.
+    /// Pids read with the marker, their identity unchanged; the pass is clean
+    /// only without any.
     marked: BTreeMap<u32, Why>,
-    /// Pids unresolved without it; the pass is clean only without any.
+    /// Every other unresolved pid; the pass is clean only without any.
     unnamed: BTreeMap<Unnamed, usize>,
     /// A whole-pass doubt: the list failed, or may have been cut.
     doubt: bool,
@@ -156,6 +161,7 @@ pub(crate) fn scan(table: &mut dyn Table, group: Kill, preview: Preview) -> Scan
         reported: why.keys().copied().collect(),
         clean,
         settled,
+        doubt: last.doubt,
         why,
         unnamed: last.unnamed,
     }
@@ -240,11 +246,8 @@ fn one_pass(
                 // Marked: never clean this pass, whatever the kill answers.
                 pass.marked.insert(pid, why);
             }
-            // The marker was read, but the process changed around the read:
-            // no kill can be bound to it, and it was the preview's.
-            (false, Mark::Present) => {
-                pass.marked.insert(pid, Why::KillMissed);
-            }
+            // Changed around the read, whatever the marker said: the pid may
+            // be a stranger's by now.
             _ => pass.open(Unnamed::ChangedOrUnreadable),
         }
     }

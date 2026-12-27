@@ -259,12 +259,24 @@ const HOME_OPEN: &str = "the cleanup of its home image was not confirmed. \
 
 /// A busy host's process table: in every pass, one pid is gone before its
 /// read. Its clock moves only when the scan waits.
-#[derive(Default)]
-struct Churn(Duration);
+struct Churn {
+    pid: u32,
+    clock: Duration,
+}
+
+impl Churn {
+    /// Any pid but the scan's `own`, which a pass leaves out.
+    fn beside(own: u32) -> Self {
+        Self {
+            pid: own.wrapping_add(1),
+            clock: Duration::ZERO,
+        }
+    }
+}
 
 impl scan::Table for Churn {
     fn listing(&mut self) -> Option<Listed> {
-        Some(Listed::Whole(vec![77]))
+        Some(Listed::Whole(vec![self.pid]))
     }
     fn identity(&mut self, _: u32) -> Ident {
         Ident::Gone
@@ -276,10 +288,10 @@ impl scan::Table for Churn {
         Killed::NoSuchIdentity
     }
     fn now(&mut self) -> Duration {
-        self.0
+        self.clock
     }
     fn idle(&mut self, pause: Duration) {
-        self.0 += pause;
+        self.clock += pause;
     }
 }
 
@@ -290,7 +302,7 @@ impl scan::Table for Churn {
 fn an_end_kept_open_by_strangers_names_none_of_them() {
     let _serial = real_tool_rows();
     let (_runtime, mut rig) = rig_on(Held::Watchdog);
-    rig.guard.scanner = |_, kill, who| scan::scan(&mut Churn::default(), kill, who);
+    rig.guard.scanner = |_, kill, who| scan::scan(&mut Churn::beside(who.own), kill, who);
     let ended = rig.guard.finish();
     let child_gone = gone_soon(rig.child);
     detach_kept(&mut rig);
@@ -311,9 +323,12 @@ fn an_unsettled_scan_is_logged_with_its_reason() {
         uid: 1,
     };
     let (_, log) = crate::test_log_capture::capture_warnings(|| {
-        told("m", scan::scan(&mut Churn::default(), Kill::Signalled, who))
+        let mut churn = Churn::beside(who.own);
+        told("m", scan::scan(&mut churn, Kill::Signalled, who))
     });
-    assert!(log.contains("settled=false"), "{log}");
+    // The launch rows run again on these two fields (tests/preview_sandbox_macos).
+    assert!(log.contains(r#"mark="m" settled=false"#), "{log}");
+    assert!(log.contains("list_failed_or_cut=false"), "{log}");
     assert!(log.contains("unnamed={GoneBeforeRead: 1}"), "{log}");
     assert!(log.contains("reported={}"), "{log}");
 }

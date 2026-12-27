@@ -7,7 +7,9 @@
 //! the same way. The launch reads the user's home (the nvm layout lives
 //! there), so every row runs on a private one.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use mcp_gateway::preview_sandbox::{Refusal, Started, Target, start_macos_with_helper};
@@ -56,20 +58,51 @@ async fn gone(pids: &[u32], home: Option<&Path>, within: Duration) -> bool {
     false
 }
 
-/// How often a row may meet an end that is not confirmed.
+/// The library's warnings so far, from every row of this test program.
+static WARNINGS: Mutex<String> = Mutex::new(String::new());
+
+/// Keeps each warning in [`WARNINGS`] and prints it.
+struct Tee;
+
+impl std::io::Write for Tee {
+    fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+        let mut kept = WARNINGS.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.push_str(&String::from_utf8_lossy(line));
+        std::io::stdout().write_all(line)?;
+        Ok(line.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        std::io::stdout().flush()
+    }
+}
+
+/// Whether the library warned that the escapee scan of the preview whose home
+/// is `home` did not settle. The preview's marker is its folder's name, before
+/// the `-2` of a home made on the second try.
+fn scan_did_not_settle(home: &Path) -> bool {
+    let warnings = WARNINGS.lock().unwrap_or_else(PoisonError::into_inner);
+    home.iter().filter_map(|name| name.to_str()).any(|name| {
+        let mark = name.strip_suffix("-2").unwrap_or(name);
+        warnings.contains(&format!("mark=\"{mark}\" settled=false"))
+    })
+}
+
+/// How often a row may meet an end whose escapee scan did not settle.
 const TRIES: usize = 3;
 
 /// End the preview `run` started and, with it, the `children` it names. On a
 /// busy Mac the escapee scan may reach its limit unsettled (ADR-027): that end
 /// is not confirmed and keeps its home by design, so the row runs again, and
-/// [`TRIES`] such ends fail it. No process may outlive any end, confirmed or
-/// not, and no home a confirmed one.
+/// [`TRIES`] such ends fail it. An end not confirmed for any other reason
+/// fails at once. No process may outlive any end, confirmed or not, and no
+/// home a confirmed one.
 async fn ends_leaving_nothing(run: &impl AsyncFn() -> (Started, Vec<u32>)) {
     // The end answers only yes or no here; the library's own warnings say
     // which part of it was not clean.
     let _ = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::WARN)
         .with_ansi(false)
+        .with_writer(|| Tee)
         .try_init();
     let mut unconfirmed = Vec::new();
     for attempt in 1..=TRIES {
@@ -108,6 +141,11 @@ async fn ends_leaving_nothing(run: &impl AsyncFn() -> (Started, Vec<u32>)) {
         if clean {
             return;
         }
+        assert!(
+            scan_did_not_settle(&home),
+            "not the scan's limit, so no second try: {}",
+            seen()
+        );
         unconfirmed.push(seen());
     }
     panic!("no end was confirmed:\n{}", unconfirmed.join("\n"));

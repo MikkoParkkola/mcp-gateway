@@ -293,11 +293,10 @@ fn what_never_resolves_ends_unclean_at_the_deadline_and_names_nobody() {
     assert_eq!(table.now(), DEADLINE);
 }
 
-/// Kills "a marked process that changed around its read is dropped from the
-/// report": its marker was read, so it was the preview's, and it is named
-/// though no kill could be bound to it.
+/// Kills "a pid is named though its process changed around the read": it may
+/// be a stranger's by then, whatever the marker said, so it is only counted.
 #[test]
-fn a_marked_process_that_changes_around_its_read_is_named() {
+fn a_marked_process_that_changes_around_its_read_is_not_named() {
     let mut p = live(ROOT + 1, Mark::Present);
     p.exec_between = Some(9);
     let mut table = fake(&[(11, p)]);
@@ -312,7 +311,9 @@ fn a_marked_process_that_changes_around_its_read_is_named() {
         &mut super::Kills::default(),
         DEADLINE,
     );
-    assert_eq!(first.marked, BTreeMap::from([(11, Why::KillMissed)]));
+    assert!(first.marked.is_empty(), "{:?}", first.marked);
+    let open = BTreeMap::from([(Unnamed::ChangedOrUnreadable, 1)]);
+    assert_eq!(first.unnamed, open);
     assert!(table.kills.is_empty(), "{:?}", table.kills);
 }
 
@@ -320,11 +321,13 @@ fn a_marked_process_that_changes_around_its_read_is_named() {
 fn a_failed_or_possibly_cut_list_is_never_clean() {
     let mut table = fake(&[]);
     table.listing_fails = true;
-    assert!(!run(&mut table).clean, "failed list");
+    let found = run(&mut table);
+    assert!(!found.clean && found.doubt, "failed list: {found:?}");
     // The size query's cap reached: the kernel may have cut the list.
     let mut table = fake(&[(11, live(ROOT + 1, Mark::Absent))]);
     table.cut = true;
-    assert!(!run(&mut table).clean, "cut list");
+    let found = run(&mut table);
+    assert!(!found.clean && found.doubt, "cut list: {found:?}");
 }
 
 #[test]
