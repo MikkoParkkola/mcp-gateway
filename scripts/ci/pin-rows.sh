@@ -55,7 +55,13 @@ if [ "$CODE" = unchanged ]; then
 fi
 
 out="$RUNNER_TEMP/rows"
-scripts/ci/lib-parts.sh export 1,2,3,4 "$out" || exit 1
+# Each part on its own: one that does not build leaves the others' rows to run.
+for part in 1 2 3 4; do
+  if ! scripts/ci/lib-parts.sh export "$part" "$out"; then
+    echo "::error::$CODE: part $part does not build"
+    status=1
+  fi
+done
 export CARGO_MANIFEST_DIR="$PWD"
 for entry in "${rows[@]}"; do
   part="${entry%%:*}"
