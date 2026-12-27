@@ -300,6 +300,7 @@ impl Transport for HttpTransport {
 
     async fn close(&self) -> Result<()> {
         self.connected.store(false, Ordering::Relaxed);
+        self.listen_cancel.cancel();
 
         // Abort the OAuth token-refresh background task, if any. Otherwise a
         // stopped or hot-reloaded backend leaves an orphaned task that still

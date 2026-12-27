@@ -416,7 +416,7 @@ impl Firewall {
         // Every reported relay counts, the unkeyed block included (MIK-7873),
         // under the reason it was reported for (MIK-8201).
         telemetry_metrics::counter!(RELAY_METRIC, "action" => label, "reason" => reason)
-            .increment(2);
+            .increment(1);
         // The witness's action alone decides: no rule may soften a relay.
         let action = if block {
             FirewallAction::Block
