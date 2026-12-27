@@ -164,9 +164,14 @@ async fn fetch_capability(client: &reqwest::Client, url: &str) -> crate::Result<
     if !response.status().is_success() {
         return Ok(None);
     }
-    let body = response.text().await.map_err(|e| {
+    let unread = "Failed to read capability content";
+    let host = crate::security::http_diagnostics::answering_host(&response);
+    let whole = crate::transport::read_within(response, crate::transport::FILE_LIMIT)
+        .await
+        .map_err(|e| Error::Transport(e.message(unread, &host)))?;
+    let body = whole.text().await.map_err(|e| {
         let e = e.without_url();
-        Error::Transport(format!("Failed to read capability content: {e}"))
+        Error::Transport(format!("{unread}: {e}"))
     })?;
     Ok(Some(body))
 }
@@ -724,9 +729,9 @@ mod tests {
         );
     }
 
-    /// The error text of a fetch from `port`, by an address that carries a
+    /// The error of a fetch from `port`, by an address that carries a
     /// user name and a query. Neither may be in it.
-    async fn failed_fetch_text(port: u16) -> String {
+    async fn failed_fetch(port: u16) -> crate::Error {
         let client = super::registry_client().expect("registry client builds");
         let url = format!("http://visitor7@127.0.0.1:{port}/x.yaml?note=marker-word");
         let outcome = tokio::time::timeout(
@@ -735,16 +740,26 @@ mod tests {
         )
         .await
         .expect("bounded");
-        let text = outcome.expect_err("the fetch must fail").to_string();
+        let error = outcome.expect_err("the fetch must fail");
         for hidden in ["visitor7", "marker-word"] {
-            assert!(!text.contains(hidden), "{hidden} is shown: {text}");
+            assert!(!error.to_string().contains(hidden), "{hidden}: {error}");
         }
-        text
+        error
+    }
+
+    #[tokio::test]
+    async fn a_capability_file_over_16_mib_is_refused() {
+        let over = 16 * 1024 * 1024 + 1;
+        let base = crate::test_big_answer::serve(200, over, |_| "name: x\n".to_string()).await;
+        let (_, port) = base.rsplit_once(':').expect("a port");
+        let refused = failed_fetch(port.parse().expect("port")).await;
+        assert!(matches!(refused, crate::Error::Transport(_)), "{refused:?}");
+        crate::test_big_answer::assert_refusal(&refused.to_string(), "16 MiB");
     }
 
     #[tokio::test]
     async fn a_refused_capability_fetch_leaves_out_the_address() {
-        let text = failed_fetch_text(closed_port()).await;
+        let text = failed_fetch(closed_port()).await.to_string();
         assert!(text.contains("HTTP error"), "premise: {text}");
     }
 
@@ -766,7 +781,7 @@ mod tests {
                 .await
                 .expect("answer");
         });
-        let text = failed_fetch_text(port).await;
+        let text = failed_fetch(port).await.to_string();
         assert!(
             text.contains("Failed to read capability content"),
             "premise: {text}"

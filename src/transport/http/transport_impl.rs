@@ -203,8 +203,9 @@ impl Transport for HttpTransport {
     ///    `with_task_capability_meta`).
     ///
     /// It sends through `send_request_with_headers` rather than
-    /// `request_with_headers`: that wrapper re-runs `with_modern_meta` (which
-    /// would overwrite the declaration with empty capabilities) and owns the
+    /// `request_with_headers`: that wrapper re-runs `with_modern_meta`, which
+    /// writes the whole capabilities object anew, either empty or with only the
+    /// approval form, so the tasks opt-in would be lost. It also owns the
     /// session-expiry re-handshake, which resubmits the identical request. A
     /// resubmitted `tools/call` is a second upstream task, orphaning the first,
     /// so this path never retries — a caller that must retry is the one that

@@ -322,6 +322,17 @@ struct Open {
     pending_key: Option<NodeId>,
 }
 
+#[cfg(test)]
+thread_local! {
+    static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many documents [`parse`] has built on this thread. Test-only.
+#[cfg(test)]
+pub(crate) fn documents_built() -> usize {
+    BUILT.get()
+}
+
 /// Every document in `text`, in order. The guard has already accepted
 /// `text` with this same parser, so a parser error here is not expected;
 /// it is still refused, with its position only.
@@ -357,6 +368,8 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Document>, Error> {
                     });
                     nodes.len() - 1
                 });
+                #[cfg(test)]
+                BUILT.set(BUILT.get() + 1);
                 documents.push(Document {
                     nodes: std::mem::take(&mut nodes),
                     root,

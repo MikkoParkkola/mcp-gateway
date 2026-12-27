@@ -84,9 +84,9 @@ pub struct MetaMcpCallerContext<'a> {
     /// A parsed set rather than a single "may be asked for input" bit, because MRTR.9 refuses per
     /// requested method and MRTR.9a per requested *mode*: a client that declared `elicitation` and
     /// not `sampling` may be sent one and not the other, and one that declared elicitation in form
-    /// mode alone may not be sent a url request. On stdio a modern call reads its own `_meta` and a
-    /// legacy call the handshake; absent means absent, and a caller that declared nothing is never
-    /// sent a continuation.
+    /// mode alone may not be sent a url request. A modern call reads its own `_meta` and a legacy
+    /// call the handshake, over HTTP only while the session has an open event stream; absent means
+    /// absent, and a caller that declared nothing is never sent a continuation.
     pub input_capabilities: Declared,
     /// How this caller can be asked to confirm a destructive action.
     ///
