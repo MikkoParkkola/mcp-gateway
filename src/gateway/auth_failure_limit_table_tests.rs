@@ -182,6 +182,7 @@ fn a_flood_of_wrong_credentials_leaves_the_remembered_ones() {
 async fn an_address_stays_blocked_until_its_minute_ends() {
     let limit = FailureLimit::default();
     block(&limit, address(1));
+    // limit-under-test (paused-clock): the last moment of the minute, no real wait
     let last = Duration::from_millis(1);
     tokio::time::advance(WINDOW.saturating_sub(last)).await;
     assert!(accept(&limit, address(1), "new").is_none(), "too early");
