@@ -542,7 +542,8 @@ a caller that sent `X-Gateway-Identity-Authority: https://accounts.google.com` w
   client-supplied `X-Gateway-Identity-*` header. The IP allowlist proves the request came
   through the proxy, not that the proxy wrote the header. Startup logs this at `warn`.
 - **Headers from any other peer are refused with 403.** The peer is the direct TCP peer;
-  `X-Forwarded-For` is never read, so a proxy chain lists its last hop.
+  `X-Forwarded-For` is never read for identity, so a proxy chain lists its last hop. It is
+  read only for the limit on failed logins, and only from a listed proxy.
 - **`X-Gateway-Identity` and `X-Gateway-Identity-Authority` are gone.** Proxies send
   `X-Gateway-Identity-Subject` (and optionally `-Label`); either removed header gets 400. The
   authority is always the configured one, and it may not be `mtls`, `agent_oauth`, `api_key`,
@@ -1236,6 +1237,13 @@ An `env:` reference to a variable that was set but empty passed validation, and 
   lowercase) is refused too, instead of being sent verbatim. As in a POSIX shell, `${VAR:-text}` falls back to
   `text` when `VAR` is unset **or empty** (3.x used the default only when unset), and `${VAR:-}`
   is the way to say empty is intended.
+- **An unset OAuth secret variable now stops the load.** The `oauth.client_id` and
+  `oauth.client_secret` of an enabled backend take the same reference forms as `headers` and
+  `env` (`${VAR}`, `env:`, `file:`, `keychain:`), and so does `client_id` under
+  `accounts.descriptors` while accounts are enabled. Set the variable, disable the backend or its
+  `oauth` block, or write `${VAR:-}` if empty is intended. A `client_secret`, typed or referenced,
+  also stops the load if it contains a redaction marker (`[redacted]`, `<removed>` or `{hidden}`)
+  or takes the backend past 64 secret values.
 - **A disabled backend is not expanded.** Its `${VAR}` text stays as written, so a variable only
   a disabled backend needs does not stop startup. Enabling it from the admin panel writes the
   file and reloads; while the variable is unset that reload fails, names the variable, and the

@@ -785,3 +785,5 @@ async fn n8b_an_audit_write_failure_withholds_the_sign_in() {
 /// Declared after `recorded!`, which those rows use.
 #[path = "signin_form_boundary_tests.rs"]
 mod boundary;
+#[path = "signin_form_limit_tests.rs"]
+mod limit;

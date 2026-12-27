@@ -244,6 +244,24 @@ async fn a_path_document_naming_another_resource_is_refused_naming_both() {
     );
 }
 
+/// The other server writes this text, so it may be anything. The fixture
+/// sends it as it stands because it starts with `http`.
+#[tokio::test]
+async fn a_named_resource_that_is_no_address_is_not_repeated() {
+    let (served, result, _client) = initialize(backend(
+        Probe::Plain401,
+        Doc::Absent,
+        Doc::Names("http-marker-word"),
+        Doc::Absent,
+    ))
+    .await;
+    let err = result
+        .expect_err("a document naming no address must not be used")
+        .to_string();
+    assert!(err.contains(&format!("{}/mcp", served.base)), "{err}");
+    assert!(!err.contains("marker-word"), "the text is shown: {err}");
+}
+
 #[tokio::test]
 async fn a_path_document_naming_this_resource_is_used() {
     let (served, result, client) = initialize(backend(
@@ -578,8 +596,8 @@ fn a_probe_the_policy_refuses_is_not_sent_and_discovery_is_refused() {
     );
 }
 
-/// The used document and the completion are logged, with the resource the
-/// document names.
+/// The used document and the completion are logged, with the host of the
+/// resource the document names. Its path is left out of the log.
 #[test]
 fn discovery_logs_the_document_it_used_and_its_completion() {
     let ((served, result), records) = logged(async {
@@ -595,10 +613,7 @@ fn discovery_logs_the_document_it_used_and_its_completion() {
     result.expect("the path document names this resource");
     let found = with_message(&records, "Found protected resource metadata");
     assert_eq!(found.len(), 1, "{records:?}");
-    assert_eq!(
-        found[0]["fields"]["resource"],
-        format!("{}/mcp", served.base)
-    );
+    assert_eq!(found[0]["fields"]["resource"], served.base);
     assert_eq!(
         with_message(&records, "OAuth client initialized").len(),
         1,

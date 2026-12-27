@@ -31,6 +31,7 @@
 //! The key server is **opt-in**: set `key_server.enabled: true` in the gateway
 //! configuration. When disabled, no overhead is incurred.
 
+mod admin_auth;
 /// Received assertions at the edges: older middle gateways, exact issuer
 /// shapes, eviction, the public-provider safeguard, a real mint and verify.
 #[cfg(tp5)]
@@ -317,7 +318,8 @@ impl KeyServer {
     /// verified the signature and the token's identity names no one (the
     /// verifier's `MissingRequiredClaim("sub")`, raised after the signature
     /// check). A bad signature, an issuer or key this gateway does not trust,
-    /// an expired token or no matching policy is `Absent`, as before.
+    /// or no matching policy is `Absent`. `Stale` is a token whose signature
+    /// verified and whose time is past.
     pub(crate) async fn verify_bearer(
         &self,
         token: &str,
@@ -341,7 +343,20 @@ impl KeyServer {
                     reason = e.reason_code(),
                     "Delegated OIDC bearer verification failed"
                 );
-                return KeyServerLookup::Absent;
+                // Both are judged after the signature.
+                let stale = match &e {
+                    oidc::OidcError::TokenTooOld { .. } => true,
+                    oidc::OidcError::JwtError(cause) => matches!(
+                        cause.kind(),
+                        jsonwebtoken::errors::ErrorKind::ExpiredSignature
+                    ),
+                    _ => false,
+                };
+                return if stale {
+                    KeyServerLookup::Stale
+                } else {
+                    KeyServerLookup::Absent
+                };
             }
         };
         self.note_email_subject(&identity);
@@ -394,6 +409,9 @@ pub(crate) enum KeyServerLookup<T> {
     /// configured issuer signed) whose identity names no one: refused as
     /// unauthenticated on every path, never served as anonymous.
     Nameless,
+    /// A JWT a configured issuer signed that is expired or too old: refused,
+    /// and proven not to be a guess.
+    Stale,
     /// Not a credential this key server knows.
     Absent,
 }
@@ -403,7 +421,7 @@ impl<T> KeyServerLookup<T> {
     pub(crate) fn valid(self) -> Option<T> {
         match self {
             Self::Valid(found) => Some(found),
-            Self::Nameless | Self::Absent => None,
+            Self::Nameless | Self::Stale | Self::Absent => None,
         }
     }
 }

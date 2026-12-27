@@ -196,8 +196,9 @@ fn resolve_resource_origin(config: &Config, bind_origin: Option<&str>) -> Option
         if let Some(origin) = sanitize_public_url(raw) {
             return Some(origin);
         }
+        let shown = crate::security::sanitize::redact_url_or_hide(raw);
         tracing::warn!(
-            public_url = %raw,
+            public_url = %shown,
             "server.public_url is not a valid http(s) origin (scheme://host[:port], no path/query/fragment/userinfo); \
              not published as the protected-resource identifier"
         );
@@ -371,6 +372,40 @@ mod tests {
         // configured public origin — never the request host or bind address.
         let meta = build_protected_resource_metadata(&config, &config, None).unwrap();
         assert_eq!(meta.resource, "https://gateway.internal");
+    }
+
+    /// An address refused for its user name or query is logged without them.
+    #[test]
+    fn a_refused_public_url_is_logged_without_user_name_or_query() {
+        let mut config = config_with_host("0.0.0.0", 8080);
+        config.server.public_url =
+            Some("https://visitor7@gateway.example/?note=marker-word".to_string());
+
+        let (origin, log) =
+            crate::test_log_capture::capture_warnings(|| resolve_resource_origin(&config, None));
+
+        assert_eq!(origin, None, "premise: the address is refused");
+        assert!(
+            log.contains("https://gateway.example/"),
+            "the host stays: {log}"
+        );
+        for hidden in ["visitor7", "marker-word"] {
+            assert!(!log.contains(hidden), "{hidden} is logged: {log}");
+        }
+    }
+
+    /// A value that is no address may be anything, a pasted secret included.
+    #[test]
+    fn a_public_url_that_is_no_address_is_not_logged() {
+        let mut config = config_with_host("0.0.0.0", 8080);
+        config.server.public_url = Some("marker-word:8443".to_string());
+
+        let (origin, log) =
+            crate::test_log_capture::capture_warnings(|| resolve_resource_origin(&config, None));
+
+        assert_eq!(origin, None, "premise: the value is refused");
+        assert!(log.contains("server.public_url"), "premise: {log}");
+        assert!(!log.contains("marker-word"), "the value is logged: {log}");
     }
 
     #[test]

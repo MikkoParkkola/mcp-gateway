@@ -364,8 +364,8 @@ dialog.confirm .acts { display: flex; justify-content: flex-end; flex-wrap: wrap
 /* The no-JavaScript note shows only under shell.nojs.css, which the document
    links inside <noscript>. */
 .signin-note-nojs { display: none; }
-#signin-refused { display: none; color: var(--color-status-danger-fg); font: var(--type-small); }
-#signin-refused:target { display: block; }
+#signin-refused, #signin-wait { display: none; color: var(--color-status-danger-fg); font: var(--type-small); }
+#signin-refused:target, #signin-wait:target { display: block; }
 
 @media (max-width: 640px) {
   .palette { margin-top: 12px; }

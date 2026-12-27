@@ -218,6 +218,9 @@ hmac = "0.13"
 hkdf = "0.13"
 hex = "0.4"
 ring = "0.17"
+# ML-DSA-65 (FIPS 204) signatures, which ring does not have. Already compiled
+# for rustls and jsonwebtoken; promoted to direct, no new crate.
+aws-lc-rs = "1.18.1"
 # Key Server: OIDC JWT verification
 # aws_lc_rs backend avoids the rsa crate (RUSTSEC-2023-0071 Marvin Attack)
 jsonwebtoken = { version = "11.0", features = ["use_pem", "aws_lc_rs"] }
@@ -360,6 +363,8 @@ syn = { version = "2.0.119", features = ["full", "visit"] }
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 # The owner-surface pin prints a parsed file back as tokens (already in Cargo.lock).
 quote = "1.0.47"
+# A test makes its own RSA key: agent tokens and company tokens share only RS256 (already in Cargo.lock).
+aws-lc-rs = "1.18.1"
 # Test-only: the stream socket rows grant HTTP/2 windows by hand; h2 is already locked via hyper.
 h2 = "=0.4.19"
 

@@ -97,17 +97,19 @@ impl LiveIdp {
             .with_state(Arc::clone(key));
         let exchanges = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&exchanges);
-        let app =
-            key_server_routes(key_server)
-                .merge(jwks_router)
-                .layer(axum::middleware::from_fn(
-                    move |request: axum::extract::Request, next: axum::middleware::Next| {
-                        if request.uri().path() == "/auth/token" {
-                            seen.fetch_add(1, Ordering::SeqCst);
-                        }
-                        next.run(request)
-                    },
-                ));
+        let live = Arc::new(crate::config_reload::LiveConfig::new(
+            crate::config::Config::default(),
+        ));
+        let app = key_server_routes(key_server, live)
+            .merge(jwks_router)
+            .layer(axum::middleware::from_fn(
+                move |request: axum::extract::Request, next: axum::middleware::Next| {
+                    if request.uri().path() == "/auth/token" {
+                        seen.fetch_add(1, Ordering::SeqCst);
+                    }
+                    next.run(request)
+                },
+            ));
         let server = tokio::spawn(async move {
             axum::serve(listener, app)
                 .await
