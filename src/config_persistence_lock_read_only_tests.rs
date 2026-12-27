@@ -256,6 +256,8 @@ async fn only_a_regular_file_counts_as_the_lock_file() {
         std::fs::create_dir(folder.lock()).expect("a folder in its place");
         let folder = folder.sealed(mode);
         refused(&format!("a folder, {mode:o}"), &folder.config()).await;
+        // A folder nobody can open cannot be removed with the rest.
+        set_mode(&folder.lock(), 0o700);
     }
 }
 
