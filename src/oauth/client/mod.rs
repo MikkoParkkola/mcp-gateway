@@ -126,6 +126,9 @@ pub struct OAuthClient {
     /// production; a recorder in tests).
     announce: Box<dyn Fn(&str) + Send + Sync>,
 
+    /// Tells that person a finished sentence, in the same places.
+    tell: Box<dyn Fn(&str) + Send + Sync>,
+
     /// Fixed callback port (None = OS-assigned).
     callback_port: Option<u16>,
 
@@ -265,6 +268,7 @@ impl OAuthClient {
             callback_host: cfg.callback_host,
             open_browser: Box::new(browser::open_browser),
             announce: Box::new(browser::announce_on_stderr),
+            tell: Box::new(browser::tell_on_stderr),
             callback_port: cfg.callback_port,
             callback_path: cfg.callback_path,
             token_refresh_buffer_secs: cfg.token_refresh_buffer_secs,
@@ -371,6 +375,7 @@ impl OAuthClient {
             self.resource_metadata = discovered.resource_metadata;
         }
         self.auth_metadata = Some(discovered.auth);
+        self.note_provider();
 
         self.drop_credentials_from_other_issuer(previous_issuer.as_deref());
 
@@ -585,6 +590,12 @@ impl OAuthClient {
 
 #[cfg(all(test, feature = "webui"))]
 impl OAuthClient {
+    /// This client with `record` reading what a person at the terminal is told.
+    pub(crate) fn with_tell(mut self, record: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        self.tell = Box::new(record);
+        self
+    }
+
     /// Store `token` under this client's credential and hold it in memory, as
     /// a completed login would, and publish the status.
     pub(crate) fn seed_token_for_test(&self, token: &TokenInfo) {

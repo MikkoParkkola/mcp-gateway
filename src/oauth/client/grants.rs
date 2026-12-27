@@ -23,6 +23,8 @@ pub(crate) const OAUTH_AUTHORIZATION_WINDOW: std::time::Duration =
 
 mod authorize;
 pub(super) use authorize::Adopt;
+mod removal;
+use removal::Saved;
 
 /// Build a token from a token endpoint's answer, first refusing an
 /// oversized `expires_in` (MIK-8207).
@@ -355,8 +357,10 @@ impl OAuthClient {
     /// fresh cancel never fires; `None` keeps the authorization window.
     #[cfg(test)]
     pub(crate) async fn save_issued_until_for_test(&self, token: &TokenInfo) -> Result<()> {
-        self.save_issued_until(token, &tokio_util::sync::CancellationToken::new(), None)
-            .await
+        let never = tokio_util::sync::CancellationToken::new();
+        let saved = self.save_issued_until(token, None, &never, None).await?;
+        assert_eq!(saved, Saved::Stored, "no row removes the server");
+        Ok(())
     }
 
     /// Test-only: the cached token lapses now, in memory and in storage, as
@@ -389,7 +393,8 @@ impl OAuthClient {
         let deadline = super::refresh_flight::contention_deadline();
         let _guard = super::refresh_flight::lock_flight_until(&flight, deadline).await?;
         let _across = super::refresh_flight::hold_across_processes(&token_path, deadline).await?;
-        self.store_issued_locked(&key, token)
+        let state = self.storage.load_refresh_state(&key, &self.resource_url);
+        self.store_issued_locked(&key, token, state)
     }
 
     /// [`save_issued`](Self::save_issued) for a login's Lead stage
@@ -398,12 +403,14 @@ impl OAuthClient {
     /// `AuthorizationCancelled`) and end at [`OAUTH_AUTHORIZATION_WINDOW`]
     /// (`AuthorizationIncomplete`), cancel first. Once both locks are held the
     /// write runs to completion: a cancel never leaves half a credential.
+    /// `began` is the removal id the login started under.
     async fn save_issued_until(
         &self,
         token: &TokenInfo,
+        began: Option<&str>,
         cancel: &tokio_util::sync::CancellationToken,
         deadline: Option<tokio::time::Instant>,
-    ) -> Result<()> {
+    ) -> Result<Saved> {
         let key = self.credential_key()?;
         let token_path = self.storage.token_path(&key, &self.resource_url);
         let flight = super::refresh_flight::Flight::of(&token_path);
@@ -451,41 +458,7 @@ impl OAuthClient {
             }
             held = held => held?,
         };
-        self.store_issued_locked(&key, token)
-    }
-
-    /// Store a login's `token` with the credential's locks held, and repair a
-    /// damaged refresh-state sidecar (MIK-8091).
-    fn store_issued_locked(&self, key: &str, token: &TokenInfo) -> Result<()> {
-        let key = key.to_string();
-        self.storage.save(&key, &self.resource_url, token)?;
-        // Every successful save tells the status, so a login or a grant that
-        // installs a token no longer leaves the backend reading as signed out.
-        self.publish_token_state(Some(token));
-        // A token a login issues was never marked in flight, so a damaged
-        // sidecar's lost marker cannot name it (MIK-8091). Rewrite the sidecar
-        // clean, keeping the rotation observation, or every fresh token would
-        // be retired at its first refresh.
-        let state = self.storage.load_refresh_state(&key, &self.resource_url);
-        if state.damaged {
-            let repaired = crate::oauth::storage::RefreshState {
-                damaged: false,
-                ..state
-            };
-            if let Err(error) = self
-                .storage
-                .save_refresh_state(&key, &self.resource_url, &repaired)
-            {
-                // The login stands: refusing it over a state file would leave
-                // the user with nothing. The next refresh still fails closed;
-                // the path names what to remove so the repair can happen.
-                let backend = self.backend_name.as_str();
-                let path = self.storage.refresh_state_path(&key, &self.resource_url);
-                let path = path.display();
-                warn!(backend = %backend, path = %path, %error, "Could not repair the refresh state after a login; remove this path (a file or a directory) so the next login rebuilds it");
-            }
-        }
-        Ok(())
+        self.store_unless_removed(&key, token, began)
     }
 
     /// The stored token instead of a refresh, when it is unexpired and either
@@ -521,11 +494,19 @@ impl OAuthClient {
         listeners: Option<tokio_util::sync::DropGuard>,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<String> {
+        // Before the link: a removal from here on refuses the save.
+        let began = self.removal_id()?;
         // Boxed: a login is rare, and the future of its callback server, PKCE
         // and exchange must not sit inline in every start path that awaits it.
         let token = Box::pin(self.issue_token(allowed, cancel, listeners, deadline, None)).await?;
         // Store and cache the token, under the same cancel and the window.
-        self.save_issued_until(&token, cancel, deadline).await?;
+        let saved = self
+            .save_issued_until(&token, began.as_deref(), cancel, deadline)
+            .await?;
+        if saved == Saved::Removed {
+            Box::pin(self.end_unsaved_at_terminal(token)).await;
+            return Err(self.cancelled_by_removal());
+        }
         self.cache_if_current(token.clone());
 
         Ok(token.access_token)
@@ -543,10 +524,14 @@ impl OAuthClient {
         ui: super::sign_in::UiSink,
     ) -> Result<super::sign_in::PendingGrant> {
         let allowed = Self::ui_sign_in();
+        // Before the link, and kept until the person confirms.
+        let began = self.removal_id()?;
         let token =
             Box::pin(self.issue_token(allowed, cancel, listeners, Some(deadline), Some(ui)))
                 .await?;
-        Ok(super::sign_in::PendingGrant::from_token(token))
+        let mut grant = super::sign_in::PendingGrant::from_token(token);
+        grant.began = began;
+        Ok(grant)
     }
 
     /// Save the grant a person just confirmed, cache it and publish the
@@ -556,17 +541,24 @@ impl OAuthClient {
     /// # Errors
     ///
     /// Returns an error when the clock cannot be read, a lock is busy past
-    /// `deadline`, or the write fails; nothing is cached then.
+    /// `deadline`, the server was removed since the sign-in began, or the
+    /// write fails; nothing is cached then.
     #[cfg(feature = "webui")]
     pub(crate) async fn save_confirmed(
         &self,
-        grant: super::sign_in::PendingGrant,
+        mut grant: super::sign_in::PendingGrant,
         cancel: &tokio_util::sync::CancellationToken,
         deadline: tokio::time::Instant,
     ) -> Result<()> {
+        let (began, google) = (grant.began.take(), grant.google);
         let token = grant.into_token();
-        self.save_issued_until(&token, cancel, Some(deadline))
+        let saved = self
+            .save_issued_until(&token, began.as_deref(), cancel, Some(deadline))
             .await?;
+        if saved == Saved::Removed {
+            self.end_unsaved(token, google).await;
+            return Err(self.cancelled_by_removal());
+        }
         *self.current_token.write() = Some(token);
         // The file is durable: tell every client of this backend, then
         // publish, so the status is checked against this install's key.

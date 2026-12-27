@@ -133,7 +133,8 @@ impl SecretSource for FixedSecret {
     }
 }
 
-/// Whether the managed descriptor configures a `revocation_endpoint`.
+/// Whether the provider has a revocation endpoint: the metadata names it and
+/// the managed descriptor configures it, or neither does.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RevocationEndpoint {
     Configured,
@@ -236,6 +237,18 @@ impl Flavour {
             Self::WithoutS256 => "plain",
             Self::Fixture | Self::Google { .. } => "S256",
         }
+    }
+}
+
+fn store_config(base: &std::path::Path) -> StoreConfig {
+    StoreConfig {
+        instance_id: "revoke-fixture".into(),
+        store_dir: base.join("records"),
+        authority_dir: base.join("authority"),
+        current_key_id: "current".into(),
+        keys: BTreeMap::from([("current".into(), vec![7_u8; 32])]),
+        max_entries: 64,
+        max_authority_bytes: 1 << 20,
     }
 }
 
@@ -363,15 +376,7 @@ impl RevokeFixture {
         let clock = FixtureClock::default();
         let root = tempfile::tempdir().unwrap();
         let base = root.path().canonicalize().unwrap();
-        let config = StoreConfig {
-            instance_id: "revoke-fixture".into(),
-            store_dir: base.join("records"),
-            authority_dir: base.join("authority"),
-            current_key_id: "current".into(),
-            keys: BTreeMap::from([("current".into(), vec![7_u8; 32])]),
-            max_entries: 64,
-            max_authority_bytes: 1 << 20,
-        };
+        let config = store_config(&base);
         let store = PersonalAccountStore::initialize(config.clone()).unwrap();
         for (key, record, how) in seeds {
             seed(&store, key, record, *how);
@@ -407,9 +412,13 @@ impl RevokeFixture {
         };
         let method = flavour.pkce_method();
         let named = flavour.issuer();
+        let advertised = match endpoint {
+            RevocationEndpoint::Configured => format!(r#""revocation_endpoint":"{REVOKE_URL}","#),
+            RevocationEndpoint::Absent => String::new(),
+        };
         let metadata = format!(
             r#"{{"issuer":"{named}","authorization_endpoint":"{ISSUER}/authorize",
-                "token_endpoint":"{ISSUER}/token","revocation_endpoint":"{REVOKE_URL}",
+                "token_endpoint":"{ISSUER}/token",{advertised}
                 "code_challenge_methods_supported":["{method}"]{jwks_field}}}"#
         );
         let descriptors: BTreeMap<String, AccountDescriptor> = account_ids

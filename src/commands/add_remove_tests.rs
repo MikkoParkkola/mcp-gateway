@@ -109,6 +109,15 @@ async fn discover_write_racing_a_gateway_mutation_keeps_both() {
     assert_eq!(names, ["a", "found", "x"]);
 }
 
+/// Run a command to its end from a thread that has no runtime.
+fn blocking(command: impl std::future::Future<Output = ExitCode>) -> ExitCode {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime")
+        .block_on(command)
+}
+
 /// Overlap, remove: `remove` overlapping a gateway's locked mutation loads the
 /// file under the same lock it writes with, so the backend the mutation
 /// added survives the removal.
@@ -125,13 +134,13 @@ async fn remove_racing_a_gateway_mutation_keeps_its_add() {
         let queued = mcp_gateway::gateway::test_helpers::when_waiting_for_config_lock(&at);
         let remove = at.clone();
         let cli = std::thread::spawn(move || {
-            run_remove_command(
+            blocking(run_remove_command(
                 "b",
                 &remove,
                 CommentLoss::Refuse,
                 Consent::Given,
                 RewriteMode::Apply,
-            )
+            ))
         });
         assert!(
             queued
@@ -187,7 +196,8 @@ async fn add_then_remove_round_trip() {
         CommentLoss::Refuse,
         Consent::Given,
         RewriteMode::Apply,
-    );
+    )
+    .await;
     assert_eq!(code, ExitCode::SUCCESS, "remove should succeed");
 
     // THEN: it is gone
@@ -309,13 +319,13 @@ async fn add_duplicate_returns_failure() {
 #[test]
 fn remove_nonexistent_backend_returns_failure() {
     let (_dir, path) = temp_config();
-    let code = run_remove_command(
+    let code = blocking(run_remove_command(
         "does-not-exist",
         &path,
         CommentLoss::Refuse,
         Consent::Given,
         RewriteMode::Apply,
-    );
+    ));
     assert_eq!(code, ExitCode::FAILURE);
 }
 
@@ -482,13 +492,13 @@ fn assert_guarded_writers_preserve_invalid_config(original: &str) {
     };
 
     assert_eq!(
-        run_remove_command(
+        blocking(run_remove_command(
             "original",
             &path,
             CommentLoss::Refuse,
             Consent::Given,
             RewriteMode::Apply
-        ),
+        )),
         ExitCode::FAILURE
     );
     assert_eq!(std::fs::read(&path).unwrap(), original.as_bytes());
@@ -567,13 +577,13 @@ fn remove_refuses_a_crashed_byte_write_and_leaves_it_pending() {
     )
     .unwrap();
 
-    let code = run_remove_command(
+    let code = blocking(run_remove_command(
         "b",
         &config,
         CommentLoss::Refuse,
         Consent::Given,
         RewriteMode::Apply,
-    );
+    ));
 
     assert_eq!(code, ExitCode::FAILURE, "the refusal fails the command");
 
