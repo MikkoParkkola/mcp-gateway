@@ -58,9 +58,18 @@ fn made(issuer: &str) -> Made {
 }
 
 fn answer(made: &Made, sent: &[Der]) -> Result<(), Refusal> {
+    limited(made, sent, None)
+}
+
+/// The answer when the root may vouch only for `purposes`.
+fn limited(made: &Made, sent: &[Der], purposes: Option<&[&str]>) -> Result<(), Refusal> {
     let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let root = StoreRoot {
+        der: made.root.clone(),
+        purposes: purposes.map(|list| list.iter().map(|&one| one.to_owned()).collect()),
+    };
     let stores = Stores {
-        roots: given(std::slice::from_ref(&made.root)),
+        roots: vec![root],
         helpers: Vec::new(),
     };
     // 2026-11-15 00:00 UTC.
@@ -97,4 +106,24 @@ fn an_authority_sent_clean_and_leaked_is_accepted_through_the_clean_one() {
         assert_eq!(answer(&made, &sent), Ok(()));
     }
     assert_eq!(answer(&made, &[leaked]), Err(Refusal::LeakedAuthority));
+}
+
+/// Windows can limit what a root vouches for. One not allowed to vouch for
+/// servers is as good as absent.
+#[test]
+fn a_root_counts_only_if_its_purposes_include_servers() {
+    let made = made("authority");
+    let sent = [made.clean.clone()];
+    // Client authentication, server authentication, any purpose.
+    let (client, server, any) = ("1.3.6.1.5.5.7.3.2", "1.3.6.1.5.5.7.3.1", "2.5.29.37.0");
+    let cases: [(&[&str], _); 4] = [
+        (&[client, server], Ok(())),
+        (&[any], Ok(())),
+        (&[client], Err(Refusal::NoCompletePath)),
+        (&[], Err(Refusal::NoCompletePath)),
+    ];
+    for (purposes, expected) in cases {
+        let answer = limited(&made, &sent, Some(purposes));
+        assert_eq!(answer, expected, "{purposes:?}");
+    }
 }
