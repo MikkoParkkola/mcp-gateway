@@ -26,17 +26,29 @@ fn r3a_a_star_rule_shadows_a_later_rule() {
     assert_eq!(shadowed(&model, 0), vec![]);
 }
 
-/// R3b: an identical match shadows, each type reported.
+/// R3b: an identical match shadows, each type reported; but a `block` rule
+/// behind an `allow` or `warn` one still decides `sendMail`, so it is not
+/// shadowed. A match with no other spelling is.
 #[test]
 fn r3b_an_identical_match_shadows_each_type() {
-    let model = read_model(&rules(json!([
-        { "match": "send_*", "action": "warn", "scan": ["shell_injection", "credentials"] },
-        { "match": "send_*", "action": "block", "scan": ["shell_injection", "credentials"] }
-    ])));
-    assert_eq!(
-        shadowed(&model, 1),
-        vec![sh("credentials", &[0]), sh("shell_injection", &[0])]
-    );
+    let both = vec![sh("credentials", &[0]), sh("shell_injection", &[0])];
+    for (tool_match, earlier, later, expected) in [
+        ("send_*", "warn", "allow", both.clone()),
+        ("send_*", "block", "block", both.clone()),
+        ("send_*", "block", "warn", both.clone()),
+        ("send_*", "warn", "block", vec![]),
+        ("send_*", "allow", "block", vec![]),
+        ("send_?", "warn", "block", both.clone()),
+        ("_*", "warn", "block", both),
+    ] {
+        let scan = ["shell_injection", "credentials"];
+        let model = read_model(&rules(json!([
+            { "match": tool_match, "action": earlier, "scan": scan },
+            { "match": tool_match, "action": later, "scan": scan }
+        ])));
+        let found = shadowed(&model, 1);
+        assert_eq!(found, expected, "{tool_match} {earlier} {later}");
+    }
 }
 
 /// R3c: not reported for a partial overlap, disjoint types, an earlier rule
@@ -141,7 +153,7 @@ fn r3h_every_shadower_once_per_type() {
     let model = read_model(&rules(json!([
         { "match": "*", "action": "warn", "scan": ["shell_injection", "shell_injection"] },
         { "match": "send_*", "action": "warn", "scan": ["shell_injection"] },
-        { "match": "send_*", "action": "block", "scan": ["shell_injection", "shell_injection"] }
+        { "match": "send_*", "action": "allow", "scan": ["shell_injection", "shell_injection"] }
     ])));
     assert_eq!(shadowed(&model, 2), vec![sh("shell_injection", &[0, 1])]);
 }

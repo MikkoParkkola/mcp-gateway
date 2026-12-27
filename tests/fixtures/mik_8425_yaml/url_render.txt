@@ -227,7 +227,7 @@ mtls:
   server_cert: ''
   server_key: ''
   ca_cert: ''
-  require_client_cert: false
+  require_client_cert: true
   crl_path: null
   policies: []
 key_server:
@@ -560,7 +560,7 @@ mtls:
   server_cert: ''
   server_key: ''
   ca_cert: ''
-  require_client_cert: false
+  require_client_cert: true
   crl_path: null
   policies: []
 key_server:

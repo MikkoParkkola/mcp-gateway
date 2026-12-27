@@ -133,11 +133,15 @@ its probe resolved.
 The helper subcommand is dispatched on the main thread before `on_main_stack` and before any runtime starts,
 and then, inside the namespaces, in this order:
 
-1. Refuses unless it is really in fresh namespaces: the gateway passes its own user, mount, PID and network
+1. When a descriptor from 3 up is open, first closes every descriptor from 3 up with one raw `close_range` call (`linux/close_range.rs`, the one
+   `unsafe` this ADR adds: no safe crate in use offers it, and a shell cannot close two-digit numbers on Linux),
+   so a gateway started from make, an editor or a terminal multiplexer still gets its previews; child-side only,
+   as a private module of the helper, so nothing else can call it. Then refuses unless it is really in fresh namespaces: the gateway passes its own user, mount, PID and network
    namespace inodes, and the helper compares `/proc/self/ns/*` against them. Refuses too if any descriptor other
    than 0 to 2 is open (it lists `/proc/self/fd`, leaving out the directory descriptor that listing itself
-   holds): closing a raw descriptor would need `unsafe`, so a descriptor the gateway inherited without
-   close-on-exec fails the preview closed instead of leaking. Every descriptor the helper opens later (the
+   holds): the second defence, for one the close could not reach (a kernel before 5.9, or a filter refusing
+   the call, whose result is ignored so an error leaves this check to decide; a filter that kills the
+   process on the call is outside that). Every descriptor the helper opens later (the
    control socket, the relay, mount handles) is close-on-exec, which std does by default, so no child inherits
    one. Makes
    itself non-dumpable (`set_dumpable_behavior`), so a capability-less process in the namespace cannot read its
@@ -422,9 +426,17 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   time, and needs a fresh read as strict as the attach's, plus our volume still mounted here. It runs once.
   Refused, it can still have unmounted the volume and left the disk busy for up to about 3 s (macOS 26.7.3
   under load: 8 of 320 forced detaches, each finished by a later detach), so the plain tries go on after it,
-  each behind its own fresh read, until the forced detach's own 5 s are up. An unknown read says nothing
+  each behind its own fresh read, until the forced detach's own 5 s are up. The plain tries share one
+  budget of 20 s: a single one can take all of it, and a refused one is tried again after 1 s. On a busy
+  macOS 26.7.3 with one image at a time, 163 detach calls took 3.2 s at the median and 16.2 s at most; in
+  382 rounds, 221 of them with three images at once, a detach was refused in 4, and two of those images
+  came free only at the eighth try, about 10 s later. With every step at its own limit a preview's end takes 52 s:
+  2 s for the escapee scan, 5 s for the reap, 20 s of plain tries, 10 s for the read before the forced
+  detach, 5 s for that detach and 10 s of looking for what is left. That is a ceiling, not a wait. A gateway
+  that is shutting down waits 30 s by default, so it can cut a very slow end off; the image then stays, and
+  the next gateway run clears it. An unknown read says nothing
   about our image, so the plain tries read again within their own time; with an `hdiutil` that cannot start
-  at all, a teardown therefore takes up to 20 s to report the image as left. When no
+  at all, a teardown therefore takes up to 30 s to report the image as left. When no
   plain detach ran (no read authorized one, or the tool could not start), force is ruled out; the
   teardown still goes on when a fresh check proves the image already detached, and otherwise fails and
   can be called again. This closes the reused-disk-number
@@ -438,12 +450,14 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   detach, nothing is mounted at the mount point and a fresh, complete read lists our image nowhere. A
   missing image file is no evidence: `hdiutil create` attaches the image itself to format it, and when it
   fails with "Resource busy" it removes the file and leaves the disk attached (macOS 26.7.3: 8 of 3,599
-  creates on two idle Macs, all 8 left attached). Our entry is therefore found by our exact path even
-  when the file is gone. A failed create or
+  creates on two idle Macs, all 8 left attached; none of 382 on a busy one). Our entry is therefore found by our exact path even
+  when the file is gone. Such a create is tried once more, 1 s later and in a new folder, only after the
+  refused one's folder was removed with evidence, and never once the preview's deadline has passed. An
+  attach is not tried again: none was refused in those 382 rounds. A failed create or
   attach (it erred, timed out or was refused) reads the binding again, and only our one entry, at our
-  mount point or attached with no mount, is detached, plainly: up to three tries, each behind its own
+  mount point or attached with no mount, is detached, plainly, each try behind its own
   fresh read. The reads and
-  the detaches all share one absolute 10 s deadline, checked before each command starts, since a
+  the detaches all share one absolute 20 s deadline, checked before each command starts, since a
   volume mounted a moment ago can still be busy. If it stays attached, the WARN names the image, the
   mount point and `hdiutil`'s own last message, and says to look up the current disk with
   `hdiutil info`; it names no disk number, since one can be reused. With no entry, several, or one
@@ -478,7 +492,8 @@ as follows; prerequisite 1 (the run profile's deny) still keeps macOS previews o
   it held. One call, `prepare_root`, runs the order: open the root, clear its ACL, make and lock this
   run's folder, then clear what dead runs left, within 20 s. A lock it can take marks a dead run;
   that run's folders are cleared with the same evidence rules as a failed attach (plain detaches
-  only, never forced, removal only with evidence), each step holding that folder's own lock. A held
+  only, never forced, removal only with evidence), with at most 10 s of tries for each image, so that
+  one stuck image leaves the first preview some of its 30 s, each step holding that folder's own lock. A held
   lock is left alone and never waited on; a folder with no lock file beside it is never touched.
   What stays is named in a warning with no disk number; what the deadline cuts off is counted in
   one line.
@@ -582,7 +597,7 @@ but neither list it nor open what is inside. An empty list is omitted, so Linux 
 | SBX.6 | U6 route tests render only from `Isolation` | same |
 | fetch stays trusted | an npm package whose `preinstall`, `postinstall` and `prepare` scripts write a marker file and open a socket, and which also ships a bin named `true`: after the fetch, no marker exists and the proxy saw only the registry; a wheel carrying a `.pth` file and a console script named `true` leaves no marker; a PyPI package with only an sdist is refused by the fetch, not built; `npx --registry=… pkg`, a `file:`/`git:`/URL spec and an unknown option are each refused before anything runs; a package with a transitive `git+https` dependency is refused by the fetch and leaves no marker | same, on macOS CI |
 | host root gone (Linux) | after `pivot_root`, the old root's path does not exist inside, `/proc/self/cwd` is inside the new root, and no host file is reachable through `/proc/1/root`; `/proc/self/status` is readable (positive control); `/proc/self/fd` lists only 0, 1 and 2; writing past 256 MiB in `/tmp` or past 1 GiB in the home fails | n/a |
-| helper refusals (Linux) | a descriptor inherited without close-on-exec makes the preview refuse; a helper started outside fresh namespaces refuses before any mount; from inside, reading `/proc/1/environ` and `/proc/1/fd` of the helper fails and `/proc/1/cmdline` holds no credential; the run phase finds the fetch's install in the home, the proxy socket path does not exist, and a process the fetch left behind is gone before the run starts (including one forked during the first sweep); the applied filter's first instructions equal the published preamble tuples for the host's architecture, value for value, and `keyctl` and `ptrace` called by their x32 numbers each end the child with `SIGSYS`; a refusal at the 2 s sweep deadline leaves the fetch's credential refused by the proxy; an interpreter under `/usr/local` starts (the bind-back mountpoint exists) while another `/usr/local` file stays unreadable; a canary under `/etc/ssl/private` is unreadable inside | a descriptor inherited without close-on-exec makes the preview refuse |
+| helper refusals (Linux) | a descriptor inherited without close-on-exec is closed by the helper; the refusal remains for one that could not be closed; a helper started outside fresh namespaces refuses before any mount; from inside, reading `/proc/1/environ` and `/proc/1/fd` of the helper fails and `/proc/1/cmdline` holds no credential; the run phase finds the fetch's install in the home, the proxy socket path does not exist, and a process the fetch left behind is gone before the run starts (including one forked during the first sweep); the applied filter's first instructions equal the published preamble tuples for the host's architecture, value for value, and `keyctl` and `ptrace` called by their x32 numbers each end the child with `SIGSYS`; a refusal at the 2 s sweep deadline leaves the fetch's credential refused by the proxy; an interpreter under `/usr/local` starts (the bind-back mountpoint exists) while another `/usr/local` file stays unreadable; a canary under `/etc/ssl/private` is unreadable inside | a descriptor inherited without close-on-exec makes the preview refuse |
 | macOS limits | n/a | writing past 1 GiB in the preview home fails; an escapee from one fetch cannot use the proxy during the next (its credential is refused); a fetch-phase connect to a second localhost port is refused; a canary under `/usr/local` outside the interpreter directory is unreadable; a canary in the gateway user's own home outside the interpreter directory is unreadable while an NVM `node` in that home starts; a child writes to `/dev/null` and reads `/dev/urandom`; a canary read through `/System/Volumes/Data/Users/<user>/` fails; a scan seam returning an unreadable environment refuses the run; open tunnels close when the credential expires; a profile path holding `"` or `\` is quoted and one holding a newline refuses; a fetch survivor the scan cannot kill refuses the run phase |
 | tool versions | the probe records `npm --version` and `uv --version`; npm older than 9 or uv older than 0.4 refuses the fetch; CI runs the fetch fixtures against the pinned versions | same |
 | node layouts (macOS) | n/a | lib rows: each of the three layouts gets exactly its rules (store, npm's package, etc and var denied, the openssl file reopened; node's file and npm's package for nvm and the installer), every other program and every Python is refused by name, a system tool is one the profile's table reads; on a fake nvm tree under the real profile node's file and npm's package read while a neighbour package and a file beside node do not, and a write beside node is refused while the home takes it; through the helper's entry a node whose version call fails is refused at the interpreter step and the target never runs. Before each release, by dispatch: Homebrew node, an nvm tree and the node.org installer each answer an MCP request, spawn `node` by name and start a `#!/usr/bin/env node` script under both profiles, with the openssl.cnf, npmrc and neighbour-package canaries |

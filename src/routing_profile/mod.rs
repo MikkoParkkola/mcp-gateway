@@ -28,6 +28,8 @@ use std::collections::HashMap;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
+use crate::security::tool_spelling::respelled;
+
 // ============================================================================
 // Configuration types (deserialized from YAML)
 // ============================================================================
@@ -101,10 +103,10 @@ impl RoutingProfile {
                 config.allow_backends.as_deref(),
                 config.deny_backends.as_deref(),
             ),
-            tool_filter: PatternFilter::new(
-                config.allow_tools.as_deref(),
-                config.deny_tools.as_deref(),
-            ),
+            tool_filter: PatternFilter {
+                deny_respelled: config.deny_tools.clone().unwrap_or_default(),
+                ..PatternFilter::new(config.allow_tools.as_deref(), config.deny_tools.as_deref())
+            },
         }
     }
 
@@ -191,6 +193,9 @@ struct PatternFilter {
     /// `None` = no denylist.
     /// `Some(patterns)` = items matching at least one pattern are rejected.
     deny: Option<Vec<Pattern>>,
+    /// The deny patterns that also hold for other spellings, as written: the
+    /// tool names'. Empty for backends, whose names are exact.
+    deny_respelled: Vec<String>,
 }
 
 impl PatternFilter {
@@ -199,6 +204,7 @@ impl PatternFilter {
         Self {
             allow: allow.map(compile_patterns),
             deny: deny.map(compile_patterns),
+            deny_respelled: Vec::new(),
         }
     }
 
@@ -207,6 +213,7 @@ impl PatternFilter {
         Self {
             allow: None,
             deny: None,
+            deny_respelled: Vec::new(),
         }
     }
 
@@ -234,7 +241,7 @@ impl PatternFilter {
         {
             return false;
         }
-        true
+        !self.deny_respelled.iter().any(|p| respelled(p, name))
     }
 
     /// Human-readable description of this filter.

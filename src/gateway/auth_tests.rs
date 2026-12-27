@@ -435,6 +435,73 @@ fn test_tool_scope_denylist_exact_match() {
     assert!(client.check_tool_scope("server", "search_web").is_ok());
 }
 
+/// A key whose tool lists are `allowed` and `denied`.
+fn tool_scoped(allowed: Option<&[&str]>, denied: Option<&[&str]>) -> AuthenticatedClient {
+    let list = |names: &[&str]| names.iter().map(|n| (*n).to_string()).collect();
+    AuthenticatedClient {
+        previous_secret: false,
+        quota_principal: None,
+        principal: crate::gateway::record_principal::InternalPrincipal::new(String::new()),
+        name: "tool_scoped".to_string(),
+        rate_limit: 0,
+        backends: vec!["*".to_string()],
+        allowed_tools: allowed.map(list),
+        denied_tools: denied.map(list),
+        admin: false,
+        authenticated: true,
+        credential_kind: crate::security::audit::CredentialKind::ApiKey,
+    }
+}
+
+#[test]
+fn a_keys_denied_tool_holds_for_other_spellings() {
+    let client = tool_scoped(None, Some(&["list_s3_buckets", "db_*", "srv:write_*"]));
+    let allowed: Vec<(&str, &str)> = [
+        ("any", "ListS3Buckets"),
+        ("any", "listS3buckets"),
+        ("any", "dbRun"),
+        ("srv", "writeFile"),
+    ]
+    .into_iter()
+    .filter(|(server, tool)| client.check_tool_scope(server, tool).is_ok())
+    .collect();
+    assert!(allowed.is_empty(), "allowed: {allowed:?}");
+}
+
+/// Each pattern form still holds for a name it matches as written.
+#[test]
+fn a_keys_denied_tool_holds_for_the_name_as_written() {
+    for (pattern, server, tool) in [
+        ("write_file", "srv", "write_file"),
+        ("srv:write_file", "srv", "write_file"),
+        ("srv:write_file", "other", "srv:write_file"),
+        ("db_*", "srv", "db_"),
+        ("db_*", "srv", "db_run"),
+        ("srv:*", "srv", "anything"),
+        ("sr*", "srv", "anything"),
+        ("_*", "srv", "_private"),
+        ("-", "srv", "-"),
+        ("*", "srv", "anything"),
+    ] {
+        let client = tool_scoped(None, Some(&[pattern]));
+        assert!(
+            client.check_tool_scope(server, tool).is_err(),
+            "{pattern}: {server}:{tool}"
+        );
+    }
+}
+
+#[test]
+fn a_keys_tool_lists_reach_no_further_than_their_names() {
+    let allowed = tool_scoped(Some(&["write_file"]), None);
+    assert!(allowed.check_tool_scope("srv", "write_file").is_ok());
+    assert!(allowed.check_tool_scope("srv", "writeFile").is_err());
+    let denied = tool_scoped(None, Some(&["db_*", "srv:write_file"]));
+    assert!(denied.check_tool_scope("srv", "data_run").is_ok());
+    assert!(denied.check_tool_scope("srv", "dbt_run").is_ok());
+    assert!(denied.check_tool_scope("SRV", "write_file").is_ok());
+}
+
 #[test]
 fn test_tool_scope_denylist_glob_pattern() {
     let client = AuthenticatedClient {

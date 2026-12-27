@@ -49,6 +49,14 @@ fn default_max_bytes() -> u64 {
     DEFAULT_MAX_BYTES
 }
 
+/// The most an answer may carry for a call with this `save_file` block: the
+/// ordinary limit, plus the largest file the block accepts as base64 text.
+/// Without that, the limit would refuse files `max_bytes` allows.
+pub(super) fn answer_limit(spec: Option<&SaveFileSpec>) -> usize {
+    let file = spec.map_or(0, |s| s.max_bytes.min(HARD_MAX_BYTES).div_ceil(3) * 4);
+    super::client::MAX_ANSWER_BYTES + usize::try_from(file).unwrap_or(0)
+}
+
 fn refuse(msg: impl std::fmt::Display) -> Error {
     Error::Protocol(format!("save_file: {msg}"))
 }

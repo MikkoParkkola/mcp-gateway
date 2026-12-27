@@ -42,6 +42,8 @@ security:
 
 So an `allow` rule written for credentials allows credentials only. A shell injection in the same call still falls to a later rule, or to its default.
 
+**Other spellings of a tool's name.** A `block` rule for `write_file` also covers `writeFile`, `write-file` and `WRITE_FILE`: the firewall decides the call on the name as written and on its other spellings, and the more restrictive result stands. An `allow` or `warn` rule never opens another spelling that way, and an `except` on a `block` rule opens only the exact name. A glob with `?` or `[` is read as written only.
+
 **A caller whose key isn't known.** Some paths judge a call where the caller's key isn't available. There the firewall resolves the call under every key any rule names, and under no key, and takes the most restrictive result. So a `keys` rule that could apply does apply, and an `except` naming one possible key never exempts the call.
 
 ## Finding types for `scan`
