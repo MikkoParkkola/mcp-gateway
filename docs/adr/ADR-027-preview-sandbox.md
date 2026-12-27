@@ -581,7 +581,7 @@ but neither list it nor open what is inside. An empty list is omitted, so Linux 
   benchmark).
 - Two crates to confirm, each a hard gate on the sandbox's first implementation commit: that
   commit adds the pinned dependency, its source is read from the crate cache before any code calls it, and
-  cargo-deny and the repo's supply-chain checks run on it. For the seccomp filter (`seccompiler`) the read
+  its licence is compared by hand with the allowed list and the repo's supply-chain checks run on it. For the seccomp filter (`seccompiler`) the read
   confirms `apply_filter` and the `BpfProgram` type have no `unsafe` in their public API (a reviewer read them
   as safe; not yet re-read here). The macOS process-environment read needs no crate: it is ADR-030's amendment. If the filter needs `unsafe`,
   work stops and it becomes an ADR-016-style maintainer decision, not one taken in the PR.
