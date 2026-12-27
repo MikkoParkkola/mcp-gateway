@@ -7,7 +7,7 @@
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use super::{Install, fetch_env, package_name, proxy_url, run_after};
+use super::{Install, fetch_env, install_args, package_name, proxy_url, run_after};
 
 const CANARY: &str = "canary text of a file of the user's";
 
@@ -90,6 +90,18 @@ fn the_proxy_is_written_by_its_loopback_address() {
         proxy_url("c0ffee", 41_234),
         "http://x:c0ffee@127.0.0.1:41234"
     );
+}
+
+/// Kills "a step loses `--ignore-scripts`" and "the second step resolves
+/// again instead of installing the lock", on both systems at once.
+#[test]
+fn the_two_steps_have_exactly_these_arguments() {
+    let (lock_only, ci) = install_args("/h/pkg", "@s/p@1.2.3");
+    assert_eq!(
+        lock_only.join(" "),
+        "install --package-lock-only --ignore-scripts --prefix /h/pkg @s/p@1.2.3"
+    );
+    assert_eq!(ci.join(" "), "ci --ignore-scripts --prefix /h/pkg");
 }
 
 /// The plain install reads, as the control for the link rows below.

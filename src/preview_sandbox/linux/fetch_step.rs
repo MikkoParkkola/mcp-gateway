@@ -219,14 +219,7 @@ fn install(
         plan::HOME,
         PREVIEW_CONFIG,
     );
-    let lock_only = [
-        "install",
-        "--package-lock-only",
-        "--ignore-scripts",
-        "--prefix",
-        prefix,
-        npm.spec.as_str(),
-    ];
+    let (lock_only, ci) = npm::install_args(prefix, &npm.spec);
     run_dropped(
         &npm.npm, "npm", &lock_only, &env, deadline, limits, credential,
     )
@@ -236,16 +229,8 @@ fn install(
         .and_then(|install| install.lock())
         .and_then(|lock| check_lock(&lock).map_err(|r| r.to_string()))
         .map_err(FetchFailure::at(FetchStep::LockCheck))?;
-    run_dropped(
-        &npm.npm,
-        "npm",
-        &["ci", "--ignore-scripts", "--prefix", prefix],
-        &env,
-        deadline,
-        limits,
-        credential,
-    )
-    .map_err(FetchFailure::at(FetchStep::NpmCi))
+    run_dropped(&npm.npm, "npm", &ci, &env, deadline, limits, credential)
+        .map_err(FetchFailure::at(FetchStep::NpmCi))
 }
 
 /// One fetch command (`program`, run as `name`) through `__preview-drop`,

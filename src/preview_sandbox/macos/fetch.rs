@@ -231,26 +231,14 @@ pub(super) fn fetch(
         ran.end.killed.clone_from(&killed);
         judge(step, &ran, credential.secret())
     };
-    step(
-        FetchStep::NpmInstall,
-        &[
-            "install",
-            "--package-lock-only",
-            "--ignore-scripts",
-            "--prefix",
-            &prefix,
-            &npx.spec,
-        ],
-    )?;
+    let (lock_only, ci) = npm::install_args(&prefix, &npx.spec);
+    step(FetchStep::NpmInstall, &lock_only)?;
     Install::open(&home, Path::new(PKG), pkg.clone())
         .map_err(|e| format!("opening the install folder: {e}"))
         .and_then(|install| install.lock())
         .and_then(|lock| check_lock(&lock).map_err(|refusal| reason(&refusal)))
         .map_err(|why| refused(FetchStep::LockCheck, &why))?;
-    step(
-        FetchStep::NpmCi,
-        &["ci", "--ignore-scripts", "--prefix", &prefix],
-    )?;
+    step(FetchStep::NpmCi, &ci)?;
     // From here the credential is refused and every tunnel it opened is shut;
     // a return above does the same.
     drop(access);

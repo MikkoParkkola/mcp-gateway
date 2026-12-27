@@ -76,6 +76,21 @@ pub(crate) fn fetch_env(
         .collect()
 }
 
+/// npm's arguments for the fetch's two steps, in order: `spec` resolved to a
+/// lockfile in the folder `prefix`, then exactly that lock installed there.
+/// Neither runs a package's scripts.
+pub(crate) fn install_args<'a>(prefix: &'a str, spec: &'a str) -> ([&'a str; 6], [&'a str; 4]) {
+    let lock_only = [
+        "install",
+        "--package-lock-only",
+        "--ignore-scripts",
+        "--prefix",
+        prefix,
+        spec,
+    ];
+    (lock_only, ["ci", "--ignore-scripts", "--prefix", prefix])
+}
+
 /// The package a registry spec names: `pkg@1.2.3` is `pkg`, and a scoped
 /// `@s/pkg@1.2.3` is `@s/pkg` (its first `@` opens the scope).
 pub(crate) fn package_name(spec: &str) -> &str {
