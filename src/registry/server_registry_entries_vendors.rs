@@ -82,7 +82,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "microsoft-365",
-        description: "Read Outlook mail and calendar, OneDrive, Excel, OneNote and To Do (community server, read-only; you sign in at Microsoft with the code its login tool shows)",
+        description: "Read Outlook mail and calendar, OneDrive, Excel, OneNote and To Do (community server; changes nothing in your account, but can save new files in any folder; you sign in once on the command line)",
         command: "npx -y @softeria/ms-365-mcp-server@0.208.1 --read-only",
         required_env: &[],
         optional_env: &[],
@@ -90,9 +90,20 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
         category: "productivity",
         homepage: "https://github.com/Softeria/ms-365-mcp-server",
         auth: Auth::None,
-        reach: Reach::Bounded,
+        // `--read-only` keeps `download-bytes-to-file` and hides `login`.
+        reach: Reach::Arbitrary {
+            reason: "Its read-only switch protects your Microsoft account, not this computer: \
+                     one tool can save a new file in any folder your account can write to. It \
+                     never overwrites a file. It is added disabled; if you accept that, sign in \
+                     once with `npx -y @softeria/ms-365-mcp-server@0.208.1 --read-only --login`, \
+                     then set `enabled: true` on it.",
+        },
+        // The keyring: a server the gateway starts has no desktop session.
         setup: Setup::NeedsService {
-            hint: "a Microsoft account; call its login tool and enter the code it shows",
+            hint: "a Microsoft account: run \
+                   `npx -y @softeria/ms-365-mcp-server@0.208.1 --read-only --login` once and enter \
+                   the code it shows; on a Linux desktop put `MS365_MCP_USE_KEYTAR=false` before \
+                   that command, or the server may not find the sign-in",
         },
     },
     // ── websites ────────────────────────────────────────────────────────────────────
@@ -165,7 +176,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "firebase",
-        description: "Firebase projects, apps and documentation; can change your projects (you sign in with the Firebase CLI: `firebase login`)",
+        description: "Firebase projects, apps and documentation; can change your projects and write project files in any folder (you sign in with the Firebase CLI: `firebase login`)",
         command: "npx -y firebase-tools@16.0.1 mcp",
         required_env: &[],
         optional_env: &[],
@@ -173,7 +184,12 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
         category: "cloud",
         homepage: "https://firebase.google.com/docs/ai-assistance/mcp-server",
         auth: Auth::None,
-        reach: Reach::Bounded,
+        // `firebase_update_environment` takes any folder, `firebase_init` writes there.
+        reach: Reach::Arbitrary {
+            reason: "Its tools can switch to any folder your account can write to and write \
+                     Firebase project files there. It is added disabled; set `enabled: true` on it \
+                     if you accept that.",
+        },
         setup: Setup::NeedsService {
             hint: "a Firebase login: run `npx -y firebase-tools@16.0.1 login` once",
         },
