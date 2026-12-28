@@ -166,10 +166,9 @@ fn ended(command: &mut std::process::Command) -> std::process::Output {
 }
 
 /// The answer of [`update_child`], run by `program` on the keychain at `path`.
-fn update_answer(program: &std::path::Path, role: &str, path: &std::path::Path) -> String {
+fn update_answer(mut program: std::process::Command, role: &str, path: &std::path::Path) -> String {
     let out = ended(
-        std::process::Command::new(program)
-            .envs(crate::test_home::child_env())
+        program
             .args([
                 "--exact",
                 "config::keychain_macos_tests::update_child",
@@ -187,7 +186,7 @@ fn update_answer(program: &std::path::Path, role: &str, path: &std::path::Path) 
         Some(answer) if out.status.success() => answer.to_owned(),
         _ => panic!(
             "{role} by {} gave no answer, {}:\n{stdout}\n{}",
-            program.display(),
+            program.get_program().to_string_lossy(),
             out.status,
             String::from_utf8_lossy(&out.stderr)
         ),
@@ -203,11 +202,17 @@ fn update_answer(program: &std::path::Path, role: &str, path: &std::path::Path) 
 fn an_updated_program_reads_the_entry_the_old_one_wrote() {
     let (dir, _keychain) = temporary_keychain(&[]);
     let path = dir.path().join("gateway-test.keychain");
-    let this = std::env::current_exe().expect("the running test binary");
+    let this = crate::test_home::test_binary;
     let same = dir.path().join("same-build");
     let other = dir.path().join("other-build");
-    std::fs::copy(&this, &same).expect("copy the program");
-    std::fs::copy(&this, &other).expect("copy the program");
+    for copy in [&same, &other] {
+        std::fs::copy(this().get_program(), copy).expect("copy the program");
+    }
+    let copied = |program: &std::path::Path| {
+        let mut command = std::process::Command::new(program);
+        command.envs(crate::test_home::child_env());
+        command
+    };
     let signed = ended(
         std::process::Command::new("/usr/bin/codesign")
             .args(["-f", "-s", "-", "-i", "other-build"])
@@ -215,11 +220,11 @@ fn an_updated_program_reads_the_entry_the_old_one_wrote() {
     );
     assert!(signed.status.success(), "codesign failed: {signed:?}");
 
-    assert_eq!(update_answer(&this, "write", &path), UPDATE_OK, "write");
-    let before = update_answer(&this, "read", &path);
-    let moved = update_answer(&same, "read", &path);
-    let updated = update_answer(&other, "read", &path);
-    let after = update_answer(&this, "read", &path);
+    assert_eq!(update_answer(this(), "write", &path), UPDATE_OK, "write");
+    let before = update_answer(this(), "read", &path);
+    let moved = update_answer(copied(&same), "read", &path);
+    let updated = update_answer(copied(&other), "read", &path);
+    let after = update_answer(this(), "read", &path);
     let all = format!(
         "same program: {before}; unchanged copy: {moved}; \
          copy signed again: {updated}; same program again: {after}"
