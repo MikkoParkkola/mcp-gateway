@@ -40,13 +40,7 @@ fn accepts(cap: &CapabilityDefinition, response: &Value) {
 #[test]
 fn sentry_list_issues_sends_the_documented_page_size_parameter() {
     let cap = shipped("capabilities/observability/sentry_list_issues.yaml");
-    let config = &provider(&cap).config;
-    let render = |args: Value| {
-        let merged = config.merge_with_static_params(&args);
-        CapabilityExecutor::new()
-            .substitute_params(&config.params, merged.as_ref())
-            .unwrap()
-    };
+    let render = |args: Value| rendered(&cap, &args).1;
     let find = |pairs: &[(String, String)], name: &str| {
         pairs
             .iter()
@@ -189,7 +183,7 @@ fn sentry_get_issue_refuses_a_zero_id() {
 fn rendered(cap: &CapabilityDefinition, args: &Value) -> (String, Vec<(String, String)>, Value) {
     let config = &provider(cap).config;
     let merged = config.merge_with_static_params(args);
-    let params = super::with_path_defaults(config, &cap.schema.input, merged.as_ref());
+    let params = super::with_url_defaults(config, &cap.schema.input, merged.as_ref());
     let executor = CapabilityExecutor::new();
     let url = executor.build_url(config, &params).unwrap();
     let mut query = executor.substitute_params(&config.params, &params).unwrap();
@@ -323,6 +317,228 @@ fn brave_news_search_sends_the_documented_query_parameters() {
 
     let (_, query, _) = rendered(&cap, &json!({ "q": "mcp" }));
     assert_eq!(query, pairs(&[("q", "mcp"), ("count", "10")]));
+}
+
+#[test]
+fn slack_post_message_sends_the_thread_and_the_rich_parts() {
+    let cap = shipped("capabilities/communication/slack_post_message.yaml");
+    let args = json!({
+        "channel": "C1", "text": "t", "thread_ts": "1629839400.000200", "unfurl_links": false,
+        "unfurl_media": false, "blocks": [{ "type": "divider" }], "attachments": [{ "text": "a" }]
+    });
+    assert_eq!(rendered(&cap, &args).2, args, "every argument, typed");
+    let few = json!({ "channel": "C1", "text": "t" });
+    assert_eq!(rendered(&cap, &few).2, few);
+}
+
+/// The parent's kind is a key, and icon and cover are objects around one
+/// input: each is sent whole, or not at all.
+#[test]
+fn notion_create_page_sends_the_parent_the_text_and_the_looks() {
+    let cap = shipped("capabilities/productivity/notion_create_page.yaml");
+    let title = json!({
+        "title": { "title": [{ "text": { "content": "T" } }] }, "Status": { "select": { "name": "New" } }
+    });
+    let all = json!({
+        "parent_id": "p1", "parent_type": "database_id", "properties": title, "content": "# Hi\n\nyou",
+        "icon_emoji": "🚀", "cover_url": "https://a.example/c.png"
+    });
+    assert_eq!(
+        rendered(&cap, &all).2,
+        json!({
+            "parent": { "database_id": "p1" }, "properties": title, "markdown": "# Hi\n\nyou",
+            "icon": { "type": "emoji", "emoji": "🚀" },
+            "cover": { "type": "external", "external": { "url": "https://a.example/c.png" } }
+        })
+    );
+    assert_eq!(
+        rendered(&cap, &json!({ "parent_id": "p1", "properties": title })).2,
+        json!({ "parent": { "page_id": "p1" }, "properties": title })
+    );
+}
+
+#[test]
+fn notion_search_sends_the_filter_the_order_and_the_page() {
+    let cap = shipped("capabilities/productivity/notion_search.yaml");
+    let args = json!({
+        "query": "q", "filter": { "property": "object", "value": "page" }, "page_size": 5,
+        "sort": { "direction": "ascending", "timestamp": "last_edited_time" }, "start_cursor": "c"
+    });
+    assert_eq!(rendered(&cap, &args).2, args);
+}
+
+#[test]
+fn linear_search_issues_sends_the_page() {
+    let cap = shipped("capabilities/linear/linear_search_issues.yaml");
+    let args = json!({ "query": "q", "first": 5, "after": "c" });
+    assert_eq!(
+        rendered(&cap, &args).2["variables"],
+        json!({ "term": "q", "first": 5, "after": "c" })
+    );
+    assert_eq!(
+        rendered(&cap, &json!({ "query": "q" })).2["variables"],
+        json!({ "term": "q" })
+    );
+    // The cursor `after` takes is declared in the answer.
+    assert!(cap.schema.output["properties"]["pageInfo"].is_object());
+}
+
+/// A tool that returns Google's `nextPageToken` also takes it.
+#[test]
+fn google_tools_take_the_page_token_they_return() {
+    for (tool, mut args) in [
+        ("calendar_list_events", json!({})),
+        ("gmail_search", json!({ "query": "q" })),
+        ("youtube_search", json!({ "query": "q" })),
+    ] {
+        let cap = shipped(&format!("capabilities/google/{tool}.yaml"));
+        let token = |query: &[(String, String)]| {
+            let found = query.iter().find(|(name, _)| name == "pageToken");
+            found.map(|(_, value)| value.clone())
+        };
+        assert_eq!(token(&rendered(&cap, &args).1), None, "{tool}");
+        args["page_token"] = json!("t");
+        assert!(
+            validate_arguments(&args, &cap.schema.input).is_valid(),
+            "{tool}"
+        );
+        assert_eq!(
+            token(&rendered(&cap, &args).1).as_deref(),
+            Some("t"),
+            "{tool}"
+        );
+    }
+}
+
+#[test]
+fn stripe_list_charges_sends_the_creation_range() {
+    let cap = shipped("capabilities/finance/stripe_list_charges.yaml");
+    let (_, query, _) = rendered(&cap, &json!({ "created_gte": 1, "created_lte": 2 }));
+    assert_eq!(
+        query,
+        pairs(&[
+            ("created[gte]", "1"),
+            ("created[lte]", "2"),
+            ("limit", "10")
+        ])
+    );
+}
+
+#[test]
+fn jira_search_sends_the_fields_and_the_page() {
+    let cap = shipped("capabilities/productivity/jira_search.yaml");
+    let args = json!({
+        "jql": "project = A", "maxResults": 5, "nextPageToken": "n", "fields": ["summary"]
+    });
+    let (url, _, body) = rendered(&cap, &args);
+    assert!(url.ends_with("/rest/api/3/search/jql"), "{url}");
+    assert_eq!(body, args);
+    assert_eq!(
+        rendered(&cap, &json!({ "jql": "project = A" })).2,
+        json!({
+            "jql": "project = A", "maxResults": 20,
+            "fields": ["summary", "status", "assignee", "priority", "created"]
+        })
+    );
+}
+
+#[test]
+fn ecb_exchange_rates_asks_for_the_currency_and_the_day() {
+    let cap = shipped("capabilities/finance/ecb_exchange_rates.yaml");
+    let base = "https://data-api.ecb.europa.eu/service/data/EXR";
+    let (url, query, _) = rendered(
+        &cap,
+        &json!({ "currency": "USD+GBP", "date": "2024-01-15" }),
+    );
+    assert_eq!(url, format!("{base}/D.USD+GBP.EUR.SP00.A"));
+    assert!(query.contains(&("endPeriod".to_owned(), "2024-01-15".to_owned())));
+    let (url, query, _) = rendered(&cap, &json!({}));
+    assert_eq!(url, format!("{base}/D..EUR.SP00.A"), "every currency");
+    assert!(!query.iter().any(|(k, _)| k == "endPeriod"), "{query:?}");
+}
+
+/// Google reads `dateTime` and `timeZone`; the shipped file offered names it
+/// does not know, so no timed event could be created.
+#[test]
+fn calendar_create_event_offers_the_names_google_reads() {
+    let cap = shipped("capabilities/google/calendar_create_event.yaml");
+    for end in ["start", "end"] {
+        let time = &cap.schema.input["properties"][end]["properties"];
+        assert!(time.get("dateTime").is_some(), "{end}: {time}");
+        assert!(time.get("timeZone").is_some(), "{end}: {time}");
+    }
+    let args = json!({
+        "calendar_id": "primary", "summary": "a",
+        "start": { "dateTime": "2026-01-01T10:00:00Z" }, "end": { "dateTime": "2026-01-01T11:00:00Z" },
+        "conference_data": { "createRequest": { "requestId": "r" } }
+    });
+    let (_, query, body) = rendered(&cap, &args);
+    assert_eq!(body["start"], args["start"]);
+    assert_eq!(body["conferenceData"], args["conference_data"]);
+    assert_eq!(query, pairs(&[("conferenceDataVersion", "1")]));
+}
+
+#[test]
+fn calendar_free_slots_names_each_calendar_as_an_object() {
+    let cap = shipped("capabilities/google/calendar_free_slots.yaml");
+    let property = &cap.schema.input["properties"]["calendar_ids"];
+    assert_eq!(property["items"]["type"], "object");
+    assert_eq!(property["default"], json!([{ "id": "primary" }]));
+    let args = json!({ "time_min": "a", "time_max": "b", "calendar_ids": [{ "id": "x" }] });
+    assert_eq!(rendered(&cap, &args).2["items"], json!([{ "id": "x" }]));
+}
+
+/// `HeyGen` ended its v1 and v2 addresses; v3 reads the key from `x-api-key`.
+#[test]
+fn heygen_tools_use_the_v3_addresses_and_the_key_header() {
+    let base = "https://api.heygen.com/v3";
+    let clip = json!({ "avatar_id": "a", "script": "hi" });
+    for (name, args, address) in [
+        ("avatar_list", json!({}), "avatars/looks"),
+        ("voice_list", json!({}), "models/audio/voices"),
+        (
+            "video_agent_create",
+            json!({ "prompt": "p" }),
+            "video-agents",
+        ),
+        ("video_create", clip.clone(), "videos"),
+        ("video_get", json!({ "video_id": "v" }), "videos/v"),
+    ] {
+        let cap = shipped(&format!("capabilities/media/{name}.yaml"));
+        assert_eq!(cap.auth.header.as_deref(), Some("x-api-key"), "{name}");
+        assert_eq!(rendered(&cap, &args).0, format!("{base}/{address}"));
+    }
+    let cap = shipped("capabilities/media/video_create.yaml");
+    assert_eq!(
+        rendered(&cap, &clip).2,
+        json!({ "type": "avatar", "avatar_id": "a", "script": "hi" })
+    );
+}
+
+#[test]
+fn box_extract_sends_the_file_and_the_fields() {
+    let cap = shipped("capabilities/productivity/box_extract.yaml");
+    let args = json!({
+        "items": [{ "id": "1", "type": "file" }], "fields": [{ "key": "total", "type": "float" }]
+    });
+    let (url, _, body) = rendered(&cap, &args);
+    assert_eq!(url, "https://api.box.com/2.0/ai/extract_structured");
+    assert_eq!(body, args);
+}
+
+/// Cloudflare deprecated `/workers/scripts`; its successor sends 10 by default.
+#[test]
+fn cloudflare_list_workers_asks_the_current_address_for_a_full_page() {
+    let cap = shipped("capabilities/infrastructure/cloudflare_list_workers.yaml");
+    let (url, query, _) = rendered(&cap, &json!({ "account_id": "a" }));
+    assert_eq!(
+        url,
+        "https://api.cloudflare.com/client/v4/accounts/a/workers/workers"
+    );
+    assert_eq!(query, pairs(&[("per_page", "100")]));
+    let args = json!({ "account_id": "a", "page": 2, "per_page": 5 });
+    let (_, query, _) = rendered(&cap, &args);
+    assert_eq!(query, pairs(&[("page", "2"), ("per_page", "5")]));
 }
 
 /// MIK-7850.TESTS.1: the response shapes not covered above.

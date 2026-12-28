@@ -1,4 +1,4 @@
-sha256: 076a726913f92f9763ae4d5e0679300822f7ee6c1c960da64493c3170f3d83f4
+sha256: 98f17d063334bd25da03f202e711f789c2f5c3033dcab9d64758f9391b41b15e
 fulcrum: "1.0"
 name: stripe_create_payment_intent
 description: Create a Stripe PaymentIntent to collect a payment — the recommended modern way to accept payments (replaces the legacy Charges API)
@@ -33,8 +33,7 @@ schema:
         default: false
       automatic_payment_methods:
         type: boolean
-        description: "Enable Stripe's automatic payment methods (recommended for new integrations)"
-        default: true
+        description: "Enable Stripe's automatic payment methods (recommended for new integrations). Left out, Stripe decides."
       metadata:
         type: object
         description: "Arbitrary key-value pairs for your own bookkeeping (max 50 keys, 500 chars/value)"
@@ -86,8 +85,8 @@ providers:
       method: POST
       headers:
         Authorization: "Bearer {env.STRIPE_SECRET_KEY}"
-        Content-Type: "application/x-www-form-urlencoded"
-      params:
+      body_content_type: "application/x-www-form-urlencoded"
+      body:
         amount: "{amount}"
         currency: "{currency}"
         customer: "{customer}"
@@ -95,6 +94,10 @@ providers:
         receipt_email: "{receipt_email}"
         payment_method: "{payment_method}"
         confirm: "{confirm}"
+        # JSON text, so that the whole field is left out with its input.
+        automatic_payment_methods: '{"enabled":"{automatic_payment_methods}"}'
+        metadata: "{metadata}"
+        setup_future_usage: "{setup_future_usage}"
 
 cache:
   strategy: none

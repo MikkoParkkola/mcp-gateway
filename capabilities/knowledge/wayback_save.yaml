@@ -1,19 +1,15 @@
-sha256: 7b5454cac258bfa278b18ff0b91e855a4c9f085b71e98225510c9470d707c4c5
+sha256: f3c731311f67c46ad5e4dea09f40bbc8650c6bf9451201faab77962ea185c840
 fulcrum: "1.0"
 name: wayback_save
 description: |
   Capture a URL into the Internet Archive Wayback Machine via the authenticated
-  "Save Page Now" (SPN2) endpoint.
-  Triggers a fresh archival crawl, POST https://web.archive.org/save/{url}.
-  Use at URL-triage time, only for an address the operator supplied, for
-  link-rot prophylaxis and to lock durable, timestamped evidence of a source
-  before it changes or disappears.
+  "Save Page Now" (SPN2) endpoint. Use it only for an address the operator
+  supplied, for link-rot prophylaxis and to lock durable, timestamped evidence
+  of a source before it changes or disappears.
 
-  Requires an IA S3 credential (IA_S3_AUTH env var) — IA retired anonymous
-  saving in 2024 (GET /save/<url> now 404s, unauthenticated POST returns 401).
-  The save is asynchronous: a 200 (isError=false) means the crawl was queued.
-  Confirm the durable snapshot URL + timestamp with wayback_availability
-  (allow ~1-2 min for the capture to register).
+  Requires an IA S3 credential (IA_S3_AUTH env var). A 200 (isError=false)
+  means the crawl was queued: confirm the snapshot URL and timestamp with
+  wayback_availability after 1-2 minutes.
 
 schema:
   input:

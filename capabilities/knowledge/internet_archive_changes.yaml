@@ -1,12 +1,9 @@
-sha256: 961a9b4fe01480f59f5ce80b0cba6c0d82767807d959f5c5204ce7b158159174
+sha256: 749348b11d16bb4ae46ff96c77443f87bd958db1e92fe9956250623528405782
 fulcrum: "1.0"
 name: internet_archive_changes
 description: |
   Find Internet Archive items newly added to a collection or query scope since
-  a given date — "what new items appeared?". Implemented over the public
-  advancedsearch API as an addeddate-ranged, addeddate-sorted query (the
-  internal be.archive.org Changes API was retired; this is the supported public
-  equivalent and returns the same "newly-surfaced items" signal).
+  a given date: "what new items appeared?". Uses the public advancedsearch API.
 
   Pass a scope query (e.g. a collection or creator) plus a since date; results
   come back newest-first with their addeddate so you can see exactly what was
