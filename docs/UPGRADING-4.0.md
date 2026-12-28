@@ -151,7 +151,7 @@ backend" and "fails a capability file" first.**
 | 123 | A capability provider key the gateway does not read logs a CAP-012 warning naming its path; `cap validate` runs the structural checks and fails on a structural error | Fix or delete the keys CAP-012 names; expect `cap validate` to fail where the loader would skip the file |
 | 124 | `mcp-gateway add <name>` uses a pinned, existing package or the vendor-hosted endpoint for every built-in server; 19 built-in entries that `add` could not set up are removed and `jira` is now `atlassian` | Re-add a removed server with `--command`/`--url`; existing `gateway.yaml` entries are not changed, but an `asana` backend still on `https://mcp.asana.com/sse` must be replaced, and a `stripe` backend that uses a key needs an agent API key before 11 January 2027 (see the item) |
 | 125 | A 2026-07-28 `subscriptions/listen` stream opens with a `notifications/subscriptions/acknowledged` notification instead of a JSON-RPC response | A client that read the subscription id from the response `result` reads it from the notification `params._meta` |
-| 126 | `mcp-gateway add <registry name>` writes the server's `${VAR}` env or header references, its OAuth stanza and its transport dialect; it writes the server disabled when a reference does not resolve or the server can reach any address (Playwright, Chrome DevTools, fetch, git without a pinned repository). `init` (local profile) enables memory, sequential-thinking, context7 and time. Enabling a backend with an unresolved reference is refused | Set the named variable, then `enabled: true`; nothing changes for backends already in `gateway.yaml` |
+| 126 | `mcp-gateway add <registry name>` writes the server's `${VAR}` env or header references, its OAuth stanza and its transport dialect; it writes the server disabled when a reference does not resolve or the server can reach any address, file or folder (Playwright, Chrome DevTools, fetch, git without a pinned repository, SQLite, Firebase, Microsoft 365). `init` (local profile) enables memory, sequential-thinking, context7 and time. Enabling a backend with an unresolved reference is refused | Set the named variable, then `enabled: true`; nothing changes for backends already in `gateway.yaml` |
 | 127 | `service: cli` capabilities now run: a pinned capability whose command is on the `capabilities.process_commands` list starts a local process (no shell, private directories, cleared environment). Unpinned ones and unlisted commands are refused | Set `capabilities.process_execution: disabled` to keep the 3.x behaviour; list your own CLI capabilities in `capabilities.process_commands`; set `capabilities.files.*` roots for path parameters |
 | 128 | MCP Events: `backend.<name>.resource_updated`, `resources_changed` and `prompts_changed` are offered for every HTTP transport, stdio and WebSocket; an identity-propagating or managed/external-account backend is listened to once per subscriber, as that subscriber; A2A resource and prompt kinds, and a personal OAuth login on a multi-user gateway, still answer `-32026` naming the reason | Subscribe to an identity-bound backend as a caller with a verified identity; on a `passthrough` backend, lease the token with `events/lease`; for a personal OAuth backend on a multi-user gateway, poll `resources/list` or `prompts/list` |
 | 129 | A capability that declares `auth.required: true` is left out of `tools/list` and search until its credential exists (an environment or `env_files` variable that is set and non-empty, or a stored login for its `oauth:` provider); 79 bundled capabilities declare it. A `keychain:` or `file:` key and a per-caller account credential cannot be checked here and stay listed | Set the key the capability names; a call to a hidden capability by name is unchanged |
@@ -3724,12 +3724,14 @@ that works with it:
 `SQLITE_DATABASE`, and Google's hosted BigQuery server, which signs in through your browser. The
 packages 3.5 wrote for them are archived or never existed.
 
-**Action:** none for existing configs, except an `asana` backend, whose `/sse` URL no longer answers:
-replace it as its row says.
+**Action:** none for existing configs, except four backends: `asana`, `stripe` with a key, and `sqlite`
+or `bigquery` as 3.5 wrote them.
 
-If your `stripe` backend uses a key, create an agent API key in the Stripe Dashboard and put it where
-the current key is. [Stripe](https://docs.stripe.com/mcp) stops taking every other kind on January 11,
-2027.
+Replace an `asana` backend as its row says; its `/sse` URL no longer answers.
+
+For `stripe`, create an agent API key in the Stripe Dashboard and put it in `STRIPE_SECRET_KEY`. On
+11 January 2027 [Stripe](https://docs.stripe.com/mcp) stops taking full-access secret keys, and
+restricted keys that are not agent keys. Browser sign-in keeps working.
 
 If 3.5 wrote your `sqlite` or `bigquery` backend, its old command stays in `gateway.yaml` and does not
 work, and `add` refuses a name that is already there. Run `mcp-gateway remove <name>`, then

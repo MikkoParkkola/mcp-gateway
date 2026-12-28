@@ -176,7 +176,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "firebase",
-        description: "Firebase projects, apps and documentation; can change your projects and write project files in any folder (you sign in with the Firebase CLI: `firebase login`)",
+        description: "Firebase projects, apps and documentation; can change your projects and write project files in any folder (you sign in once on the command line)",
         command: "npx -y firebase-tools@16.0.1 mcp",
         required_env: &[],
         optional_env: &[],
