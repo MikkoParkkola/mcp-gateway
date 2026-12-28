@@ -235,6 +235,7 @@ impl std::fmt::Debug for IdTokenClaims {
             )
             .field("nonce", &shown(self.nonce.is_some()))
             .field("azp", &shown(self.azp.is_some()))
+            .field("auth_time", &shown(self.auth_time.is_some()))
             .field("tenant", &shown(self.tenant.is_some()))
             .finish()
     }
@@ -271,8 +272,8 @@ struct IdTokenClaims {
     /// Groups (custom claim)
     #[serde(default)]
     groups: Option<Vec<String>>,
-    /// Google's hosted (Workspace) domain.
-    #[serde(default)]
+    /// Google's hosted (Workspace) domain, raw as `nonce`.
+    #[serde(default, deserialize_with = "nonce::present")]
     hd: Option<serde_json::Value>,
     /// The gateway's own assertion marks an email its sender trusted.
     #[serde(default)]
@@ -285,6 +286,9 @@ struct IdTokenClaims {
     /// present, not absent.
     #[serde(default, deserialize_with = "nonce::present")]
     azp: Option<serde_json::Value>,
+    /// When the person signed in at the provider (OIDC Core §2), raw as `nonce`.
+    #[serde(default, deserialize_with = "nonce::present")]
+    auth_time: Option<serde_json::Value>,
     /// The gateway assertion's source login provider, raw: read only under
     /// the `mcp-gateway` provider entry, so any other token's claim of this
     /// name, of any type, is ignored.
@@ -315,8 +319,7 @@ fn identity_from_claims(
     if !crate::identity_grants::names_someone(&claims.iss, &claims.sub) {
         return Err(identity::missing_subject());
     }
-    let verified = matches!(&claims.email_verified, Some(serde_json::Value::Bool(true)))
-        || matches!(&claims.email_verified, Some(serde_json::Value::String(v)) if v == "true");
+    let verified = claims.email_is_verified();
     let evidence = super::email_trust::EmailClaims {
         email: claims.email.as_deref(),
         verified,
@@ -342,14 +345,9 @@ fn identity_from_claims(
 
     // Membership reads only the trusted address.
     if !provider.allowed_domains.is_empty() {
-        use super::email_trust::{domain_of, normalize_domain};
+        use super::email_trust::{domain_of, lists_domain};
         let domain = trusted.as_deref().and_then(domain_of);
-        let listed = domain.is_some_and(|got| {
-            provider
-                .allowed_domains
-                .iter()
-                .any(|want| normalize_domain(want).as_deref() == Some(got))
-        });
+        let listed = domain.is_some_and(|got| lists_domain(provider, got));
         if !listed {
             let shown = email_domain(&email).unwrap_or_default().to_string();
             return Err(OidcError::DomainNotAllowed(shown));
@@ -756,7 +754,7 @@ use urls::{
 
 #[path = "oidc_nonce.rs"]
 mod nonce;
-pub(crate) use nonce::verify_consent_token;
+pub(crate) use nonce::{ConsentClaims, verify_consent_token};
 #[cfg(tp5)]
 #[cfg(test)]
 #[path = "oidc_reserved_tests.rs"]

@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use super::{CallbackOutcome, CallbackRequest, CustodyError, CustodyHandle};
+use crate::key_server::email_trust::GoogleDomains;
 use crate::personal_accounts::AccountKey;
 use crate::personal_accounts::AccountRevocation;
 use crate::personal_accounts::config::{AccountDescriptor, AccountsLimits};
@@ -81,12 +82,13 @@ pub(crate) trait JourneyService: Send + Sync {
 
     /// Steps 6-8: compare `owner` with the journey's owner, arm the journey,
     /// and build the authorize URL on the pinned endpoint from the minted
-    /// state and verifier.
+    /// state and verifier. `domains` is what a Google account will be held to.
     async fn start(
         &self,
         limits: JourneyLimits,
         id: String,
         owner: AccountKey,
+        domains: GoogleDomains,
     ) -> JourneyResult<JourneyStarted>;
 
     /// `GET /accounts/v1/callback` (design §6.2): admit, exchange, commit.
@@ -179,6 +181,7 @@ where
         limits: JourneyLimits,
         id: String,
         owner: AccountKey,
+        domains: GoogleDomains,
     ) -> JourneyResult<JourneyStarted> {
         let account = owner.backend_id.clone();
         let armed = self
@@ -193,6 +196,7 @@ where
             &account,
             &secrets.state,
             &secrets.verifier,
+            &domains,
         );
         Ok(url.map(|authorize_url| JourneyStarted {
             authorize_url,

@@ -419,7 +419,7 @@ async fn a_clock_lost_during_the_exchange_drops_and_keeps_the_connection() {
 type Pending = tokio::task::JoinHandle<Result<axum::response::Response, std::convert::Infallible>>;
 
 /// Fires `flow`'s provider redirect without waiting for its page.
-fn spawn_callback(gw: &Gateway, flow: &Flow) -> Pending {
+pub(super) fn spawn_callback(gw: &Gateway, flow: &Flow) -> Pending {
     let redirect = callback_request(&code_query(flow), &[&flow.cookie]);
     tokio::spawn(gw.router.clone().oneshot(redirect))
 }
@@ -427,7 +427,7 @@ fn spawn_callback(gw: &Gateway, flow: &Flow) -> Pending {
 /// Starts `flow`'s callback and reports whether it had to wait for another
 /// callback's turn on the account (`true`) or went on to exchange its code
 /// at `/token` (`false`).
-async fn queue_or_exchange(gw: &Gateway, flow: &Flow) -> (bool, Pending) {
+pub(super) async fn queue_or_exchange(gw: &Gateway, flow: &Flow) -> (bool, Pending) {
     let waiting = gw.fixture.callback_queued();
     let (at_token, exchanging) = tokio::sync::oneshot::channel::<()>();
     gw.fixture.token.on_next_request(move || {
@@ -451,7 +451,7 @@ fn assert_connected(body: &str) {
 }
 
 /// Status and body of a callback the test spawned.
-async fn page_of(pending: Pending) -> (StatusCode, String) {
+pub(super) async fn page_of(pending: Pending) -> (StatusCode, String) {
     let response = within("the callback finishes", pending)
         .await
         .unwrap()
