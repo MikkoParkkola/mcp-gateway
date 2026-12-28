@@ -165,6 +165,11 @@ fn each_login_kind_matches_its_transport_and_variables() {
                 "{}: OAuth is a hosted server and needs no env",
                 e.name
             ),
+            Auth::OAuthScopes(scopes) => assert!(
+                http && e.required_env.is_empty() && !scopes.is_empty(),
+                "{}: a hosted sign-in that names its scopes and needs no env",
+                e.name
+            ),
             Auth::OAuthClient {
                 client_id,
                 client_secret,
@@ -344,6 +349,18 @@ fn servers_without_a_read_only_switch_say_they_can_change_data() {
     assert!(bigquery.contains("queries cost money"), "{bigquery}");
     let microsoft = lookup("microsoft-365").expect("listed").description;
     assert!(microsoft.contains("community server"), "{microsoft}");
+}
+
+#[test]
+fn every_fixed_variable_belongs_to_a_stdio_server_and_is_not_also_asked_for() {
+    for (name, var, _) in FIXED_ENV {
+        let entry = lookup(name).expect("a fixed variable names a listed server");
+        assert_eq!(entry.transport, CatalogTransport::Stdio, "{name}");
+        assert!(
+            !entry.required_env.contains(var) && !entry.optional_env.contains(var),
+            "{name}: {var}"
+        );
+    }
 }
 
 #[test]

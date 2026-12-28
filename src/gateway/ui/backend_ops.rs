@@ -149,7 +149,7 @@ pub fn add_backend(
             ));
         }
         match entry.auth {
-            server_registry::Auth::OAuth => notes.push(
+            server_registry::Auth::OAuth | server_registry::Auth::OAuthScopes(_) => notes.push(
                 "Logs in through your browser on first use. On a multi-user gateway the \
                  stored token is refused to other users unless oauth.shared_account is true."
                     .to_string(),
@@ -567,6 +567,13 @@ fn registry_backend(
                 env.entry((*var).to_string())
                     .or_insert_with(|| format!("${{{var}}}"));
             }
+            for (_, var, value) in server_registry::FIXED_ENV
+                .iter()
+                .filter(|(name, ..)| *name == entry.name)
+            {
+                env.entry((*var).to_string())
+                    .or_insert_with(|| (*value).to_string());
+            }
             backend.env = env;
         }
         CatalogTransport::Http {
@@ -580,6 +587,12 @@ fn registry_backend(
             };
             match entry.auth {
                 Auth::OAuth => backend.oauth = Some(crate::config::OAuthConfig::default()),
+                Auth::OAuthScopes(scopes) => {
+                    backend.oauth = Some(crate::config::OAuthConfig {
+                        scopes: scopes.iter().map(|s| (*s).to_string()).collect(),
+                        ..crate::config::OAuthConfig::default()
+                    });
+                }
                 Auth::OAuthClient {
                     client_id,
                     client_secret,

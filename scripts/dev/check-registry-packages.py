@@ -81,6 +81,12 @@ VERSION_RE = {
 }
 
 
+def read_source(path: Path) -> str:
+    """`path` and the files the entries were split into, `<stem>_*.rs` beside it."""
+    parts = [path, *sorted(path.parent.glob(f"{path.stem}_*{path.suffix}"))]
+    return "\n".join(part.read_text() for part in parts)
+
+
 def parse_entries(source: str) -> list[dict[str, str]]:
     """Every `ServerCatalogEntry { .. }` block; one that yields no name is kept
     with a placeholder so `classify` fails it instead of the check skipping it."""
@@ -114,7 +120,7 @@ def classify(entry: dict[str, str]) -> tuple[str, str, str] | str:
         # The registry writes no client_id for an OAuth entry, so the endpoint
         # must offer dynamic client registration; a header entry must refuse
         # an unauthenticated request rather than serve it.
-        kind = {"OAuth": "http-oauth", "Header": "http-header"}.get(entry.get("auth", ""), "http")
+        kind = {"OAuth": "http-oauth", "OAuthScopes": "http-oauth", "Header": "http-header"}.get(entry.get("auth", ""), "http")
         return (kind, entry["url"], "")
     tokens = entry.get("command", "").split()
     if not tokens:
@@ -400,6 +406,35 @@ def judge_reply(line: bytes) -> str | None:
 # MIK-8513 CONTENT.2: entries the start check skips although the registry
 # calls them ready, with the reason printed. The product's `Setup` is unchanged.
 START_SKIP = {"playwright": "needs a browser"}
+# Entries that need a login or a file to be useful, but answer `initialize`
+# without one: started anyway, with these variables. No value is a secret.
+START_ENV = {
+    # What `add` writes: FIXED_ENV in server_registry_entries_vendors.rs.
+    "azure": {
+        "AZURE_MCP_COLLECT_TELEMETRY": "false",
+        "AZURE_MCP_COLLECT_TELEMETRY_MICROSOFT": "false",
+        "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "true",
+    },
+    "firebase": {},
+    "kubernetes": {},
+    "microsoft-365": {},
+    "sqlite": {"SQLITE_DATABASE": "/work/start-check.db"},
+}
+# Entries whose command ends where the user names a settings file: {path: text},
+# the first path being that file. Without it the command must not start.
+START_FILES = {
+    "kubernetes": {
+        "/work/start-check.toml": "read_only = true\ntoolsets = ['core']\n",
+        # A cluster nobody listens on; the server wants one to be named.
+        "/work/.kube/config": json.dumps({
+            "apiVersion": "v1", "kind": "Config", "current-context": "none",
+            "clusters": [{"name": "none", "cluster": {"server": "https://127.0.0.1:6443"}}],
+            "users": [{"name": "none", "user": {}}],
+            "contexts": [{"name": "none", "context": {"cluster": "none", "user": "none"}}],
+        }),
+    },
+}
+WRITE_FILE = ["sh", "-c", 'mkdir -p "$(dirname "$1")" && cat > "$1"', "sh"]
 
 
 def eligibility(entry: dict[str, str]) -> str | None:
@@ -409,7 +444,9 @@ def eligibility(entry: dict[str, str]) -> str | None:
         return "not an npx or uvx package"
     if entry["name"] in START_SKIP:
         return START_SKIP[entry["name"]]
-    env = [v.strip().strip('"') for v in entry.get("required_env", "").split(",") if v.strip()]
+    if entry["name"] in START_ENV:
+        return None
+    env =[v.strip().strip('"') for v in entry.get("required_env", "").split(",") if v.strip()]
     if env or entry.get("auth", "None") != "None":
         return f"needs credentials: {', '.join(env) or entry.get('auth')}"
     setup = entry.get("setup", "Ready")
@@ -492,10 +529,10 @@ def run_container(argv: list[str], stdin: bytes | None = None, timeout: float | 
         proc.wait()
 
 
-def docker_run(kind: str, volume: str, command: list[str], *, name: str, interactive=False, offline=False) -> list[str]:
-    """A package step: uid 1000, the fixed environment, the entry's volume."""
+def docker_run(kind: str, volume: str, command: list[str], *, name: str, interactive=False, offline=False, env=None) -> list[str]:
+    """A package step: uid 1000, the fixed environment plus `env`, the entry's volume."""
     argv = ["docker", "run", *BASE_FLAGS, "--user", "1000:1000"]
-    for key, value in PACKAGE_ENV.items():
+    for key, value in {**(env or {}), **PACKAGE_ENV}.items():
         argv += ["-e", f"{key}={value}"]
     argv += ["-v", f"{volume}:/work"]
     if interactive:
@@ -540,7 +577,7 @@ def start_one(entry: dict[str, str], plan: tuple[str, str, str], expected) -> tu
     kind, pkg, version = plan
     tag = uuid.uuid4().hex[:12]
     volume = f"mcpg-registry-{tag}"
-    names = {step: f"mcpg-registry-{step}-{tag}" for step in ("setup", "fetch", "prime", "start")}
+    names = {step: f"mcpg-registry-{step}-{tag}" for step in ("setup", "fetch", "prime", "file", "bare", "start")}
     launched = []
     try:
         run_container(["docker", "volume", "create", volume], None, 30)
@@ -568,8 +605,23 @@ def start_one(entry: dict[str, str], plan: tuple[str, str, str], expected) -> tu
         rc, _, err = run_container(docker_run(kind, volume, prime, name=names["prime"]), None, CAPS["prime"])
         if rc != 0:
             return f"install failed (exit {rc}): {tail_text(err)}", None
+        launch, env = launcher + launch_args(entry), START_ENV.get(entry["name"])
+        files = START_FILES.get(entry["name"], {})
+        for path, text in files.items():
+            launched.append(names["file"])
+            argv = docker_run(kind, volume, [*WRITE_FILE, path], name=names["file"], interactive=True, offline=True)
+            rc, _, err = run_container(argv, text.encode(), 30)
+            if rc != 0:
+                return f"could not write {path} (exit {rc}): {tail_text(err)}", None
+        if files:
+            launched.append(names["bare"])
+            bare = docker_run(kind, volume, launch, name=names["bare"], interactive=True, offline=True, env=env)
+            refusal = handshake(bare, CAPS["start"])
+            if refusal is None or "needs an argument" not in refusal:
+                return f"must refuse to start without its settings file, but: {refusal or 'it started'}", None
+            launch = [*launch, next(iter(files))]
         launched.append(names["start"])
-        argv = docker_run(kind, volume, launcher + launch_args(entry), name=names["start"], interactive=True, offline=True)
+        argv = docker_run(kind, volume, launch, name=names["start"], interactive=True, offline=True, env=env)
         return handshake(argv, CAPS["start"]), None
     except subprocess.TimeoutExpired as e:
         return f"timed out after {e.timeout} s", None
@@ -639,7 +691,7 @@ def parse_args(argv: list[str]) -> tuple[str, Path, Path]:
 
 def main(argv: list[str]) -> int:
     mode, path, integrity = parse_args(argv)
-    source = path.read_text()
+    source = read_source(path)
     entries = parse_entries(source)
     if not entries:
         print(f"FAIL: no registry entries parsed from {path}")
