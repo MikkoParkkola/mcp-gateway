@@ -25,8 +25,9 @@ schema:
         description: Year range filter (e.g., "2020-2024" or "2023")
       open_access_pdf:
         type: boolean
-        description: Only return papers with open access PDF
-        default: false
+        # The service filters whenever this parameter is present, whatever its value.
+        enum: [true]
+        description: Only return papers with open access PDF. Leave out for all papers.
     required:
       - query
   output:
@@ -44,9 +45,9 @@ schema:
             title:
               type: string
             abstract:
-              type: string
+              type: [string, "null"]
             year:
-              type: integer
+              type: [integer, "null"]
             citationCount:
               type: integer
             influentialCitationCount:

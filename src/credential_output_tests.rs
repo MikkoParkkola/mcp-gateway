@@ -72,8 +72,13 @@ const DIGEST_READS: [&str; 7] = [
 
 /// The only sites that serialise an auth section or a whole config, with how
 /// many each file holds, so a second site in one of these files fails too.
-/// Every one is the config writer or an equality check inside the process.
+/// Every one is the config writer or a check inside the process.
 const CONTAINER_SERIALIZERS: &[(&str, usize, &str)] = &[
+    (
+        "src/capability/validator/input_use.rs",
+        1,
+        "unsent-input check: one tool provider's config, searched in memory for input names; a warning shows declared names only",
+    ),
     (
         "src/config_persistence.rs",
         1,

@@ -15,6 +15,7 @@ use mcp_gateway::cli::{
     invoke::{ToolCatalogue, execute_tool, resolve_args},
     output::{OutputFormat, print_tool_inspect, print_tool_list, print_tool_result},
 };
+use tracing::{instrument::WithSubscriber as _, subscriber::NoSubscriber};
 
 use super::capability_dirs::{self, CapabilityDirs, NONE_FOUND};
 use super::{CliExit, fail, usage};
@@ -40,7 +41,14 @@ pub async fn run_tool_command(cmd: ToolCommand, config: Option<&Path>) -> ExitCo
         ToolCommand::Completions {
             shell,
             capabilities,
-        } => tool_completions(shell, capabilities, config).await,
+        } => {
+            // A shell reads the script at every start, so warnings about the
+            // config or a tool file stay out of the terminal; `tool list`
+            // shows them. Errors are printed, not logged, and still appear.
+            tool_completions(shell, capabilities, config)
+                .with_subscriber(NoSubscriber::default())
+                .await
+        }
     }
 }
 

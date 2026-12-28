@@ -79,7 +79,7 @@
     <ol class="route">
       <li><span class="station"></span><div><h3>Your AI client connects once</h3><p>Claude, Cursor, Codex or any MCP client talks to one gateway and loads its small, fixed set of meta-tools.</p></div></li>
       <li><span class="station"></span><div><h3>The agent searches the catalog</h3><p><code>gateway_search_tools</code> finds the right tool across every connected server and API.</p></div></li>
-      <li><span class="station"></span><div><h3>It calls the tool on demand</h3><p><code>gateway_invoke</code> routes the call to the backend: an MCP server over stdio or HTTP, or one of 140+ built-in REST capabilities.</p></div></li>
+      <li><span class="station"></span><div><h3>It calls the tool on demand</h3><p><code>gateway_invoke</code> routes the call to the backend: an MCP server over stdio or HTTP, or one of 120+ built-in REST capabilities.</p></div></li>
     </ol>
   </section>
 
@@ -87,7 +87,7 @@
     <h2>Why use it</h2>
     <div class="grid wide">
       <article><h3>One fixed context cost</h3><p>The client loads at most 11 tools in the default setup, whether you connect three servers or three hundred.</p></article>
-      <article><h3>One place for every server and API</h3><p>One command imports the MCP servers you already use. 140+ REST capabilities, such as GitHub and Stripe, are built in.</p></article>
+      <article><h3>One place for every server and API</h3><p>One command imports the MCP servers you already use. 120+ REST capabilities, such as GitHub and Stripe, are built in.</p></article>
       <article><h3>Old and new MCP versions</h3><p>Clients and servers on different MCP versions, from 2024-11-05 to 2026-07-28, can make ordinary tool calls to each other.</p></article>
       <article><h3>Security in the path</h3><p>A firewall checks requests and responses, and access rules decide which caller sees which tools.</p></article>
       <article><h3>Runs on your own machine</h3><p>One self-hosted Rust binary with no runtime to install. By default it listens only on your own computer.</p></article>
@@ -121,7 +121,7 @@
         <ul>
           <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/QUICKSTART.md">Import the servers</a> your AI clients already use</li>
           <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/REMOTE_BACKENDS.md">Local and remote MCP servers</a> over stdio, streamable HTTP and SSE</li>
-          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/tree/docs/ranking-1-release-line/capabilities">140+ REST capabilities</a> in the box</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/tree/docs/ranking-1-release-line/capabilities">120+ REST capabilities</a> in the box</li>
           <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/OPENAPI_IMPORT.md">OpenAPI import</a> turns an API description into tools</li>
         </ul>
       </article>

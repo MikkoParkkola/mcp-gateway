@@ -1,4 +1,4 @@
-sha256: 101a5aef84d8d28f621fa97767fae2ffbdcf0f6e7687688fa4231c41a40ca946
+sha256: f80a177396fe5f8fb6bfe9f3906dff1de597fb542d774a7fec3e4ebb300c3c50
 fulcrum: "1.0"
 name: contacts_search
 description: Search Google Contacts by name, email, or phone number
@@ -12,35 +12,33 @@ schema:
         description: Search query (name, email, or phone)
       page_size:
         type: integer
-        description: "Number of results (default: 20, max: 100)"
+        description: "Number of results (default: 10, max: 30)"
+        maximum: 30
     required: [query]
   output:
     type: object
     properties:
-      contacts:
+      results:
         type: array
+        description: The matches; the key is absent when nothing matches
         items:
           type: object
           properties:
-            resource_name:
-              type: string
-            name:
-              type: string
-              description: Display name
-            emails:
-              type: array
-              items:
-                type: string
-            phones:
-              type: array
-              items:
-                type: string
-            organization:
-              type: string
-            photo_url:
-              type: string
-      total_count:
-        type: integer
+            person:
+              type: object
+              properties:
+                resourceName:
+                  type: string
+                names:
+                  type: array
+                emailAddresses:
+                  type: array
+                phoneNumbers:
+                  type: array
+                organizations:
+                  type: array
+                photos:
+                  type: array
 
 providers:
   primary:

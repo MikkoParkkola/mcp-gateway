@@ -1,4 +1,4 @@
-sha256: 24c8f05a8825a73bcd7373d7e4bb9907e9bb4e26de3e132c9a4532e74cf58548
+sha256: f1de0946972df7f9bd0aa9b1d3d4106d761a93297ec9d902d7c69a1a4253be32
 fulcrum: "1.0"
 name: stripe_charges
 description: Create a Stripe charge to collect a payment from a customer
@@ -80,14 +80,15 @@ providers:
       method: POST
       headers:
         Authorization: "Bearer {env.STRIPE_SECRET_KEY}"
-        Content-Type: "application/x-www-form-urlencoded"
-      params:
+      body_content_type: "application/x-www-form-urlencoded"
+      body:
         amount: "{amount}"
         currency: "{currency}"
         source: "{source}"
         customer: "{customer}"
         description: "{description}"
         receipt_email: "{receipt_email}"
+        metadata: "{metadata}"
         capture: "{capture}"
 
 cache:

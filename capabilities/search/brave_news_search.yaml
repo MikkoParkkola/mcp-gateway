@@ -1,4 +1,4 @@
-sha256: 89148392a315856be400f6c547cfd960bf61f41f8c1488139a529c3652073402
+sha256: 214ceb5b05f1663cf840917848bac61a91203b042e91482ab78dd7e699d9323f
 fulcrum: "1.0"
 name: brave_news_search
 description: |
@@ -44,8 +44,6 @@ providers:
       method: GET
       headers:
         Accept: "application/json"
-      static_params:
-        count: "10"
       params:
         q: "{q}"
         count: "{count}"
