@@ -73,13 +73,16 @@ pub(super) const DENIED: &[&str] = &[
     "64:ff9b::ffff:ffff",
     "64:ff9b:1::",
     "64:ff9b:1:ffff:ffff:ffff:ffff:ffff",
-    // mapped, compatible, 6to4, Teredo (client obfuscated) and NAT64 forms
+    // mapped, translated, compatible, 6to4, Teredo (client obfuscated) and
+    // NAT64 forms
     "::ffff:127.0.0.1",
+    "::ffff:0:127.0.0.1",
     "::127.0.0.1",
     "2002:7f00:1::",
     "2001:0:4136:e378:8000:63bf:80ff:fffe",
     "64:ff9b::7f00:1",
     "::ffff:10.0.0.1",
+    "::ffff:0:10.0.0.1",
     "::10.0.0.1",
     "2002:a00:1::",
     "2001:0:4136:e378:8000:63bf:f5ff:fffe",
