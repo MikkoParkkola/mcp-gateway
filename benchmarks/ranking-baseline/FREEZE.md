@@ -116,6 +116,14 @@ against a 0.736 floor, run 35330982796). No floor is edited -- the sorted pool
 measures 0.7456 top-1, 0.8684 top-3 and 0.8172 MRR, clearing every frozen
 threshold. The floors stand as written and are now reproducible anywhere.
 
+**Removed tools, 2026-12-28.** Twelve tools were removed from the shipped
+catalogue, and the corpus still asks for them; because this test measures the
+search and not the shipped list, their published names, descriptions and tags
+stay in the candidate pool as test data
+(`tests/fixtures/mik_3274_ranking_3/removed_tools.json`). The harness accepts
+exactly those twelve names and fails if one of them ships again. No query, gold
+label or floor is edited.
+
 ### Selection quality -- MEASURED
 
 | metric | value |
