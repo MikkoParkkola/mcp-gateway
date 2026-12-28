@@ -4,7 +4,7 @@
 //! (F3 design §5 cells #1, #4-#11; the meta-route cells live in
 //! `meta_mcp/list_paging_e2e.rs`).
 
-use super::Backend;
+use super::{Backend, ListBounds};
 use crate::config::{BackendConfig, FailsafeConfig};
 use crate::protocol::{JsonRpcResponse, RequestId};
 use async_trait::async_trait;
@@ -291,6 +291,20 @@ fn size_cap_overflow_keeps_the_pages_read_and_marks_truncated() {
         Some("1"),
         "{rendered}"
     );
+}
+
+/// Empty pages with fresh cursors hold almost no JSON, so each page is charged
+/// 16 KiB as well: at 33 bytes a page, 4,088 of them pass 64 MiB. Without the
+/// charge nothing here stops them.
+#[tokio::test]
+async fn empty_pages_with_fresh_cursors_reach_the_size_cap() {
+    let mut bounds = ListBounds::start();
+    let stopped = (1..=5_000).find_map(|n| {
+        let cursor = json!(format!("c{n:04}"));
+        let page = json!({ "tools": [], "nextCursor": cursor });
+        bounds.stop_after(&page, &cursor).map(|reason| (n, reason))
+    });
+    assert_eq!(stopped, Some((4_088, "size_cap")));
 }
 
 /// The cap stops the next request, never a list that has already ended: two
