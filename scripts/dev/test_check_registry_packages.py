@@ -99,8 +99,11 @@ for post, verdict in (
     ((401, b'Bearer resource_metadata="https://h/x"'), None),
     ((200, reply), None),
     ((200, b"event: message\ndata: " + reply + b"\n\n"), None),
+    ((200, b"data: " + reply.replace(b', "id"', b',\r\ndata: "id"') + b"\r\n\r\n"), None),
     ((405, b""), "HTTP 405 to an MCP initialize"),
     ((401, b'Basic realm="x"'), "without an OAuth challenge"),
+    ((401, b'Basic realm="no, Bearer here"'), "without an OAuth challenge"),
+    ((401, b'Basic realm="x", bearer scope="y"'), None),
     ((200, b"<html>hello</html>"), "neither an MCP answer"),
 ):
     answers[("POST", "https://h/mcp")] = post

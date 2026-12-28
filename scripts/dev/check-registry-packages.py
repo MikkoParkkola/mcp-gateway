@@ -279,10 +279,12 @@ def speaks_mcp(url: str) -> str | None:
     challenge; else why not. Sign-in metadata alone does not show that."""
     status, answer = fetch(url, UNAUTHENTICATED_INITIALIZE)
     if status == 401:
-        challenged = re.search(rb"(?i)\bbearer\b", answer)
+        # As the scheme of a challenge, not a word inside another one's values.
+        challenged = re.search(rb"(?i)(?:^|,)\s*bearer(?:[\s,]|$)", re.sub(rb'"[^"]*"', b"", answer))
         return None if challenged else f"{url}: HTTP 401 without an OAuth challenge"
-    # The reply is plain JSON, or the `data:` line of an event stream.
-    replies = [answer, *(line.removeprefix(b"data:") for line in answer.splitlines())]
+    # The reply is plain JSON, or one event of a stream: its `data:` lines joined.
+    events = (event.splitlines() for event in re.split(rb"(?:\r?\n){2}", answer))
+    replies = [answer, *(b"\n".join(x[5:] for x in lines if x.startswith(b"data:")) for lines in events)]
     if status == 200 and any(judge_reply(reply) is None for reply in replies):
         return None
     return f"{url}: HTTP {status} to an MCP initialize, with neither an MCP answer nor a sign-in challenge"
