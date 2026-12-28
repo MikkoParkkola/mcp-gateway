@@ -12,16 +12,17 @@ use tokio::sync::Semaphore;
 use crate::config::BackendConfig;
 use crate::runtime::RuntimePlan;
 
-/// Pages drained from one backend's paginated `*/list` fill before the drain
-/// stops and marks the slot truncated (MIK 7570 PAGING.1, design §2.C).
-/// The direct route's `DIRECT_LIST_MAX_PAGES` is defined from this constant
-/// so the two independent drains share one cap.
-pub(crate) const LIST_MAX_PAGES: usize = 32;
+/// How much JSON one paginated `*/list` may read before it stops asking for
+/// pages: 10,000 entries of about 6,700 bytes. Bytes, not pages or entries,
+/// because only bytes bound what the merged list holds in memory. Checked
+/// between pages, so one more page (itself capped by the transport) can land
+/// on top.
+const MAX_LIST_MIB: usize = 64;
 
-/// Wall-clock budget for one paginated `*/list` fill, across every page
+/// Wall-clock budget for one paginated `*/list`, across every page
 /// (design §2.G, revision 2). Checked between pages, never mid-request, so
 /// the in-flight permit is held for at most this plus one page's timeout.
-const CACHE_LIST_DRAIN_BUDGET: Duration = Duration::from_secs(120);
+const LIST_DRAIN_BUDGET: Duration = Duration::from_secs(120);
 
 mod annotations;
 mod cached_metadata;
@@ -37,7 +38,9 @@ pub(crate) use identity_slots::{MAX_IDENTITY_SLOTS, MAX_SLOTS_PER_PRINCIPAL};
 mod input_keys;
 mod lend;
 mod lifecycle;
+mod list_bounds;
 mod list_drain;
+pub(crate) use list_bounds::ListBounds;
 pub(crate) mod listen;
 mod metadata;
 mod oauth_client;

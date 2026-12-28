@@ -42,7 +42,7 @@ not every tool, and a key absent from `auth.api_keys` fails as unverifiable.
 With auth enabled, `check` without `--token-file` fails as unverifiable.
 
 Limits: capability tools exposed only in another capability state are not
-captured. A backend whose tools/list drain stopped early (page cap or budget,
+captured. A backend whose tools/list drain stopped early (size cap or budget,
 src/backend/list_drain.rs) serves a partial catalog that `gateway_list_tools`
 does not flag, so its missing tools go unchecked. Backend `enabled` flags are
 read from the YAML only.

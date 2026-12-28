@@ -89,7 +89,7 @@ enum Stop {
     SizeCap,
     /// Page 2 repeats page 1's `nextCursor`.
     CursorRepeat,
-    /// 10 s pages, past the 120 s `CACHE_LIST_DRAIN_BUDGET`.
+    /// 10 s pages, past the 120 s `LIST_DRAIN_BUDGET`.
     FillBudget,
 }
 
