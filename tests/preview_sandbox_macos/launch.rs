@@ -7,7 +7,6 @@
 //! the same way. The launch reads the user's home (the nvm layout lives
 //! there), so every row runs on a private one.
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
