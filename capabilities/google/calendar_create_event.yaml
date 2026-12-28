@@ -1,4 +1,4 @@
-sha256: 963f2f66c0c0b908732707896808ea80d90e34b183390748504795afd17643e5
+sha256: 8038507f8c6b186fbe34e4e28a1b6a420cd04dab2f4cc125e0540eaaf25595f0
 fulcrum: "1.0"
 name: calendar_create_event
 description: Create a new event in Google Calendar
@@ -23,26 +23,26 @@ schema:
       start:
         type: object
         properties:
-          date_time:
+          dateTime:
             type: string
             description: Start time in RFC3339 format (for timed events)
           date:
             type: string
             description: Start date in YYYY-MM-DD format (for all-day events)
-          time_zone:
+          timeZone:
             type: string
             description: IANA timezone (e.g., America/New_York)
         description: Start time of the event
       end:
         type: object
         properties:
-          date_time:
+          dateTime:
             type: string
             description: End time in RFC3339 format (for timed events)
           date:
             type: string
             description: End date in YYYY-MM-DD format (for all-day events)
-          time_zone:
+          timeZone:
             type: string
             description: IANA timezone (e.g., America/New_York)
         description: End time of the event
@@ -53,7 +53,7 @@ schema:
           properties:
             email:
               type: string
-            display_name:
+            displayName:
               type: string
             optional:
               type: boolean
@@ -61,7 +61,7 @@ schema:
       reminders:
         type: object
         properties:
-          use_default:
+          useDefault:
             type: boolean
           overrides:
             type: array
@@ -97,7 +97,7 @@ schema:
     properties:
       id:
         type: string
-      html_link:
+      htmlLink:
         type: string
         description: URL to view the event in Google Calendar
       summary:
@@ -112,7 +112,7 @@ schema:
         type: string
       updated:
         type: string
-      hangout_link:
+      hangoutLink:
         type: string
         description: Google Meet link if conference was created
 
@@ -131,6 +131,8 @@ providers:
         Accept: "application/json"
       params:
         sendUpdates: "{send_updates}"
+        # Without this Google ignores conferenceData, so no Meet link is made.
+        conferenceDataVersion: "1"
       body:
         summary: "{summary}"
         description: "{description}"

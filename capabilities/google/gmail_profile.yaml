@@ -1,4 +1,4 @@
-sha256: 9014a2b611e92bedd3794704ab2e0ca75c187041be301514b51527d07ce118cb
+sha256: d2ff5cb599b329948904d36dd43546e925b473ec28602ab84e9220c83d445fd5
 fulcrum: "1.0"
 name: gmail_profile
 description: Get Gmail profile information for the authenticated user
@@ -11,16 +11,16 @@ schema:
   output:
     type: object
     properties:
-      email_address:
+      emailAddress:
         type: string
         description: The user's email address
-      messages_total:
+      messagesTotal:
         type: integer
         description: Total number of messages in the mailbox
-      threads_total:
+      threadsTotal:
         type: integer
         description: Total number of threads in the mailbox
-      history_id:
+      historyId:
         type: string
         description: The ID of the mailbox's current history record
 

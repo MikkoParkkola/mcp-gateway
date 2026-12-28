@@ -1,4 +1,4 @@
-sha256: 98ebd2346bb4ac2617135d44198416c6e512a8acfdb044506a62ae9c956f5498
+sha256: 8d59e11f5b06cd7dac023b84a7a0bae8b99445d7e49fbef808b6c6cd30218de9
 fulcrum: "1.0"
 name: calendar_list_events
 description: List upcoming calendar events from Google Calendar
@@ -13,10 +13,10 @@ schema:
         default: primary
       time_min:
         type: string
-        description: Lower bound for event start time (RFC3339)
+        description: Only events that end after this time (RFC3339)
       time_max:
         type: string
-        description: Upper bound for event start time (RFC3339)
+        description: Only events that start before this time (RFC3339)
       max_results:
         type: integer
         description: Maximum number of events
@@ -33,7 +33,7 @@ schema:
   output:
     type: object
     properties:
-      events:
+      items:
         type: array
         items:
           type: object
@@ -52,8 +52,8 @@ schema:
               type: string
             attendees:
               type: array
-      count:
-        type: integer
+      nextPageToken:
+        type: string
 
 providers:
   primary:

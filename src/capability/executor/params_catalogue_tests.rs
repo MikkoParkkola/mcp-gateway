@@ -428,6 +428,37 @@ fn ecb_exchange_rates_asks_for_the_currency_and_the_day() {
     assert!(!query.iter().any(|(k, _)| k == "endPeriod"), "{query:?}");
 }
 
+/// Google reads `dateTime` and `timeZone`; the shipped file offered names it
+/// does not know, so no timed event could be created.
+#[test]
+fn calendar_create_event_offers_the_names_google_reads() {
+    let cap = shipped("capabilities/google/calendar_create_event.yaml");
+    for end in ["start", "end"] {
+        let time = &cap.schema.input["properties"][end]["properties"];
+        assert!(time.get("dateTime").is_some(), "{end}: {time}");
+        assert!(time.get("timeZone").is_some(), "{end}: {time}");
+    }
+    let args = json!({
+        "calendar_id": "primary", "summary": "a",
+        "start": { "dateTime": "2026-01-01T10:00:00Z" }, "end": { "dateTime": "2026-01-01T11:00:00Z" },
+        "conference_data": { "createRequest": { "requestId": "r" } }
+    });
+    let (_, query, body) = rendered(&cap, &args);
+    assert_eq!(body["start"], args["start"]);
+    assert_eq!(body["conferenceData"], args["conference_data"]);
+    assert_eq!(query, pairs(&[("conferenceDataVersion", "1")]));
+}
+
+#[test]
+fn calendar_free_slots_names_each_calendar_as_an_object() {
+    let cap = shipped("capabilities/google/calendar_free_slots.yaml");
+    let property = &cap.schema.input["properties"]["calendar_ids"];
+    assert_eq!(property["items"]["type"], "object");
+    assert_eq!(property["default"], json!([{ "id": "primary" }]));
+    let args = json!({ "time_min": "a", "time_max": "b", "calendar_ids": [{ "id": "x" }] });
+    assert_eq!(rendered(&cap, &args).2["items"], json!([{ "id": "x" }]));
+}
+
 /// MIK-7850.TESTS.1: the response shapes not covered above.
 #[test]
 fn firecrawl_search_accepts_the_v2_response() {

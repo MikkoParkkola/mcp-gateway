@@ -1,4 +1,4 @@
-sha256: 6fbee6d5fb2eff8f1e0f1862de0e1bb34ab6e2e8f2f95e2462c798fcc5f0e36b
+sha256: 411bcccca4cb96a8ff475f5bbc0996288f2c76216da49b6c2a83975ddc4efa58
 fulcrum: "1.0"
 name: youtube_search
 description: Search YouTube videos with filtering and sorting options
@@ -12,7 +12,9 @@ schema:
         description: Search query
       max_results:
         type: integer
-        description: "Number of results (default: 10, max: 50)"
+        description: "Number of results (max: 50)"
+        default: 10
+        maximum: 50
       order:
         type: string
         enum: [relevance, date, viewCount, rating]
@@ -20,7 +22,8 @@ schema:
       type:
         type: string
         enum: [video, channel, playlist]
-        description: "Resource type (default: video)"
+        description: Resource type
+        default: video
       duration:
         type: string
         enum: [short, medium, long]
@@ -32,30 +35,35 @@ schema:
   output:
     type: object
     properties:
-      videos:
+      items:
         type: array
         items:
           type: object
           properties:
-            video_id:
-              type: string
-            title:
-              type: string
-            description:
-              type: string
-            channel_title:
-              type: string
-            channel_id:
-              type: string
-            published_at:
-              type: string
-            thumbnail_url:
-              type: string
-            url:
-              type: string
-      total_results:
-        type: integer
-      next_page_token:
+            id:
+              type: object
+              description: Holds videoId, channelId or playlistId, by the kind of result
+            snippet:
+              type: object
+              properties:
+                title:
+                  type: string
+                description:
+                  type: string
+                channelTitle:
+                  type: string
+                channelId:
+                  type: string
+                publishedAt:
+                  type: string
+                thumbnails:
+                  type: object
+      pageInfo:
+        type: object
+        properties:
+          totalResults:
+            type: integer
+      nextPageToken:
         type: string
 
 providers:
@@ -77,7 +85,6 @@ providers:
         type: "{type}"
         videoDuration: "{duration}"
         publishedAfter: "{published_after}"
-        key: "{env.GOOGLE_API_KEY}"
 
 cache:
   strategy: exact
@@ -86,7 +93,8 @@ cache:
 auth:
   required: true
   type: api_key
-  key: GOOGLE_API_KEY
+  key: "env:GOOGLE_API_KEY"
+  param: key
   description: Get API key from https://console.cloud.google.com/apis/credentials
 
 metadata:
