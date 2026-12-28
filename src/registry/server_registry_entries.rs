@@ -232,7 +232,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     // ── cloud ───────────────────────────────────────────────────────────────────────
     ServerCatalogEntry {
         name: "aws",
-        description: "AWS resource management through the AWS CLI command surface",
+        description: "AWS resource management through the AWS CLI command surface (the sign-in is your own AWS credentials in ~/.aws)",
         command: "uvx awslabs.aws-api-mcp-server@1.6.2",
         required_env: &[],
         optional_env: &["AWS_PROFILE", "AWS_REGION"],

@@ -323,13 +323,13 @@ enum Needs {
 
 /// The only servers that may show tools before their sign-in: it belongs to
 /// the vendor's own program, and the description says where it happens.
-const SIGNS_IN_OUTSIDE_THE_GATEWAY: [&str; 4] =
-    ["azure", "firebase", "kubernetes", "microsoft-365"];
+const SIGNS_IN_OUTSIDE_THE_GATEWAY: [&str; 5] =
+    ["aws", "azure", "firebase", "kubernetes", "microsoft-365"];
 
 /// Every listed server, added with nothing set. One left on without a sign-in
-/// through the gateway needs none, or is one of the four above.
+/// through the gateway needs none, or is one of the five above.
 #[test]
-fn only_four_servers_can_show_tools_before_their_sign_in() {
+fn only_five_servers_can_show_tools_before_their_sign_in() {
     // They use a local service or program and work without an account.
     let needs_no_account = ["redis", "semgrep"];
     let mut on = Vec::new();
