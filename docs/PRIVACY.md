@@ -147,7 +147,7 @@ too.
 |---|---|---|
 | `src/heartbeat.rs` | a release-build server starts, then hourly; at most one send a UTC day, off with `DO_NOT_TRACK=1` (see [Daily heartbeat](#daily-heartbeat)) | `telemetry.revaluator.ai` |
 | `src/transport/http/client.rs` | the gateway talks to an HTTP backend | the backends you configured (A2A included) |
-| `src/transport/websocket_pinned.rs` | the gateway talks to a WebSocket backend | the backends you configured |
+| `src/strict_first.rs` | the gateway talks to a WebSocket backend | the backends you configured |
 | `src/oauth/client/destination.rs` | a backend needs OAuth | the discovery and token endpoints of the servers you configured, and the client-registration endpoint their metadata advertises (`src/oauth/client/registration.rs`) |
 | `src/identity_propagation/token_exchange.rs` | identity propagation is configured | the identity provider you configured |
 | `src/key_server/oidc_jwks_cache.rs` | the key server verifies a token | the signing keys (JWKS) of the issuers you configured |

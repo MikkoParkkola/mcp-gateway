@@ -44,9 +44,11 @@ async fn the_backend_client_sends_a_post_quantum_key_share_first() {
     );
 }
 
-/// A server without post-quantum support still gets a key exchange.
+/// A server without post-quantum support still gets a key exchange: the first
+/// connection finds out, the next one to that host offers classical groups too.
 #[tokio::test]
 async fn the_backend_client_still_agrees_a_classical_group() {
+    agreed(Some(&[X25519])).await;
     assert_eq!(
         agreed(Some(&[X25519])).await.group,
         Some(NamedGroup::X25519)
