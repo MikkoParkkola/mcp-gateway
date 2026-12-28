@@ -24,12 +24,12 @@ fn read(path: &str) -> String {
 /// The figures behind the context-space pages, from the claims file.
 #[derive(Deserialize)]
 struct Claims {
-    readme_token_savings: PerTool,
+    readme_token_savings: TokenSavings,
     gateway_tool_list: GatewayToolList,
 }
 
 #[derive(Deserialize)]
-struct PerTool {
+struct TokenSavings {
     direct_tokens_per_tool: u64,
     gateway_tokens_per_tool: u64,
     gateway_tokens_per_tool_basis: PerToolBasis,
