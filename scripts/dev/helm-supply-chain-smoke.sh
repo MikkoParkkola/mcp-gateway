@@ -27,7 +27,7 @@ export COSIGN_PASSWORD=""
 [ -f cosign.key ] && [ -f cosign.pub ] || { echo "FAIL: cosign key-pair not generated" >&2; exit 1; }
 
 SIGN_ARGS=(--yes --key cosign.key --tlog-upload=false --allow-insecure-registry)
-VERIFY_ARGS=(--key cosign.pub --insecure-ignore-tlog --allow-insecure-registry)
+VERIFY_ARGS=(--timeout 2m --key cosign.pub --insecure-ignore-tlog --allow-insecure-registry)
 
 # ── Build two DISTINCT minimal images locally (no external pulls) ──────────────
 build_image() {

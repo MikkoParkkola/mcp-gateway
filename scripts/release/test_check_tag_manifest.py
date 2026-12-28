@@ -3240,7 +3240,10 @@ def verifying_scripts():
 
 
 def parsed_jobs(workflow):
-    return yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))["jobs"]
+    try:
+        return yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))["jobs"]
+    except yaml.YAMLError as error:
+        raise AssertionError(f"{workflow} is not valid YAML: {error}") from error
 
 
 class ReleaseBounds(unittest.TestCase):
@@ -3383,7 +3386,8 @@ class ReleaseBounds(unittest.TestCase):
         self.assertIn("completed/success/*) break", wait)
         self.assertRegex(wait, r"completed/\*\)[^\n]*exit 1")
         self.assertIn('SIGNER="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/ci.yml@refs/tags/${TAG}"', wait)
-        self.assertRegex(wait, r'cosign verify --timeout 2m [^\n]*--certificate-identity "\$\{SIGNER\}" "\$\{IMAGE%:\*\}@\$\{DIGEST\}" > /dev/null')
+        check = 'scripts/release/cosign-verify.sh verify --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" "${IMAGE%:*}@${DIGEST}"'
+        self.assertIn(check, [p for c in joined(release_step("Wait for CI to verify the release image")) for p in segments(shell(c))])
         self.assertIn("deadline=$((SECONDS + 180 * 60))", wait)
         # Exactly the index docker-manifest verified, as the attempt whose
         # job succeeded recorded it: any other digest it signed at the tag
@@ -3392,8 +3396,8 @@ class ReleaseBounds(unittest.TestCase):
         self.assertIn('--name "verified-index-digests-${RUN_ATTEMPT}"', wait)
         self.assertIn('VERIFIED="$(cat verified-index-digests/default)"', wait)
         self.assertIn('if [ "${DIGEST}" != "${VERIFIED}" ]; then', wait)
-        self.assertLess(wait.index('"${DIGEST}" != "${VERIFIED}"'), wait.index("cosign verify"))
-        self.assertLess(wait.index("cosign verify"), wait.index('echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"'))
+        self.assertLess(wait.index('"${DIGEST}" != "${VERIFIED}"'), wait.index(check))
+        self.assertLess(wait.index(check), wait.index('echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"'))
         record = "\n".join(joined(step_named("docker-manifest", "Record the verified release index digests")))
         self.assertIn('printf \'%s\\n\' "${LIST}" > verified-index-digests/default', record)
         self.assertIn("LIST: ${{ steps.list.outputs.list }}", "\n".join(record.splitlines()))
