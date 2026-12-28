@@ -76,6 +76,13 @@ else:
     sys.exit(f"stub helm: {args}")
 '''
 
+# Logs each call; the first STUB_VERIFY_FAILURES verifies fail.
+COSIGN = r'''#!/bin/sh
+echo "$*" >> "$STUB_STATE/cosign"
+[ "$1" = verify ] || exit 0
+[ "$(grep -c '^verify ' "$STUB_STATE/cosign")" -gt "${STUB_VERIFY_FAILURES:-0}" ]
+'''
+
 
 class ExistingVersion(unittest.TestCase):
     def setUp(self):
@@ -86,7 +93,8 @@ class ExistingVersion(unittest.TestCase):
         stubs = {
             "helm": HELM,
             "docker": f'#!/bin/sh\necho \'"{DIGEST}"\'\n',
-            "cosign": "#!/bin/sh\nexit 0\n",
+            "cosign": COSIGN,
+            "sleep": "#!/bin/sh\n",
         }
         for name, body in stubs.items():
             (self.bin / name).write_text(body)
@@ -107,8 +115,9 @@ class ExistingVersion(unittest.TestCase):
                                      capture_output=True, text=True).stdout.strip()
 
     def publish(self, lookup="", repo="oci://ghcr.io/mikkoparkkola/charts",
-                rehearsal_run=None):
+                rehearsal_run=None, verify_failures=0):
         env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+               "STUB_VERIFY_FAILURES": str(verify_failures),
                "STUB_STATE": str(self.state), "STUB_LOOKUP": lookup,
                "TAG_COMMIT": self.commit, "SIGNER_IDENTITY": "id", "SIGNER_ISSUER": "iss",
                "CHART_NOTES": str(self.tmp / "notes.md")}
@@ -136,6 +145,17 @@ class ExistingVersion(unittest.TestCase):
         done = self.publish()
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.pushes(), 1)
+
+    def test_the_signature_check_is_bounded_and_the_signing_is_not_repeated(self):
+        for failures, passes, verifies in ((2, True, 3), (99, False, 3)):
+            with self.subTest(failures=failures):
+                (self.state / "cosign").unlink(missing_ok=True)
+                done = self.publish(verify_failures=failures)
+                self.assertEqual(done.returncode == 0, passes, done.stderr)
+                calls = (self.state / "cosign").read_text().splitlines()
+                self.assertEqual([c.split()[0] for c in calls], ["sign"] + ["verify"] * verifies)
+                for call in calls:
+                    self.assertIn(" --timeout 2m ", call)
 
     def test_a_rerun_with_identical_bytes_passes(self):
         self.assertEqual(self.publish().returncode, 0)

@@ -1,4 +1,4 @@
-sha256: 83d1b9204e91efb89f8398a9a03016f3c9cfa7d52dfff646d32d2dc91b96279a
+sha256: 4c7d279bcf9482505fb3af52e07cad6c5ddb23d13d7ec54e43468eb8f940a819
 fulcrum: "1.0"
 name: drive_list
 description: List files and folders in Google Drive
@@ -20,12 +20,11 @@ schema:
         description: Token for pagination (from previous response)
       order_by:
         type: string
-        description: Sort order (e.g., "modifiedTime desc", "name", "folder,modifiedTime desc")
-        default: modifiedTime desc
+        description: Sort order (e.g., "modifiedTime desc", "name", "folder,modifiedTime desc"). Left out, Google decides the order.
       fields:
         type: string
         description: Fields to include in response (comma-separated)
-        default: "files(id,name,mimeType,size,modifiedTime,parents,webViewLink)"
+        default: "nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,webViewLink)"
       spaces:
         type: string
         enum: [drive, appDataFolder, photos]
@@ -57,28 +56,20 @@ schema:
               type: string
             name:
               type: string
-            mime_type:
+            mimeType:
               type: string
             size:
               type: string
-            modified_time:
+            modifiedTime:
               type: string
             parents:
               type: array
               items:
                 type: string
-            web_view_link:
+            webViewLink:
               type: string
-            web_content_link:
-              type: string
-            icon_link:
-              type: string
-            thumbnail_link:
-              type: string
-      next_page_token:
+      nextPageToken:
         type: string
-      incomplete_search:
-        type: boolean
 
 providers:
   primary:

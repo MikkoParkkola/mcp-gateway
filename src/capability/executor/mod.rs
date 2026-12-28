@@ -17,6 +17,7 @@
 //! - `file:/path/to/file.json:field` - JSON file with dot-path field extraction
 //! - `{env.VAR}` - Template format for environment variables
 
+mod address;
 mod cli;
 mod cli_argv;
 mod cli_run;
@@ -24,9 +25,11 @@ mod client;
 mod construct;
 mod credential_form;
 mod credentials;
+mod form;
 // The one credential-reference parser, for `cap import --auth-key`.
 pub(crate) use credential_form::credential_form;
 pub mod graphql;
+mod json_text;
 pub mod jsonrpc;
 mod mcp;
 mod params;
@@ -488,7 +491,7 @@ impl CapabilityExecutor {
         let body_nulls = params::admitted_nulls(&capability.schema.input, params);
         let merged = config.merge_with_static_params(params);
         let effective_params =
-            params::with_path_defaults(config, &capability.schema.input, merged.as_ref());
+            params::with_url_defaults(config, &capability.schema.input, merged.as_ref());
         let params = effective_params.as_ref();
 
         let url = self.build_url(config, params)?;

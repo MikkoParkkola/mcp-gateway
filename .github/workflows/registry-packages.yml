@@ -154,3 +154,22 @@ jobs:
             grep -qx "PASS $name" <<<"$out" || { echo "missing PASS $name"; exit 1; }
           done
           grep -qx '9/9 eligible entries start' <<<"$out"
+
+  # Shipped tools that need no key call public services this repo does not
+  # control. Once a day each one gets one harmless read. Red means a service is
+  # gone or answers in another shape; a busy service is only listed.
+  tool-services:
+    name: Services behind the keyless tools answer (live)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install PyYAML
+        run: python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user --quiet 'pyyaml==6.0.2'
+      - name: Check a dead service and a changed answer are refused
+        run: python3 scripts/dev/check-tool-services.py --self-check
+      - name: Ask each service once
+        run: python3 scripts/dev/check-tool-services.py

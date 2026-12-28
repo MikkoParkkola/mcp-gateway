@@ -1,4 +1,4 @@
-sha256: ca26d4cb049d2d808207b31c7e98a86eae9c2b5b342f9a8c5fb0cc1e6176c774
+sha256: f0892cc5a7bbf18c5448ae55ea9c19186c9d5c8ba67fe602665899c27e843c88
 fulcrum: "1.0"
 name: contacts_list
 description: List contacts from Google Contacts (People API)
@@ -47,7 +47,7 @@ schema:
         items:
           type: object
           properties:
-            resource_name:
+            resourceName:
               type: string
             etag:
               type: string
@@ -56,13 +56,13 @@ schema:
               items:
                 type: object
                 properties:
-                  display_name:
+                  displayName:
                     type: string
-                  given_name:
+                  givenName:
                     type: string
-                  family_name:
+                  familyName:
                     type: string
-            email_addresses:
+            emailAddresses:
               type: array
               items:
                 type: object
@@ -71,7 +71,7 @@ schema:
                     type: string
                   type:
                     type: string
-            phone_numbers:
+            phoneNumbers:
               type: array
               items:
                 type: object
@@ -93,13 +93,13 @@ schema:
               type: array
             photos:
               type: array
-      next_page_token:
+      nextPageToken:
         type: string
-      next_sync_token:
+      nextSyncToken:
         type: string
-      total_people:
+      totalPeople:
         type: integer
-      total_items:
+      totalItems:
         type: integer
 
 providers:

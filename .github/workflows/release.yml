@@ -304,6 +304,7 @@ jobs:
             packages: ""
 
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90 # measured: 31 minutes, the slowest target
     # Marks these binaries as official release builds when this run is
     # authorized to publish (resolve's decision), so their daily heartbeat reports the
     # version as published; any other build reports it with +source
@@ -376,6 +377,9 @@ jobs:
     needs: [resolve, build, verify, packaged-suite]
     if: needs.resolve.outputs.publish == '1'
     runs-on: ubuntu-latest
+    # The three 20-minute steps below plus 15; measured without them: 35 seconds.
+    # Stopped before "Publish the release", the release stays a draft.
+    timeout-minutes: 75
     # One release job per tag at a time, and never cancelled mid-publish: two
     # runs racing on one draft could each verify a set the other replaced.
     concurrency:
@@ -434,6 +438,8 @@ jobs:
       # SBOM per binary, SHA256SUMS.txt over binaries, SBOMs and the man page, a
       # signature bundle for each, all verified before any release exists.
       - name: Sign the binaries and write their SBOMs
+        # Room for three of the 12 files to need all attempts.
+        timeout-minutes: 20 # measured: 1.2 seconds a signature
         env:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
@@ -515,6 +521,8 @@ jobs:
       # What the draft serves, not what was uploaded: a dropped or renamed
       # asset fails here while the release is still invisible.
       - name: Verify the draft release's assets
+        # Room for three of the 12 files to need all attempts.
+        timeout-minutes: 20 # measured: 29 seconds for one binary, upload included
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.verify.outputs.tag }}
@@ -535,6 +543,9 @@ jobs:
       # undone here, but an asset changed between the draft check and now fails
       # the run loudly instead of passing unseen (GH1941.SIGN.1).
       - name: Verify the published release's assets
+        # Room for three of the 12 files to need all attempts: stopped here, the
+        # release is public and crates.io, npm and Homebrew never start.
+        timeout-minutes: 20 # measured: as the draft check above
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.verify.outputs.tag }}
@@ -549,6 +560,7 @@ jobs:
     needs: [resolve, release, verify]
     if: needs.resolve.outputs.publish == '1'
     runs-on: ubuntu-latest
+    timeout-minutes: 30 # measured: 4.5 minutes for the package check
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -577,6 +589,7 @@ jobs:
     # This package is a thin wrapper that needs nothing from that fleet.
     # https://docs.npmjs.com/generating-provenance-statements
     runs-on: ubuntu-latest
+    timeout-minutes: 15 # measured: 18 seconds
     permissions:
       id-token: write     # OIDC for npm trusted publishing + provenance attestation
       contents: read
@@ -638,6 +651,7 @@ jobs:
     # skip does not read as a failure.
     if: needs.resolve.outputs.publish == '1' && needs.verify.outputs.is_prerelease != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15 # measured: 11 seconds
 
     steps:
       - name: Download checksums for the verified tag
@@ -810,7 +824,7 @@ jobs:
     # unset classification lists nothing.
     if: needs.resolve.outputs.publish == '1' && needs.verify.result == 'success' && needs.release.result == 'success' && needs.verify.outputs.is_prerelease == 'false' && !cancelled()
     runs-on: ubuntu-24.04
-    # The sum of the step limits below (12 + 185 + 3 + 20 + 7 minutes) plus
+    # The sum of the step limits below (12 + 193 + 3 + 20 + 7 minutes) plus
     # the installs, with margin.
     timeout-minutes: 250
     permissions:
@@ -899,7 +913,7 @@ jobs:
       # tag cannot change what the registry points clients at.
       - name: Wait for CI to verify the release image
         id: image
-        timeout-minutes: 185
+        timeout-minutes: 193 # the 180-minute wait, then up to 12:40 of bounded calls
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.verify.outputs.tag }}
@@ -946,8 +960,8 @@ jobs:
             echo "::error::${IMAGE} serves ${DIGEST}, not ${VERIFIED}, the index ci.yml run ${run_id} verified"
             exit 1
           fi
-          cosign verify --timeout 2m --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \
-            "${IMAGE%:*}@${DIGEST}" > /dev/null
+          scripts/release/cosign-verify.sh verify --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \
+            "${IMAGE%:*}@${DIGEST}"
           echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"
 
       # The OCI entry names the tag and the verified digest together

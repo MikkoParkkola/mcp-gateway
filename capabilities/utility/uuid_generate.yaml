@@ -22,7 +22,7 @@ providers:
     cost_per_call: 0
     timeout: 10
     config:
-      base_url: https://www.uuidtools.com
+      base_url: https://uuidtools.com
       path: /api/generate/v4/count/{count}
       method: GET
 

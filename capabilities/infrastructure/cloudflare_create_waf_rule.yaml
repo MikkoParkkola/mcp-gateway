@@ -1,4 +1,4 @@
-sha256: b1f0435cb799569b9441ffa81d3d47ecac90ea31e99508ee9980c57d142ead9a
+sha256: e015715d0326a9772a11103debc3a71ac0eb2a285ca24dc4f22f48112b6ab4b3
 fulcrum: '1.0'
 name: cloudflare_create_waf_rule
 description: Add a rule to a zone ruleset (get its ID from cloudflare_get_waf_rules).
@@ -19,7 +19,7 @@ schema:
         description: Rule expression (Cloudflare Rules language)
       action:
         type: string
-        description: Action (block, challenge, managed_challenge, js_challenge, log, skip)
+        description: Action (block, challenge, managed_challenge, js_challenge, log)
       description:
         type: string
         description: Rule description

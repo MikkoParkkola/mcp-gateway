@@ -44,7 +44,7 @@ Public quantitative claims are tracked in [benchmarks/public_claims.json](../ben
 | Claim | Value | Source |
 |------|-------|--------|
 | Meta-tools exposed to the AI | 9 minimum / 11 README benchmark | `benchmarks/public_claims.json` |
-| Built-in capability YAMLs | 141 runnable (marketed as 140+) | `benchmarks/public_claims.json` + `find capabilities -name '*.yaml' -not -path '*/examples/*' \| wc -l` (142 files) minus the 1 `held_capabilities` in that file |
+| Built-in capability YAMLs | 129 runnable (marketed as 120+) | `benchmarks/public_claims.json` + `find capabilities -name '*.yaml' -not -path '*/examples/*' \| wc -l` (130 files) minus the 1 `held_capabilities` in that file |
 | Startup time | ~8ms | `hyperfine --shell=none --warmup 3 --runs 20 'target/release/mcp-gateway --help'` |
 | Gateway tool list | ~{{TOKENS}} tokens (measured size), with 100 to 10,000 tools connected | `cargo test --test context_space` |
 | Model (schema-only), 11 gateway tools | 100 tools → ~2860 gateway tokens → 81% smaller | `python3 benchmarks/token_savings.py --scenario readme` |
@@ -113,4 +113,4 @@ cargo test --test context_space -- --nocapture
 scc . --exclude-dir target --exclude-dir .git
 ```
 
-[^lookup]: Finding a tool adds a search step. In a test on 2026-09-04 (`gpt-5.6-luna`, one short lookup among 50 to 500 tools, two stand-in tools with the gateway not running), searching first used more input tokens in all eight matched pairs, 1.2 to 16.1% on average by list length, and took one more turn. This test covered one short lookup and says nothing about context space. [Results](../benchmarks/results/mik-6977-live-agent-2026-09-04.json); repeat with `python3 benchmarks/live_agent_tool_selection.py --output-json /tmp/lookup.json`.
+[^lookup]: Finding a tool adds a search step. In a test on 2026-09-04 (`gpt-5.6-luna`, one short lookup among 50 to 500 tools, two stand-in tools with the gateway not running), searching first used more input tokens in all eight matched pairs, 1.2 to 16.1% on average by list length, and took one more turn. This test covered one short lookup and says nothing about context space. [Results](../benchmarks/results/mik-6977-live-agent-2026-09-04.json); repeat with `python3 benchmarks/live_agent_tool_selection.py --output-json /tmp/lookup.json`. Reading one server's tool list stops at 64 MiB, after 120 seconds, or when the server repeats a page marker; search then covers the part already read.

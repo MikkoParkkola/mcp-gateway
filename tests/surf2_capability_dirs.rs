@@ -143,6 +143,31 @@ fn tool_completions_reads_the_configured_directories() {
     assert!(both(&out).contains("alpha"), "{}", both(&out));
 }
 
+/// The script is read by a shell at every start, so nothing may reach stderr:
+/// not with the default config, whose directory is missing here, and not when
+/// a tool file gives a warning.
+#[test]
+fn tool_completions_write_nothing_to_stderr() {
+    let (root, cfg) = setup();
+    let long = "word ".repeat(120);
+    capability(&root.path().join("dir_a"), "wordy", &long, "yaml");
+    let empty = tempfile::tempdir().expect("empty root");
+    for shell in ["bash", "zsh", "fish", "powershell", "elvish"] {
+        let args = ["tool", "completions", shell];
+        let warned = run(root.path(), &[], &with_config(&cfg, &args));
+        // The elvish script completes no values, so it never names a tool.
+        if shell != "elvish" {
+            assert!(both(&warned).contains("wordy"), "{shell} names the tool");
+        }
+        for (config, out) in [("a file", warned), ("none", run(empty.path(), &[], &args))] {
+            assert!(out.status.success(), "{shell}, {config}: {}", both(&out));
+            assert!(!out.stdout.is_empty(), "{shell}, {config}: no script");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(stderr, "", "{shell}, {config}");
+        }
+    }
+}
+
 /// E1e: `skills generate` writes a skill for the configured directory's tools.
 #[test]
 fn skills_generate_reads_the_configured_directories() {
