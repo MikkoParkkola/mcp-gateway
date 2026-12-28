@@ -146,6 +146,11 @@ int main(int argc, char **argv) {
         s = SecKeychainGetStatus(kc, &bits);
         printf("unlocked %d; ", (bits & kSecUnlockStateStatus) != 0);
     }
+    // The library's safe `SecKeychain::unlock(None)`: no password, prompts off.
+    else if (!strcmp(what, "unlock")) {
+        if (!kc) s = SecKeychainCopyDefault(&kc);
+        if (!s) s = SecKeychainUnlock(kc, 0, NULL, false);
+    }
     else if (!strcmp(what, "access")) s = show_access(kc, name);
     else if (!strcmp(what, "delete")) s = SecItemDelete(query(kc, name));
     else if (!strcmp(what, "update")) {

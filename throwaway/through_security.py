@@ -248,6 +248,90 @@ def gate():
     print(f"own session, 30 reads: median {statistics.median(took):.0f} ms, slowest {max(took):.0f} ms")
 
 
+def shape():
+    """The shape to decide on: marker first, lock check, base64, 2 s bound."""
+    probe = lambda *args: run("./probe2", args)[1].decode().strip()
+    mark = b"-j mcp-gateway:base64 "
+    value = b"line one\nline two\n"
+    coded = base64.b64encode(value)
+
+    print("--- 9: marker, read by a new build")
+    ours, old, hand, bare = (f"{P}-{what}" for what in ("shape", "shape-old", "shape-hand", "shape-bare"))
+    used.update((ours, old, hand, bare))
+    print("write:", says(write(ours, coded, "./call1", mark)))
+    print("old-style write by build 1:", run("./probe1", ["-", "write", old])[1].decode().strip())
+    print("by hand, terminal question, -j, no -A:", says(run("/usr/bin/expect", [f"{SRC}/prompt.exp", hand])))
+    print("by hand, no marker:", says(write(bare, b"measured-value")))
+    for name in (ours, old, hand, bare, f"{P}-never"):
+        print(f"{name}:", probe("-", "comment", name))
+    print("new build reads ours: same value", base64.b64decode(read(ours, "./call2")[1]) == value)
+    print("new build reads the hand-made one: same value", read(hand, "./call2")[1] == b"measured-value\n")
+    print("old entry deleted by `security`:", says(delete(old, "./call2")), "|", probe("-", "comment", old))
+
+    print("--- 10: the largest line, with the marker")
+    for length in (len(P) + 10, 128):
+        name = f"{P}-big-{length}-".ljust(length, "n")
+        room = 4097 - len(line(name, b"", mark))
+        big = b"x" * (room // 4 * 3)
+        sent = base64.b64encode(big)
+        print(f"name of {length}: {len(big)} bytes, line {len(line(name, sent, mark))}:", says(write(name, sent, extra=mark)),
+              "same value", base64.b64decode(read(name)[1]) == big)
+
+    print("--- 11: two writers, one new name, 40 rounds")
+    seen = {}
+    for number in range(40):
+        name = f"{P}-race{number}"
+        sent = [line(name, base64.b64encode(who), mark) for who in (b"first", b"second")]
+        both = [subprocess.Popen([SEC, "-i"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in sent]
+        for child, text in zip(both, sent):
+            child.stdin.write(text)
+        for child in both:
+            child.stdin.close()
+        codes = [child.wait(timeout=20) for child in both]
+        kept = base64.b64decode(read(name)[1])
+        right = codes.count(0) == 1 and kept == (b"first", b"second")[codes.index(0)]
+        key = (tuple(sorted(codes)), "winner's value kept" if right else "NOT THE WINNER'S VALUE")
+        seen[key] = seen.get(key, 0) + 1
+        delete(name)
+    print("exit codes and outcome:", seen)
+
+    print("--- 12: locked or not, through the library's safe call")
+    print("login keychain:", probe("-", "status", "x"), "|", probe("-", "unlock", "x"))
+    kc = os.path.abspath("shape.keychain-db")
+    run(SEC, ["create-keychain", "-p", "throwaway", kc])
+    run(SEC, ["unlock-keychain", "-p", "throwaway", kc])
+    end = b' "' + kc.encode() + b'"'
+    find = lambda name: ["find-generic-password", "-a", "mcp-gateway", "-s", name, "-w", kc]
+
+    def put(name):
+        text = line(name, coded, mark, end)
+        used.discard(name)
+        return text
+
+    run(SEC, ["-i"], put("t"))
+    before = agents()
+    print("unlocked:", probe(kc, "unlock", "x"), "|", probe(kc, "status", "x"))
+    run(SEC, ["lock-keychain", kc])
+    for _ in range(2):
+        print("locked:", probe(kc, "unlock", "x"), "|", probe(kc, "status", "x"), "| marker:", probe(kc, "comment", "t"))
+    print("SecurityAgent before and after the checks:", before, agents())
+
+    print("--- 13: it locks after the check, 2 s bound")
+    for what, args, text in (("read", find("t"), b""), ("write", ["-i"], put("t2"))):
+        run(SEC, ["unlock-keychain", "-p", "throwaway", kc])
+        print("check says:", probe(kc, "unlock", "x"))
+        run(SEC, ["lock-keychain", kc])
+        got = run("./call2", args, text, 2)
+        print(f"  {what}:", says(got), f"stdout {len(got[1])} bytes, SecurityAgent:", agents(),
+              "children:", run("/usr/bin/pgrep", ["-x", "security"])[1].split())
+    run(SEC, ["unlock-keychain", "-p", "throwaway", kc])
+    time.sleep(5)
+    print("unlocked 5 s: the killed write:", probe(kc, "comment", "t2"))
+    print("  read again:", says(run("./call2", find("t"), limit=2)))
+    print("  write again:", says(run("./call2", ["-i"], put("t2"), 2)))
+    run(SEC, ["delete-keychain", kc])
+
+
 def timing():
     print("--- 5: time per read")
     took = [read(f"{P}-old", "./call2")[3] * 1000 for _ in range(30)]
@@ -257,12 +341,13 @@ def timing():
 for n in (1, 2, 3):
     subprocess.run(["clang", f"-DBUILD={n}", "-o", f"call{n}", f"{SRC}/caller.c",
                     "-framework", "Security"], check=True)
-subprocess.run(["clang", "-DBUILD=1", "-o", "probe1", f"{SRC}/probe.c", "-framework", "Security",
-                "-framework", "CoreFoundation"], check=True)
+for n in (1, 2):
+    subprocess.run(["clang", f"-DBUILD={n}", "-o", f"probe{n}", f"{SRC}/probe.c", "-framework", "Security",
+                    "-framework", "CoreFoundation"], check=True)
 shutil.copy("call1", "resigned")
 subprocess.run(["codesign", "-f", "-s", "-", "-i", "other-build", "resigned"], check=True)
 try:
-    for step in (gate,):
+    for step in (shape,):
         try:
             step()
         except Exception as error:  # the later steps still answer their questions

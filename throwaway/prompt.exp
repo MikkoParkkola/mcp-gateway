@@ -1,6 +1,6 @@
 # Throwaway: answers the terminal question of `security ... -w`. Usage: prompt.exp NAME
 set timeout 20
-spawn /usr/bin/security add-generic-password -A -a mcp-gateway -s [lindex $argv 0] -w
+spawn /usr/bin/security add-generic-password -a mcp-gateway -j mcp-gateway:text -s [lindex $argv 0] -w
 expect {
     -nocase "password" { send "measured-value\r"; exp_continue }
     timeout { puts "NO ANSWER IN 20 S"; exit 99 }
