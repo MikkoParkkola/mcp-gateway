@@ -22,15 +22,16 @@ P = "mcp-gateway-measure-d"
 used = set()
 
 
-def run(program, args, stdin=b"", limit=20):
+def run(program, args, stdin=b"", limit=20, env=None):
     """Exit code ("no answer" after `limit` seconds), stdout, stderr, seconds."""
     start = time.monotonic()
-    child = subprocess.Popen([program, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    child = subprocess.Popen([program, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             env=env, start_new_session=True)
     try:
         out, err = child.communicate(stdin, timeout=limit)
         code = child.returncode
     except subprocess.TimeoutExpired:
-        child.kill()
+        os.killpg(child.pid, 9)  # the caller and the `security` it started
         out, err = child.communicate()
         code = "no answer"
     return code, out, err, time.monotonic() - start
@@ -180,6 +181,73 @@ def dialogs():
     print("remove temporary keychain:", says(run(SEC, ["delete-keychain", kc])))
 
 
+def gate():
+    print("--- 6: can the child be kept from asking?")
+    value = b"measured-value"
+    ours, old, marked = f"{P}-ours", f"{P}-old", f"{P}-marked"
+    used.update((ours, old, marked))
+    probe = lambda *args: run("./probe1", args)[1].decode().strip()
+    own = {**os.environ, "OWN_SESSION": "1"}
+
+    def quiet(args, stdin=b"", limit=8):
+        """The same call from a security session without a screen."""
+        return run("./call2", args, stdin, limit, own)
+
+    find = lambda name, *kc: ["find-generic-password", "-a", "mcp-gateway", "-s", name, "-w", *kc]
+    print("SecurityAgent before:", agents())
+    print("own session, write:", says(quiet(["-i"], line(ours, value))))
+    got = quiet(find(ours))
+    print("own session, read it: same value", got[1] == value + b"\n", says(got))
+    got = read(ours, "./call1")
+    print("normal session, read it: same value", got[1] == value + b"\n", says(got))
+    print("own session, write a taken name:", says(quiet(["-i"], line(ours, b"other"))))
+    print("own session, read a missing name:", says(quiet(find(f"{P}-never"))))
+    print("old-style write by a program:", probe("-", "write", old))
+    print("own session, read the OLD entry:", says(quiet(find(old))), "SecurityAgent:", agents())
+    print("own session, delete the old entry:", says(quiet(["delete-generic-password", "-a", "mcp-gateway", "-s", old])))
+    print("own session, read after deleting:", says(quiet(find(old))))
+
+    print("--- 7: telling the cases apart without asking for a secret")
+    print("old-style write by a program:", probe("-", "write", old))
+    print("write with a comment:", says(write(marked, value, extra=b"-j mcp-gateway-2 ")))
+    for name in (old, ours, marked):
+        print(f"{name}:", probe("-", "comment", name))
+    print("login keychain:", probe("-", "status", "x"))
+
+    print("--- 8: a locked keychain (temporary)")
+    kc = os.path.abspath("measure.keychain-db")
+    run(SEC, ["create-keychain", "-p", "throwaway", kc])
+    run(SEC, ["unlock-keychain", "-p", "throwaway", kc])
+    end = b' "' + kc.encode() + b'"'
+
+    def put(name):
+        text = line(name, value, keychain=end)
+        used.discard(name)
+        return text
+
+    run(SEC, ["-i"], put("t"))
+    print("unlocked:", probe(kc, "status", "x"), "| read:", says(run(SEC, find("t", kc))))
+    print("unlocked, own session, read:", says(quiet(find("t", kc))))
+    run(SEC, ["lock-keychain", kc])
+    print("locked:", probe(kc, "status", "x"), "|", probe(kc, "exists", "t"), "|", probe(kc, "read", "t"))
+    print("locked, own session, read:", says(quiet(find("t", kc))), "SecurityAgent:", agents())
+    print("locked, own session, write:", says(quiet(["-i"], put("t2"))), "SecurityAgent:", agents())
+    print("still locked:", probe(kc, "status", "x"))
+    print("locked, normal session, read:", says(run(SEC, find("t", kc), limit=8)), "SecurityAgent:", agents())
+    print("locked, normal session, write:", says(run(SEC, ["-i"], put("t3"), 2)), "SecurityAgent:", agents())
+    time.sleep(1)
+    run(SEC, ["unlock-keychain", "-p", "throwaway", kc])
+    for name in ("t", "t2", "t3"):
+        print(f"after unlocking, {name}:", probe(kc, "exists", name))
+    time.sleep(5)
+    print("five seconds later, the killed write:", probe(kc, "exists", "t3"))
+    print("normal session, OLD entry:", says(read(old, limit=8)), "SecurityAgent:", agents())
+    print("security children left:", run("/usr/bin/pgrep", ["-x", "security"])[1].split())
+    run(SEC, ["delete-keychain", kc])
+    took = [quiet(find(ours))[3] * 1000 for _ in range(30)]
+    print(f"own session, 30 reads: median {statistics.median(took):.0f} ms, slowest {max(took):.0f} ms")
+
+
 def timing():
     print("--- 5: time per read")
     took = [read(f"{P}-old", "./call2")[3] * 1000 for _ in range(30)]
@@ -187,13 +255,14 @@ def timing():
 
 
 for n in (1, 2, 3):
-    subprocess.run(["clang", f"-DBUILD={n}", "-o", f"call{n}", f"{SRC}/caller.c"], check=True)
+    subprocess.run(["clang", f"-DBUILD={n}", "-o", f"call{n}", f"{SRC}/caller.c",
+                    "-framework", "Security"], check=True)
 subprocess.run(["clang", "-DBUILD=1", "-o", "probe1", f"{SRC}/probe.c", "-framework", "Security",
                 "-framework", "CoreFoundation"], check=True)
 shutil.copy("call1", "resigned")
 subprocess.run(["codesign", "-f", "-s", "-", "-i", "other-build", "resigned"], check=True)
 try:
-    for step in (callers, values, limits, dialogs, timing):
+    for step in (gate,):
         try:
             step()
         except Exception as error:  # the later steps still answer their questions

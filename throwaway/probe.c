@@ -132,6 +132,20 @@ int main(int argc, char **argv) {
     else if (!strcmp(what, "write-open")) s = add(kc, name, 2);
     else if (!strcmp(what, "read")) s = find(kc, name, NULL, 1);
     else if (!strcmp(what, "exists")) s = exists(kc, name);
+    else if (!strcmp(what, "comment")) {
+        CFMutableDictionaryRef q = query(kc, name);
+        CFDictionarySetValue(q, kSecReturnAttributes, kCFBooleanTrue);
+        CFDictionaryRef found = NULL;
+        s = SecItemCopyMatching(q, (CFTypeRef *)&found);
+        CFStringRef text = s ? NULL : CFDictionaryGetValue(found, kSecAttrComment);
+        char out[256] = "none";
+        if (text) CFStringGetCString(text, out, sizeof out, kCFStringEncodingUTF8);
+        printf("comment %s; ", out);
+    } else if (!strcmp(what, "status")) {
+        SecKeychainStatus bits = 0;
+        s = SecKeychainGetStatus(kc, &bits);
+        printf("unlocked %d; ", (bits & kSecUnlockStateStatus) != 0);
+    }
     else if (!strcmp(what, "access")) s = show_access(kc, name);
     else if (!strcmp(what, "delete")) s = SecItemDelete(query(kc, name));
     else if (!strcmp(what, "update")) {
