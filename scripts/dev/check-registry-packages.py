@@ -409,12 +409,32 @@ START_SKIP = {"playwright": "needs a browser"}
 # Entries that need a login or a file to be useful, but answer `initialize`
 # without one: started anyway, with these variables. No value is a secret.
 START_ENV = {
-    "azure": {"AZURE_MCP_COLLECT_TELEMETRY": "false"},
+    # What `add` writes: FIXED_ENV in server_registry_entries_vendors.rs.
+    "azure": {
+        "AZURE_MCP_COLLECT_TELEMETRY": "false",
+        "AZURE_MCP_COLLECT_TELEMETRY_MICROSOFT": "false",
+        "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "true",
+    },
     "firebase": {},
     "kubernetes": {},
     "microsoft-365": {},
     "sqlite": {"SQLITE_DATABASE": "/work/start-check.db"},
 }
+# Entries whose command ends where the user names a settings file: {path: text},
+# the first path being that file. Without it the command must not start.
+START_FILES = {
+    "kubernetes": {
+        "/work/start-check.toml": "read_only = true\ntoolsets = ['core']\n",
+        # A cluster nobody listens on; the server wants one to be named.
+        "/work/.kube/config": json.dumps({
+            "apiVersion": "v1", "kind": "Config", "current-context": "none",
+            "clusters": [{"name": "none", "cluster": {"server": "https://127.0.0.1:6443"}}],
+            "users": [{"name": "none", "user": {}}],
+            "contexts": [{"name": "none", "context": {"cluster": "none", "user": "none"}}],
+        }),
+    },
+}
+WRITE_FILE = ["sh", "-c", 'mkdir -p "$(dirname "$1")" && cat > "$1"', "sh"]
 
 
 def eligibility(entry: dict[str, str]) -> str | None:
@@ -557,7 +577,7 @@ def start_one(entry: dict[str, str], plan: tuple[str, str, str], expected) -> tu
     kind, pkg, version = plan
     tag = uuid.uuid4().hex[:12]
     volume = f"mcpg-registry-{tag}"
-    names = {step: f"mcpg-registry-{step}-{tag}" for step in ("setup", "fetch", "prime", "start")}
+    names = {step: f"mcpg-registry-{step}-{tag}" for step in ("setup", "fetch", "prime", "file", "bare", "start")}
     launched = []
     try:
         run_container(["docker", "volume", "create", volume], None, 30)
@@ -585,8 +605,23 @@ def start_one(entry: dict[str, str], plan: tuple[str, str, str], expected) -> tu
         rc, _, err = run_container(docker_run(kind, volume, prime, name=names["prime"]), None, CAPS["prime"])
         if rc != 0:
             return f"install failed (exit {rc}): {tail_text(err)}", None
+        launch, env = launcher + launch_args(entry), START_ENV.get(entry["name"])
+        files = START_FILES.get(entry["name"], {})
+        for path, text in files.items():
+            launched.append(names["file"])
+            argv = docker_run(kind, volume, [*WRITE_FILE, path], name=names["file"], interactive=True, offline=True)
+            rc, _, err = run_container(argv, text.encode(), 30)
+            if rc != 0:
+                return f"could not write {path} (exit {rc}): {tail_text(err)}", None
+        if files:
+            launched.append(names["bare"])
+            bare = docker_run(kind, volume, launch, name=names["bare"], interactive=True, offline=True, env=env)
+            refusal = handshake(bare, CAPS["start"])
+            if refusal is None or "needs an argument" not in refusal:
+                return f"must refuse to start without its settings file, but: {refusal or 'it started'}", None
+            launch = [*launch, next(iter(files))]
         launched.append(names["start"])
-        argv = docker_run(kind, volume, launcher + launch_args(entry), name=names["start"], interactive=True, offline=True, env=START_ENV.get(entry["name"]))
+        argv = docker_run(kind, volume, launch, name=names["start"], interactive=True, offline=True, env=env)
         return handshake(argv, CAPS["start"]), None
     except subprocess.TimeoutExpired as e:
         return f"timed out after {e.timeout} s", None

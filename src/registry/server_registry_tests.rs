@@ -298,9 +298,9 @@ fn safety_switches_survive_a_version_bump() {
             "--headless --isolated --no-usage-statistics --no-performance-crux",
         ),
         ("azure", "--read-only"),
-        // `core` leaves out the default `config` toolset, whose
-        // `configuration_view` returns the kubeconfig with its credentials.
-        ("kubernetes", "--read-only --toolsets core"),
+        // No file after it: the server exits instead of starting with write
+        // access. See `kubernetes_names_the_two_lines_its_file_needs`.
+        ("kubernetes", "--config"),
         ("microsoft-365", "--read-only"),
     ] {
         let entry = lookup(name).expect("the server is listed");
@@ -309,6 +309,20 @@ fn safety_switches_survive_a_version_bump() {
             "{name}: {}",
             entry.command
         );
+    }
+}
+
+/// `core` leaves out the default `config` toolset, whose `configuration_view`
+/// returns the kubeconfig with its credentials.
+#[test]
+fn kubernetes_names_the_two_lines_its_file_needs() {
+    let entry = lookup("kubernetes").expect("the server is listed");
+    let Setup::NeedsArgs { hint } = entry.setup else {
+        panic!("kubernetes must be added off until its settings file is named");
+    };
+    for line in ["read_only = true", "toolsets = ['core']"] {
+        assert!(entry.description.contains(line), "{}", entry.description);
+        assert!(hint.contains(line), "{hint}");
     }
 }
 

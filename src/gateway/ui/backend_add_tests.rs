@@ -319,17 +319,19 @@ enum Needs {
     /// A sign-in the vendor's own program does: added on, and it may show
     /// tools before that ([`SIGNS_IN_OUTSIDE_THE_GATEWAY`]).
     LocalLogin,
+    /// A settings file named in its command: added off, and the command does
+    /// not start without one.
+    SettingsFile,
 }
 
 /// The only servers that may show tools before their sign-in: it belongs to
 /// the vendor's own program, and the description says where it happens.
-const SIGNS_IN_OUTSIDE_THE_GATEWAY: [&str; 5] =
-    ["aws", "azure", "firebase", "kubernetes", "microsoft-365"];
+const SIGNS_IN_OUTSIDE_THE_GATEWAY: [&str; 4] = ["aws", "azure", "firebase", "microsoft-365"];
 
 /// Every listed server, added with nothing set. One left on without a sign-in
-/// through the gateway needs none, or is one of the five above.
+/// through the gateway needs none, or is one of the four above.
 #[test]
-fn only_five_servers_can_show_tools_before_their_sign_in() {
+fn only_four_servers_can_show_tools_before_their_sign_in() {
     // They use a local service or program and work without an account.
     let needs_no_account = ["redis", "semgrep"];
     let mut on = Vec::new();
@@ -352,7 +354,11 @@ fn only_five_servers_can_show_tools_before_their_sign_in() {
     }
     on.sort_unstable();
     assert_eq!(on, SIGNS_IN_OUTSIDE_THE_GATEWAY);
-    for name in SIGNS_IN_OUTSIDE_THE_GATEWAY {
+    // Kubernetes is added off, but its sign-in is outside the gateway too.
+    for name in SIGNS_IN_OUTSIDE_THE_GATEWAY
+        .into_iter()
+        .chain(["kubernetes"])
+    {
         let description = server_registry::lookup(name).unwrap().description;
         assert!(
             description.contains("you sign in") || description.contains("the sign-in is"),
@@ -367,7 +373,7 @@ const ADDED_IN_4_0_0: [(&str, Needs); 13] = [
     ("canva", Needs::SignIn),
     ("firebase", Needs::LocalLogin),
     ("hugging-face", Needs::SignIn),
-    ("kubernetes", Needs::LocalLogin),
+    ("kubernetes", Needs::SettingsFile),
     ("microsoft-365", Needs::LocalLogin),
     ("miro", Needs::SignIn),
     ("netlify", Needs::SignIn),
@@ -379,7 +385,7 @@ const ADDED_IN_4_0_0: [(&str, Needs); 13] = [
 
 /// The gateway starts and lists only `config.backends`. None of these is there
 /// before `add`, in a default config or in the one `init` writes, and `add`
-/// leaves a server off while a variable it needs is missing.
+/// leaves a server off while a variable or settings file it needs is missing.
 #[test]
 fn a_new_server_is_absent_until_added_and_off_until_its_variable_is_set() {
     let unset = "SQLITE_DATABASE=\nGOOGLE_MCP_CLIENT_ID=\nGOOGLE_MCP_CLIENT_SECRET=\n";
@@ -393,7 +399,7 @@ fn a_new_server_is_absent_until_added_and_off_until_its_variable_is_set() {
         let written = &config.backends[name];
         assert_eq!(
             written.enabled,
-            needs != Needs::Variable,
+            !matches!(needs, Needs::Variable | Needs::SettingsFile),
             "{name}: {notes:?}"
         );
         assert_eq!(
@@ -443,12 +449,14 @@ fn a_sign_in_asks_for_read_scopes_where_the_service_has_them() {
     }
 }
 
-/// Azure's server reports usage unless this is `false`, and no switch does it.
+/// Azure's server reports usage unless these are `false`, and no switch does it.
 #[test]
 fn azure_is_written_with_usage_reporting_off() {
     let var = "AZURE_MCP_COLLECT_TELEMETRY";
     let written = registry("azure", &[]).backend.env;
-    assert_eq!(written.get(var).map(String::as_str), Some("false"));
+    for off in [var, "AZURE_MCP_COLLECT_TELEMETRY_MICROSOFT"] {
+        assert_eq!(written.get(off).map(String::as_str), Some("false"), "{off}");
+    }
     let chosen = registry("azure", &[(var, "true")]).backend.env;
     assert_eq!(chosen.get(var).map(String::as_str), Some("true"), "-e wins");
 }

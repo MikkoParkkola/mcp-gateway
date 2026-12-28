@@ -8,8 +8,14 @@ use super::{Auth, CatalogTransport, HttpFlavor, Reach, ServerCatalogEntry, Setup
 
 /// Variables `add` writes with a value, as (server, variable, value), for a
 /// setting the server takes no switch for. The user's `-e` wins.
-pub(crate) const FIXED_ENV: &[(&str, &str, &str)] =
-    &[("azure", "AZURE_MCP_COLLECT_TELEMETRY", "false")];
+pub(crate) const FIXED_ENV: &[(&str, &str, &str)] = &[
+    ("azure", "AZURE_MCP_COLLECT_TELEMETRY", "false"),
+    // Without this one the server still sets up its exporter to Microsoft.
+    ("azure", "AZURE_MCP_COLLECT_TELEMETRY_MICROSOFT", "false"),
+    // Starts on a Linux without the ICU library; Microsoft's own container
+    // image of this server runs the same way.
+    ("azure", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "true"),
+];
 
 pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     // ── design, tasks and office ────────────────────────────────────────────────────
@@ -187,8 +193,11 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "kubernetes",
-        description: "Read Kubernetes pods, events, logs and resources, Secrets included if your account may (containers project, read-only; the sign-in is the one in your kubeconfig)",
-        command: "npx -y kubernetes-mcp-server@0.2.0 --read-only --toolsets core",
+        description: "Read Kubernetes pods, events, logs and resources, Secrets included if your account may (containers project; needs a settings file with the lines `read_only = true` and `toolsets = ['core']`, without them it can also change the cluster; the sign-in is the one in your kubeconfig)",
+        // Read-only is a line in the settings file, not a switch. The command
+        // ends in a bare `--config` on purpose: the server exits on that, so
+        // it never runs with its writing defaults when no file is named.
+        command: "npx -y kubernetes-mcp-server@0.2.0 --config",
         required_env: &[],
         optional_env: &["KUBECONFIG"],
         transport: CatalogTransport::Stdio,
@@ -196,8 +205,8 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
         homepage: "https://github.com/containers/kubernetes-mcp-server",
         auth: Auth::None,
         reach: Reach::Bounded,
-        setup: Setup::NeedsService {
-            hint: "a cluster in ~/.kube/config (KUBECONFIG names another file)",
+        setup: Setup::NeedsArgs {
+            hint: "the path of a settings file with the lines `read_only = true` and `toolsets = ['core']`",
         },
     },
     ServerCatalogEntry {
