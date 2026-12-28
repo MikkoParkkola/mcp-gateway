@@ -67,6 +67,19 @@ if args[0] == "verify-blob" and args[-1] == os.environ["STUB_TAMPER"]:
 sys.exit(subprocess.call([os.environ["STUB_REAL_COSIGN"], *args]))
 """
 
+FLAKY = """#!/usr/bin/env python3
+# Stands in for cosign; the first STUB_FAILURES calls fail, as a stalled
+# lookup would, and the rest reach the ordinary stub.
+import os, subprocess, sys
+args = sys.argv[1:]
+with open(os.environ["STUB_CALLS"], "a") as log:
+    log.write(" ".join(args) + "\\n")
+count = len(open(os.environ["STUB_CALLS"]).readlines())
+if count <= int(os.environ["STUB_FAILURES"]):
+    sys.exit(f"stub failure {count}")
+sys.exit(subprocess.call([os.environ["STUB_REAL_COSIGN"], *args]))
+"""
+
 
 def executable(path, text):
     path.write_text(text)
@@ -81,6 +94,8 @@ class SignReleaseAssets(unittest.TestCase):
         self.bin = root / "bin"
         self.bin.mkdir()
         executable(self.bin / "syft", SYFT)
+        # A refused signature is tried three times; the waits are not the test's to sit out.
+        executable(self.bin / "sleep", "#!/bin/sh\n")
         executable(self.bin / "cosign-real", COSIGN)
         shutil.copy(self.bin / "cosign-real", self.bin / "cosign")
         self.assets = root / "release"
@@ -249,6 +264,41 @@ class SignReleaseDocuments(SignReleaseAssets):
         self.signed()
         shutil.copy(self.assets / (NAMES[0] + ".sigstore.json"), self.assets / "mcp-gateway.1.sigstore.json")
         self.assert_verify_fails("swapped", "verify-release-assets: mcp-gateway.1: signature check failed")
+
+    def verify_with_failures(self, failures):
+        """Runs the verify with its first `failures` cosign calls failing; returns it, the calls and the waits."""
+        self.signed()
+        calls, waits = self.assets.parent / "calls", self.assets.parent / "waits"
+        executable(self.bin / "cosign", FLAKY)
+        executable(self.bin / "sleep", '#!/bin/sh\necho "$1" >> "$STUB_WAITS"\n')
+        done = self.run_doc_script(script=VERIFY, env={
+            "STUB_CALLS": str(calls), "STUB_WAITS": str(waits), "STUB_FAILURES": str(failures),
+            "STUB_REAL_COSIGN": str(self.bin / "cosign-real"),
+        })
+        return done, calls.read_text().splitlines(), waits.read_text().split() if waits.exists() else []
+
+    def test_verify_passes_after_two_failed_attempts(self):
+        done, calls, waits = self.verify_with_failures(2)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(waits, ["20", "20"])
+        for call in calls:
+            self.assertRegex(call, r"^verify-blob --timeout 2m ")
+
+    def test_verify_stops_after_three_attempts_and_shows_the_last_error(self):
+        done, calls, waits = self.verify_with_failures(99)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual((len(calls), waits), (3, ["20", "20"]))
+        self.assertIn("stub failure 3", done.stderr)
+        self.assertIn("verify-release-assets: SHA256SUMS.txt: signature check failed", done.stderr)
+
+    def test_signing_is_bounded_and_never_repeated(self):
+        executable(self.bin / "cosign", FLAKY)
+        calls = self.assets.parent / "calls"
+        done = self.run_doc_script(env={"STUB_CALLS": str(calls), "STUB_FAILURES": "99",
+                                        "STUB_REAL_COSIGN": str(self.bin / "cosign-real")})
+        self.assertNotEqual(done.returncode, 0)
+        [call] = calls.read_text().splitlines()
+        self.assertRegex(call, r"^sign-blob --timeout 2m ")
 
     def test_verify_without_doc_is_a_usage_error(self):
         done = self.run_doc_script(script=VERIFY, docs=[])
