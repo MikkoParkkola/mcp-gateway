@@ -102,7 +102,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     // ── database ────────────────────────────────────────────────────────────────────
     ServerCatalogEntry {
         name: "postgres",
-        description: "Query, explain and tune PostgreSQL databases",
+        description: "Query, explain and tune PostgreSQL databases (read-only)",
         command: "uvx postgres-mcp@0.4.0 --access-mode=restricted",
         required_env: &["DATABASE_URI"],
         optional_env: &[],
