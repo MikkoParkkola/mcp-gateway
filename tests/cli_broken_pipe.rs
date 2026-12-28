@@ -228,7 +228,7 @@ fn library_printed_output_exits_as_with_a_reader() {
     let capabilities = concat!(env!("CARGO_MANIFEST_DIR"), "/capabilities");
     let capability = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/capabilities/search/tavily_search.yaml"
+        "/capabilities/utility/uuid_generate.yaml"
     );
     for args in [
         &["tool", "list", "-C", capabilities][..],
