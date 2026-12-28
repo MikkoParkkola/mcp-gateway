@@ -134,8 +134,27 @@ fn plain_text_without_a_response_format_is_warned() {
     );
 }
 
-/// Every file the product ships sends what it declares. An input kept on
-/// purpose is named here, and its description says that it is not sent.
+/// The key a file repeats, if any. The loader reads a schema into JSON, where
+/// the last of two equal keys wins; read as YAML, a repeated key is refused.
+fn repeated_key(text: &str) -> Option<String> {
+    crate::yaml::from_str::<crate::yaml::Value>(text)
+        .err()
+        .map(|e| e.to_string())
+}
+
+#[test]
+fn a_key_repeated_inside_a_schema_is_found() {
+    let text = yaml(REST);
+    assert_eq!(repeated_key(&text), None);
+    let twice = text.replace("q: {type: string}", "q: {type: string, type: integer}");
+    crate::capability::parse_capability(&twice).expect("the loader does not see it");
+    let found = repeated_key(&twice).expect("the check sees it");
+    assert!(found.contains("type"), "names the key: {found}");
+}
+
+/// Every file the product ships sends what it declares, and repeats no key. An
+/// input kept on purpose is named here, and its description says that it is
+/// not sent.
 #[test]
 fn the_shipped_catalog_sends_every_input_it_declares() {
     const ON_PURPOSE: &[(&str, &str)] = &[
@@ -157,6 +176,9 @@ fn the_shipped_catalog_sends_every_input_it_declares() {
             }
             checked += 1;
             let text = std::fs::read_to_string(&path).expect("read capability");
+            if let Some(found) = repeated_key(&text) {
+                wrong.push(format!("{}: {found}", path.display()));
+            }
             for code in ["CAP-006", "CAP-013", "CAP-014"] {
                 for issue in issues(&text, code) {
                     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
