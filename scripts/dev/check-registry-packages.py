@@ -34,7 +34,8 @@ requires an answer to `initialize`.
 
 --behind, on the daily schedule only, reports pins that newer releases have
 passed for over 14 days or that an advisory names (registry_currency.py).
-It exits 1 for either, 2 when only a source could not be read after retries.
+It exits 1 for either, 2 when only a source could not be read after retries or
+an advisory names no package, so that somebody has to read it.
 It cannot see an advisory that exists only in release notes, nor one on the
 project page of a package that names no GitHub project (hubspot today).
 """
