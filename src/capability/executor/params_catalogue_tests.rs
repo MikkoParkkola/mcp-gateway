@@ -459,6 +459,44 @@ fn calendar_free_slots_names_each_calendar_as_an_object() {
     assert_eq!(rendered(&cap, &args).2["items"], json!([{ "id": "x" }]));
 }
 
+/// HeyGen ended its v1 and v2 addresses; v3 reads the key from `x-api-key`.
+#[test]
+fn heygen_tools_use_the_v3_addresses_and_the_key_header() {
+    let base = "https://api.heygen.com/v3";
+    let clip = json!({ "avatar_id": "a", "script": "hi" });
+    for (name, args, address) in [
+        ("avatar_list", json!({}), "avatars/looks"),
+        ("voice_list", json!({}), "models/audio/voices"),
+        (
+            "video_agent_create",
+            json!({ "prompt": "p" }),
+            "video-agents",
+        ),
+        ("video_create", clip.clone(), "videos"),
+        ("video_get", json!({ "video_id": "v" }), "videos/v"),
+    ] {
+        let cap = shipped(&format!("capabilities/media/{name}.yaml"));
+        assert_eq!(cap.auth.header.as_deref(), Some("x-api-key"), "{name}");
+        assert_eq!(rendered(&cap, &args).0, format!("{base}/{address}"));
+    }
+    let cap = shipped("capabilities/media/video_create.yaml");
+    assert_eq!(
+        rendered(&cap, &clip).2,
+        json!({ "type": "avatar", "avatar_id": "a", "script": "hi" })
+    );
+}
+
+#[test]
+fn box_extract_sends_the_file_and_the_fields() {
+    let cap = shipped("capabilities/productivity/box_extract.yaml");
+    let args = json!({
+        "items": [{ "id": "1", "type": "file" }], "fields": [{ "key": "total", "type": "float" }]
+    });
+    let (url, _, body) = rendered(&cap, &args);
+    assert_eq!(url, "https://api.box.com/2.0/ai/extract_structured");
+    assert_eq!(body, args);
+}
+
 /// MIK-7850.TESTS.1: the response shapes not covered above.
 #[test]
 fn firecrawl_search_accepts_the_v2_response() {

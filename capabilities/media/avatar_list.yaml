@@ -1,21 +1,37 @@
-sha256: 952d961b84f8232a716d8216c2798612acdd951494a843b791c35f0f93e4dd68
+sha256: ee50c81e29ebc1db9967a60909c0e7ce57f227e6c90e40f35a452c943ca4984f
 fulcrum: "1.0"
 name: avatar_list
-description: List the avatars available from HeyGen.
+description: List the avatars available from HeyGen. Pass an avatar's id to video_create as avatar_id.
 
 schema:
   input:
     type: object
-    properties: {}
+    properties:
+      ownership:
+        type: string
+        enum: [public, private]
+        description: HeyGen's own avatars (public) or yours (private). Left out, both.
+      token:
+        type: string
+        description: next_token of the previous answer, for the next page
   output:
     type: object
     properties:
       data:
-        type: object
-      avatars:
         type: array
         items:
           type: object
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            avatar_type:
+              type: string
+      has_more:
+        type: boolean
+      next_token:
+        type: [string, "null"]
 
 providers:
   primary:
@@ -24,13 +40,17 @@ providers:
     timeout: 30
     config:
       base_url: https://api.heygen.com
-      path: /v1/avatars
+      path: /v3/avatars/looks
       method: GET
+      params:
+        ownership: "{ownership}"
+        token: "{token}"
 
 auth:
   required: true
-  type: bearer
+  type: api_key
   key: "env:HEYGEN_API_KEY"
+  header: x-api-key
   description: >
     Requires a HeyGen API key. Create one in the HeyGen API dashboard and set
     HEYGEN_API_KEY before invoking this tool.
@@ -49,4 +69,4 @@ metadata:
   cost_category: paid
   execution_time: fast
   read_only: true
-  docs: https://developers.heygen.com/cli
+  docs: https://developers.heygen.com/docs/reference/list-avatar-looks
