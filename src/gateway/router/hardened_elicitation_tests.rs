@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
-use axum::http::{Request, StatusCode};
+use axum::http::{HeaderMap, Request, StatusCode};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -73,6 +73,7 @@ async fn gateway(
 struct Reply {
     status: StatusCode,
     session: Option<String>,
+    headers: HeaderMap,
     body: String,
 }
 
@@ -87,6 +88,7 @@ async fn send(state: &Arc<AppState>, request: Request<Body>) -> Reply {
         .get("mcp-session-id")
         .and_then(|value| value.to_str().ok())
         .map(String::from);
+    let headers = response.headers().clone();
     // A served GET is an open stream: only a refusal has a body to read.
     let body = if status.is_success()
         && response
@@ -102,6 +104,7 @@ async fn send(state: &Arc<AppState>, request: Request<Body>) -> Reply {
     Reply {
         status,
         session,
+        headers,
         body,
     }
 }
@@ -309,7 +312,8 @@ async fn hardened_legacy_request_without_session_refused() {
 
 /// Row 9, session half, under hardened: only its owner resumes a session.
 /// Another caller naming its id gets the answer an unknown id gets, word for
-/// word, on POST and on GET, and nothing is minted; the owner still resumes it.
+/// word and header for header, on POST, GET and DELETE, and nothing is minted
+/// or ended; the owner still resumes it.
 #[tokio::test]
 async fn hardened_resume_refuses_another_owner() {
     let (state, _store) = gateway(SecurityPosture::Hardened).await;
@@ -330,17 +334,21 @@ async fn hardened_resume_refuses_another_owner() {
             .insert("authorization", as_other.parse().unwrap());
         let post = send(&state, post).await;
         assert_session_not_found(&post, "another caller's POST");
-        let get = Request::builder()
-            .method("GET")
-            .uri("/mcp")
-            .header("accept", "text/event-stream")
-            .header("authorization", as_other.as_str())
-            .header("mcp-session-id", id)
-            .body(Body::empty())
-            .unwrap();
-        let get = send(&state, get).await;
+        let bodyless = |method: &str| {
+            Request::builder()
+                .method(method)
+                .uri("/mcp")
+                .header("accept", "text/event-stream")
+                .header("authorization", as_other.as_str())
+                .header("mcp-session-id", id)
+                .body(Body::empty())
+                .unwrap()
+        };
+        let get = send(&state, bodyless("GET")).await;
         assert_session_not_found(&get, "another caller's GET");
-        answers.push((post.body, get.body));
+        let delete = send(&state, bodyless("DELETE")).await;
+        assert_session_not_found(&delete, "another caller's DELETE");
+        answers.push([post, get, delete].map(|reply| (reply.headers, reply.body)));
     }
     assert_eq!(
         answers[0], answers[1],
