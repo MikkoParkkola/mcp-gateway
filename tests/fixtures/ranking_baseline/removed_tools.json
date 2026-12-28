@@ -1,0 +1,139 @@
+[
+  {
+    "name": "agent_search",
+    "description": "Agent Bus — discover registered agents by keyword match on name, provider, host, or capabilities. Returns live bus_agent records ordered by most recently seen (ts_last DESC). Use to find an agent capable of a task before sending a DM via bus_publish. [keywords: agent, bus, search, discover, registry, capabilities, inter-agent]\n",
+    "tags": [
+      "agent",
+      "bus",
+      "search",
+      "discover",
+      "registry",
+      "inter-agent",
+      "surrealdb"
+    ]
+  },
+  {
+    "name": "audio_tts",
+    "description": "Convert text to natural-sounding speech using OpenAI TTS API. Returns base64-encoded MP3 audio data. Supports 6 voices and 2 models. Ideal for voice responses, accessibility, and audio content generation.\n",
+    "tags": [
+      "audio",
+      "text-to-speech",
+      "tts",
+      "voice",
+      "synthesis",
+      "openai"
+    ]
+  },
+  {
+    "name": "bus_announce",
+    "description": "Agent Bus — register or refresh an agent in the bus registry. Upserts a bus_agent record keyed by agent name. Also publishes a bus.global.discovery.announce broadcast so other agents notice the arrival. Call on startup and periodically (every 5 min) as a heartbeat. Name validation: the schema rejects names with spaces, control chars, or unsupported punctuation (allowed: alphanumeric plus . _ - : / @ +) and caps length at 64 chars. Pass the agent's ed25519 public key (base64) so pull-side verifiers can check signatures on messages from this agent. All inputs are bound as SurrealQL parameters via the HTTP /sql query string ($name, $provider, $host, $pubkey, $capabilities_json). [keywords: agent, bus, announce, register, discovery, heartbeat, inter-agent]\n",
+    "tags": [
+      "agent",
+      "bus",
+      "announce",
+      "register",
+      "discovery",
+      "heartbeat",
+      "inter-agent",
+      "surrealdb"
+    ]
+  },
+  {
+    "name": "bus_publish",
+    "description": "Agent Bus — publish a message to a topic on the shared SurrealDB-backed cross-provider agent bus. Any agent can publish; subscribers pull via bus_pull. Topic naming: bus.<scope>.<domain>.<intent>. Scalar fields are bound as SurrealQL parameters ($topic, $from_agent, $kind, $to_agent, $correlation_id, $signature, $ttl_s) via the HTTP /sql query string, so SurrealQL injection is not possible through user input. The body object is serialized as a JSON literal (serde-escaped, safe). signature: optional ed25519 signature (base64) over the canonical \"{topic}|{from_agent}|{to_agent}|{kind}|{body_json}\" bytes. Generators sign with their private key (env ED25519_PRIVKEY); pull-side verifiers look up the pubkey on bus_agent and check the signature. [keywords: agent, bus, publish, message, topic, inter-agent, communication]\n",
+    "tags": [
+      "agent",
+      "bus",
+      "publish",
+      "message",
+      "inter-agent",
+      "communication",
+      "surrealdb"
+    ]
+  },
+  {
+    "name": "bus_pull",
+    "description": "Agent Bus — poll for messages on a topic since a cursor timestamp. Pass the subscription_id returned by bus_subscribe as since_ts. Returns up to max_msgs messages in ascending ts order. Re-call with the ts of the last returned message to advance the cursor. When agent_id is provided, the query also returns DMs (to_agent = agent_id) in addition to broadcasts (to_agent IS NONE). Without agent_id, only broadcasts are returned, so private DMs to other agents stay private. All scalar inputs are bound as SurrealQL parameters via the HTTP /sql query string ($topic_pattern, $since_ts, $current_agent, $max_msgs). ed25519 signature verification is the caller's responsibility — fetch pubkey via bus_announce/bus_agent record, then nacl/cryptography verify the signature field over the canonical message bytes. [keywords: agent, bus, pull, poll, receive, message, inter-agent]\n",
+    "tags": [
+      "agent",
+      "bus",
+      "pull",
+      "poll",
+      "receive",
+      "message",
+      "inter-agent",
+      "surrealdb"
+    ]
+  },
+  {
+    "name": "bus_subscribe",
+    "description": "Agent Bus — register a topic subscription cursor. Returns a subscription_id (the current latest message timestamp) that bus_pull uses as a since_ts cursor to fetch new messages since the call. Lightweight: no server-side state, just a timestamp snapshot. [keywords: agent, bus, subscribe, topic, cursor, inter-agent]\n",
+    "tags": [
+      "agent",
+      "bus",
+      "subscribe",
+      "topic",
+      "cursor",
+      "inter-agent",
+      "surrealdb"
+    ]
+  },
+  {
+    "name": "country_info",
+    "description": "Get detailed country information from RestCountries API. Capital, population, currencies, languages, timezones, borders.",
+    "tags": [
+      "countries",
+      "geography",
+      "reference"
+    ]
+  },
+  {
+    "name": "gmail_send_email",
+    "description": "Send email via Gmail API. Requires OAuth 2.0 authentication with Gmail send scope.",
+    "tags": [
+      "email",
+      "google",
+      "gmail",
+      "communication"
+    ]
+  },
+  {
+    "name": "number_facts",
+    "description": "Get interesting facts about numbers from Numbers API. Math, trivia, date facts.",
+    "tags": [
+      "numbers",
+      "facts",
+      "trivia"
+    ]
+  },
+  {
+    "name": "random_quote",
+    "description": "Get random inspirational quotes from Quotable API. Filter by author or tags.",
+    "tags": [
+      "quotes",
+      "inspiration",
+      "random"
+    ]
+  },
+  {
+    "name": "youtube_history",
+    "description": "Get your YouTube watch history (recently watched videos)",
+    "tags": [
+      "youtube",
+      "history",
+      "watched",
+      "videos"
+    ]
+  },
+  {
+    "name": "youtube_subscription_videos",
+    "description": "Get recent videos from your subscribed channels (new content feed)",
+    "tags": [
+      "youtube",
+      "subscriptions",
+      "feed",
+      "new",
+      "videos"
+    ]
+  }
+]

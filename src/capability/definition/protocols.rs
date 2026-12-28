@@ -109,7 +109,9 @@ pub struct RestConfig {
     /// (useful for databases like `SurrealDB` whose `/sql` endpoint requires
     /// `text/plain`).  The `body` template value must be a JSON string
     /// (`"SELECT ..."`) — it is serialised without the outer quotes before
-    /// sending.
+    /// sending.  Set to `"application/x-www-form-urlencoded"` to send the
+    /// `body` template's fields, or without one the inputs, as a form: nested
+    /// values as `a[b]`, lists as `a[]`.
     ///
     /// # Example (YAML)
     ///

@@ -102,8 +102,55 @@ struct Report {
     cases: Vec<CaseResult>,
 }
 
+/// Tools that no longer ship but that the frozen corpus still asks for. Their
+/// published text stays in the pool, because this test measures the search and
+/// not the shipped list (FREEZE.md section 3, 2026-12-28).
+const REMOVED_TOOLS: [&str; 12] = [
+    "agent_search",
+    "audio_tts",
+    "bus_announce",
+    "bus_publish",
+    "bus_pull",
+    "bus_subscribe",
+    "country_info",
+    "gmail_send_email",
+    "number_facts",
+    "random_quote",
+    "youtube_history",
+    "youtube_subscription_videos",
+];
+
+#[derive(Deserialize)]
+struct RemovedTool {
+    name: String,
+    description: String,
+}
+
+/// Add the removed tools to the shipped pool. Fails when the data covers any
+/// other set of names, or when one of them ships again.
+fn add_removed_tools(pool: &mut Vec<(String, String)>) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ranking_baseline/removed_tools.json");
+    let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let removed: Vec<RemovedTool> = serde_json::from_str(&raw).expect("parse removed_tools.json");
+    let names: Vec<&str> = removed.iter().map(|tool| tool.name.as_str()).collect();
+    assert_eq!(
+        names, REMOVED_TOOLS,
+        "removed_tools.json must hold exactly the removed tools, in this order"
+    );
+    for tool in &removed {
+        assert!(
+            pool.iter().all(|(name, _)| *name != tool.name),
+            "{} ships again: take it out of REMOVED_TOOLS and removed_tools.json",
+            tool.name
+        );
+    }
+    pool.extend(removed.into_iter().map(|t| (t.name, t.description)));
+}
+
 /// Load the full production capability inventory (excludes `capabilities/examples/`,
-/// matching the production count in `capabilities/README.md`).
+/// matching the production count in `capabilities/README.md`), plus the
+/// [`REMOVED_TOOLS`].
 async fn load_candidate_pool() -> Vec<(String, String)> {
     let cap_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
     let mut dirs: Vec<String> = Vec::new();
@@ -129,6 +176,7 @@ async fn load_candidate_pool() -> Vec<(String, String)> {
     // load-bearing rather than cosmetic.
     let mut pool: Vec<(String, String)> =
         defs.into_iter().map(|d| (d.name, d.description)).collect();
+    add_removed_tools(&mut pool);
     pool.sort_by(|a, b| a.0.cmp(&b.0));
     pool
 }

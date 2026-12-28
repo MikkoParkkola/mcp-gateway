@@ -35,10 +35,10 @@ fn make_capability(name: &str, description: &str, tags: Vec<&str>) -> Capability
 
 #[test]
 fn github_graphql_sample_capability_loads() {
-    // GIVEN: the github_graphql.yaml sample capability
+    // GIVEN: the github_graphql_viewer.yaml sample capability
     // WHEN: parsed as CapabilityDefinition
     // THEN: all fields are correct and service maps to graphql
-    let yaml = include_str!("../../../capabilities/examples/github_graphql.yaml");
+    let yaml = include_str!("../../../capabilities/examples/github_graphql_viewer.yaml");
     let cap: CapabilityDefinition = crate::yaml::from_str(yaml).unwrap();
 
     assert_eq!(cap.name, "github_graphql_viewer");
@@ -60,7 +60,7 @@ fn github_graphql_sample_capability_loads() {
 
 #[test]
 fn jsonrpc_sample_capability_loads() {
-    let yaml = include_str!("../../../capabilities/examples/jsonrpc_example.yaml");
+    let yaml = include_str!("../../../capabilities/examples/jsonrpc_eth_block_number.yaml");
     let cap: CapabilityDefinition = crate::yaml::from_str(yaml).unwrap();
 
     assert_eq!(cap.name, "jsonrpc_eth_block_number");

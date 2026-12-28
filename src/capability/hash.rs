@@ -282,11 +282,11 @@ mod tests {
     #[test]
     fn a_shipped_capability_still_matches_its_committed_pin() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("capabilities/automation/bus_announce.yaml");
+            .join("capabilities/automation/desktop_event_bus.yaml");
         let content = std::fs::read_to_string(path).expect("the shipped capability reads");
         assert_eq!(
             compute_capability_hash(&content),
-            "86d79716a495b5d5784d4764bf26b7cd5916d7d9fcc366d02e84f400af99fc5e"
+            "f8efc7918c687a27cfc61c5a7ef84c79de4ea3842637a08af8ac6283a07fbb11"
         );
     }
 }

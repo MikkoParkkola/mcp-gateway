@@ -662,7 +662,6 @@ mod tests {
             ("semantic_scholar", "knowledge", false),
             ("github_create_issue", "utility", true),
             ("slack_post_message", "communication", true),
-            ("gmail_send_email", "communication", true),
         ];
 
         for (name, category, requires_key) in expected {

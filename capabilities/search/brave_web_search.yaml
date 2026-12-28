@@ -1,4 +1,4 @@
-sha256: 6fb9e141556023354db38e24b434bee9f7ab3140f2e3f65f4971f2aafd0d74c8
+sha256: fbb011c57def6bbecbd8606dabd798593b69f25198bce51476998cbc87298008
 fulcrum: "1.0"
 name: brave_web_search
 description: |
@@ -48,8 +48,6 @@ providers:
       method: GET
       headers:
         Accept: "application/json"
-      static_params:
-        count: "10"
       params:
         q: "{q}"
         count: "{count}"
