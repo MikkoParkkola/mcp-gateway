@@ -3700,15 +3700,18 @@ that works with it:
 | Name | Reason |
 |---|---|
 | everything-search | pointed at the MCP protocol test server, not a search tool |
-| sqlite | reference server archived upstream, no release since 2025-04 |
 | surrealdb, discord, wikipedia, 1password, snowflake | no published MCP server package |
-| gcp, bigquery, gmail, google-calendar, google-drive, google-sheets | packages never existed or are deprecated; Google services are covered by the bundled Google capabilities |
+| gcp, gmail, google-calendar, google-drive, google-sheets | packages never existed or are deprecated; Google services are covered by the bundled Google capabilities |
 | puppeteer | deprecated upstream; use `playwright` |
 | pieces | package does not exist |
 | openai | package does not exist; the gateway is not a chat-completion gateway |
 | datadog | the hosted endpoint is labelled unstable and its login flow is undocumented |
 | pagerduty | the vendor's server repository is archived |
 | asana | Asana shut down the `https://mcp.asana.com/sse` endpoint on 5 August 2026 (it answers HTTP 410). Its V2 server, `https://mcp.asana.com/v2/mcp`, has no dynamic client registration, so it needs an OAuth client you register with Asana, and `add` writes no client ID. To use it: `mcp-gateway add --url https://mcp.asana.com/v2/mcp asana`, then set `oauth.client_id`, `oauth.client_secret` and an `oauth.callback_port` matching the app's Redirect URL on the backend ([OAUTH_CONFIG.md](OAUTH_CONFIG.md), [Asana's guide](https://developers.asana.com/docs/integrating-with-asanas-mcp-server)). A backend already pointing at `/sse` is not migrated, and `add` refuses a name that already exists: run `mcp-gateway remove asana` first, then add it as above |
+
+`sqlite` and `bigquery` keep their names on new servers: Google's MCP Toolbox, which reads
+`SQLITE_DATABASE`, and Google's hosted BigQuery server, which signs in through your browser. The
+packages 3.5 wrote for them are archived or never existed.
 
 **Action:** none for existing configs, except an `asana` backend, whose `/sse` URL no longer answers:
 replace it as its row says. To keep using a removed server, add it with an explicit

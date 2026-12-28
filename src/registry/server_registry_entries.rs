@@ -29,7 +29,7 @@ const fn google_sign_in(scopes: &'static [&'static str]) -> Auth {
     }
 }
 
-pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
+pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     // ── search ──────────────────────────────────────────────────────────────────────
     ServerCatalogEntry {
         name: "tavily",
@@ -722,6 +722,22 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
             "https://www.googleapis.com/auth/userinfo.profile",
             "https://www.googleapis.com/auth/contacts.readonly",
         ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "bigquery",
+        description: "Query BigQuery; can change data, and queries cost money (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://bigquery.googleapis.com/mcp",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "database",
+        homepage: "https://docs.cloud.google.com/bigquery/docs/use-bigquery-mcp",
+        auth: google_sign_in(&["https://www.googleapis.com/auth/bigquery"]),
         reach: Reach::Bounded,
         setup: Setup::Ready,
     },

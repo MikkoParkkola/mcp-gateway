@@ -321,9 +321,13 @@ def o9_eligibility():
 
 def o10_real_registry_eligible():
     crp = load_checker()
-    entries = crp.parse_entries(REGISTRY.read_text())
+    entries = crp.parse_entries(crp.read_source(REGISTRY))
     eligible = {e["name"] for e in entries if "command" in e and crp.eligibility(e) is None}
-    expect(eligible == {"memory", "sequential-thinking", "fetch", "time"}, sorted(eligible))
+    expect(eligible == {"memory", "sequential-thinking", "fetch", "time", "azure", "firebase",
+                        "kubernetes", "microsoft-365", "sqlite"}, sorted(eligible))
+    expect(set(crp.START_ENV) <= eligible, "a start variable for an entry that is not started")
+    argv = crp.docker_run("npm", "v", ["x"], name="n", env=crp.START_ENV["sqlite"])
+    expect("SQLITE_DATABASE=/work/start-check.db" in argv, argv)
     by_name = {e["name"]: e for e in entries}
     expect("needs a browser" in (crp.eligibility(by_name["playwright"]) or ""), "playwright")
     expect("the directories it may access" in (crp.eligibility(by_name["filesystem"]) or ""), "filesystem hint")
