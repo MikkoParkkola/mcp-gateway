@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use super::cert_manager::{
-    CaParams, CertGenerator, LeafCertParams, build_tls_config, load_private_key,
+    CaParams, CertGenerator, CertUse, LeafCertParams, build_tls_config, load_private_key,
 };
 use super::config::MtlsConfig;
 
@@ -27,6 +27,7 @@ fn pki(dir: &Path, ca: u32, cert: u32, key: u32) -> MtlsConfig {
     .unwrap();
     let leaf = CertGenerator::issue_leaf(
         &LeafCertParams {
+            cert_use: CertUse::Server,
             cn: "gateway.test",
             ou: None,
             san_dns: vec!["gateway.test".to_string()],
