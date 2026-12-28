@@ -128,8 +128,12 @@ def ask(url, headers, fields, config):
     except urllib.error.HTTPError as error:
         return verdict(error.code, "", fields, config)
     except OSError as error:
-        reason = getattr(error, "reason", error)
-        return ("dead" if isinstance(reason, socket.gaierror) else "unclear"), str(reason)
+        return no_answer(error)
+
+
+def no_answer(error):
+    reason = getattr(error, "reason", error)
+    return ("dead" if isinstance(reason, socket.gaierror) else "unclear"), str(reason)
 
 
 def self_check():
@@ -145,7 +149,8 @@ def self_check():
         (verdict(200, "one,two", ["six"], {"response_format": "text"}), "changed"),
         (verdict(404, "", [], {}), "dead"),
         (verdict(503, "", [], {}), "unclear"),
-        (ask("https://no-such-service.invalid/", {}, [], {}), "dead"),
+        (no_answer(urllib.error.URLError(socket.gaierror("no such name"))), "dead"),
+        (no_answer(TimeoutError("too slow")), "unclear"),
     ]
     for number, ((result, why), expected) in enumerate(cases):
         if result != expected:
