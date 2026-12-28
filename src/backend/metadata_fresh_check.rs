@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! What `tools_for_check` and discovery read from a tools slot, beside it so
-//! `tools_slot` stays private (MIK-8014 PERF.12).
-//! For a check, a fresh slot is answered here, before any fill machinery: no fetch runs, so it needs no pool lease, abandon hook,
-//! boxed fill or deadline. A stale or empty slot takes the fill path, whose
-//! lease keeps the transport open for the fetch (MIK-7334.CATALOGUE.1 R3).
+//! `tools_slot` stays private (MIK-8014 PERF.12). For a check, a fresh slot is
+//! answered here, before any fill machinery: no fetch runs, so it needs no
+//! pool lease, abandon hook, boxed fill or deadline. A stale or empty slot
+//! takes the fill path, whose lease keeps the transport open for the fetch
+//! (MIK-7334.CATALOGUE.1 R3).
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
