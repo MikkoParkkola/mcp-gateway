@@ -35,7 +35,8 @@ use crate::security::message_signing::nonce_metrics_support::{
 
 const SIGNING_SECRET: &[u8] = b"nonce-order-signing-secret-at-least-32-bytes";
 
-/// Auth on, one key `k` of `kind` scoped to backend `alpha`.
+/// Auth on, one key `k` of `kind` scoped to backend `alpha`, its tool
+/// `hidden` denied.
 fn key_for_alpha(kind: ApiKeyKind) -> AuthConfig {
     AuthConfig {
         enabled: true,
@@ -48,7 +49,7 @@ fn key_for_alpha(kind: ApiKeyKind) -> AuthConfig {
             rate_limit: 0,
             backends: vec!["alpha".to_string()],
             allowed_tools: None,
-            denied_tools: None,
+            denied_tools: Some(vec!["hidden".to_string()]),
             admin: false,
             kind,
             ..Default::default()
@@ -149,11 +150,22 @@ async fn post(state: Arc<AppState>, posture: SecurityPosture, body: String) -> (
     )
 }
 
-/// One request on a current-thread runtime, observed by the scoped recorder.
+/// [`observed_call`] of `server`'s `read`, carrying `nonce`.
 fn observed(
     posture: SecurityPosture,
     server: &str,
     nonce: &Value,
+) -> (
+    Value,
+    Vec<crate::security::message_signing::nonce_metrics_support::Observed>,
+) {
+    observed_call(posture, invoke_with_nonce(posture, server, nonce))
+}
+
+/// One request on a current-thread runtime, observed by the scoped recorder.
+fn observed_call(
+    posture: SecurityPosture,
+    request: String,
 ) -> (
     Value,
     Vec<crate::security::message_signing::nonce_metrics_support::Observed>,
@@ -163,13 +175,7 @@ fn observed(
         .build()
         .expect("runtime");
     let (state, _store) = runtime.block_on(signed_state(posture));
-    let ((_, body), events) = observe(|| {
-        runtime.block_on(post(
-            state,
-            posture,
-            invoke_with_nonce(posture, server, nonce),
-        ))
-    });
+    let ((_, body), events) = observe(|| runtime.block_on(post(state, posture, request)));
     (body, events)
 }
 
@@ -187,6 +193,18 @@ fn a_denied_invoke_with_a_malformed_nonce_answers_as_a_registered_denied_one() {
     assert_no_rejections(&events);
     let (registered, _) = observed(SecurityPosture::Standard, "gamma", &Value::Null);
     assert_eq!(body, registered, "beta answers unlike the registered gamma");
+}
+
+/// R1b: the same for a tool the key may not see on its own, registered
+/// backend. It is answered before signing reads the nonce, so no rejection is
+/// counted, and the answer then cannot be signed over that nonce: -32603.
+#[test]
+fn a_hidden_tool_with_a_malformed_nonce_counts_no_nonce_rejection() {
+    let call = invoke_with_nonce(SecurityPosture::Standard, "alpha", &Value::Null)
+        .replace("\"read\"", "\"hidden\"");
+    let (body, events) = observed_call(SecurityPosture::Standard, call);
+    assert_eq!(body["error"]["code"], json!(-32603), "{body}");
+    assert_no_rejections(&events);
 }
 
 /// R2 (control): the same call, allowed by policy, is still refused for its

@@ -250,6 +250,9 @@ mod task_lifecycle_tests;
 mod activity_secret_tests;
 
 #[cfg(tp1)]
+#[cfg(all(test, feature = "a2a", feature = "firewall"))]
+mod a2a_shared_controls_tests;
+#[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 mod activity_counts_route_tests;
 #[cfg(tp1)]
