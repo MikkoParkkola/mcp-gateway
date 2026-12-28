@@ -6,9 +6,11 @@
 #
 #   scripts/release/cosign-verify.sh verify|verify-blob ARGS...
 #
-# A stalled lookup fails in minutes instead of holding the job. Nothing is
-# downloaded again between attempts, so a retry cannot turn a refused file or
-# digest into a passing one. cosign's own error stays on stderr.
+# A stalled lookup fails in minutes instead of holding the job. verify-blob
+# reads the same local file and bundle on every attempt. verify asks the
+# registry again for the signatures of the same digest, so a signature that
+# becomes visible late can pass; the image it covers cannot change.
+# cosign's own error stays on stderr.
 set -euo pipefail
 
 verb="${1:?usage: $(basename "$0") verify|verify-blob ARGS...}"

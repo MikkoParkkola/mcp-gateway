@@ -3684,7 +3684,7 @@ jobs:
       || (github.event_name == 'workflow_dispatch'
       && (inputs.rehearse_chart_publish == true || inputs.rehearse_chart_publish == 'true')))
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     # One publisher per package at a time, queued, never cancelled: the lookup
     # that refuses to replace a version and the push must not interleave.
     concurrency:
@@ -3717,8 +3717,8 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: printf '%s' "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
       - name: Publish, sign and verify the chart
-        # Bounds the wrong-identity retries as well as the publish itself.
-        timeout-minutes: 15
+        # Signing and both signature checks may take 15:20; the rest is Helm's.
+        timeout-minutes: 20
         env:
           REHEARSAL: ${{ github.event_name == 'workflow_dispatch' }}
           SIGNED_LIST: ${{ needs.docker-manifest.outputs.list }}

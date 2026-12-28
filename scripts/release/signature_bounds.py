@@ -114,6 +114,29 @@ class SignatureBounds:
         })
         self.assertLessEqual(sum(bounded.values()) + 15, limits["release"], "the step limits no longer fit the job")
 
+    def step_and_job_limit(self, workflow, job, name):
+        body = parsed_jobs(workflow)[job]
+        [step] = [s for s in body["steps"] if s.get("name") == name]
+        return step["timeout-minutes"] * 60, body["timeout-minutes"] * 60
+
+    def test_the_image_wait_fits_its_step(self):
+        # In seconds: the 180-minute loop, one last round (two 60 s calls, a
+        # 60 s sleep), imagetools 60, the digest download 120, and
+        # cosign-verify.sh: three 120 s attempts, two 20 s waits.
+        used = 180 * 60 + (60 + 60 + 60) + 60 + 120 + (3 * 120 + 2 * 20)
+        step, job = self.step_and_job_limit("release.yml", "publish-mcp-registry", "Wait for CI to verify the release image")
+        self.assertGreater(step, used, "release.yml: the image wait can outlast its step limit")
+        self.assertGreater(job, step)
+
+    def test_the_chart_publish_fits_its_step(self):
+        # In seconds: one signature 120, cosign-verify.sh (three 120 s attempts,
+        # two 20 s waits) and the wrong-identity loop, which is the same again.
+        # The Helm calls carry no limit of their own and use what is left.
+        used = 120 + 2 * (3 * 120 + 2 * 20)
+        step, job = self.step_and_job_limit("ci.yml", "helm-chart-publish", "Publish, sign and verify the chart")
+        self.assertGreater(step, used, "ci.yml: the chart publish can outlast its step limit")
+        self.assertGreater(job, step)
+
     def test_the_tampered_copy_must_be_refused_for_its_content(self):
         [body] = [s["run"] for s in parsed_jobs("ci.yml")["binary-signing-rehearsal"]["steps"]
                   if s.get("name") == "A tampered copy is refused"]

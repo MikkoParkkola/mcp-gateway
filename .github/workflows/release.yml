@@ -820,7 +820,7 @@ jobs:
     # unset classification lists nothing.
     if: needs.resolve.outputs.publish == '1' && needs.verify.result == 'success' && needs.release.result == 'success' && needs.verify.outputs.is_prerelease == 'false' && !cancelled()
     runs-on: ubuntu-24.04
-    # The sum of the step limits below (12 + 185 + 3 + 20 + 7 minutes) plus
+    # The sum of the step limits below (12 + 193 + 3 + 20 + 7 minutes) plus
     # the installs, with margin.
     timeout-minutes: 250
     permissions:
@@ -909,7 +909,7 @@ jobs:
       # tag cannot change what the registry points clients at.
       - name: Wait for CI to verify the release image
         id: image
-        timeout-minutes: 185
+        timeout-minutes: 193 # the 180-minute wait, then up to 12:40 of bounded calls
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.verify.outputs.tag }}
