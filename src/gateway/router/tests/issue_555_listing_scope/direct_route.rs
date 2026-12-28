@@ -19,9 +19,9 @@ use crate::backend::Backend;
 use crate::config::{BackendConfig, FailsafeConfig};
 use crate::protocol::{JsonRpcResponse, RequestId};
 
-/// An upstream that pages its `tools/list`. `pages` is served in order and
-/// the last page repeats forever when `endless`, so a drain that never stops
-/// is visible as a cap overflow rather than a hang.
+/// An upstream that pages its `tools/list`. `pages` is served in order; with
+/// `endless`, pages of 16 MiB follow each other forever instead, so the
+/// listing's size cap stops the drain.
 struct Pager {
     pages: Vec<Value>,
     endless: bool,
@@ -51,7 +51,11 @@ impl crate::transport::Transport for Pager {
         if self.endless {
             return Ok(JsonRpcResponse::success(
                 id,
-                json!({ "tools": [super::tool_json(&format!("t{page}"))], "nextCursor": format!("alpha_write-{}", page + 1) }),
+                json!({
+                    "tools": [super::tool_json(&format!("t{page}"))],
+                    "nextCursor": format!("alpha_write-{}", page + 1),
+                    "x-pad": "x".repeat(16 << 20)
+                }),
             ));
         }
         Ok(JsonRpcResponse::success(
@@ -199,11 +203,47 @@ async fn an_unreadable_page_keeps_a_direct_list_out_of_the_cache() {
     }
 }
 
-/// T13 (b): a catalogue longer than the page cap is an error, never a
+/// 100 pages of 100 tools reach the client as one list of 10,000, and a tool
+/// from page 5 and one from page 90 answer a call on the same route.
+#[tokio::test]
+async fn direct_route_lists_ten_thousand_tools_from_a_hundred_pages() {
+    let pages = (0..100)
+        .map(|page| {
+            let tools: Vec<Value> = (0..100)
+                .map(|n| super::tool_json(&format!("bulk_{page}_{n}")))
+                .collect();
+            let mut result = json!({ "tools": tools });
+            if page < 99 {
+                result["nextCursor"] = json!(format!("page-{}", page + 1));
+            }
+            result
+        })
+        .collect();
+    let f = with_pager(Pager {
+        pages,
+        endless: false,
+    })
+    .await;
+    let key = Some("open-key");
+    let (_, body) = post(&f.router, "/mcp/pager", key, "tools/list", json!({})).await;
+    assert_eq!(
+        body["result"]["tools"].as_array().map(Vec::len),
+        Some(10_000),
+        "error: {}",
+        body["error"]
+    );
+    for tool in ["bulk_4_50", "bulk_89_50"] {
+        let params = json!({ "name": tool, "arguments": {} });
+        let (_, call) = post(&f.router, "/mcp/pager", key, "tools/call", params).await;
+        assert_eq!(call["result"]["content"][0]["text"], "ok", "{tool}: {call}");
+    }
+}
+
+/// T13 (b): a catalogue larger than the size cap is an error, never a
 /// partial list, and it is counted.
 #[test]
 #[cfg(feature = "metrics")]
-fn direct_route_tools_list_page_cap_is_an_error() {
+fn direct_route_tools_list_size_cap_is_an_error() {
     let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
     let handle = recorder.handle();
     let body = telemetry_metrics::with_local_recorder(&recorder, || {
@@ -229,18 +269,13 @@ fn direct_route_tools_list_page_cap_is_an_error() {
             })
     });
     assert_eq!(body["error"]["code"], json!(-32005), "{body}");
-    assert_eq!(
-        body["error"]["data"]["reason"],
-        json!("direct_list_page_cap"),
-        "{body}"
-    );
+    assert_eq!(body["error"]["data"]["reason"], json!("size_cap"), "{body}");
     assert!(body.get("result").is_none(), "{body}");
     let rendered = handle.render();
     assert!(
-        rendered
-            .lines()
-            .any(|l| l
-                .starts_with("mcp_direct_tools_list_page_cap_exceeded_total{backend=\"pager\"} 1")),
+        rendered.lines().any(|l| l.starts_with(
+            "mcp_direct_tools_list_refused_total{backend=\"pager\",reason=\"size_cap\"} 1"
+        )),
         "counter: {rendered}"
     );
 }
