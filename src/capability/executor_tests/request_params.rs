@@ -280,6 +280,35 @@ fn test_substitute_params_skips_unresolved_placeholders() {
     assert!(!keys.contains(&"unresolved"));
 }
 
+/// A list in the address repeats the field once per item, whichever way the
+/// tool file names it; an empty list sends nothing.
+#[test]
+fn a_list_in_the_query_repeats_the_field() {
+    let executor = CapabilityExecutor::new();
+    let template = std::collections::HashMap::from([("id".to_string(), "{ids}".to_string())]);
+    let map = std::collections::HashMap::from([("ids".to_string(), "id".to_string())]);
+    for (ids, expected) in [
+        (serde_json::json!(["a", 2, true]), vec!["a", "2", "true"]),
+        (serde_json::json!([]), vec![]),
+    ] {
+        let args = serde_json::json!({ "ids": ids });
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|item| ("id".to_string(), item.to_string()))
+            .collect();
+        assert_eq!(
+            executor.substitute_params(&template, &args).unwrap(),
+            expected
+        );
+        assert_eq!(executor.map_params(&map, &args).unwrap(), expected);
+        let fixed = RestConfig {
+            static_params: std::collections::HashMap::from([("id".to_string(), ids)]),
+            ..Default::default()
+        };
+        assert_eq!(executor.build_extra_static_params(&fixed, &args), expected);
+    }
+}
+
 fn personal_auth_capability() -> CapabilityDefinition {
     crate::capability::parse_capability(
         r"
