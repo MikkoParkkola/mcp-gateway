@@ -45,4 +45,4 @@ jobs:
           export PATH="$RUNNER_TEMP/venv/bin:$PATH"
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export GHIDRA_INSTALL_DIR="$RUNNER_TEMP/ghidra_12.2_PUBLIC"
-          python3 gap_mcp.py capabilities/security/pyghidra_reverse.yaml
+          python3 scripts/dev/gap_mcp.py capabilities/security/pyghidra_reverse.yaml
