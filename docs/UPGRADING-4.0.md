@@ -3723,8 +3723,9 @@ work, and `add` refuses a name that is already there. Run `mcp-gateway remove <n
 - `sqlite` needs `SQLITE_DATABASE`, the path of your database file. It is added switched off; set
   `enabled: true` when you accept what `add` says about it.
 - `bigquery` needs `GOOGLE_MCP_CLIENT_ID` and `GOOGLE_MCP_CLIENT_SECRET`, the Google sign-in client you
-  create yourself, and then a sign-in in your browser. It no longer uses
-  `GOOGLE_APPLICATION_CREDENTIALS` or `BIGQUERY_PROJECT`.
+  create yourself, and then a sign-in in your browser. The account you sign in with needs the
+  [roles Google lists](https://docs.cloud.google.com/bigquery/docs/use-bigquery-mcp#required_roles).
+  It no longer uses `GOOGLE_APPLICATION_CREDENTIALS` or `BIGQUERY_PROJECT`.
 
 A backend with one of these names and a command you wrote yourself keeps working.
 
