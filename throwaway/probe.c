@@ -40,11 +40,17 @@ static CFDataRef data(const char *s) {
 }
 
 // Decrypt open to any application: a NULL application list, no prompt.
-static OSStatus any_application(CFStringRef label, SecAccessRef *access) {
+static OSStatus any_application(CFStringRef label, SecAccessRef *access, int open_owner) {
     OSStatus s = SecAccessCreate(label, NULL, access);
     if (s) return s;
     CFArrayRef acls = SecAccessCopyMatchingACLList(*access, kSecACLAuthorizationDecrypt);
     if (!acls) return errSecInvalidACL;
+    if (open_owner) { // also let any application change the rules
+        CFArrayRef owner = SecAccessCopyMatchingACLList(*access, kSecACLAuthorizationChangeACL);
+        if (!owner) return errSecInvalidACL;
+        s = SecACLSetContents((SecACLRef)CFArrayGetValueAtIndex(owner, 0), NULL, label, 0);
+        if (s) return s;
+    }
     for (CFIndex i = 0; i < CFArrayGetCount(acls); i++) {
         s = SecACLSetContents((SecACLRef)CFArrayGetValueAtIndex(acls, i), NULL, label, 0);
         if (s) return s;
@@ -59,7 +65,7 @@ static OSStatus add(SecKeychainRef kc, const char *name, int any) {
     CFDictionarySetValue(a, kSecUseKeychain, kc);
     if (any) {
         SecAccessRef access = NULL;
-        OSStatus s = any_application(str(name), &access);
+        OSStatus s = any_application(str(name), &access, any == 2);
         if (s) { printf("access list status %d; ", (int)s); return s; }
         CFDictionarySetValue(a, kSecAttrAccess, access);
     }
@@ -109,6 +115,7 @@ int main(int argc, char **argv) {
     if (s) { printf("SETUP FAILED %d\n", (int)s); return 65; }
     if (!strcmp(what, "write")) s = add(kc, name, 0);
     else if (!strcmp(what, "write-any")) s = add(kc, name, 1);
+    else if (!strcmp(what, "write-open")) s = add(kc, name, 2);
     else if (!strcmp(what, "read")) s = find(kc, name, NULL, 1);
     else if (!strcmp(what, "access")) s = show_access(kc, name);
     else if (!strcmp(what, "delete")) s = SecItemDelete(query(kc, name));

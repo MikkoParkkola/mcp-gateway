@@ -78,5 +78,42 @@ run e-after-update ./build2 read e-update
 run e-after-update ./build1 read e-update
 run e ./build2 access e-access
 
+echo "--- f: who can delete what"
+run f ./build1 write f-today
+run f-same-build ./build1 delete f-today
+run f ./build1 write-any f-any
+run f ./build2 delete f-any
+run f-still-there ./build2 read f-any
+run f-same-build ./build1 delete f-any
+run f ./build1 write-open f-open
+run f ./build2 read f-open
+run f ./build2 delete f-open
+run f-gone ./build2 read f-open
+run f ./build1 write f-cli
+sec delete-generic-password -a mcp-gateway -s f-cli "$kc" </dev/null >/dev/null 2>"$dir/err"
+echo "f | old entry deleted by security | exit $? $(tr '\n' ' ' <"$dir/err")"
+run f-gone ./build1 read f-cli
+sec delete-generic-password -a mcp-gateway -s d "$kc" </dev/null >/dev/null 2>"$dir/err"
+echo "f | its own entry deleted by security | exit $? $(tr '\n' ' ' <"$dir/err")"
+
+echo "--- g: open entry written by security -A, value as hex on stdin"
+hex=$(printf measured-value | xxd -p | tr -d '\n')
+printf 'add-generic-password -A -a mcp-gateway -s g -l g -X %s "%s"\n' "$hex" "$kc" | sec -i
+echo "g | write | exit $?"
+run g ./build1 access g
+for p in build1 build2 resigned; do run g "./$p" read g; done
+run g ./build2 delete g
+sec delete-generic-password -a mcp-gateway -s g "$kc" </dev/null >/dev/null 2>"$dir/err"
+echo "g | deleted by security | exit $? $(tr '\n' ' ' <"$dir/err")"
+for size in 1000 3000 5000 65535; do
+  big=$(head -c "$size" /dev/zero | tr '\0' 'x')
+  hex=$(printf %s "$big" | xxd -p | tr -d '\n')
+  printf 'add-generic-password -A -a mcp-gateway -s g%s -X %s "%s"\n' "$size" "$hex" "$kc" | sec -i >/dev/null 2>&1
+  rc=$?
+  got=$(sec find-generic-password -a mcp-gateway -s "g$size" -w "$kc" 2>/dev/null </dev/null)
+  [ "$got" = "$big" ] && same_value=yes || same_value=no
+  echo "g | $size bytes | write exit $rc | same value back: $same_value, ${#got} bytes"
+done
+
 sec delete-keychain "$kc"
 echo "=== end $arch"
