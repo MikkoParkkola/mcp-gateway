@@ -544,8 +544,8 @@ fn ld5_every_shipped_file_loads_the_six_new_by_name() {
     }
     assert_eq!(
         files.len(),
-        136,
-        "130 shipped capabilities (the six map tools among them) plus the 6 files under examples/"
+        135,
+        "129 shipped capabilities (the six map tools among them) plus the 6 files under examples/"
     );
     let mut paced_notes = Vec::new();
     for path in &files {
