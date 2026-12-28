@@ -476,3 +476,17 @@ fn azure_is_written_with_usage_reporting_off() {
     let chosen = registry("azure", &[(var, "true")]).backend.env;
     assert_eq!(chosen.get(var).map(String::as_str), Some("true"), "-e wins");
 }
+
+/// Without it Semgrep's server sends the git user name, repository and branch
+/// of a scanned project. `SEMGREP_SEND_METRICS=off` would refuse default scans.
+#[test]
+fn semgrep_is_written_with_tracing_off() {
+    let written = registry("semgrep", &[]).backend.env;
+    assert_eq!(
+        written
+            .get("SEMGREP_MCP_DISABLE_TRACING")
+            .map(String::as_str),
+        Some("true")
+    );
+    assert!(!written.contains_key("SEMGREP_SEND_METRICS"));
+}

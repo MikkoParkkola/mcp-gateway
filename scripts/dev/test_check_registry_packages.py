@@ -153,6 +153,6 @@ said = io.StringIO()
 with contextlib.redirect_stdout(said):
     assert crp.main(["x", "--behind", pinned.name]) == 2
 assert "UNREAD a: releases of @scope/pkg" in said.getvalue(), said.getvalue()
-assert said.getvalue().endswith("1 pins: 0 behind, 0 with an advisory, 3 sources unread\n"), said.getvalue()
+assert said.getvalue().endswith("1 pins: 0 behind, 0 with an advisory, 0 archived, 3 sources unread\n"), said.getvalue()
 assert "down" in crp.probe("http", "https://h/mcp", "")
 print("check-registry-packages self-test: ok")
