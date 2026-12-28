@@ -188,7 +188,7 @@ is the tested replacement, not an assumed cutoff.
 | `google/gmail_get_attachment.yaml` | none | Retire, lost |
 | `google/gmail_save_attachment.yaml` | none | Retire, lost |
 | `google/gmail_profile.yaml` | People `get_user_profile` (name and email only) | Retire, partial |
-| `communication/gmail_send_email.yaml` | Gmail `send_message` (conditional on S5) | Retire |
+| `communication/gmail_send_email.yaml` | Gmail `send_message` (conditional on S5) | Removed in 4.0.0: it could not send |
 | `google/calendar_list_events.yaml` | Calendar `list_events` | Retire |
 | `google/calendar_create_event.yaml` | Calendar `create_event` | Retire |
 | `google/calendar_free_slots.yaml` | Calendar `suggest_time` | Retire, partial |
