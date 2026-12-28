@@ -1666,6 +1666,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `MCP_GATEWAY_CONFIG` | KEEP | container and service-manager form of the global flags | - | src/cli/mod.rs:158 |
 | `MCP_GATEWAY_CONFIG_DIR` | KEEP | data directory for persisted state (src/gateway/server/persistence.rs:181); volume-mounted deployments set it | - | src/cli/command.rs:507 |
 | `MCP_GATEWAY_CONTROL_PLANE__EXPORT__SINK_PATH` | KEEP | documented overlay spelling of the KEEP `control_plane.export.sink_path` key | - | docs/control_plane.md:132 |
+| `MCP_GATEWAY_CONTROL_PLANE__STORE_DIR` | KEEP | documented overlay spelling of the KEEP `control_plane.store_dir` key | - | docs/DEPLOYMENT.md:733 |
 | `MCP_GATEWAY_DOCTOR_NO_REGISTRY_CHECK` | INTERNAL | env twin of a diagnostic flag | hidden variable: still read and applied; left out of the docs; UPGRADING names it | src/cli/command.rs:468 |
 | `MCP_GATEWAY_EVENTS__STORE_DIR` | KEEP | documented overlay spelling of the KEEP `events.store_dir` key | - | docs/EVENTS.md:21 |
 | `MCP_GATEWAY_FIREWALL_SKIP_KEYS` | KEEP | security policy list (rule 1): replaces the argument keys the injection scan treats as free text, so it can widen or narrow the scan; an explicit operator decision (rule 2) | - | src/security/firewall/input_scanner.rs:85 |

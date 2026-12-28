@@ -1052,6 +1052,7 @@ mcp_gateway::mtls::build_tls_config use
 mcp_gateway::mtls::cert_manager mod
 mcp_gateway::mtls::cert_manager::CaParams struct
 mcp_gateway::mtls::cert_manager::CertGenerator struct
+mcp_gateway::mtls::cert_manager::CertUse enum
 mcp_gateway::mtls::cert_manager::GeneratedCert struct
 mcp_gateway::mtls::cert_manager::LeafCertParams struct
 mcp_gateway::mtls::cert_manager::build_tls_config fn

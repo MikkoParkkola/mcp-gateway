@@ -40,7 +40,7 @@ static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// A long run of token characters: most generated credentials, in every
 /// build. Only a run holding both a letter and a digit is masked, so words
-/// and plain numbers stay readable.
+/// and plain numbers stay readable, as do [`starts_with_file_name`]'s two.
 static LONG_TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z0-9_-]{24,}").expect("valid"));
 /// A long base64 run that `+` and `/` would otherwise cut into pieces
@@ -133,7 +133,16 @@ fn mask(line: &str) -> String {
         }
     });
     LONG_TOKEN
-        .replace_all(&line, |run: &regex::Captures<'_>| mask_mixed(&run[0]))
+        .replace_all(&line, |run: &regex::Captures<'_>| {
+            run.get(0).map_or_else(String::new, |run| {
+                let (before, text) = line.split_at(run.start());
+                if before.ends_with('/') && starts_with_file_name(text) {
+                    run.as_str().to_string()
+                } else {
+                    mask_mixed(run.as_str())
+                }
+            })
+        })
         .into_owned()
 }
 
@@ -174,6 +183,28 @@ fn mask_mixed(run: &str) -> String {
     let mixed =
         run.bytes().any(|b| b.is_ascii_alphabetic()) && run.bytes().any(|b| b.is_ascii_digit());
     if mixed { MASK } else { run }.to_string()
+}
+
+/// Whether `text`, from the start of a [`LONG_TOKEN`] run, opens with one of
+/// two file names npm prints in its errors: its dated debug log, or a package
+/// file with its version (`some-long-name-1.1.0.tgz`). An operator needs both
+/// to find the fault. The `.` ends the run, so the name is always the whole
+/// run and a token joined to it stays masked. The ending is asked for, since a
+/// passphrase can look like the rest (`correct-horse-battery-staple-7.1`), and
+/// [`token_ends`] must hold after it: `.tgz.more` and `.tgz-more` are no
+/// ending. Asked only after a `/`, where npm prints both; elsewhere the run is
+/// masked.
+fn starts_with_file_name(text: &str) -> bool {
+    static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| {
+        // invariant: a constant pattern of plain character classes always compiles.
+        Regex::new(
+            r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}(?:_[0-9]{2}){2}_[0-9]{3}Z-debug(?:-[0-9]{1,2})?\.log|[a-z]+(?:-[a-z]+)+-[0-9]{1,3}(?:\.[0-9]+){1,3}\.tgz)",
+        )
+        .expect("valid")
+    });
+    FILE_NAME
+        .find(text)
+        .is_some_and(|name| token_ends(&text[name.end()..]))
 }
 
 #[cfg(feature = "firewall")]
@@ -376,6 +407,161 @@ mod tests {
         }
     }
 
+    /// What the padded rule leaves readable under a name no list holds. A digit
+    /// would hide each of these; without one they look like a long name.
+    #[test]
+    fn a_digit_free_key_outside_the_padded_rule_is_still_shown() {
+        for key in [
+            // Unpadded, short, in one case, behind a prefix.
+            "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+            "BwcHBwcHBwcHBwcHBwcHBwc=",
+            "bwchbwchbwchbwchbwchbwchbwchbwchbwchbwchbwc=",
+            "prefix_BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+        ] {
+            let line = format!("UNLISTED_NAME={key}");
+            assert_eq!(one(&line), line);
+        }
+    }
+
+    /// Small-letter words, a number and a version, but no package file's ending.
+    #[test]
+    fn a_passphrase_shaped_like_a_package_name_is_masked() {
+        for (line, expected) in [
+            (
+                "UNLISTED_NAME=correct-horse-battery-staple-7.1",
+                "UNLISTED_NAME=[masked].1",
+            ),
+            ("hooks/correct-horse-battery-staple-7.1", "hooks/[masked].1"),
+        ] {
+            assert_eq!(one(line), expected);
+        }
+    }
+
+    #[test]
+    fn a_file_name_without_a_slash_before_it_is_masked() {
+        for before in ["got ", "UNLISTED_NAME=", "name:", "\"", "'"] {
+            for (name, expected) in [
+                ("2022-03-31T11_49_10_091Z-debug-0.log", "[masked].log"),
+                ("remove-trailing-separator-1.1.0.tgz", "[masked].1.0.tgz"),
+            ] {
+                assert_eq!(
+                    one(&format!("{before}{name}")),
+                    format!("{before}{expected}")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn file_names_with_a_date_or_a_version_stay_readable() {
+        for line in [
+            "npm ERR!     /root/.npm/_logs/2022-03-31T11_49_10_091Z-debug-0.log",
+            "npm ERR!     /root/.npm/_logs/2022-03-31T11_49_10_091Z-debug.log",
+            "get https://registry.npmjs.org/remove-trailing-separator/-/remove-trailing-separator-1.1.0.tgz failed",
+            // The slash is found by its byte, also after letters of two bytes.
+            "/home/käyttäjä/.npm/_logs/2022-03-31T11_49_10_091Z-debug-0.log",
+            // What may follow the ending.
+            r#"open("/root/.npm/_logs/2022-03-31T11_49_10_091Z-debug-0.log")"#,
+            "(see /root/.npm/_logs/2022-03-31T11_49_10_091Z-debug-0.log)",
+            "/-/remove-trailing-separator-1.1.0.tgz: not found",
+        ] {
+            assert_eq!(one(line), line);
+        }
+    }
+
+    #[test]
+    fn a_file_name_with_more_after_its_ending_is_masked() {
+        for (line, expected) in [
+            (
+                "pkg/remove-trailing-separator-1.1.0.tgz.more",
+                "pkg/[masked].1.0.tgz.more",
+            ),
+            (
+                "logs/2022-03-31T11_49_10_091Z-debug-0.log.more",
+                "logs/[masked].log.more",
+            ),
+        ] {
+            assert_eq!(one(line), expected);
+        }
+    }
+
+    /// Start-up errors copied from public issues, each block under its source.
+    #[test]
+    fn recorded_stderr_lines_do_not_change() {
+        let corpus = include_str!("../../tests/fixtures/stderr-corpus.txt");
+        let lines: Vec<&str> = corpus
+            .lines()
+            .filter(|line| !line.trim().is_empty() && !line.starts_with("## https://"))
+            .collect();
+        assert!(lines.len() > 100, "only {} lines", lines.len());
+        // A longer line would be cut for display and seem changed by a mask.
+        let too_long = lines.iter().find(|l| l.chars().count() > SHOWN_CHARS);
+        assert_eq!(too_long, None, "over the display cap");
+        let changed: Vec<(&str, String)> = lines
+            .into_iter()
+            .map(|line| (line, one(line)))
+            .filter(|(line, shown)| *shown != line.replace('\t', " "))
+            .collect();
+        assert!(changed.is_empty(), "{changed:#?}");
+    }
+
+    #[test]
+    fn a_token_joined_to_a_readable_file_name_is_masked() {
+        let token = "a1".repeat(12);
+        for (line, expected) in [
+            (
+                "logs/2022-03-31T11_49_10_091Z-debug-0-KEY.log",
+                "logs/[masked].log",
+            ),
+            (
+                "logs/KEY-2022-03-31T11_49_10_091Z-debug-0.log",
+                "logs/[masked].log",
+            ),
+            (
+                "pkg/remove-trailing-separator-KEY.1.0.tgz",
+                "pkg/[masked].1.0.tgz",
+            ),
+            (
+                "pkg/KEY-remove-trailing-separator-1.1.0.tgz",
+                "pkg/[masked].1.0.tgz",
+            ),
+            // Joined to the ending.
+            (
+                "pkg/remove-trailing-separator-1.1.0.tgzKEY",
+                "pkg/[masked].1.0.[masked]",
+            ),
+            (
+                "pkg/remove-trailing-separator-1.1.0.tgz-KEY",
+                "pkg/[masked].1.0.[masked]",
+            ),
+            // No `.log` and no version after it.
+            (
+                "logs/2022-03-31T11_49_10_091Z-debug-0 end",
+                "logs/[masked] end",
+            ),
+            ("pkg/remove-trailing-separator-1 end", "pkg/[masked] end"),
+        ] {
+            assert_eq!(one(&line.replace("KEY", &token)), expected, "{line}");
+        }
+    }
+
+    /// The masks that go by a value's place never ask what it looks like.
+    #[test]
+    fn a_secret_shaped_like_a_file_name_is_masked_by_its_place() {
+        for (line, expected) in [
+            (
+                "token=/remove-trailing-separator-1.1.0.tgz",
+                "token=[masked]",
+            ),
+            (
+                "get https://remove-trailing-separator-1.1.0.tgz@host/x",
+                "get https:[masked]@host/x",
+            ),
+        ] {
+            assert_eq!(one(line), expected);
+        }
+    }
+
     /// The `=` after a long name is not padding, even where the name is as
     /// long as a key; a name whose value was masked stays too.
     #[test]
@@ -386,6 +572,10 @@ mod tests {
             "Some_Long_Variable_Name_For_The_Listeners_A=/path",
             "Some_Long_Variable_Name_For_The_Listeners_A==",
             "Some_Long_Variable_Names_For_The_Listeners==on",
+            // Nothing after the `=`: only the missing second case tells these
+            // from a key.
+            "SOME_LONG_VARIABLE_NAME_FOR_THE_LISTENERS_A=",
+            "some_long_variable_name_for_the_listeners_a=",
         ] {
             assert_eq!(one(line), line);
         }

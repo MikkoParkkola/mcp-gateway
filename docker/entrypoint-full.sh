@@ -112,5 +112,11 @@ if [ "$(id -u)" = 0 ]; then
     setpriv --reuid=gateway --regid=gateway --init-groups mcp-gateway "$@"
 fi
 
+# A blank list declares nothing, as for root.
+case "${EXTRA_APT_PACKAGES:-}" in
+  *[![:space:]]*)
+    echo "entrypoint: EXTRA_APT_PACKAGES not installed: installing needs root and this container runs as uid $(id -u); starting without them" >&2
+    ;;
+esac
 run_dropins
 exec mcp-gateway "$@"

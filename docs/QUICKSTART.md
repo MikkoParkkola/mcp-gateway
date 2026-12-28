@@ -23,7 +23,7 @@ The wizard scans Claude Desktop, Claude Code, Cursor, Windsurf, Zed, Continue.de
 ### Prerequisites
 
 - **Rust toolchain** (1.95+): [rustup.rs](https://rustup.rs), or use Homebrew
-- **Node.js with `npx`**, for the manual config's example backend. Its first start downloads the package, so it needs network access once. The built-in filesystem, memory and sequential-thinking servers (2.0.0) recommend Node.js 24 or later; they run on Node 22 too.
+- **Node.js with `npx`**, for the manual config's example backend. Its first start downloads the package, so it needs network access once. The built-in filesystem, memory and sequential-thinking servers call for Node.js 24 or later.
 
 ### 1. Install
 
@@ -424,7 +424,7 @@ For a team-shared gateway, keep auth enabled, bind behind TLS or mTLS, and distr
 
 ## Next Steps
 
-- **Add more backends**: `mcp-gateway add tavily` (43 servers in the built-in registry). Or `mcp-gateway add my-server -- npx -y @some/mcp-server`.
+- **Add more backends**: `mcp-gateway add tavily` (56 servers in the built-in registry). Or `mcp-gateway add my-server -- npx -y @some/mcp-server`.
 - **Add more capabilities**: Copy any YAML from the `capabilities/` directory that ships with the gateway. 120+ ship; the keyless ones work with zero config, and one that needs an API key is listed once you set that key.
 - **Import OpenAPI specs**: `mcp-gateway cap import stripe-openapi.yaml --output capabilities/`
 - **Add remote backends**: For a zero-auth remote backend you can try in seconds, see [Adding remote MCP backends](REMOTE_BACKENDS.md).

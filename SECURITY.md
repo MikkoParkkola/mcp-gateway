@@ -105,6 +105,10 @@ refuses that limit, so there the bound is kept by polling instead: every
 group when the total passes 4 GiB. Between two polls a fast allocation can go over the bound
 briefly, and a process that left the preview's process group is not counted.
 
+When a macOS preview ends, the gateway also looks for processes that left the group. One that has
+cleared its environment is not found: it can keep running after the preview, still in the sandbox and
+without network, until you end it (for example with Activity Monitor).
+
 If the gateway crashes during a macOS preview, nothing is left to enforce the 30 seconds or the
 4 GiB. What remains are the limits on each process of the preview: CPU time, file size, open
 files and the number of processes. Past its CPU time, macOS sends a process the CPU-limit signal,

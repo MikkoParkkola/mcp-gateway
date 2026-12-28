@@ -5,8 +5,7 @@
 // screens shows, how servers group, what each row says, and how many reads
 // a refresh may cost. The gateway is faked per test with page.route; the
 // shell's own boot read of /ui/api/status is answered apart and not counted.
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect, axeEachLook } from './base.mjs';
 import { countListeners, shellReady, tooltipCoversNothing } from './shell.mjs';
 import { readCopy, readScreens, scanScreens } from './copy-check.mjs';
@@ -597,7 +596,10 @@ test('gateway strings go in as text: a name and a reason that look like markup s
 });
 
 test('every category in the built-in registry has a label in the screen', async ({ page }) => {
-  const source = readFileSync(fileURLToPath(new URL('../../src/registry/server_registry_entries.rs', import.meta.url)), 'utf8');
+  const registry = new URL('../../src/registry/', import.meta.url);
+  const files = readdirSync(registry).filter((f) => /^server_registry_entries.*\.rs$/.test(f));
+  expect(files.length).toBeGreaterThan(1);
+  const source = files.map((f) => readFileSync(new URL(f, registry), 'utf8')).join('\n');
   const categories = [...new Set([...source.matchAll(/category: "([a-z-]+)"/g)].map((m) => m[1]))];
   expect(categories.length).toBeGreaterThan(10);
   await fakeGateway(page, { status: [MIXED] });

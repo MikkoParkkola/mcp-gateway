@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 """Offline checks that check-registry-packages.py refuses what it claims to."""
 
+import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 
@@ -91,11 +93,31 @@ assert "no dynamic client registration" in crp.probe("http-oauth", "https://h/mc
 # Discovery mirrors the runtime: origin PRM, first server, RFC 8414 path insertion, issuer checked.
 answers["https://h/.well-known/oauth-protected-resource"] = (200, json.dumps({"authorization_servers": ["https://as/x", "https://other"]}).encode())
 answers["https://as/.well-known/oauth-authorization-server/x"] = (200, json.dumps({"issuer": "https://as/x", "registration_endpoint": "https://as/register"}).encode())
-assert crp.probe("http-oauth", "https://h/mcp", "") is None
+# Good metadata is not enough: the address itself must speak MCP or ask for a sign-in.
+reply = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "s", "version": "1"}}}).encode()
+for post, verdict in (
+    ((401, b'Bearer resource_metadata="https://h/x"'), None),
+    ((200, reply), None),
+    ((200, b"event: message\ndata: " + reply + b"\n\n"), None),
+    ((200, b"data: " + reply.replace(b', "id"', b',\r\ndata: "id"') + b"\r\n\r\n"), None),
+    ((405, b""), "HTTP 405 to an MCP initialize"),
+    ((401, b'Basic realm="x"'), "without an OAuth challenge"),
+    ((401, b'Basic realm="no, Bearer here"'), "without an OAuth challenge"),
+    ((401, b'Basic realm="x", bearer scope="y"'), None),
+    ((200, b"<html>hello</html>"), "neither an MCP answer"),
+):
+    answers[("POST", "https://h/mcp")] = post
+    for kind in ("http-oauth", "http-client"):
+        got = crp.probe(kind, "https://h/mcp", "")
+        assert got == verdict if verdict is None else verdict in (got or ""), (kind, post, got)
 answers["https://as/.well-known/oauth-authorization-server/x"] = (200, json.dumps({"issuer": "https://evil", "registration_endpoint": "https://as/register"}).encode())
 assert "no dynamic client registration" in crp.probe("http-oauth", "https://h/mcp", ""), "issuer mismatch must fail"
 check({"name": "x", "url": "https://h/mcp", "auth": "OAuth"}, ("http-oauth", "https://h/mcp", ""))
-check({"name": "x", "url": "https://h/mcp", "auth": "Header"}, ("http-header", "https://h/mcp", ""))
+check({"name": "x", "url": "https://h/mcp", "auth": "OAuthScopes"}, ("http-oauth", "https://h/mcp", ""))
+check({"name": "x", "url": "https://h/mcp", "auth": "google_sign_in"}, ("http-client", "https://h/mcp", ""))
+real = crp.parse_entries(crp.read_source(crp.DEFAULT_SOURCE))
+assert [crp.classify(e)[0] for e in real if e["name"] == "bigquery"] == ["http-client"]
+check({"name": "x", "url": "https://h/mcp", "auth": "Header"},("http-header", "https://h/mcp", ""))
 assert crp.parse_entries('    ServerCatalogEntry {\n        name: "o",\n        auth: Auth::OAuth,\n    },')[0]["auth"] == "OAuth"
 # npm ranges are not pins; PyPI two-part versions are.
 check({"name": "x", "command": "npx -y pkg@1"}, "not pinned")
@@ -119,10 +141,18 @@ with tempfile.NamedTemporaryFile("w", suffix=".rs", delete=False) as drift:
 assert crp.main(["x", "--offline", drift.name]) == 1
 
 
-def unreachable(url):
+def unreachable(url, body=None):
     raise RuntimeError("down")
 
 
 crp.fetch = unreachable
+# `--behind` asks about every npm and PyPI pin; nothing answering is exit 2.
+with tempfile.NamedTemporaryFile("w", suffix=".rs", delete=False) as pinned:
+    pinned.write(SNIPPET.replace('name: "a",', 'name: "a",\n        homepage: "https://github.com/o/r",'))
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    assert crp.main(["x", "--behind", pinned.name]) == 2
+assert "UNREAD a: releases of @scope/pkg" in said.getvalue(), said.getvalue()
+assert said.getvalue().endswith("1 pins: 0 behind, 0 with an advisory, 3 sources unread\n"), said.getvalue()
 assert "down" in crp.probe("http", "https://h/mcp", "")
 print("check-registry-packages self-test: ok")

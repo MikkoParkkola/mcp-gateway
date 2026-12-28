@@ -98,6 +98,7 @@ async fn the_credential_bypasses_an_environment_proxy() {
 /// `other-ca.crt`). Returns the base URL and
 /// a count of requests that reached the handler.
 async fn mtls_gateway(dir: &std::path::Path) -> (String, Arc<AtomicUsize>) {
+    use mcp_gateway::mtls::cert_manager::CertUse;
     use mcp_gateway::mtls::{CaParams, CertGenerator, LeafCertParams, MtlsConfig};
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let ca = CertGenerator::init_ca(&CaParams {
@@ -105,9 +106,10 @@ async fn mtls_gateway(dir: &std::path::Path) -> (String, Arc<AtomicUsize>) {
         validity_days: 1,
     })
     .expect("CA");
-    let leaf = |cn: &str, san: &[&str]| {
+    let leaf = |cert_use: CertUse, cn: &str, san: &[&str]| {
         CertGenerator::issue_leaf(
             &LeafCertParams {
+                cert_use,
                 cn,
                 ou: None,
                 san_dns: san.iter().map(ToString::to_string).collect(),
@@ -120,8 +122,8 @@ async fn mtls_gateway(dir: &std::path::Path) -> (String, Arc<AtomicUsize>) {
         .expect("leaf")
     };
     for (cert, stem) in [
-        (leaf("gateway", &["127.0.0.1"]), "server"),
-        (leaf("operator", &[]), "client"),
+        (leaf(CertUse::Server, "gateway", &["127.0.0.1"]), "server"),
+        (leaf(CertUse::Client, "operator", &[]), "client"),
     ] {
         CertGenerator::write_to_dir(&cert, dir, stem).expect("files");
     }

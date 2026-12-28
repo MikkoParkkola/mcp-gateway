@@ -113,6 +113,7 @@ pub mod key_server;
 pub(crate) mod kill_switch;
 #[doc(hidden)]
 pub mod kubernetes;
+mod leaked_authorities;
 pub(crate) mod local_day;
 mod log_escape;
 mod log_writer;
@@ -129,6 +130,7 @@ pub mod oauth;
 mod observer;
 mod outgoing_tls;
 mod retire;
+mod strict_first;
 // Unix readers and the install's metadata reader use it; elsewhere it opens plainly.
 pub(crate) mod open_nonblocking;
 pub(crate) mod personal_accounts;

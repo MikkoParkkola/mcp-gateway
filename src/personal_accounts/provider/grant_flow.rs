@@ -18,11 +18,11 @@ use super::consent_identity::{ConsentIdentity, judge, nonce_for};
 use super::{
     Clock, HttpError, HttpResponse, PersonalOAuthRefresh, ProviderHttp, SecretSource, required,
 };
+use crate::key_server::email_trust::GoogleDomains;
 use crate::oauth::AuthorizationServerMetadata;
 use crate::personal_accounts::config::{
-    AccessType, AccountDescriptor, AuthorizeExtra, DescriptorMode, Prompt,
+    AccessType, AccountDescriptor, AuthorizeExtra, DescriptorMode, Prompt, is_google_grant,
 };
-use crate::personal_accounts::scope::is_google;
 use crate::personal_accounts::service::{ProviderRefreshError, TokenRefresh};
 use crate::personal_accounts::storage::journey::{JourneyError, JourneyRefusal};
 
@@ -102,6 +102,11 @@ fn oauth_error_code(body: &str) -> &'static str {
         .and_then(|code| KNOWN.into_iter().find(|known| *known == code))
         .unwrap_or("unrecognized")
 }
+
+/// The `claims` parameter (OIDC Core §5.5) asking Google when the person signed
+/// in. It asks for the time, not for a new sign-in; Google answers it only for
+/// an app whose owner switched that on.
+const SIGN_IN_TIME: &str = r#"{"id_token":{"auth_time":{"essential":true}}}"#;
 
 /// The longest one revoke request may take, answer included.
 const REVOKE_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -191,12 +196,13 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
     ///
     /// Built on the PINNED authorization endpoint. Reads no secret and sends
     /// nothing: the URL is handed to a browser, which is no place for a
-    /// client secret.
+    /// client secret. `domains` is what the callback will hold a Google account to.
     pub(crate) fn authorize_url_for_verifier(
         &self,
         account_id: &str,
         state: &str,
         verifier: &str,
+        domains: &GoogleDomains,
     ) -> Result<Url, JourneyError> {
         let (descriptor, pinned) = self.managed(account_id)?;
         // The person sees who must fix it; only the log names the account and S256.
@@ -213,10 +219,16 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
             .clone()
             .filter(|scopes| !scopes.is_empty())
             .ok_or(ProviderRefreshError::Unavailable)?;
-        // Google also names the consenting account: `openid` rides along.
-        let google = is_google(descriptor);
-        if google && !scopes.iter().any(|scope| scope == "openid") {
-            scopes.push("openid".to_owned());
+        // Google also names the consenting account: `openid` rides along, and
+        // `email` when that account must be in a listed domain.
+        let google = is_google_grant(descriptor);
+        for (scope, wanted) in [
+            ("openid", google),
+            ("email", google && domains.restricted()),
+        ] {
+            if wanted && !scopes.iter().any(|asked| asked == scope) {
+                scopes.push(scope.to_owned());
+            }
         }
         let scopes = scopes.join(" ");
         let mut url = Url::parse(pinned.authorization_endpoint.as_str())
@@ -232,7 +244,9 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
                 .append_pair("code_challenge", &code_challenge_s256(verifier))
                 .append_pair("code_challenge_method", "S256");
             if google {
-                query.append_pair("nonce", &nonce_for(verifier));
+                query
+                    .append_pair("nonce", &nonce_for(verifier))
+                    .append_pair("claims", SIGN_IN_TIME);
             }
             if let Some(resource) = resource {
                 query.append_pair("resource", resource);
@@ -290,6 +304,7 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
     }
 
     /// [`revoke_each`](Self::revoke_each) for one token.
+    #[cfg(test)]
     pub(crate) async fn revoke_token(
         &self,
         account_id: &str,
@@ -361,27 +376,42 @@ fn resource_parameter(
     Ok(send.then_some(resource))
 }
 
+/// Tells the operator at start that Google is not sent their `none`: see
+/// [`authorize_extra`].
+pub(super) fn warn_of_a_silent_google_prompt(account_id: &str, descriptor: &AccountDescriptor) {
+    let configured = descriptor.authorize_extra.and_then(|extra| extra.prompt);
+    if is_google_grant(descriptor) && configured == Some(Prompt::Silent) {
+        tracing::warn!(
+            account_id,
+            "authorize_extra.prompt: none is not used for Google; the gateway sends \
+             select_account instead, so people choose which account they connect"
+        );
+    }
+}
+
 /// The descriptor's `authorize_extra` as query pairs. Every key and value is
 /// a literal chosen by an exhaustive match on the closed config type, so no
-/// pair can shadow a pinned parameter.
+/// pair can shadow a pinned parameter. Google always gets the account chooser,
+/// so the person sees which account they connect; `none` cannot go with it.
 fn authorize_extra(descriptor: &AccountDescriptor) -> Vec<(&'static str, &'static str)> {
-    let Some(extra) = descriptor.authorize_extra else {
-        return Vec::new();
-    };
     let AuthorizeExtra {
         access_type,
         prompt,
         include_granted_scopes,
-    } = extra;
+    } = descriptor.authorize_extra.unwrap_or_default();
     let access_type = access_type.map(|value| match value {
         AccessType::Offline => ("access_type", "offline"),
         AccessType::Online => ("access_type", "online"),
     });
-    let prompt = prompt.map(|value| match value {
-        Prompt::Consent => ("prompt", "consent"),
-        Prompt::SelectAccount => ("prompt", "select_account"),
-        Prompt::Silent => ("prompt", "none"),
-    });
+    let prompt = match (is_google_grant(descriptor), prompt) {
+        (true, Some(Prompt::Consent)) => Some("consent select_account"),
+        (true, None | Some(Prompt::SelectAccount | Prompt::Silent))
+        | (false, Some(Prompt::SelectAccount)) => Some("select_account"),
+        (false, Some(Prompt::Consent)) => Some("consent"),
+        (false, Some(Prompt::Silent)) => Some("none"),
+        (false, None) => None,
+    };
+    let prompt = prompt.map(|value| ("prompt", value));
     let include = include_granted_scopes.map(|value| {
         (
             "include_granted_scopes",

@@ -66,8 +66,9 @@ OFL 1.1 lets the fonts be bundled and sold with software, provided the copyright
 cargo license --tsv > docs/legal/dependency-licenses.tsv
 ```
 
-Re-run at each release and before any commercial-license grant. `cargo deny` is
-configured for CI enforcement of the allowed-license set.
+From 4.0.0 on, the inventory is regenerated at each release, and before any
+commercial-license grant, and checked by hand against the allowed license
+families in the table above. No CI job enforces that list.
 
 ## Standing
 

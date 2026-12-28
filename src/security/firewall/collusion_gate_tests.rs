@@ -649,7 +649,7 @@ fn allowed_flows_are_checked_at_load() {
     load(off).expect("action off loads whatever the rest holds");
 }
 
-/// The metric: every reported relay increments
+/// The metric: every reported relay adds exactly one to
 /// `mcp_gateway_collusion_relay_total` under its action label.
 #[cfg(feature = "metrics")]
 #[test]
@@ -659,12 +659,16 @@ fn a_reported_relay_increments_the_metric() {
         (CollusionAction::Block, "block"),
     ] {
         let (fw, _dir) = observing(|c| c.action = action);
+        let fw = fw.keeping_every_kgram();
         delivered(&fw, "alice");
-        let series =
-            format!("mcp_gateway_collusion_relay_total{{action=\"{label}\",reason=\"relay\"}}");
-        let before = rendered_count(&series);
-        let _ = egress(&fw, RelayCaller::Keyed("bob"));
-        assert!(rendered_count(&series) > before, "{label}: not counted");
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let _ = telemetry_metrics::with_local_recorder(&recorder, || {
+            egress(&fw, RelayCaller::Keyed("bob"))
+        });
+        let rendered = recorder.handle().render();
+        let once =
+            format!("mcp_gateway_collusion_relay_total{{action=\"{label}\",reason=\"relay\"}} 1");
+        assert!(rendered.lines().any(|line| line == once), "{rendered}");
     }
 }
 

@@ -6,6 +6,10 @@
     reason = "test code: random fixtures and throwaway keys, never shipped"
 )]
 
+#[path = "common/gateway_bin.rs"]
+mod gateway_bin;
+
+use mcp_gateway::mtls::cert_manager::CertUse;
 use mcp_gateway::mtls::{CaParams, CertGenerator, GeneratedCert, LeafCertParams};
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyIdMethod, KeyPair,
@@ -74,6 +78,11 @@ fn check_leaf(ca: &GeneratedCert, server: bool) {
     let expected_id = issuer_key_id(ca);
     assert!(!expected_id.is_empty());
     let params = LeafCertParams {
+        cert_use: if server {
+            CertUse::Server
+        } else {
+            CertUse::Client
+        },
         cn: if server {
             "localhost"
         } else {
@@ -158,6 +167,43 @@ fn generated_ca_has_critical_certificate_and_crl_signing_usage() {
     });
 }
 
+/// `tls init-ca` with no options makes the certificate its help describes:
+/// self-issued under the default name, ending the default 3650 days from now.
+#[test]
+fn init_ca_defaults_give_the_documented_name_and_validity() {
+    const VALID_FOR: i64 = 3650 * DAY;
+    const DAY: i64 = 86_400;
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("tls");
+    let now = || x509_parser::time::ASN1Time::now().timestamp();
+    let before = now();
+    let ran = gateway_bin::command(dir.path(), gateway_bin::Inherit::Nothing)
+        .args(["tls", "init-ca", "--output"])
+        .arg(&out)
+        .output()
+        .expect("run mcp-gateway");
+    let after = now();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+
+    let pem = std::fs::read_to_string(out.join("ca.crt")).expect("the CA certificate");
+    inspect(&pem, |cert| {
+        assert_eq!(cert.subject().to_string(), "CN=MCP Gateway Root CA");
+        assert_eq!(cert.issuer().to_string(), cert.subject().to_string());
+        assert!(cert.validity().is_valid(), "usable at once");
+        // The end is a date, so it lies less than a day before the exact
+        // second; a whole day before it is one day too few.
+        let end = cert.validity().not_after.timestamp();
+        assert!(
+            (before + VALID_FOR - DAY + 1..=after + VALID_FOR).contains(&end),
+            "ends at {end}, made between {before} and {after}"
+        );
+    });
+}
+
 #[test]
 fn generated_ca_server_leaf_has_issuer_bound_noncritical_aki() {
     check_leaf(&generated_ca(), true);
@@ -182,6 +228,7 @@ fn external_ca_client_leaf_reuses_prespecified_issuer_ski() {
 fn issued_sans(san_dns: &[&str]) -> Vec<String> {
     let ca = generated_ca();
     let params = LeafCertParams {
+        cert_use: CertUse::Server,
         cn: "gateway",
         ou: None,
         san_dns: san_dns.iter().map(ToString::to_string).collect(),

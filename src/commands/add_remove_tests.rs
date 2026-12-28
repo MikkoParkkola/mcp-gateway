@@ -208,6 +208,31 @@ async fn add_then_remove_round_trip() {
     );
 }
 
+/// The switches in a list entry's command reach the file: without this one
+/// the postgres server runs any SQL its database account may run.
+#[tokio::test]
+async fn add_postgres_writes_its_restricted_mode_into_the_config() {
+    let (_dir, path) = temp_config();
+    let code = run_add_command(
+        "postgres",
+        None,
+        None,
+        None,
+        AddValues::default(),
+        applied(&path),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS);
+
+    let config = Config::load_literal(Some(&path)).expect("loads");
+    match &config.backends["postgres"].transport {
+        TransportConfig::Stdio { command, .. } => {
+            assert!(command.ends_with(" --access-mode=restricted"), "{command}");
+        }
+        other => panic!("expected stdio, got {other:?}"),
+    }
+}
+
 /// CLIADD.1/.4 (A1): a credential-named `-e` literal goes to the secret
 /// store; gateway.yaml holds only its reference. The files store is
 /// pinned so no test reaches an OS keychain.

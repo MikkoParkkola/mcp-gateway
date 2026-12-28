@@ -17,7 +17,9 @@ import unittest
 ENTRYPOINT = pathlib.Path(__file__).parents[2] / "docker" / "entrypoint-full.sh"
 
 SHIMS = {
-    "id": 'echo 0\n',
+    "id": 'echo "${FAKE_UID:-0}"\n',
+    # What a start without root execs directly.
+    "mcp-gateway": 'echo "mcp-gateway $*" >> "$LOG"\n',
     # Record the ceiling it was given, then run the command it bounds.
     "timeout": 'echo "timeout $3" >> "$LOG"\nshift 3\nexec "$@"\n',
     "apt-get": 'echo "apt-get $*" >> "$LOG"\n'
@@ -168,6 +170,23 @@ class RootStart(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertNotIn("apt-get", log, "a blank list ran apt")
         self.assertIn("setpriv", log)
+
+    def test_without_root_the_packages_are_named_as_not_installed(self):
+        run, log = self.run_entrypoint(FAKE_UID="10001", EXTRA_APT_PACKAGES="iproute2")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("EXTRA_APT_PACKAGES not installed", run.stderr)
+        self.assertIn("needs root", run.stderr)
+        self.assertNotIn("iproute2", run.stderr, "the list itself is printed")
+        self.assertNotIn("apt-get", log)
+        self.assertIn("mcp-gateway --config /config.yaml", log, "the start did not go on")
+
+    def test_without_root_an_undeclared_or_blank_list_is_not_mentioned(self):
+        for env in ({}, {"EXTRA_APT_PACKAGES": "  "}):
+            with self.subTest(env=env):
+                run, log = self.run_entrypoint(FAKE_UID="10001", **env)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertNotIn("EXTRA_APT_PACKAGES", run.stderr)
+                self.assertIn("mcp-gateway --config /config.yaml", log)
 
     def test_the_gateway_runs_as_the_image_identity(self):
         run, log = self.run_entrypoint()

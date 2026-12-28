@@ -95,3 +95,6 @@ async fn the_initialize_count_does_not_include_a_capability_whose_key_is_missing
         meta.admitted_counts(InvokeScope::allow_all(CallerStanding::Admin), None);
     assert_eq!(total, ToolTotal::Exact(1));
 }
+
+#[path = "search_token_read_tests.rs"]
+mod token_reads;

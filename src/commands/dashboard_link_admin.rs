@@ -525,7 +525,6 @@ async fn send_admin_request(
         .map_err(|error| not_built(&error))?
         .connect_timeout(options.connect_timeout)
         .no_proxy()
-        .retry(reqwest::retry::never())
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|error| not_built(&error))?;

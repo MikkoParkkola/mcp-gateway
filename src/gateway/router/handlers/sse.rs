@@ -134,7 +134,9 @@ fn open_stream_session(
             .resume_session_id_scoped(existing, owner, credential)
             .map(|resumed| (resumed, None))
             .ok_or_else(|| {
-                Box::new(crate::gateway::router::hardened_elicitation::refusal().into_response())
+                Box::new(
+                    crate::gateway::router::hardened_elicitation::refusal(existing).into_response(),
+                )
             });
     }
     match state.multiplexer.open_request_session_scoped(
