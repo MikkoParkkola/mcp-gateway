@@ -14,7 +14,8 @@ use super::checks::is_known_placeholder;
 use crate::capability::{CapabilityDefinition, ProviderConfig, RestConfig};
 use crate::validator::schema_helpers;
 
-/// CAP-013: every declared input is sent, or chooses what is sent.
+/// CAP-013: every declared input is sent, or chooses what is sent, unless
+/// there is [`nothing_to_lose`].
 /// CAP-006, for a REST body: each placeholder names an input.
 /// CAP-014: an answer asked for as plain text is read as text.
 pub(super) fn check_input_use(cap: &CapabilityDefinition, issues: &mut Vec<Issue>) {
@@ -36,7 +37,10 @@ pub(super) fn check_input_use(cap: &CapabilityDefinition, issues: &mut Vec<Issue
             serde_json::to_value(config)
         };
         collect_used(&config.unwrap_or_default(), &mut used);
-        let mut unsent: Vec<_> = inputs.difference(&used).collect();
+        let mut unsent: Vec<_> = inputs
+            .difference(&used)
+            .filter(|input| !nothing_to_lose(&cap.schema.input["properties"][input.as_str()]))
+            .collect();
         unsent.sort();
         for input in unsent {
             issues.push(
@@ -51,6 +55,14 @@ pub(super) fn check_input_use(cap: &CapabilityDefinition, issues: &mut Vec<Issue
             );
         }
     }
+}
+
+/// Whether leaving this input out of the request loses nothing the caller
+/// chose: the schema marks it `deprecated` (kept so that old calls still
+/// pass), or allows one value only.
+fn nothing_to_lose(property: &Value) -> bool {
+    property["deprecated"] == Value::Bool(true)
+        || property["enum"].as_array().is_some_and(|v| v.len() == 1)
 }
 
 /// GraphQL and JSON-RPC send all inputs, and so does a REST request with a
