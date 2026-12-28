@@ -515,22 +515,30 @@ fn context_space_figures_follow_the_claims_file_and_name_their_kind() {
             space.share(served),
         );
         assert!(
-            first_section.contains(&row),
+            first_section.lines().any(|line| line == row),
             "context table should contain the derived row {row}"
         );
-        let cells = format!(
-            "| ~{} tokens (modelled) | ~{gateway} tokens (measured) |",
+        let row = format!(
+            "| **Context used, {} tools connected** | ~{} tokens (modelled) | ~{gateway} tokens (measured size) |",
+            grouped(tools),
             grouped(direct)
         );
         assert!(
-            readme.contains(&cells),
-            "README comparison should contain the derived cells {cells}"
+            readme.lines().any(|line| line == row),
+            "README comparison should contain the derived row {row}"
         );
     }
+    let model = &claims.readme_token_savings;
+    let tokens = space.gateway_list_bytes.div_ceil(space.bytes_per_token);
+    assert_eq!(
+        tokens.div_ceil(model.gateway_tools),
+        model.gateway_tokens_per_tool,
+        "the modelled tokens per gateway tool come from the measured list"
+    );
     let bytes = format!("{} bytes", grouped(space.gateway_list_bytes));
     for told in [
         "loads every definition (modelled)",
-        "through the gateway (measured)",
+        "through the gateway (measured size, 4 bytes per token)",
         "an assumption whose source is in the claims file",
         "cargo test --test context_space",
         bytes.as_str(),
@@ -540,10 +548,17 @@ fn context_space_figures_follow_the_claims_file_and_name_their_kind() {
             "benchmark docs should say {told:?}"
         );
     }
-    for page in ["llms.txt", "docs/index.html"] {
-        assert!(
-            read_repo_file(page).contains(&format!("~{gateway} tokens")),
-            "{page} should carry the measured size"
+    // Every printed copy is counted, so one that is changed alone is found.
+    for (page, copies) in [
+        ("README.md", 6),
+        ("docs/BENCHMARKS.md", 1),
+        ("docs/index.html", 2),
+        ("llms.txt", 1),
+    ] {
+        assert_eq!(
+            read_repo_file(page).matches(&format!("~{gateway}")).count(),
+            copies,
+            "{page} should print ~{gateway} {copies} time(s)"
         );
     }
 }
@@ -567,7 +582,10 @@ fn benchmark_docs_label_the_first_request_model() {
         "benchmark docs should derive the rounded schema reduction from public_claims.json"
     );
     assert!(
-        benchmarks.contains(&format!("**${:.0} per 1K requests**", savings_usd.round())),
+        benchmarks.contains(&format!(
+            "**${:.0} in modelled savings per 1,000 requests** at the stated input price",
+            savings_usd.round()
+        )),
         "benchmark docs should derive the modeled request-cost delta from public_claims.json"
     );
     assert!(

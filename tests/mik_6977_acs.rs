@@ -90,6 +90,27 @@ fn mik6977_claim_4_the_extra_turn_is_disclosed_in_one_closing_footnote() {
         "benchmarks/results/mik-6977-live-agent-2026-09-04.json",
     ))
     .expect("valid live benchmark JSON");
+    let trials = artifact["trials"].as_array().expect("trial rows");
+    let field = |trial: &serde_json::Value, name: &str| trial[name].as_u64().expect("a count");
+    let mut pairs = 0;
+    for direct in trials.iter().filter(|trial| trial["mode"] == "direct") {
+        let searched: Vec<_> = trials
+            .iter()
+            .filter(|trial| {
+                trial["mode"] == "meta"
+                    && trial["n_tools"] == direct["n_tools"]
+                    && trial["trial"] == direct["trial"]
+            })
+            .collect();
+        assert_eq!(searched.len(), 1, "each direct run has one matching run");
+        assert!(field(searched[0], "input_tokens") > field(direct, "input_tokens"));
+        assert_eq!(
+            field(searched[0], "extra_turns"),
+            field(direct, "extra_turns") + 1
+        );
+        pairs += 1;
+    }
+    assert_eq!(pairs, 8, "the footnote says eight matched pairs");
     let extra: Vec<f64> = artifact["summary"]
         .as_array()
         .expect("summary rows")
@@ -109,7 +130,7 @@ fn mik6977_claim_4_the_extra_turn_is_disclosed_in_one_closing_footnote() {
         "one more turn",
         "the gateway not running",
         "nothing about context space",
-        "nobody has measured whole sessions",
+        "This test covered one short lookup",
         "only the first 32",
         "(../benchmarks/results/mik-6977-live-agent-2026-09-04.json)",
     ] {

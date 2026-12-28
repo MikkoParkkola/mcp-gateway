@@ -69,7 +69,7 @@
     <h2>Context cost on a 100-tool stack</h2>
     <div class="dim">
       <div class="bar"><span class="fill" style="width:{{BAR}}%"></span></div>
-      <p><strong>~{{TOKENS}} tokens</strong> of tool definitions per request through the gateway (measured), against <strong>~15,000</strong> when every tool is loaded directly (modelled).</p>
+      <p><strong>~{{TOKENS}} tokens</strong> of tool definitions per request through the gateway (measured size), against <strong>~15,000</strong> for a client that loads every definition (modelled).</p>
     </div>
     <p class="note">With 10,000 tools connected the gateway's side stays the same size; loaded directly they would take 1,500,000 tokens. The model counts 150 tokens per tool; a client that loads definitions on demand uses less. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/main/docs/BENCHMARKS.md">Method</a></p>
   </section>
@@ -101,7 +101,7 @@
       <table>
         <thead><tr><td></td><th scope="col">Every server loaded directly</th><th scope="col">Through the gateway</th></tr></thead>
         <tbody>
-          <tr><th scope="row">Tool definitions per request, 100 tools</th><td>~15,000 tokens (modelled)</td><td>~{{TOKENS}} tokens (measured)</td></tr>
+          <tr><th scope="row">Tool definitions per request, 100 tools</th><td>~15,000 tokens for a client that loads every definition (modelled)</td><td>~{{TOKENS}} tokens (measured size)</td></tr>
           <tr><th scope="row">Calling a tool</th><td>The model calls it at once</td><td>The model searches first, then calls</td></tr>
           <tr><th scope="row">Adding a server</th><td>In each client</td><td>Once, in the gateway</td></tr>
           <tr><th scope="row">Adding a REST API</th><td>Needs an MCP server</td><td>A YAML file or an OpenAPI import</td></tr>
