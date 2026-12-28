@@ -25,6 +25,10 @@ jobs:
         if: always()
         run: bash throwaway/probe.sh x86_64
 
+      - name: The runner's own login keychain
+        if: always()
+        run: bash throwaway/login.sh
+
       - name: How the published programs are signed
         if: always()
         env:

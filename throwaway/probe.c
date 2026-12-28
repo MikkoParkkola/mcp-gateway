@@ -29,10 +29,23 @@ static CFMutableDictionaryRef dict(const char *name) {
 
 static CFMutableDictionaryRef query(SecKeychainRef kc, const char *name) {
     CFMutableDictionaryRef q = dict(name);
-    const void *list[] = {kc};
-    CFDictionarySetValue(q, kSecMatchSearchList,
-                         CFArrayCreate(NULL, list, 1, &kCFTypeArrayCallBacks));
+    if (kc) {
+        const void *list[] = {kc};
+        CFDictionarySetValue(q, kSecMatchSearchList,
+                             CFArrayCreate(NULL, list, 1, &kCFTypeArrayCallBacks));
+    }
     return q;
+}
+
+// Attributes only: asks for no secret data.
+static OSStatus exists(SecKeychainRef kc, const char *name) {
+    CFMutableDictionaryRef q = query(kc, name);
+    CFDictionarySetValue(q, kSecReturnAttributes, kCFBooleanTrue);
+    CFDictionarySetValue(q, kSecMatchLimit, kSecMatchLimitOne);
+    CFTypeRef found = NULL;
+    OSStatus s = SecItemCopyMatching(q, &found);
+    if (!s) printf("%s; ", found ? "found" : "NOTHING RETURNED");
+    return s;
 }
 
 static CFDataRef data(const char *s) {
@@ -62,7 +75,7 @@ static OSStatus add(SecKeychainRef kc, const char *name, int any) {
     CFMutableDictionaryRef a = dict(name);
     CFDictionarySetValue(a, kSecAttrLabel, str(name));
     CFDictionarySetValue(a, kSecValueData, data(VALUE));
-    CFDictionarySetValue(a, kSecUseKeychain, kc);
+    if (kc) CFDictionarySetValue(a, kSecUseKeychain, kc);
     if (any) {
         SecAccessRef access = NULL;
         OSStatus s = any_application(str(name), &access, any == 2);
@@ -111,12 +124,14 @@ int main(int argc, char **argv) {
     const char *what = argv[2], *name = argv[3];
     SecKeychainRef kc = NULL;
     OSStatus s = SecKeychainSetUserInteractionAllowed(false);
-    if (!s) s = SecKeychainOpen(argv[1], &kc);
+    // "-" is the default keychain, as the gateway uses it.
+    if (!s && strcmp(argv[1], "-")) s = SecKeychainOpen(argv[1], &kc);
     if (s) { printf("SETUP FAILED %d\n", (int)s); return 65; }
     if (!strcmp(what, "write")) s = add(kc, name, 0);
     else if (!strcmp(what, "write-any")) s = add(kc, name, 1);
     else if (!strcmp(what, "write-open")) s = add(kc, name, 2);
     else if (!strcmp(what, "read")) s = find(kc, name, NULL, 1);
+    else if (!strcmp(what, "exists")) s = exists(kc, name);
     else if (!strcmp(what, "access")) s = show_access(kc, name);
     else if (!strcmp(what, "delete")) s = SecItemDelete(query(kc, name));
     else if (!strcmp(what, "update")) {
