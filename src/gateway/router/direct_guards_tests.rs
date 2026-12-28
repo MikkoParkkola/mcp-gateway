@@ -106,8 +106,8 @@ async fn t9_a_refused_call_attempts_no_reservation() {
     }
 }
 
-/// A budget enforcer charging 1.0 per `read`, with `k-budget` capped at
-/// `limit` per day. The default alert rules notify at 80 % and block once the
+/// A budget enforcer charging 1.0 per `read` (and per `send_message`, the A2A
+/// agent's tool), with `k-budget` capped at `limit` per day. The default alert rules notify at 80 % and block once the
 /// projected spend reaches 100 %.
 #[cfg(feature = "cost-governance")]
 fn budget(
@@ -122,6 +122,7 @@ fn budget(
         ..Default::default()
     };
     cfg.tool_costs.insert("read".to_string(), 1.0);
+    cfg.tool_costs.insert("send_message".to_string(), 1.0);
     cfg.budgets.per_key.insert("k-budget".to_string(), limit);
     let registry = std::sync::Arc::new(crate::cost_accounting::registry::CostRegistry::new(&cfg));
     let enforcer = std::sync::Arc::new(crate::cost_accounting::enforcer::BudgetEnforcer::new(
@@ -132,7 +133,7 @@ fn budget(
 }
 
 #[cfg(feature = "cost-governance")]
-fn key_spend(fx: &super::direct_guards_fixture::Fx) -> f64 {
+pub(super) fn key_spend(fx: &super::direct_guards_fixture::Fx) -> f64 {
     let enforcer = fx.state.meta_mcp.budget_enforcer.as_ref().expect("armed");
     enforcer
         .snapshot()
@@ -143,7 +144,7 @@ fn key_spend(fx: &super::direct_guards_fixture::Fx) -> f64 {
 }
 
 #[cfg(feature = "cost-governance")]
-async fn budget_fixture(answer: Answer, limit: f64) -> super::direct_guards_fixture::Fx {
+pub(super) async fn budget_fixture(answer: Answer, limit: f64) -> super::direct_guards_fixture::Fx {
     let (enforcer, registry) = budget(limit);
     fixture_built(answer, move |meta| {
         meta.with_cost_governance(enforcer, registry)

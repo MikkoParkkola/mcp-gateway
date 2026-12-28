@@ -528,6 +528,33 @@ async fn a_blank_subject_is_refused_as_a_missing_claim() {
     );
 }
 
+/// An ID token right in everything but `aud` is refused with 401 over HTTP
+/// and buys no gateway token, whether `aud` is a string or a list. The same
+/// token naming this gateway is exchanged. Mutant: the audience not checked.
+#[tokio::test]
+async fn an_id_token_for_another_audience_is_refused_with_401() {
+    let rules = rule(&format!("{{ issuer: \"{ISS_A}\" }}"));
+    let h = Harness::start(&config_yaml("[]", &policies(&rules))).await;
+    for aud in [json!("another-app"), json!(["another-app", "a-third-app"])] {
+        let token = h.mint(ISS_A, "alice", &json!({ "aud": aud }));
+        let (status, body) = h.exchange(&token).await;
+        assert_eq!(status, 401, "{aud}: {body}");
+        assert_eq!(body["error"], "invalid_token", "{aud}: {body}");
+        assert!(body.get("access_token").is_none(), "{aud}: {body}");
+        assert_eq!(
+            h.ks.store.count_for_subject(ISS_A, "alice").await,
+            0,
+            "{aud}: nothing stored"
+        );
+    }
+    for aud in [json!(AUD), json!(["another-app", AUD])] {
+        let token = h.mint(ISS_A, "alice", &json!({ "aud": aud }));
+        let (status, body) = h.exchange(&token).await;
+        assert_eq!(status, 200, "{aud}: {body}");
+        assert!(body["access_token"].is_string(), "{aud}: {body}");
+    }
+}
+
 /// MIK-8286 code review: an empty `sub` is refused as nameless even when a
 /// later check (here the domain allowlist) would also refuse it, so the
 /// public path refuses it with 401 instead of treating the token as "not

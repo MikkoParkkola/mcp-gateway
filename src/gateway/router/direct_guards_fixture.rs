@@ -552,7 +552,11 @@ async fn fixture_inner(
             collusion: if RELAY.with(std::cell::Cell::get) {
                 crate::security::firewall::CollusionConfig {
                     action: crate::security::firewall::CollusionAction::Block,
-                    sources: vec!["alpha:read".into(), "alpha:resources/read".into()],
+                    sources: vec![
+                        "alpha:read".into(),
+                        "alpha:resources/read".into(),
+                        "alpha-a2a:send_message".into(),
+                    ],
                     ..crate::security::firewall::CollusionConfig::default()
                 }
             } else {
