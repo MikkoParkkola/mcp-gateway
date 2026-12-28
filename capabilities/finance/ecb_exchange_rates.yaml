@@ -1,6 +1,6 @@
 fulcrum: "1.0"
 name: ecb_exchange_rates
-description: Get official ECB foreign exchange rates. Free API from European Central Bank with no key required. Daily reference rates against EUR.
+description: Get official ECB foreign exchange rates. Free API from European Central Bank with no key required. Daily reference rates against EUR, answered as CSV.
 
 schema:
   input:
