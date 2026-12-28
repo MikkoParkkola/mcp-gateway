@@ -1,0 +1,48 @@
+# Throwaway: start two local tools the way their tool files do. Never merged.
+name: Check local tools
+on:
+  push:
+    branches: [throwaway/check-local-tools]
+permissions:
+  contents: read
+jobs:
+  skill-scanner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -m venv "$RUNNER_TEMP/venv"
+      - run: '"$RUNNER_TEMP/venv/bin/pip" install --only-binary :all: cisco-ai-skill-scanner==2.3.4'
+      - name: A harmless skill to scan
+        run: |
+          mkdir -p "$RUNNER_TEMP/skill"
+          printf -- '---\nname: greet\ndescription: Says hello.\n---\nSay hello.\n' > "$RUNNER_TEMP/skill/SKILL.md"
+      - name: The command of the tool file
+        run: |
+          "$RUNNER_TEMP/venv/bin/skill-scanner" scan --format=json -- "$RUNNER_TEMP/skill" | tee "$RUNNER_TEMP/answer.json"
+          python3 -m json.tool "$RUNNER_TEMP/answer.json" > /dev/null
+  pyghidra:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GHIDRA_ZIP: ghidra_12.2_PUBLIC_20261016.zip
+      GHIDRA_SHA256: 2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Official Ghidra release, checked
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/$GHIDRA_ZIP" "https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/$GHIDRA_ZIP"
+          echo "$GHIDRA_SHA256  $RUNNER_TEMP/$GHIDRA_ZIP" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/$GHIDRA_ZIP" -d "$RUNNER_TEMP"
+      - run: python3 -m venv "$RUNNER_TEMP/venv"
+      - run: '"$RUNNER_TEMP/venv/bin/pip" install pyghidra-mcp==0.3.0 pyyaml==6.0.3'
+      - name: Start it as the tool file does; compare tool names and inputs
+        run: |
+          export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export GHIDRA_INSTALL_DIR="$RUNNER_TEMP/ghidra_12.2_PUBLIC"
+          python3 gap_mcp.py capabilities/security/pyghidra_reverse.yaml
