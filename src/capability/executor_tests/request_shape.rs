@@ -105,6 +105,16 @@ async fn the_json_rpc_example_stops_until_its_address_is_filled_in() {
     }
 }
 
+/// The caller gets the bare `result`, so that is what the example describes.
+#[tokio::test]
+async fn the_json_rpc_example_answers_as_it_describes() {
+    let example = shipped("examples/jsonrpc_eth_block_number.yaml");
+    assert_eq!(example.schema.output["type"], "string");
+    let reply = || async { Json(json!({ "jsonrpc": "2.0", "id": "1", "result": "0x4b7" })) };
+    let router = Router::new().route("/", post(reply));
+    assert_eq!(answer(example, json!({}), router).await, json!("0x4b7"));
+}
+
 /// The Archive documents `POST /save` with the address in a form field.
 #[tokio::test]
 async fn wayback_save_sends_the_address_as_a_form_field() {
@@ -114,7 +124,8 @@ async fn wayback_save_sends_the_address_as_a_form_field() {
     // The answer the Archive documents.
     let example = json!({ "url": page, "job_id": "ac58789b-f3ca-48d0-9ea6-1d1225e98695" });
     let reply = example.clone();
-    let save = move |body: String| async move {
+    let save = move |headers: axum::http::HeaderMap, body: String| async move {
+        assert_eq!(headers["content-type"], "application/x-www-form-urlencoded");
         let fields: Vec<(String, String)> = url::form_urlencoded::parse(body.as_bytes())
             .into_owned()
             .collect();

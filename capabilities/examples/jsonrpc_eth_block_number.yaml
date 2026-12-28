@@ -24,11 +24,8 @@ schema:
     type: object
     properties: {}
   output:
-    type: object
-    properties:
-      result:
-        type: string
-        description: Hex-encoded block number
+    type: string
+    description: The block number in hex, such as 0x4b7
 
 providers:
   primary:
