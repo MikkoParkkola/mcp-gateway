@@ -47,7 +47,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "brave-search",
         description: "Web, news, image and local search using the Brave Search API",
-        command: "npx -y @brave/brave-search-mcp-server@2.1.4",
+        command: "npx -y @brave/brave-search-mcp-server@2.2.0",
         required_env: &["BRAVE_API_KEY"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -60,7 +60,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "exa",
         description: "Neural web search and content crawling via Exa AI",
-        command: "npx -y exa-mcp-server@3.4.1",
+        command: "npx -y exa-mcp-server@3.7.0",
         required_env: &["EXA_API_KEY"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -73,7 +73,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "perplexity",
         description: "AI-powered research search via Perplexity API",
-        command: "npx -y @perplexity-ai/mcp-server@1.3.0",
+        command: "npx -y @perplexity-ai/mcp-server@1.5.0",
         required_env: &["PERPLEXITY_API_KEY"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -103,7 +103,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "postgres",
         description: "Query, explain and tune PostgreSQL databases",
-        command: "uvx postgres-mcp@0.3.0",
+        command: "uvx postgres-mcp@0.4.0 --access-mode=restricted",
         required_env: &["DATABASE_URI"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -132,7 +132,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "redis",
-        description: "Interact with Redis key-value stores",
+        description: "Read and write Redis key-value stores (can change and delete data; for read-only access, give it a Redis user limited to reads)",
         command: "uvx redis-mcp-server@0.5.1",
         required_env: &[],
         optional_env: &["REDIS_HOST", "REDIS_PORT", "REDIS_PWD", "REDIS_DB"],
@@ -233,7 +233,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "aws",
         description: "AWS resource management through the AWS CLI command surface",
-        command: "uvx awslabs.aws-api-mcp-server@1.5.6",
+        command: "uvx awslabs.aws-api-mcp-server@1.6.2",
         required_env: &[],
         optional_env: &["AWS_PROFILE", "AWS_REGION"],
         transport: CatalogTransport::Stdio,
@@ -353,7 +353,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "playwright",
         description: "Browser automation via Playwright: navigate, click, fill, and snapshot pages",
-        command: "npx -y @playwright/mcp@0.0.83 --headless --isolated",
+        command: "npx -y @playwright/mcp@0.0.88 --headless --isolated",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -385,7 +385,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "airtable",
         description: "Query and update Airtable bases and tables (community server)",
-        command: "npx -y airtable-mcp-server@1.14.0",
+        command: "npx -y airtable-mcp-server@2.0.0",
         required_env: &["AIRTABLE_API_KEY"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -419,7 +419,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "pinecone",
         description: "Pinecone vector database: indexes, search, and documentation",
-        command: "npx -y @pinecone-database/mcp@0.3.0",
+        command: "npx -y @pinecone-database/mcp@0.4.0",
         required_env: &["PINECONE_API_KEY"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -431,8 +431,8 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "qdrant",
-        description: "Qdrant vector search engine: store and find memories",
-        command: "uvx mcp-server-qdrant@0.8.1",
+        description: "Qdrant vector search engine: store and find memories (can write to the collection)",
+        command: "uvx mcp-server-qdrant@0.9.0",
         required_env: &["QDRANT_URL", "COLLECTION_NAME"],
         optional_env: &["QDRANT_API_KEY"],
         transport: CatalogTransport::Stdio,
@@ -478,7 +478,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "chrome-devtools",
         description: "Drive and debug Chrome through DevTools: navigate, inspect, trace performance",
-        command: "npx -y chrome-devtools-mcp@1.10.1 --headless --isolated --no-usage-statistics --no-performance-crux",
+        command: "npx -y chrome-devtools-mcp@1.17.0 --headless --isolated --no-usage-statistics --no-performance-crux",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -495,7 +495,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "grafana",
         description: "Grafana dashboards, Prometheus and Loki queries, alerts, and incidents (read-only)",
-        command: "uvx mcp-grafana@2.0.0 --disable-write",
+        command: "uvx mcp-grafana@2.10.0 --disable-write",
         required_env: &["GRAFANA_URL", "GRAFANA_SERVICE_ACCOUNT_TOKEN"],
         optional_env: &["GRAFANA_ORG_ID"],
         transport: CatalogTransport::Stdio,
@@ -508,7 +508,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "mongodb",
         description: "Query MongoDB databases and Atlas clusters (read-only; uses only the configured connection string)",
-        command: "npx -y mongodb-mcp-server@3.0.5 --readOnly --disabledTools connect",
+        command: "npx -y mongodb-mcp-server@3.6.0 --readOnly --disabledTools connect",
         required_env: &["MDB_MCP_CONNECTION_STRING"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -523,7 +523,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "supabase",
         description: "Supabase projects, databases, and edge functions (read-only; personal access token)",
-        command: "npx -y @supabase/mcp-server-supabase@0.13.0 --read-only",
+        command: "npx -y @supabase/mcp-server-supabase@0.23.0 --read-only",
         required_env: &["SUPABASE_ACCESS_TOKEN"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
