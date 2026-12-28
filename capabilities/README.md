@@ -1,20 +1,14 @@
 # MCP Gateway Built-in Capabilities
 
-mcp-gateway currently ships **129 built-in capabilities** (marketed publicly as **120+**): the tracked YAML inventory under `capabilities/` excluding `examples/` (130 files) minus the held capability below. Only capabilities that run are counted.
+mcp-gateway currently ships **129 built-in capabilities** (marketed publicly as **120+**): the tracked YAML inventory under `capabilities/` excluding `examples/` (129 files). Only capabilities that run are counted.
 
 ## Held
 
-This ships, loads and is listed, but refuses to run, so it is not counted:
-
-| Held | Why |
-|------|-----|
-| `trawl_extract` | The tool cannot refuse private addresses at connect time, so the gateway cannot confine its network access (MIK-7788). |
-
-Held operation of a counted capability: `cisco_scanner` `scan_mcp_server` is not offered, for the same network-access reason (MIK-7788); its skill scan runs.
+No capability is held. One operation of a counted capability is: `cisco_scanner` `scan_mcp_server` is not offered, because the gateway cannot confine its network access (MIK-7788); its skill scan runs.
 
 ## Categories
 
-Counted as raw inventory: all 130 files, the held entries included.
+Counted as raw inventory: all 129 files, the held entries included.
 
 | Category | Count |
 |----------|-------|
@@ -31,7 +25,7 @@ Counted as raw inventory: all 130 files, the held entries included.
 | **observability/** | 2 |
 | **media/** | 8 |
 | **productivity/** | 26 |
-| **search/** | 7 |
+| **search/** | 6 |
 | **security/** | 2 |
 | **utility/** | 3 |
 | **verification/** | 1 |

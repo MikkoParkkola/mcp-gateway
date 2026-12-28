@@ -105,7 +105,7 @@ struct Report {
 /// Tools that no longer ship but that the frozen corpus still asks for. Their
 /// published text stays in the pool, because this test measures the search and
 /// not the shipped list (FREEZE.md section 3, 2026-12-28).
-const REMOVED_TOOLS: [&str; 12] = [
+const REMOVED_TOOLS: [&str; 13] = [
     "agent_search",
     "audio_tts",
     "bus_announce",
@@ -116,6 +116,7 @@ const REMOVED_TOOLS: [&str; 12] = [
     "gmail_send_email",
     "number_facts",
     "random_quote",
+    "trawl_extract",
     "youtube_history",
     "youtube_subscription_videos",
 ];
