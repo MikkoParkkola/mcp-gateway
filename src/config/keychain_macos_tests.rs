@@ -99,6 +99,136 @@ fn prompts_stay_off_after_every_backend_is_dropped() {
     );
 }
 
+/// What [`update_child`] does, `write` or `read`, and the keychain it uses.
+const UPDATE_ROLE: &str = "MCP_GW_TEST_KEYCHAIN_UPDATE_ROLE";
+const UPDATE_KEYCHAIN: &str = "MCP_GW_TEST_KEYCHAIN_UPDATE_PATH";
+/// Stands before a child's answer in its output.
+const UPDATE_ANSWER: &str = "keychain update child: ";
+const UPDATE_OK: &str = "ok";
+
+/// One program of [`an_updated_program_reads_the_entry_the_old_one_wrote`]:
+/// writes or reads the entry through the product code, prompts off.
+#[test]
+#[ignore = "run by an_updated_program_reads_the_entry_the_old_one_wrote, in a child"]
+fn update_child() {
+    use crate::secret_store::SecretStore;
+    const NAME: &str = "mcp-gateway.update.1.00ff";
+    let (Ok(role), Some(path)) = (
+        std::env::var(UPDATE_ROLE),
+        std::env::var_os(UPDATE_KEYCHAIN),
+    ) else {
+        return;
+    };
+    let keychain = SecKeychain::open(path).expect("open the temporary keychain");
+    let store = backend(&keychain, Duration::from_secs(10), Duration::ZERO);
+    assert!(
+        !SecKeychain::user_interaction_allowed().expect("read the prompt flag"),
+        "prompts are on"
+    );
+    let answer = if role == "write" {
+        match store.create(NAME, SENTINEL) {
+            Ok(_) => UPDATE_OK.to_owned(),
+            Err(error) => format!("{error:?}"),
+        }
+    } else {
+        match store.read(NAME) {
+            Ok(value) if value.expose_bytes() == SENTINEL => UPDATE_OK.to_owned(),
+            Ok(_) => "another value".to_owned(),
+            // The product folds exactly this one status into `Locked`.
+            Err(KeychainError::Locked) => "status -25308, a prompt was needed".to_owned(),
+            Err(error) => format!("{error:?}"),
+        }
+    };
+    println!("{UPDATE_ANSWER}{answer}");
+}
+
+/// Runs `command` to its end, and kills it after 60 s: a window on a runner
+/// nobody watches must not hang the suite.
+fn ended(command: &mut std::process::Command) -> std::process::Output {
+    use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start the child");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    // The output is a few lines, so a full pipe cannot hold the child.
+    while child.try_wait().expect("poll the child").is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{command:?} still ran after 60 s; killed");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.wait_with_output().expect("the child's output")
+}
+
+/// The answer of [`update_child`], run by `program` on the keychain at `path`.
+fn update_answer(program: &std::path::Path, role: &str, path: &std::path::Path) -> String {
+    let out = ended(
+        std::process::Command::new(program)
+            .envs(crate::test_home::child_env())
+            .args([
+                "--exact",
+                "config::keychain_macos_tests::update_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(UPDATE_ROLE, role)
+            .env(UPDATE_KEYCHAIN, path),
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let answer = stdout
+        .split_once(UPDATE_ANSWER)
+        .and_then(|(_, rest)| rest.lines().next());
+    match answer {
+        Some(answer) if out.status.success() => answer.to_owned(),
+        _ => panic!(
+            "{role} by {} gave no answer, {}:\n{stdout}\n{}",
+            program.display(),
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    }
+}
+
+/// macOS ties an entry to the program that wrote it. An update is another
+/// program at the same job, and must still read the entry: `init` leaves the
+/// admin token there. A copy signed again, without an identity as our builds
+/// are, stands for the next release. The reads around it show that neither
+/// the keychain, a second process nor the copy's place is the cause.
+#[test]
+fn an_updated_program_reads_the_entry_the_old_one_wrote() {
+    let (dir, _keychain) = temporary_keychain(&[]);
+    let path = dir.path().join("gateway-test.keychain");
+    let this = std::env::current_exe().expect("the running test binary");
+    let same = dir.path().join("same-build");
+    let other = dir.path().join("other-build");
+    std::fs::copy(&this, &same).expect("copy the program");
+    std::fs::copy(&this, &other).expect("copy the program");
+    let signed = ended(
+        std::process::Command::new("/usr/bin/codesign")
+            .args(["-f", "-s", "-", "-i", "other-build"])
+            .arg(&other),
+    );
+    assert!(signed.status.success(), "codesign failed: {signed:?}");
+
+    assert_eq!(update_answer(&this, "write", &path), UPDATE_OK, "write");
+    let before = update_answer(&this, "read", &path);
+    let moved = update_answer(&same, "read", &path);
+    let updated = update_answer(&other, "read", &path);
+    let after = update_answer(&this, "read", &path);
+    let all = format!(
+        "same program: {before}; unchanged copy: {moved}; \
+         copy signed again: {updated}; same program again: {after}"
+    );
+    println!("{all}");
+    assert_eq!([before, after], [UPDATE_OK, UPDATE_OK], "control: {all}");
+    assert_eq!(updated, UPDATE_OK, "an update cannot read the entry: {all}");
+}
+
 #[test]
 fn a_late_answer_times_out_and_leaks_nothing() {
     let (_dir, keychain) = temporary_keychain(&[("gw-late", SENTINEL)]);
