@@ -28,6 +28,43 @@ async fn a_streamed_frame_over_the_cap_ends_the_listen() {
     assert_eq!(note, None);
 }
 
+/// Closing the transport ends its open listen at the peer too: a backend
+/// that holds the stream open reads the end of the connection. The reader of
+/// the notes stays, so only the close can have ended it.
+#[tokio::test]
+async fn closing_the_transport_closes_the_listens_connection() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let url = format!("http://{}/mcp", listener.local_addr().expect("addr"));
+    let backend = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("the listen connects");
+        let mut chunk = [0u8; 4096];
+        assert!(stream.read(&mut chunk).await.expect("the request") > 0);
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n")
+            .await
+            .expect("answer the listen");
+        // Until the gateway's side is gone: its end, or a reset.
+        while stream.read(&mut chunk).await.is_ok_and(|n| n > 0) {}
+    });
+    let transport = transport(&url);
+    let opened = std::sync::Arc::clone(&transport).listen(req()).await;
+    let _notes = opened.expect("opened");
+    assert!(!backend.is_finished(), "premise: the listen is held open");
+
+    let close = crate::transport::Transport::close(&*transport);
+    tokio::time::timeout(crate::test_wait::HANG_BOUND, close)
+        .await
+        .expect("the close returns")
+        .expect("close");
+    tokio::time::timeout(crate::test_wait::HANG_BOUND, backend)
+        .await
+        .expect("the backend sees its connection close")
+        .expect("the backend's own checks");
+}
+
 /// A stream whose body breaks off mid-chunk is a read error: the listen
 /// ends without a note. A complete frame still waiting for its closing blank
 /// line is not delivered either, as it would be at a clean end of the body.
