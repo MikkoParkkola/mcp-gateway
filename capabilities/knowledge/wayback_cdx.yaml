@@ -1,16 +1,14 @@
-sha256: aba01032cf9cdf0863d434ea34aa578f7691aa56890c42d3553170082de37000
+sha256: d656764199fb42ec254504e2f05f2d351332b0238097d63a3c00a999fff1a95c
 fulcrum: "1.0"
 name: wayback_cdx
 description: |
   Query the Internet Archive Wayback Machine CDX index for the full capture
-  history of a URL (or host). Returns one row per snapshot with timestamp,
-  original URL, MIME type, HTTP status code, content digest, and length —
-  the primary tool for "show me every snapshot of X over time" and, with
-  collapse=digest, "has this page actually changed between captures?".
+  history of a URL (or host): every snapshot over time, one row each, with
+  timestamp, original URL, MIME type, HTTP status code, content digest and
+  length. No auth.
 
-  Wraps the public CDX Server API (https://web.archive.org/cdx/search/cdx).
-  No auth. Use matchType=host + collapse=timestamp:8 for a forensic per-day
-  domain timeline; use collapse=digest to detect real content changes
+  Use matchType=host + collapse=timestamp:8 for a per-day domain timeline, and
+  collapse=digest to see whether a page actually changed between captures
   (consecutive identical digests are folded into one row).
 
 schema:

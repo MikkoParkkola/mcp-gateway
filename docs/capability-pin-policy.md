@@ -89,10 +89,10 @@ holds the same list as its single source of truth.
 
 | File | Why |
 |------|-----|
-| `capabilities/examples/github_graphql.yaml` | Copy-and-edit template. Documented as a starting point for a GraphQL capability; edited by the reader on first use. |
+| `capabilities/examples/github_graphql_viewer.yaml` | Copy-and-edit template. Documented as a starting point for a GraphQL capability; edited by the reader on first use. |
 | `capabilities/examples/github_integration.yaml` | Copy-and-edit template for a multi-tool integration. |
 | `capabilities/examples/github_user.yaml` | Copy-and-edit template, the simplest REST example in the docs. |
-| `capabilities/examples/jsonrpc_example.yaml` | Copy-and-edit template for the JSON-RPC provider. |
+| `capabilities/examples/jsonrpc_eth_block_number.yaml` | Copy-and-edit template for the JSON-RPC provider. |
 | `capabilities/examples/linear_integration.yaml` | Copy-and-edit template for the Linear integration. |
 
 These five are outside the shipped inventory by the catalogue's own

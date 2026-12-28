@@ -33,7 +33,7 @@ const TEMPLATE_PREFIX: &str = "capabilities/examples/";
 /// inconvenient". See `docs/capability-pin-policy.md`.
 const PIN_EXCLUSIONS: &[(&str, &str)] = &[
     (
-        "capabilities/examples/github_graphql.yaml",
+        "capabilities/examples/github_graphql_viewer.yaml",
         "copy-and-edit template for the GraphQL provider; edited in place by the reader",
     ),
     (
@@ -45,7 +45,7 @@ const PIN_EXCLUSIONS: &[(&str, &str)] = &[
         "copy-and-edit template; the simplest REST example in the docs",
     ),
     (
-        "capabilities/examples/jsonrpc_example.yaml",
+        "capabilities/examples/jsonrpc_eth_block_number.yaml",
         "copy-and-edit template for the JSON-RPC provider",
     ),
     (

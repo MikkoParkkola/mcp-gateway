@@ -72,7 +72,8 @@ done
 signed+=("${docs[@]}")
 
 for file in "${signed[@]}"; do
-  cosign sign-blob --yes --bundle "$file.sigstore.json" "$file" > /dev/null
+  # Not retried: every signature is one more public log entry.
+  cosign sign-blob --timeout 2m --yes --bundle "$file.sigstore.json" "$file" > /dev/null
 done
 
 # Verified here, before any release exists, by the same script that checks

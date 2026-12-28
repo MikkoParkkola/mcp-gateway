@@ -1,4 +1,4 @@
-sha256: f679f7f17100119dab2151e99f58e2f49c152e4189ce69b30e4e7de9525baa98
+sha256: 0722f2d5adaac3940d340b225a9ec2465c57e3577f00f24acb90381ef531f183
 fulcrum: "1.0"
 name: openpencil_design
 description: >
@@ -36,16 +36,6 @@ schema:
       node_id:
         type: string
         description: Target node ID for operations
-      format:
-        type: string
-        description: Export format
-        enum:
-        - png
-        - jpg
-        - webp
-        - svg
-        - jsx
-        default: png
       scale:
         type: number
         description: Export scale factor

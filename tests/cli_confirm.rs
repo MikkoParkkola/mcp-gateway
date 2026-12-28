@@ -297,7 +297,7 @@ fn t3g_add_force_asks_nothing() {
 /// A shipped capability the validator reports on; rows copy it so `--fix` never touches the tree.
 const CAPABILITY: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/capabilities/automation/agent_search.yaml"
+    "/capabilities/utility/uuid_generate.yaml"
 );
 
 /// A one-operation `OpenAPI` document `import apply` turns into drafts.
@@ -308,7 +308,7 @@ const OPENAPI: &str = r#"{"openapi":"3.0.0","info":{"title":"t","version":"1"},"
 #[test]
 fn t3g_fix_and_force_legs_ask_nothing() {
     let dir = tempfile::tempdir().expect("home");
-    let capability = dir.path().join("agent_search.yaml");
+    let capability = dir.path().join("uuid_generate.yaml");
     std::fs::copy(CAPABILITY, &capability).expect("copy capability");
     let fixed = piped(gateway(
         dir.path(),

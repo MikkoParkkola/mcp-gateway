@@ -580,6 +580,7 @@ jobs:
       - name: Validate supply-chain smoke script
         run: bash -n scripts/dev/helm-supply-chain-smoke.sh
       - name: Sign + verify chart and image by digest, assert SBOM
+        timeout-minutes: 5 # measured: 4 seconds
         run: scripts/dev/helm-supply-chain-smoke.sh
 
   helm-airgap:
@@ -610,6 +611,7 @@ jobs:
       - name: Validate air-gap smoke script
         run: bash -n scripts/dev/helm-airgap-smoke.sh
       - name: Export to bundle, import to isolated registry, verify + install offline
+        timeout-minutes: 5 # measured: 7 seconds
         run: scripts/dev/helm-airgap-smoke.sh
 
   k8s-kind-rollback:
@@ -2312,6 +2314,7 @@ jobs:
       - name: Install syft (SBOM)
         uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
       - name: Build, sign and write the SBOM
+        timeout-minutes: 45 # measured: 26 minutes, nearly all of it the build
         run: |
           set -euo pipefail
           cargo auditable build --release
@@ -2323,6 +2326,7 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           scripts/release/sign-release-assets.sh release "$version" --doc mcp-gateway.1 "$NAME"
       - name: Upload to a draft release and verify what it serves
+        timeout-minutes: 10 # measured: 29 seconds
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -2331,15 +2335,21 @@ jobs:
             --title "$DRAFT" --notes "Rehearsal of release signing; deleted by the same run."
           gh release download "$DRAFT" --dir published
           scripts/release/verify-release-assets.sh published "$VERSION" --doc mcp-gateway.1 "$NAME"
+      # Refused for its content, in cosign's words: a timeout or a missing file
+      # must not pass for the refusal.
       - name: A tampered copy is refused
+        timeout-minutes: 10 # measured: 2 seconds, before the retries
         run: |
           set -euo pipefail
           cp -r published tampered
           printf 'x' >> "tampered/$NAME"
-          if scripts/release/verify-release-assets.sh tampered "$VERSION" --doc mcp-gateway.1 "$NAME"; then
+          if scripts/release/verify-release-assets.sh tampered "$VERSION" --doc mcp-gateway.1 "$NAME" 2> "$RUNNER_TEMP/tampered.err"; then
             echo "::error::a tampered binary verified"
             exit 1
           fi
+          cat "$RUNNER_TEMP/tampered.err"
+          grep -q 'matching bundle to payload' "$RUNNER_TEMP/tampered.err" \
+            || { echo "::error::the tampered binary failed for another reason"; exit 1; }
       - name: Delete the draft release
         if: always()
         env:
@@ -3676,7 +3686,7 @@ jobs:
       || (github.event_name == 'workflow_dispatch'
       && (inputs.rehearse_chart_publish == true || inputs.rehearse_chart_publish == 'true')))
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     # One publisher per package at a time, queued, never cancelled: the lookup
     # that refuses to replace a version and the push must not interleave.
     concurrency:
@@ -3709,8 +3719,8 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: printf '%s' "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
       - name: Publish, sign and verify the chart
-        # Bounds the wrong-identity retries as well as the publish itself.
-        timeout-minutes: 15
+        # Signing and both signature checks may take 15:20; the rest is Helm's.
+        timeout-minutes: 20
         env:
           REHEARSAL: ${{ github.event_name == 'workflow_dispatch' }}
           SIGNED_LIST: ${{ needs.docker-manifest.outputs.list }}

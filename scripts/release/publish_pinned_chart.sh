@@ -97,9 +97,9 @@ chart_digest=$(printf '%s\n' "$push_out" | grep -oE 'sha256:[0-9a-f]{64}' | head
 [[ -n $chart_digest ]] || { echo "no chart digest in helm push output" >&2; exit 1; }
 # Sign the exact artifact pushed, by digest, never a tag that can move.
 chart_ref="${repo#oci://}/mcp-gateway@$chart_digest"
-cosign sign --yes "$chart_ref"
-cosign verify --certificate-identity "$SIGNER_IDENTITY" \
-  --certificate-oidc-issuer "$SIGNER_ISSUER" "$chart_ref" >/dev/null \
+cosign sign --timeout 2m --yes "$chart_ref"
+"$(dirname "$0")/cosign-verify.sh" verify --certificate-identity "$SIGNER_IDENTITY" \
+  --certificate-oidc-issuer "$SIGNER_ISSUER" "$chart_ref" \
   || { echo "chart signature on $chart_ref did not verify" >&2; exit 1; }
 
 # Verify from the registry, not from the local file.
