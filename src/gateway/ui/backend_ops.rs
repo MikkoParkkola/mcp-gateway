@@ -173,19 +173,18 @@ pub fn add_backend(
             }
         }
     }
-    if backend.enabled {
-        // The loader refuses an enabled backend whose reference resolves to
-        // nothing (C4); writing one would break the next start.
-        let unresolved = backend.unresolved_references(name, &config.env_overlay());
-        if !unresolved.is_empty() {
-            backend.enabled = false;
-            notes.push(
-                "Added disabled until these resolve; set them in the environment or an \
-                 env_files entry, then set `enabled: true`:"
-                    .to_string(),
-            );
-            notes.extend(unresolved);
-        }
+    // The loader refuses an enabled backend whose reference resolves to
+    // nothing (C4); writing one would break the next start. One that is off
+    // for another reason is told as well: enabling it needs these too.
+    let unresolved = backend.unresolved_references(name, &config.env_overlay());
+    if !unresolved.is_empty() {
+        backend.enabled = false;
+        notes.push(
+            "Added disabled until these resolve; set them in the environment or an \
+             env_files entry, then set `enabled: true`:"
+                .to_string(),
+        );
+        notes.extend(unresolved);
     }
     // Enabled or not: a secret reference that does not resolve would break
     // the start after it is enabled (ADR-028).

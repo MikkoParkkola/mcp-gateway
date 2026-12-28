@@ -64,7 +64,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "todoist",
-        description: "Todoist tasks and projects; can change and delete them (Todoist-hosted, OAuth)",
+        description: "Todoist tasks and projects; once you sign in, its tools can change and delete them (Todoist-hosted, OAuth, no read-only sign-in)",
         command: "",
         required_env: &[],
         optional_env: &[],
@@ -96,7 +96,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     // ── websites ────────────────────────────────────────────────────────────────────
     ServerCatalogEntry {
         name: "wix",
-        description: "Wix sites and documentation; can change your sites (Wix-hosted, OAuth)",
+        description: "Wix sites and documentation; once you sign in, its tools can change your sites (Wix-hosted, OAuth, no read-only sign-in)",
         command: "",
         required_env: &[],
         optional_env: &[],
@@ -112,7 +112,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "wordpress-com",
-        description: "WordPress.com and Jetpack sites; can change them, within the access level you pick at sign-in (hosted, OAuth)",
+        description: "WordPress.com and Jetpack sites; once you sign in, its tools can change them, unless you pick `Read only` on the approval page (hosted, OAuth)",
         command: "",
         required_env: &[],
         optional_env: &[],
@@ -193,7 +193,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "kubernetes",
-        description: "Read Kubernetes pods, events, logs and resources, Secrets included if your account may (containers project; needs a settings file with the lines `read_only = true` and `toolsets = ['core']`, without them it can also change the cluster; the sign-in is the one in your kubeconfig)",
+        description: "Read Kubernetes pods, events, logs and resources, Secrets included if your account may (containers project; needs a settings file with the lines `read_only = true` and `toolsets = ['core']`, without them it can also change the cluster; the sign-in is the one in your kubeconfig: if that is not ~/.kube/config, set KUBECONFIG before `add`, or write it under this server's `env` before you switch it on)",
         // Read-only is a line in the settings file, not a switch. The command
         // ends in a bare `--config` on purpose: the server exits on that, so
         // it never runs with its writing defaults when no file is named.

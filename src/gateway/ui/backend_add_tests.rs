@@ -168,6 +168,21 @@ fn an_arbitrary_reach_entry_is_added_disabled_with_its_reason() {
     );
 }
 
+/// `sqlite` is off for its reach; the variable it also needs is still named.
+#[test]
+fn an_entry_that_is_off_anyway_still_names_its_unset_variable() {
+    let (_dir, mut config) = config_with_env_file("SQLITE_DATABASE=\n");
+    let notes = add_backend(&mut config, "sqlite", registry("sqlite", &[])).unwrap();
+    assert!(!config.backends["sqlite"].enabled);
+    // The reason names the variable too, so look for the note's own words.
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("references ${SQLITE_DATABASE}, which is not set")),
+        "the note names the variable: {notes:?}"
+    );
+}
+
 #[test]
 fn a_required_variable_the_loader_cannot_resolve_adds_the_backend_disabled() {
     let (_dir, mut config) = config_with_env_file("TAVILY_API_KEY=\n");
@@ -345,7 +360,7 @@ fn only_four_servers_can_show_tools_before_their_sign_in() {
         add_backend(&mut config, entry.name, registry(entry.name, &[])).unwrap();
         let written = &config.backends[entry.name];
         if written.enabled
-            && written.oauth.is_none()
+            && !written.oauth.as_ref().is_some_and(|oauth| oauth.enabled)
             && !entry.default_enabled()
             && !needs_no_account.contains(&entry.name)
         {
@@ -403,7 +418,7 @@ fn a_new_server_is_absent_until_added_and_off_until_its_variable_is_set() {
             "{name}: {notes:?}"
         );
         assert_eq!(
-            written.oauth.is_some(),
+            written.oauth.as_ref().is_some_and(|oauth| oauth.enabled),
             needs == Needs::SignIn || name == "bigquery",
             "{name}: a hosted server signs in"
         );

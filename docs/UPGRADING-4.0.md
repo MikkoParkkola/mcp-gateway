@@ -3714,8 +3714,21 @@ that works with it:
 packages 3.5 wrote for them are archived or never existed.
 
 **Action:** none for existing configs, except an `asana` backend, whose `/sse` URL no longer answers:
-replace it as its row says. To keep using a removed server, add it with an explicit
-command or URL: `mcp-gateway add <name> -- <command>` or `mcp-gateway add --url <url> <name>`.
+replace it as its row says.
+
+If 3.5 wrote your `sqlite` or `bigquery` backend, its old command stays in `gateway.yaml` and does not
+work, and `add` refuses a name that is already there. Run `mcp-gateway remove <name>`, then
+`mcp-gateway add <name>`:
+
+- `sqlite` needs `SQLITE_DATABASE`, the path of your database file. It is added switched off; set
+  `enabled: true` when you accept what `add` says about it.
+- `bigquery` needs `GOOGLE_MCP_CLIENT_ID` and `GOOGLE_MCP_CLIENT_SECRET`, the Google sign-in client you
+  create yourself, and then a sign-in in your browser. It no longer uses
+  `GOOGLE_APPLICATION_CREDENTIALS` or `BIGQUERY_PROJECT`.
+
+A backend with one of these names and a command you wrote yourself keeps working.
+
+To keep using a removed server, add it with an explicit command or URL: `mcp-gateway add <name> -- <command>` or `mcp-gateway add --url <url> <name>`.
 
 ## 125. A listen stream opens with the acknowledgement notification
 

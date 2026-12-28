@@ -93,11 +93,27 @@ assert "no dynamic client registration" in crp.probe("http-oauth", "https://h/mc
 # Discovery mirrors the runtime: origin PRM, first server, RFC 8414 path insertion, issuer checked.
 answers["https://h/.well-known/oauth-protected-resource"] = (200, json.dumps({"authorization_servers": ["https://as/x", "https://other"]}).encode())
 answers["https://as/.well-known/oauth-authorization-server/x"] = (200, json.dumps({"issuer": "https://as/x", "registration_endpoint": "https://as/register"}).encode())
-assert crp.probe("http-oauth", "https://h/mcp", "") is None
+# Good metadata is not enough: the address itself must speak MCP or ask for a sign-in.
+reply = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "s", "version": "1"}}}).encode()
+for post, verdict in (
+    ((401, b'Bearer resource_metadata="https://h/x"'), None),
+    ((200, reply), None),
+    ((200, b"event: message\ndata: " + reply + b"\n\n"), None),
+    ((405, b""), "HTTP 405 to an MCP initialize"),
+    ((401, b'Basic realm="x"'), "without an OAuth challenge"),
+    ((200, b"<html>hello</html>"), "neither an MCP answer"),
+):
+    answers[("POST", "https://h/mcp")] = post
+    for kind in ("http-oauth", "http-client"):
+        got = crp.probe(kind, "https://h/mcp", "")
+        assert got == verdict if verdict is None else verdict in (got or ""), (kind, post, got)
 answers["https://as/.well-known/oauth-authorization-server/x"] = (200, json.dumps({"issuer": "https://evil", "registration_endpoint": "https://as/register"}).encode())
 assert "no dynamic client registration" in crp.probe("http-oauth", "https://h/mcp", ""), "issuer mismatch must fail"
 check({"name": "x", "url": "https://h/mcp", "auth": "OAuth"}, ("http-oauth", "https://h/mcp", ""))
 check({"name": "x", "url": "https://h/mcp", "auth": "OAuthScopes"}, ("http-oauth", "https://h/mcp", ""))
+check({"name": "x", "url": "https://h/mcp", "auth": "google_sign_in"}, ("http-client", "https://h/mcp", ""))
+real = crp.parse_entries(crp.read_source(crp.DEFAULT_SOURCE))
+assert [crp.classify(e)[0] for e in real if e["name"] == "bigquery"] == ["http-client"]
 check({"name": "x", "url": "https://h/mcp", "auth": "Header"},("http-header", "https://h/mcp", ""))
 assert crp.parse_entries('    ServerCatalogEntry {\n        name: "o",\n        auth: Auth::OAuth,\n    },')[0]["auth"] == "OAuth"
 # npm ranges are not pins; PyPI two-part versions are.

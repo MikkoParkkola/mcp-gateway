@@ -324,6 +324,15 @@ fn kubernetes_names_the_two_lines_its_file_needs() {
         assert!(entry.description.contains(line), "{}", entry.description);
         assert!(hint.contains(line), "{hint}");
     }
+    // `add` copies the variable only when it is set at that moment; without it
+    // the server uses the default file, which may be another cluster.
+    assert!(
+        entry
+            .description
+            .contains("set KUBECONFIG before `add`, or write it under this server's `env`"),
+        "{}",
+        entry.description
+    );
 }
 
 /// A server with no read-only switch says that it can change data, before the

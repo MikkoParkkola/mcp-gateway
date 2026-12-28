@@ -12,10 +12,11 @@ deprecated, and nothing noticed. Every entry must now be one of:
 - `uvx <package>@<exact version> [args]`: the release exists on PyPI and is not
   yanked;
 - an HTTP entry whose default URL answers (any status but 404/410/5xx; hosted
-  MCP endpoints answer 401/400/405 to an unauthenticated GET).
+  MCP endpoints answer 401/400/405 to an unauthenticated GET); one with a
+  sign-in also answers an MCP `initialize`, or refuses it with an OAuth challenge.
 
 Anything else, including an unpinned package or an unknown launcher, fails.
-Network: one request per entry, retried; a registry outage fails the job
+Network: a few requests per entry, retried; a registry outage fails the job
 rather than passing it.
 
 Usage: check-registry-packages.py [--offline | --start | --behind] [--integrity SIDECAR]
@@ -66,7 +67,8 @@ FIELD_RE = {
     "command": re.compile(r'\bcommand:\s*"([^"]*)"'),
     "url": re.compile(r'\bdefault_url:\s*"([^"]*)"'),
     "homepage": re.compile(r'\bhomepage:\s*"([^"]*)"'),
-    "auth": re.compile(r"\bauth:\s*Auth::(\w+)"),
+    # `google_sign_in(..)` is the entries file's helper for `Auth::OAuthClient`.
+    "auth": re.compile(r"\bauth:\s*(?:Auth::)?(\w+)"),
     # MIK-8513: what the start check needs to decide eligibility.
     "setup": re.compile(r"\bsetup:\s*Setup::(\w+)"),
     "hint": re.compile(r'\bhint:\s*"([^"]*)"'),
@@ -120,7 +122,9 @@ def classify(entry: dict[str, str]) -> tuple[str, str, str] | str:
         # The registry writes no client_id for an OAuth entry, so the endpoint
         # must offer dynamic client registration; a header entry must refuse
         # an unauthenticated request rather than serve it.
-        kind = {"OAuth": "http-oauth", "OAuthScopes": "http-oauth", "Header": "http-header"}.get(entry.get("auth", ""), "http")
+        # An entry with the user's own OAuth client needs no registration.
+        kind = {"OAuth": "http-oauth", "OAuthScopes": "http-oauth", "google_sign_in": "http-client",
+                "Header": "http-header"}.get(entry.get("auth", ""), "http")
         return (kind, entry["url"], "")
     tokens = entry.get("command", "").split()
     if not tokens:
@@ -198,7 +202,8 @@ def integrity_failures(entries: list[dict[str, str]], records: dict) -> tuple[di
     return missing, orphans
 
 def fetch(url: str, body: bytes | None = None) -> tuple[int, bytes]:
-    """GET `url`, or POST `body` as JSON when one is given."""
+    """GET `url`, or POST `body` as JSON when one is given. Returns the status
+    and the body; for a 401, its `WWW-Authenticate` challenge instead."""
     last: Exception | None = None
     headers = {"User-Agent": "registry-package-check"}
     if body is not None:
@@ -213,6 +218,8 @@ def fetch(url: str, body: bytes | None = None) -> tuple[int, bytes]:
             with urllib.request.urlopen(req, timeout=20) as resp:
                 return resp.status, resp.read()
         except urllib.error.HTTPError as e:
+            if e.code == 401:
+                return 401, ", ".join(e.headers.get_all("WWW-Authenticate") or []).encode()
             if e.code < 500:
                 return e.code, b""
             last = e
@@ -222,7 +229,8 @@ def fetch(url: str, body: bytes | None = None) -> tuple[int, bytes]:
     raise RuntimeError(f"unreachable after 3 attempts: {last}")
 
 
-# An MCP `initialize` with no credential, for a header entry whose GET is 405.
+# An MCP `initialize` with no credential: what a sign-in entry answers to it, and
+# a header entry whose GET is 405.
 UNAUTHENTICATED_INITIALIZE = json.dumps({
     "jsonrpc": "2.0",
     "id": 1,
@@ -264,6 +272,20 @@ def registration_endpoint(url: str) -> str | None:
     if (issuer if advertised else issuer.rstrip("/")) != server:
         return None
     return meta.get("registration_endpoint")
+
+
+def speaks_mcp(url: str) -> str | None:
+    """None when `url` answers an MCP `initialize`, or refuses it with an OAuth
+    challenge; else why not. Sign-in metadata alone does not show that."""
+    status, answer = fetch(url, UNAUTHENTICATED_INITIALIZE)
+    if status == 401:
+        challenged = re.search(rb"(?i)\bbearer\b", answer)
+        return None if challenged else f"{url}: HTTP 401 without an OAuth challenge"
+    # The reply is plain JSON, or the `data:` line of an event stream.
+    replies = [answer, *(line.removeprefix(b"data:") for line in answer.splitlines())]
+    if status == 200 and any(judge_reply(reply) is None for reply in replies):
+        return None
+    return f"{url}: HTTP {status} to an MCP initialize, with neither an MCP answer nor a sign-in challenge"
 
 
 def probe(kind: str, target: str, version: str, expected=None) -> str | None:
@@ -313,6 +335,8 @@ def probe(kind: str, target: str, version: str, expected=None) -> str | None:
             return f"{target}: HTTP {status} without a credential (a header entry must refuse it)"
         if kind == "http-oauth" and not registration_endpoint(target):
             return f"{target}: no dynamic client registration in its OAuth metadata"
+        if kind in ("http-oauth", "http-client"):
+            return speaks_mcp(target)
         return None
     except RuntimeError as e:
         return f"{target}: {e}"
