@@ -69,7 +69,7 @@ The answer lists each step's result in order:
 ]}
 ```
 
-Backend tools show up in search once the gateway has started their servers and fetched their tool lists. That takes a moment after startup, so a search in the first seconds can come back empty for a backend that is still starting.
+Backend tools show up in search once the gateway has started their servers and fetched their tool lists. That takes a moment after startup, so a search in the first seconds can come back empty for a backend that is still starting. The answer then has an `incomplete` field that says so. The same field tells you when a backend's tool list could not be read to its end, so a tool missing from the answer may still exist.
 
 ## Errors
 

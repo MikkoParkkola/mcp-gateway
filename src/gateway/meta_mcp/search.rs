@@ -29,6 +29,10 @@ use super::support::{
     ranked_results_to_code_mode_json,
 };
 
+#[path = "search/list_gaps.rs"]
+mod list_gaps;
+use list_gaps::ListGaps;
+
 /// Longest `gateway_search` query accepted, in characters as sent (MIK-8683). The glob matcher is bounded anyway; this bounds the work one request can ask for.
 const MAX_SEARCH_QUERY_CHARS: usize = 256;
 
@@ -176,7 +180,8 @@ impl MetaMcp {
         all_tags: &mut Vec<String>,
         caller: &super::MetaMcpCallerContext<'_>,
         session_id: Option<&str>,
-    ) {
+    ) -> ListGaps {
+        let mut gaps = ListGaps::default();
         let profile = self.active_profile(session_id);
         let (backends, allow_empty_cache_fetch) = self.code_mode_backend_candidates(query);
         for backend in backends {
@@ -191,13 +196,14 @@ impl MetaMcp {
                 continue;
             };
             let backend_killed = self.kill_switch.is_killed(&backend.name);
-            let fetched = Self::backend_tools_for_discovery(
+            let (fetched, list) = Self::backend_tools_for_discovery(
                 &backend,
                 allow_empty_cache_fetch,
                 binding.as_deref(),
                 headers,
             )
             .await;
+            self.count_list(&mut gaps, &backend.name, list, caller.scope(), session_id);
             // Indexed after every fill attempt, an empty fill included; a slot
             // a failed fill left unfilled is never recorded (MIK-8356).
             self.remember_caller_slot(&backend, Self::proof_of(caller), binding.as_deref())
@@ -233,6 +239,7 @@ impl MetaMcp {
                 }
             }
         }
+        gaps
     }
 
     fn collect_search_capability_matches(
@@ -288,7 +295,8 @@ impl MetaMcp {
         all_tags: &mut Vec<String>,
         caller: &super::MetaMcpCallerContext<'_>,
         session_id: Option<&str>,
-    ) {
+    ) -> ListGaps {
+        let mut gaps = ListGaps::default();
         for backend in self
             .backends
             .all_for(crate::gateway::meta_mcp::scoped_backends::Unscoped::Discovery)
@@ -302,9 +310,10 @@ impl MetaMcp {
                 continue;
             };
             let backend_killed = self.kill_switch.is_killed(&backend.name);
-            let fetched =
+            let (fetched, list) =
                 Self::backend_tools_for_discovery(&backend, false, binding.as_deref(), headers)
                     .await;
+            self.count_list(&mut gaps, &backend.name, list, caller.scope(), session_id);
             // Indexed after every fill attempt, an empty fill included; a slot
             // a failed fill left unfilled is never recorded (MIK-8356).
             self.remember_caller_slot(&backend, Self::proof_of(caller), binding.as_deref())
@@ -340,6 +349,7 @@ impl MetaMcp {
                 }
             }
         }
+        gaps
     }
 
     /// Handle `gateway_search` — Code Mode tool search with glob and schema support.
@@ -376,6 +386,7 @@ impl MetaMcp {
         let mut matches: Vec<Value> = Vec::new();
         let mut all_tags: Vec<String> = Vec::new();
 
+        let own_gaps = self.capability_gaps(caller.scope(), session_id);
         self.collect_code_mode_capability_matches(
             &query,
             options,
@@ -384,15 +395,17 @@ impl MetaMcp {
             caller.scope(),
             session_id,
         );
-        self.collect_code_mode_backend_matches(
-            &query,
-            options,
-            &mut matches,
-            &mut all_tags,
-            caller,
-            session_id,
-        )
-        .await;
+        let gaps = self
+            .collect_code_mode_backend_matches(
+                &query,
+                options,
+                &mut matches,
+                &mut all_tags,
+                caller,
+                session_id,
+            )
+            .await
+            .and(&own_gaps);
 
         let total_found = matches.len();
 
@@ -423,6 +436,7 @@ impl MetaMcp {
 
         let mut out = build_search_response(&query, &matches, total_found, &suggestions);
         self.add_events_to(&mut out, &query, limit, caller, session_id);
+        gaps.note_in_empty_search(&mut out);
         self.inspect_discovery_value(caller.authorizer.generation(), &mut out)?;
         Ok(out)
     }
@@ -600,6 +614,7 @@ impl MetaMcp {
 
         // No server specified: aggregate ALL tools (fast — tools are prefetched at startup)
         let mut all_tools: Vec<Value> = Vec::new();
+        let mut gaps = self.capability_gaps(caller.scope(), session_id);
 
         // Capability tools (instant, in memory) — filtered by FSM state
         if let Some(cap) = self.get_capabilities()
@@ -641,9 +656,10 @@ impl MetaMcp {
                 continue;
             };
             let backend_killed = self.kill_switch.is_killed(&backend.name);
-            let fetched =
+            let (fetched, list) =
                 Self::backend_tools_for_discovery(&backend, false, binding.as_deref(), headers)
                     .await;
+            self.count_list(&mut gaps, &backend.name, list, caller.scope(), session_id);
             // Indexed after every fill attempt, an empty fill included; a slot
             // a failed fill left unfilled is never recorded (MIK-8356).
             self.remember_caller_slot(&backend, Self::proof_of(caller), binding.as_deref())
@@ -675,6 +691,7 @@ impl MetaMcp {
             "tools": all_tools,
             "total": all_tools.len()
         });
+        gaps.note_in(&mut out);
         self.inspect_discovery_value(caller.authorizer.generation(), &mut out)?;
         Ok(out)
     }
@@ -706,6 +723,7 @@ impl MetaMcp {
         // Collect all available tags for suggestion generation (only used on zero-result queries).
         let mut all_tags: Vec<String> = Vec::new();
 
+        let own_gaps = self.capability_gaps(caller.scope(), session_id);
         self.collect_search_capability_matches(
             &query,
             &profile,
@@ -714,15 +732,17 @@ impl MetaMcp {
             caller.scope(),
             session_id,
         );
-        self.collect_search_backend_matches(
-            &query,
-            &profile,
-            &mut matches,
-            &mut all_tags,
-            caller,
-            session_id,
-        )
-        .await;
+        let gaps = self
+            .collect_search_backend_matches(
+                &query,
+                &profile,
+                &mut matches,
+                &mut all_tags,
+                caller,
+                session_id,
+            )
+            .await
+            .and(&own_gaps);
 
         let total_found = matches.len();
 
@@ -758,6 +778,7 @@ impl MetaMcp {
 
         let mut out = build_search_response(&query, &matches, total_found, &suggestions);
         self.add_events_to(&mut out, &query, limit, caller, session_id);
+        gaps.note_in_empty_search(&mut out);
         self.inspect_discovery_value(caller.authorizer.generation(), &mut out)?;
         Ok(out)
     }
