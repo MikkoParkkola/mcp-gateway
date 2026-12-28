@@ -18,28 +18,5 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Apple silicon
-        run: bash throwaway/probe.sh arm64
-
-      - name: Intel, through Rosetta
-        if: always()
-        run: bash throwaway/probe.sh x86_64
-
-      - name: The runner's own login keychain
-        if: always()
-        run: bash throwaway/login.sh
-
-      - name: How the published programs are signed
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/published"
-          cd "$RUNNER_TEMP/published"
-          tag=$(gh release list -R "$GITHUB_REPOSITORY" -L 1 --json tagName -q '.[0].tagName')
-          echo "release $tag"
-          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p '*darwin*'
-          for f in *; do
-            echo "== $f: $(file -b "$f")"
-            codesign -dvvv "$f" 2>&1 || true
-          done
+      - name: Through the security program
+        run: python3 -u throwaway/through_security.py
