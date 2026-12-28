@@ -1,4 +1,4 @@
-sha256: 2885280a96a359aee8aba10b5830f7e5e21442bd19adb3e04edeaa1280bcec75
+sha256: 7414ab3367c518eb1d15265532ad429e8139d030e35e5d97d817b771c9440b93
 fulcrum: '1.0'
 name: cloudflare_list_workers
 description: List the Workers in a Cloudflare account.
@@ -18,7 +18,8 @@ schema:
         type: integer
         minimum: 1
         maximum: 100
-        description: Workers per page (100 when not given)
+        default: 100
+        description: Workers per page
     required:
     - account_id
   output:
@@ -39,8 +40,6 @@ providers:
       headers:
         Authorization: Bearer {env.CLOUDFLARE_API_TOKEN}
         Content-Type: application/json
-      static_params:
-        per_page: 100
       params:
         page: '{page}'
         per_page: '{per_page}'

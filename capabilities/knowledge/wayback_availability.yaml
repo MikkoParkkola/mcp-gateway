@@ -2,14 +2,13 @@ fulcrum: "1.0"
 name: wayback_availability
 description: |
   Check whether a URL is archived in the Internet Archive Wayback Machine and
-  return the closest snapshot. Wraps the anonymous Wayback Availability JSON
-  API. Returns archived_snapshots.closest with the snapshot url, timestamp,
-  and HTTP status when a capture exists, or an empty archived_snapshots object
-  when the URL has never been archived.
+  return the closest snapshot: its url, timestamp and HTTP status in
+  archived_snapshots.closest, or an empty archived_snapshots object when the URL
+  has never been archived.
 
-  Use this to confirm a durable, court-admissible evidence snapshot exists for
-  a source URL (link-rot prophylaxis, patent/prior-art evidence locking). Pair
-  with wayback_save to capture-then-confirm, only for an address the operator
+  Use this to confirm that an evidence snapshot exists for a source URL
+  (link-rot prophylaxis, patent/prior-art evidence locking). Pair with
+  wayback_save to capture-then-confirm, only for an address the operator
   supplied.
 
 schema:

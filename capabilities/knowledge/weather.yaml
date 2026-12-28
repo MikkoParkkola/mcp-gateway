@@ -57,7 +57,7 @@ schema:
 
 providers:
   primary:
-    service: open_meteo
+    service: rest
     cost_per_call: 0.0
     timeout: 30
     rate_limit:

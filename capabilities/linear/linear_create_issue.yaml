@@ -1,4 +1,4 @@
-sha256: 70a0ab98ab1770a3d7527f2e8b34308eec0ef4d0476c2cc1770f4f05fc28c035
+sha256: f5f5b6d3821f1772d9213ffbc254e126e2d5c506d06b93fb63965030ddd92be3
 fulcrum: "1.0"
 name: linear_create_issue
 description: Create a new issue in Linear. Requires teamId (use linear_get_teams to find it).
@@ -44,9 +44,11 @@ schema:
         description: "Due date in YYYY-MM-DD format"
       createAsUser:
         type: string
+        deprecated: true
         description: "DEPRECATED: ignored. Linear's IssueCreateInput accepts this only for OAuth-app auth; with personal API key the mutation silent-fails (server validation error swallowed by response_path projection). See linear/SKILL.md silent-failure trap (2026-04-30 bisect)."
       displayIconUrl:
         type: string
+        deprecated: true
         description: "DEPRECATED: ignored. Same constraint as createAsUser."
         # Schema only: the request body leaves it out.
         service_loads_address: not_asked

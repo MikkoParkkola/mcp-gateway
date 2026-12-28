@@ -40,13 +40,7 @@ fn accepts(cap: &CapabilityDefinition, response: &Value) {
 #[test]
 fn sentry_list_issues_sends_the_documented_page_size_parameter() {
     let cap = shipped("capabilities/observability/sentry_list_issues.yaml");
-    let config = &provider(&cap).config;
-    let render = |args: Value| {
-        let merged = config.merge_with_static_params(&args);
-        CapabilityExecutor::new()
-            .substitute_params(&config.params, merged.as_ref())
-            .unwrap()
-    };
+    let render = |args: Value| rendered(&cap, &args).1;
     let find = |pairs: &[(String, String)], name: &str| {
         pairs
             .iter()

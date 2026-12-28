@@ -1,4 +1,4 @@
-sha256: 2d09448727e90814509a3b3e322c03c2005076b04fa779290e6b467cca578587
+sha256: b5ae08bafca69474c340db8800093961bd59497f068b35058fc72197a2bdc15c
 fulcrum: "1.0"
 name: voice_list
 description: List the AI voices available from HeyGen.
@@ -43,8 +43,6 @@ providers:
       base_url: https://api.heygen.com
       path: /v3/models/audio/voices
       method: GET
-      static_params:
-        type: public
       params:
         type: "{type}"
         token: "{token}"
