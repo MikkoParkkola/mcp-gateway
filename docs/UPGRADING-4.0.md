@@ -3714,6 +3714,11 @@ that works with it:
 replace it as its row says. To keep using a removed server, add it with an explicit
 command or URL: `mcp-gateway add <name> -- <command>` or `mcp-gateway add --url <url> <name>`.
 
+If you use `stripe`, put an [agent API key](https://docs.stripe.com/keys#agent-keys) in
+`STRIPE_SECRET_KEY` before 11 January 2027. From that date
+[Stripe's server](https://docs.stripe.com/mcp) refuses full-access secret keys and restricted keys
+that are not agent keys.
+
 ## 125. A listen stream opens with the acknowledgement notification
 
 **Startup:** no notice

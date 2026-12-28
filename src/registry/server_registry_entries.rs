@@ -398,7 +398,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     // ── finance ─────────────────────────────────────────────────────────────────────
     ServerCatalogEntry {
         name: "stripe",
-        description: "Stripe payments, customers, invoices, and subscriptions (Stripe-hosted, restricted API key)",
+        description: "Stripe payments, customers, invoices, and subscriptions (Stripe-hosted; needs an agent API key: https://docs.stripe.com/keys#agent-keys)",
         command: "",
         required_env: &["STRIPE_SECRET_KEY"],
         optional_env: &[],
