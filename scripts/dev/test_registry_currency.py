@@ -112,6 +112,10 @@ assert rc.behind("npm", "2026.8.31", dated, NOW) == "current is 2.6.0, newer rel
 files = [{"upload_time_iso_8601": f"2026-{day}T00:00:00.000000Z"} for day in ("12-20", "11-02")]
 wheels = {"info": {"version": "1.1.0"}, "releases": {"1.0.0": [{"upload_time_iso_8601": "2026-10-01T00:00:00.000000Z"}], "1.1.0": files}}
 assert rc.behind("pypi", "1.0.0", wheels, NOW) == "current is 1.1.0, newer releases since 2026-11-02"
+# A release withdrawn as a whole starts no 14 days; a withdrawn pin still counts.
+wheels["releases"]["1.0.1"] = [{"upload_time_iso_8601": "2026-10-05T00:00:00.000000Z", "yanked": True}]
+assert rc.behind("pypi", "1.0.0", wheels, NOW) == "current is 1.1.0, newer releases since 2026-11-02"
+assert rc.behind("pypi", "1.0.1", wheels, NOW) == "current is 1.1.0, newer releases since 2026-11-02"
 
 # Ranges as projects write them; one that cannot be read counts as a hit.
 for version, affected, hit in (
@@ -146,6 +150,7 @@ assert run(other)[1] == 0
 AWS_PAGE = "https://api.github.com/repos/awslabs/mcp/security-advisories?state=published&per_page=100"
 MONGO_PAGE = "https://api.github.com/repos/mongodb-js/mongodb-mcp-server/security-advisories?state=published&per_page=100"
 READ = "GHSA-2f9r-g4f3-wc2j"
+assert run({**current, AWS_PAGE: [{"ghsa_id": "GHSA-x", "vulnerabilities": []}]})[1] == 2
 for page, name, ident, expected in ((AWS_PAGE, "aws", READ, 0), (AWS_PAGE, "aws", "GHSA-x", 2), (MONGO_PAGE, "mongodb", READ, 2)):
     lines, code = run({**current, page: [advisory(ident, "", "< 9", "9")]})
     assert code == expected, (page, ident, lines)
@@ -169,6 +174,8 @@ for text in ("https://github.com/o/r", "github:o/r"):
     assert rc.repositories("https://x.y", {"repository": text}) == ["o/r"], text
 links = {"Funding": "https://github.com/sponsors/o", "Source": "https://github.com/o/r.js"}
 assert rc.repositories("https://x.y", {"info": {"project_urls": links}}) == ["o/r.js"]
+links = {"Documentation": "https://github.com/o/docs", "Issues": "https://github.com/o/r/issues", "Source": "https://github.com/o/r"}
+assert rc.repositories("https://x.y", {"info": {"project_urls": links}}) == ["o/docs", "o/r"]
 assert rc.repositories("https://github.com/O/r", {"repository": {"url": "https://github.com/o/R"}}) == ["O/r"]
 assert rc.repositories("https://github.com/a/b", {"repository": {"url": "https://github.com/c/d"}}) == ["a/b", "c/d"]
 assert rc.repositories("https://x.y", {}) == []

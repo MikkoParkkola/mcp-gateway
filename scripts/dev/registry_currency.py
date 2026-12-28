@@ -22,7 +22,7 @@ PACKAGE_URL = {"npm": "https://registry.npmjs.org/{}", "pypi": "https://pypi.org
 PREVIEW_RE = re.compile(r"-|a|b|rc|dev")
 COMPARISON_RE = re.compile(r"(>=|<=|<|>|=)?\s*v?(\d+(?:\.\d+)*)")
 RANGE_RE = re.compile(rf"\s*{COMPARISON_RE.pattern}(?:(?:\s*,\s*|\s+AND\s+|\s+){COMPARISON_RE.pattern})*\s*")
-GITHUB_RE = re.compile(r"github(?:\.com[/:]|:)(?!sponsors/)([\w.-]+)/([\w.-]+)")
+GITHUB_RE = re.compile(r"github(?:\.com[/:]|:)(?!sponsors/|orgs/)([\w.-]+)/([\w.-]+)")
 # Advisories that name no package, read by hand: (project in lower case, id).
 DOES_NOT_APPLY = {
     ("awslabs/mcp", "GHSA-2f9r-g4f3-wc2j"): "Timestream for InfluxDB server in the same repository, not aws-api",
@@ -60,7 +60,14 @@ def behind(kind: str, version: str, doc: dict, now: datetime) -> str | None:
         published = {v: moment(doc["time"][v]) for v in doc["versions"]}
     else:
         latest = doc["info"]["version"]
-        published = {v: min(moment(f["upload_time_iso_8601"]) for f in files) for v, files in doc["releases"].items() if files}
+        published = {
+            v: min(moment(f["upload_time_iso_8601"]) for f in files)
+            for v, files in doc["releases"].items()
+            if files and (v in (version, latest) or not all(f.get("yanked") for f in files))
+        }
+    # Two known limits, which can only delay this notice; advisories are checked
+    # apart from it. A PyPI post-release (1.0.post1) counts as its base version,
+    # and after a change of numbering scheme the 14 days can start again.
     if latest == version or (key(latest) <= key(version) and published[latest] <= published[version]):
         return None
     newer = [t for v, t in published.items() if not PREVIEW_RE.search(v.split("+")[0]) and key(version) < key(v) <= key(latest)]
@@ -96,14 +103,16 @@ def affects(affected: str | None, version: str) -> bool:
 
 
 def repositories(homepage: str, doc: dict) -> list[str]:
-    """`owner/name` on GitHub, of the homepage and of the package record: one
-    project when they agree, both when they differ."""
+    """Every `owner/name` on GitHub that the homepage or a link in the package
+    record names, each once."""
     urls = (doc.get("info") or {}).get("project_urls") or {}
     source = doc.get("repository") or ""
-    record = " ".join([source if isinstance(source, str) else source.get("url", ""), *urls.values()])
-    found = [GITHUB_RE.search(text) for text in (homepage, record)]
-    names = [f"{m[1]}/{m[2].removesuffix('.git')}" for m in found if m]
-    return names[:1] if len({n.lower() for n in names}) == 1 else names
+    links = " ".join([homepage, source if isinstance(source, str) else source.get("url", ""), *urls.values()])
+    names: dict[str, str] = {}
+    for owner, name in GITHUB_RE.findall(links):
+        name = name.removesuffix(".git")
+        names.setdefault(f"{owner}/{name}".lower(), f"{owner}/{name}")
+    return list(names.values())
 
 
 def project_advisories(fetch, repo: str) -> list[dict]:
@@ -159,7 +168,7 @@ def report(pins: list[tuple], fetch, now: datetime) -> tuple[list[str], int]:
                 if repo not in projects:
                     projects[repo] = project_advisories(fetch, repo)
                 for advisory in projects[repo]:
-                    for part in advisory["vulnerabilities"]:
+                    for part in advisory["vulnerabilities"] or [{}]:
                         package = ((part.get("package") or {}).get("name") or "").strip()
                         if not package:
                             reason = DOES_NOT_APPLY.get((repo.lower(), advisory["ghsa_id"]))
