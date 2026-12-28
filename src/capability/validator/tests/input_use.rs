@@ -152,18 +152,40 @@ fn a_key_repeated_inside_a_schema_is_found() {
     assert!(found.contains("type"), "names the key: {found}");
 }
 
-/// Every file the product ships sends what it declares, and repeats no key. An
-/// input kept on purpose is named here, and its description says that it is
-/// not sent.
+/// An input the schema marks `deprecated` is kept so that old calls still
+/// pass, and one with a single allowed value carries nothing to lose.
 #[test]
-fn the_shipped_catalog_sends_every_input_it_declares() {
-    const ON_PURPOSE: &[(&str, &str)] = &[
-        ("cisco_scanner", "operation"),
-        ("linear_create_issue", "createAsUser"),
-        ("linear_create_issue", "displayIconUrl"),
-    ];
+fn an_unsent_input_with_nothing_to_lose_is_not_warned() {
+    for (page, warnings) in [
+        ("{type: integer, deprecated: true}", 0),
+        ("{type: integer, deprecated: false}", 1),
+        ("{type: string, enum: [only]}", 0),
+        ("{type: string, enum: [one, two]}", 1),
+    ] {
+        let text = yaml(REST).replace("page: {type: integer}", &format!("page: {page}"));
+        assert_eq!(issues(&text, "CAP-013").len(), warnings, "{page}");
+    }
+}
+
+/// A root that is not an object is published under `items`, so only a type
+/// that JSON Schema does not have is a mistake.
+#[test]
+fn an_output_that_is_no_object_is_warned_only_for_an_unknown_type() {
+    for (ty, warnings) in [("object", 0), ("array", 0), ("string", 0), ("arrray", 1)] {
+        let text = yaml(REST).replace(
+            "providers:\n",
+            &format!("  output: {{type: {ty}}}\nproviders:\n"),
+        );
+        assert_eq!(issues(&text, "CAP-004").len(), warnings, "{ty}");
+    }
+}
+
+/// No file the product ships gives a warning when it loads, names a service
+/// the loader does not know, or repeats a key.
+#[test]
+fn the_shipped_catalog_loads_without_a_warning() {
     let mut stack = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities")];
-    let (mut checked, mut wrong) = (0, Vec::new());
+    let (mut caps, mut wrong) = (Vec::new(), Vec::new());
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).expect("read capabilities/") {
             let path = entry.expect("entry").path();
@@ -171,28 +193,35 @@ fn the_shipped_catalog_sends_every_input_it_declares() {
                 stack.push(path);
                 continue;
             }
-            if path.extension().is_none_or(|e| e != "yaml") {
+            if path.extension().is_none_or(|e| e != "yaml" && e != "yml") {
                 continue;
             }
-            checked += 1;
+            let shown = path.display().to_string();
             let text = std::fs::read_to_string(&path).expect("read capability");
             if let Some(found) = repeated_key(&text) {
-                wrong.push(format!("{}: {found}", path.display()));
+                wrong.push(format!("{shown}: {found}"));
             }
-            for code in ["CAP-006", "CAP-013", "CAP-014"] {
-                for issue in issues(&text, code) {
-                    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-                    let kept = ON_PURPOSE.iter().any(|(file, input)| {
-                        *file == stem && issue.message.contains(&format!("input '{input}'"))
-                    });
-                    if !kept {
-                        wrong.push(format!("{}: {issue}", path.display()));
-                    }
+            let cap = crate::capability::parse_capability(&text).expect("parses");
+            for provider in cap.providers.named.values() {
+                let service = provider.service.as_str();
+                // An unknown service is run as REST, with a warning.
+                if provider.protocol_config().protocol_name() == "rest"
+                    && !matches!(service, "rest" | "cli" | "mcp")
+                {
+                    wrong.push(format!("{shown}: unknown service '{service}'"));
                 }
             }
+            caps.push((shown, cap));
         }
     }
-    assert!(checked > 100, "the catalog was read: {checked} files");
+    assert!(
+        caps.len() > 100,
+        "the catalog was read: {} files",
+        caps.len()
+    );
+    for (path, found) in validate_capabilities(&caps) {
+        wrong.extend(found.iter().map(|issue| format!("{path}: {issue}")));
+    }
     wrong.sort();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
