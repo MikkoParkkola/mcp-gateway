@@ -342,9 +342,11 @@ fn slack_post_message_sends_the_thread_and_the_rich_parts() {
 #[test]
 fn notion_create_page_sends_the_parent_the_text_and_the_looks() {
     let cap = shipped("capabilities/productivity/notion_create_page.yaml");
-    let title = json!({ "title": { "title": [{ "text": { "content": "T" } }] } });
+    let title = json!({
+        "title": { "title": [{ "text": { "content": "T" } }] }, "Status": { "select": { "name": "New" } }
+    });
     let all = json!({
-        "parent_id": "p1", "parent_type": "database_id", "title": "T", "content": "# Hi\n\nyou",
+        "parent_id": "p1", "parent_type": "database_id", "properties": title, "content": "# Hi\n\nyou",
         "icon_emoji": "🚀", "cover_url": "https://a.example/c.png"
     });
     assert_eq!(
@@ -356,7 +358,7 @@ fn notion_create_page_sends_the_parent_the_text_and_the_looks() {
         })
     );
     assert_eq!(
-        rendered(&cap, &json!({ "parent_id": "p1", "title": "T" })).2,
+        rendered(&cap, &json!({ "parent_id": "p1", "properties": title })).2,
         json!({ "parent": { "page_id": "p1" }, "properties": title })
     );
 }

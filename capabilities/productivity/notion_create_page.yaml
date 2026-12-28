@@ -1,4 +1,4 @@
-sha256: 7dade46ec4732aed080d4dc972ad9fd270be49ce8d89bb6b7676ce7252b49648
+sha256: 15f90289e558873219ce78b108eedac2533010c06811097a4f55f52ffc68e4bd
 fulcrum: "1.0"
 name: notion_create_page
 description: Create a new page in a Notion workspace under a specified parent page or database
@@ -18,9 +18,12 @@ schema:
           Type of the parent object. Use 'page_id' when creating a sub-page under an existing page;
           use 'database_id' when adding a new entry (row) to a Notion database, or 'data_source_id'
           when the database has several data sources. Defaults to 'page_id'.
-      title:
-        type: string
-        description: Title of the new page
+      properties:
+        type: object
+        description: >
+          The page's properties, sent to Notion as given. The title is
+          {"title": {"title": [{"text": {"content": "My page"}}]}}. A page under another page
+          takes only the title; a database entry also takes the database's own columns by name.
       content:
         type: string
         description: "Page text as Markdown"
@@ -34,7 +37,7 @@ schema:
         service_loads_address: not_asked
     required:
       - parent_id
-      - title
+      - properties
   output:
     type: object
     properties:
@@ -81,11 +84,7 @@ providers:
         parent: '{"{parent_type}":"{parent_id}"}'
         icon: '{"type":"emoji","emoji":"{icon_emoji}"}'
         cover: '{"type":"external","external":{"url":"{cover_url}"}}'
-        properties:
-          title:
-            title:
-              - text:
-                  content: "{title}"
+        properties: "{properties}"
         markdown: "{content}"
 
 cache:
