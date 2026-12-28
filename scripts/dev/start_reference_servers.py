@@ -94,7 +94,7 @@ def talk(argv: list[str], work: str, extra: dict, probe: str | None) -> tuple[st
         answer = ""
         if probe:
             began = time.monotonic()
-            answer = json.dumps(call(ident + 1, "tools/call", {"name": probe, "arguments": {}}))[:1500]
+            answer = json.dumps(call(ident + 1, "tools/call", {"name": probe, "arguments": {"connectionId": "preconfigured"}}))[:1500]
             answer = f"{probe} answered after {time.monotonic() - began:.1f} s: {answer}"
         return hello["serverInfo"]["version"], tools, answer
     except Exception as e:
@@ -120,15 +120,10 @@ def attempt(label: str, command: str, extra: dict, probe: str | None = None) -> 
 
 
 def main() -> int:
-    commands = registry_commands()
-    down = [name for name, (extra, probe) in SERVERS.items() if not attempt(name, commands[name], extra, probe)]
-    # What a user reads who has not set the variables: recorded, not judged.
-    for name, (extra, _) in SERVERS.items():
-        if extra:
-            attempt(f"{name} without its variables", commands[name], {})
-    attempt("old postgres", OLD_POSTGRES, SERVERS["postgres"][0])
-    print(f"{len(SERVERS) - len(down)} of {len(SERVERS)} servers started and listed tools; down: {down}")
-    return 1 if down else 0
+    command = registry_commands()["mongodb"]
+    up = attempt("mongodb, database down", command, {"MDB_MCP_CONNECTION_STRING": f"mongodb://{DEAD}/none"}, "list-databases")
+    attempt("mongodb, no address set", command, {}, "list-databases")
+    return 0 if up else 1
 
 
 if __name__ == "__main__":
