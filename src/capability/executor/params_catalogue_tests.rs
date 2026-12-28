@@ -379,6 +379,35 @@ fn linear_search_issues_sends_the_page() {
         rendered(&cap, &json!({ "query": "q" })).2["variables"],
         json!({ "term": "q" })
     );
+    // The cursor `after` takes is declared in the answer.
+    assert!(cap.schema.output["properties"]["pageInfo"].is_object());
+}
+
+/// A tool that returns Google's `nextPageToken` also takes it.
+#[test]
+fn google_tools_take_the_page_token_they_return() {
+    for (tool, mut args) in [
+        ("calendar_list_events", json!({})),
+        ("gmail_search", json!({ "query": "q" })),
+        ("youtube_search", json!({ "query": "q" })),
+    ] {
+        let cap = shipped(&format!("capabilities/google/{tool}.yaml"));
+        let token = |query: &[(String, String)]| {
+            let found = query.iter().find(|(name, _)| name == "pageToken");
+            found.map(|(_, value)| value.clone())
+        };
+        assert_eq!(token(&rendered(&cap, &args).1), None, "{tool}");
+        args["page_token"] = json!("t");
+        assert!(
+            validate_arguments(&args, &cap.schema.input).is_valid(),
+            "{tool}"
+        );
+        assert_eq!(
+            token(&rendered(&cap, &args).1).as_deref(),
+            Some("t"),
+            "{tool}"
+        );
+    }
 }
 
 #[test]
