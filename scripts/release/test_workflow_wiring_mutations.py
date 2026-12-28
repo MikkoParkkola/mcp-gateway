@@ -36,6 +36,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve()
+sys.path.insert(0, str(HERE.parent))
+import signature_bounds  # noqa: E402
+
 WORKFLOWS = HERE.parents[2] / ".github" / "workflows"
 SUITE = HERE.with_name("test_check_tag_manifest.py")
 
@@ -1310,48 +1313,6 @@ CASES = [
         CAUGHT,
     ),
     (
-        "registry-gate-skips-the-signature-on-what-the-tag-serves",
-        "release.yml",
-        '          scripts/release/cosign-verify.sh verify --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \\\n',
-        '          true verify --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \\\n',
-        CAUGHT,
-    ),
-    (
-        "release-verifies-around-the-bounded-helper",
-        "release.yml",
-        "          scripts/release/verify-release-assets.sh published-final ",
-        "          cosign verify-blob --bundle a b\n          scripts/release/verify-release-assets.sh published-final ",
-        CAUGHT,
-    ),
-    (
-        "published-check-loses-its-step-limit",
-        "release.yml",
-        "        timeout-minutes: 10 # measured: as the draft check above\n",
-        "",
-        CAUGHT,
-    ),
-    (
-        "release-job-limit-deleted",
-        "release.yml",
-        "    timeout-minutes: 45\n",
-        "",
-        CAUGHT,
-    ),
-    (
-        "helm-smoke-loses-its-step-limit",
-        "ci.yml",
-        "        timeout-minutes: 5 # measured: 4 seconds\n",
-        "",
-        CAUGHT,
-    ),
-    (
-        "tampered-copy-refused-for-any-reason",
-        "ci.yml",
-        "          grep -q 'matching bundle to payload' \"$RUNNER_TEMP/tampered.err\" \\\n",
-        "          true \\\n",
-        CAUGHT,
-    ),
-    (
         "registry-readback-without-a-request-timeout",
         "release.yml",
         '          URL=\'https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/latest\'\n',
@@ -1676,6 +1637,7 @@ CASES = [
         "          MINGW_DOWNLOAD_SECONDS: 3000\n",
         TOLERATED,
     ),
+    *((*case, CAUGHT) for case in signature_bounds.MUTATIONS),
 ]
 
 # The rehearsal verify (the rehearsal readonly verify design)
