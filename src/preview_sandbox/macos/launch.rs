@@ -67,13 +67,24 @@ pub(crate) struct Guard {
 /// An escapee scan for the preview marked `mark`, and what it found.
 pub(super) type Scanner = fn(mark: &str, kill: Kill, who: scan::Preview) -> Scanned;
 
-/// The host's escapee scan, named at WARN when it did not settle.
+/// The host's escapee scan, named at WARN when it was not clean.
 pub(super) fn host_scan(mark: &str, kill: Kill, who: scan::Preview) -> Scanned {
-    let scanned = scan::scan(&mut Host::new(mark), kill, who);
+    told(mark, scan::scan(&mut Host::new(mark), kill, who))
+}
+
+/// `scanned`, with a WARN if it was not clean: whether it settled, whether its
+/// last process list was whole, why each of the preview's processes is named, and only how many others
+/// kept it open, since those may be strangers.
+fn told(mark: &str, scanned: Scanned) -> Scanned {
     if !scanned.clean {
         tracing::warn!(
             mark,
-            reported = ?scanned.reported,
+            settled = scanned.settled,
+            limit = ?scan::DEADLINE,
+            list_failed_or_cut = scanned.doubt,
+            signalled = ?scanned.signalled,
+            reported = ?scanned.why,
+            unnamed = ?scanned.unnamed,
             "a command preview's processes could not all be confirmed ended"
         );
     }
