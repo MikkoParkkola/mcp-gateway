@@ -1,0 +1,41 @@
+# Throwaway: how macOS keychain entries behave when the program changes.
+name: Throwaway macOS keychain measurement
+
+on:
+  push:
+    branches: ["throwaway/mac-keychain-update"]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: Measure
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Apple silicon
+        run: bash throwaway/probe.sh arm64
+
+      - name: Intel, through Rosetta
+        if: always()
+        run: bash throwaway/probe.sh x86_64
+
+      - name: How the published programs are signed
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/published"
+          cd "$RUNNER_TEMP/published"
+          tag=$(gh release list -R "$GITHUB_REPOSITORY" -L 1 --json tagName -q '.[0].tagName')
+          echo "release $tag"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p '*darwin*'
+          for f in *; do
+            echo "== $f: $(file -b "$f")"
+            codesign -dvvv "$f" 2>&1 || true
+          done
