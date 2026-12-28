@@ -1,0 +1,134 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! `body_content_type: application/x-www-form-urlencoded` sends a form.
+
+use super::*;
+use serde_json::{Value, json};
+
+const FORM: &str = "application/x-www-form-urlencoded";
+
+/// The content types and the decoded fields of the request `config` sends.
+fn sent(config: &RestConfig, args: &Value) -> crate::Result<(Vec<String>, Vec<(String, String)>)> {
+    let executor = CapabilityExecutor::new();
+    // A tool file often names the type as a header too: it must not go twice.
+    let request = executor
+        .client
+        .post("https://api.invalid/v1/items")
+        .header(header::CONTENT_TYPE, FORM);
+    let request = executor
+        .attach_request_body(request, config, args, &[])?
+        .build()
+        .unwrap();
+    let types = request
+        .headers()
+        .get_all(header::CONTENT_TYPE)
+        .iter()
+        .map(|value| value.to_str().unwrap().to_string())
+        .collect();
+    let body = request.body().and_then(reqwest::Body::as_bytes).unwrap_or(b"");
+    let mut fields: Vec<_> = url::form_urlencoded::parse(body).into_owned().collect();
+    fields.sort();
+    Ok((types, fields))
+}
+
+fn form(body: Option<Value>) -> RestConfig {
+    RestConfig {
+        body,
+        body_content_type: FORM.to_string(),
+        ..Default::default()
+    }
+}
+
+fn fields(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut fields: Vec<_> = expected
+        .iter()
+        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+        .collect();
+    fields.sort();
+    fields
+}
+
+#[test]
+fn a_form_body_sends_flat_fields_and_leaves_out_what_was_not_given() {
+    let template = json!({ "amount": "{amount}", "note": "{note}", "confirm": "{confirm}" });
+    let args = json!({ "amount": 5, "confirm": false });
+    let (types, sent) = sent(&form(Some(template)), &args).unwrap();
+    assert_eq!(types, [FORM]);
+    assert_eq!(sent, fields(&[("amount", "5"), ("confirm", "false")]));
+}
+
+#[test]
+fn a_form_body_without_a_template_sends_the_arguments() {
+    let args = json!({ "note": "a&b = c", "left_out": null });
+    let (types, sent) = sent(&form(None), &args).unwrap();
+    assert_eq!(types, [FORM]);
+    assert_eq!(sent, fields(&[("note", "a&b = c")]));
+}
+
+#[test]
+fn a_form_body_writes_lists_and_objects_with_brackets() {
+    let args = json!({
+        "expand": ["customer", "invoice"],
+        "metadata": { "order": "7" },
+        "items": [{ "price": "p1", "quantity": 2 }]
+    });
+    let (_, sent) = sent(&form(None), &args).unwrap();
+    assert_eq!(
+        sent,
+        fields(&[
+            ("expand[]", "customer"),
+            ("expand[]", "invoice"),
+            ("metadata[order]", "7"),
+            ("items[0][price]", "p1"),
+            ("items[0][quantity]", "2"),
+        ])
+    );
+}
+
+#[test]
+fn a_form_body_refuses_what_a_form_cannot_say() {
+    for value in [json!([["a"]]), json!([]), json!({}), json!({ "a": null })] {
+        let error = sent(&form(None), &json!({ "field": value }))
+            .expect_err("no form for this")
+            .to_string();
+        assert!(error.contains("'field"), "{error}");
+        assert!(error.contains("form"), "{error}");
+    }
+}
+
+fn payment_tool(name: &str) -> RestConfig {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("capabilities/finance/{name}.yaml"));
+    let yaml = std::fs::read_to_string(&path).unwrap();
+    let cap = crate::capability::parse_capability(&yaml).unwrap();
+    cap.primary_provider().unwrap().config.clone()
+}
+
+#[test]
+fn the_payment_tools_send_a_form_and_nothing_in_the_address() {
+    for name in ["stripe_charges", "stripe_create_payment_intent"] {
+        let config = payment_tool(name);
+        assert!(config.params.is_empty(), "{name} repeats it in the address");
+        let args = json!({ "amount": 500, "currency": "eur", "metadata": { "order": "7" } });
+        let (types, sent) = sent(&config, &args).unwrap();
+        assert_eq!(types, [FORM], "{name}");
+        assert_eq!(
+            sent,
+            fields(&[
+                ("amount", "500"),
+                ("currency", "eur"),
+                ("metadata[order]", "7")
+            ])
+        );
+    }
+}
+
+#[test]
+fn a_payment_intent_switches_automatic_methods_the_way_stripe_reads_it() {
+    let args = json!({ "automatic_payment_methods": true });
+    let (_, sent) = sent(&payment_tool("stripe_create_payment_intent"), &args).unwrap();
+    assert_eq!(
+        sent,
+        fields(&[("automatic_payment_methods[enabled]", "true")])
+    );
+}
