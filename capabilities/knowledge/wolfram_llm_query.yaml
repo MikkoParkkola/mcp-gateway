@@ -1,4 +1,4 @@
-sha256: 7d7881af47ce0151cddf20c9747ae7c2b220911afbca4e259e18833d16ad7fb2
+sha256: 7bce03d7f1f6e681705145739d17b59dd65049c2bc5b38beafc38a79eb025a97
 fulcrum: "1.0"
 name: wolfram_llm_query
 description: >
@@ -22,8 +22,8 @@ schema:
           - "speed of light in m/s"
       units:
         type: string
-        description: "Preferred unit system: 'metric' or 'imperial' (default: metric)"
-        enum: [metric, imperial]
+        description: "Preferred unit system: 'metric' or 'nonmetric' (US customary units) (default: metric)"
+        enum: [metric, nonmetric]
         default: metric
     required:
       - query

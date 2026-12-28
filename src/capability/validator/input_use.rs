@@ -33,8 +33,14 @@ pub(super) fn check_input_use(cap: &CapabilityDefinition, issues: &mut Vec<Issue
             if sends_every_input(provider) {
                 continue;
             }
-            used.extend(config.param_map.keys().cloned());
-            serde_json::to_value(config)
+            if let Some(graphql) = provider.protocol_config().as_graphql() {
+                // All a GraphQL call sends of its inputs (`build_body`).
+                used.extend(["query", "variables"].map(str::to_owned));
+                serde_json::to_value((&graphql.query, &graphql.headers))
+            } else {
+                used.extend(config.param_map.keys().cloned());
+                serde_json::to_value(config)
+            }
         };
         collect_used(&config.unwrap_or_default(), &mut used);
         let mut unsent: Vec<_> = inputs
@@ -65,12 +71,15 @@ fn nothing_to_lose(property: &Value) -> bool {
         || property["enum"].as_array().is_some_and(|v| v.len() == 1)
 }
 
-/// GraphQL and JSON-RPC send all inputs, and so does a REST request with a
-/// body method and no body template (`attach_request_body`).
+/// JSON-RPC sends all inputs, and so does a REST request with a body method and
+/// no body template (`attach_request_body`).
 fn sends_every_input(provider: &ProviderConfig) -> bool {
     let method = provider.config.method.to_ascii_uppercase();
-    matches!(provider.service.as_str(), "graphql" | "jsonrpc")
-        || (provider.config.body.is_none() && matches!(method.as_str(), "POST" | "PUT" | "PATCH"))
+    match provider.service.as_str() {
+        "jsonrpc" => true,
+        "graphql" => false,
+        _ => provider.config.body.is_none() && matches!(method.as_str(), "POST" | "PUT" | "PATCH"),
+    }
 }
 
 /// The inputs named by the values anywhere in a provider's config. Keys are

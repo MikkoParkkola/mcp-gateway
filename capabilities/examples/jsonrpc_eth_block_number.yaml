@@ -1,11 +1,13 @@
 # Example: JSON-RPC 2.0 API capability
 #
-# Calls a hypothetical JSON-RPC service to get the current block number
-# from an Ethereum-compatible JSON-RPC endpoint.
+# Gets the current block number from an Ethereum-compatible JSON-RPC endpoint.
+# Set `endpoint` below to the address of your node or provider first.
 #
 # This demonstrates the jsonrpc service type which builds a spec-compliant
 # JSON-RPC 2.0 request:
 #   { "jsonrpc": "2.0", "id": "<uuid>", "method": "...", "params": ... }
+# This method takes no parameters, so the tool has no inputs and the request
+# has no `params`. Fixed values for another method go in `static_params`.
 #
 # The same pattern works for any JSON-RPC 2.0 service, including
 # Google A2A protocol agents.
@@ -20,10 +22,7 @@ description: Get the current block number from an Ethereum JSON-RPC endpoint
 schema:
   input:
     type: object
-    properties:
-      tag:
-        type: string
-        description: "Block tag: latest, earliest, or pending"
+    properties: {}
   output:
     type: object
     properties:
@@ -37,12 +36,10 @@ providers:
     cost_per_call: 0
     timeout: 10
     config:
-      endpoint: http://localhost:8545
+      endpoint: https://your-node.example
       method: eth_blockNumber
       headers:
         Accept: "application/json"
-      static_params:
-        tag: "latest"
 
 cache:
   strategy: exact

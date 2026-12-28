@@ -42,7 +42,7 @@ deploy/helm/mcp-gateway/values.yaml	sha256:0dbe1dc64ad4a8bb9dc4338f6c40ebaf3bd8e
 # out of its first sentence), and firecrawl_scrape and tavily_extract drop the
 # clause the generated sentence now carries. Their markers are pinned in
 # src/capability/definition/service_loads_address_tests.rs.
-capabilities/knowledge/wayback_save.yaml	sha256:f9f9464a9ae1b449918dd6e832057883365a2745467cdb0e9a335319d10b46dd	#6276
+capabilities/knowledge/wayback_save.yaml	sha256:64457c697816a1f2ce224264568949d144f62ac8cd2c9844a65477a833879c43	#6276
 capabilities/media/screenshot_url.yaml	sha256:1d6c29c6b25d991e7e8a3c6a5a7acd33e9ed78265e29e272a1abf34a23980325	#6276
 capabilities/search/firecrawl_scrape.yaml	sha256:42241d700f3ec3db08892cc26605c74493b9f6fa606d4d257f37bc776bac3107	#6056
 capabilities/search/tavily_extract.yaml	sha256:84c0c6f16200cbb316ccfb984dd8b1abf4dce1dd3c22719ab35dff16d54c467d	#6056
