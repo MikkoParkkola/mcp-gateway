@@ -155,7 +155,10 @@ fn tool_completions_write_nothing_to_stderr() {
     for shell in ["bash", "zsh", "fish", "powershell", "elvish"] {
         let args = ["tool", "completions", shell];
         let warned = run(root.path(), &[], &with_config(&cfg, &args));
-        assert!(both(&warned).contains("wordy"), "{shell} names the tool");
+        // The elvish script completes no values, so it never names a tool.
+        if shell != "elvish" {
+            assert!(both(&warned).contains("wordy"), "{shell} names the tool");
+        }
         for (config, out) in [("a file", warned), ("none", run(empty.path(), &[], &args))] {
             assert!(out.status.success(), "{shell}, {config}: {}", both(&out));
             assert!(!out.stdout.is_empty(), "{shell}, {config}: no script");
