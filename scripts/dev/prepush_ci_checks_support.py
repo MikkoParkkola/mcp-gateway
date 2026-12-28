@@ -236,7 +236,7 @@ def _steps(root, path, seen):
 # Lines that name a .sh in a non-canonical form and stay so, each CI-only with a reason
 # (workflow file, the line with its whitespace collapsed). Every other such line fails closed.
 CI_ONLY_LINES: dict[tuple[str, str], str] = {
-    ("ci.yml", 'if scripts/release/verify-release-assets.sh tampered "$VERSION" --doc mcp-gateway.1 "$NAME"; then'):
+    ("ci.yml", 'if scripts/release/verify-release-assets.sh tampered "$VERSION" --doc mcp-gateway.1 "$NAME" 2> "$RUNNER_TEMP/tampered.err"; then'):
         "release: the tag release job's tampered-copy check, against a draft release",
     ("ci.yml", 'TAG_COMMIT="$GITHUB_SHA" SIGNER_IDENTITY="$IDENTITY" SIGNER_ISSUER="$SIGNER_ISSUER" '
                'CHART_NOTES="$RUNNER_TEMP/chart-notes.md" scripts/release/publish_pinned_chart.sh "$image" "$repo" '
