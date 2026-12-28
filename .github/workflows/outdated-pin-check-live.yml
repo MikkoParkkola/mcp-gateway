@@ -1,0 +1,30 @@
+name: Outdated pin check, one live run
+
+# Throwaway branch, never merged: the `behind` job of registry-packages.yml,
+# which only the daily schedule starts, run once with the same rights.
+
+on:
+  push:
+    branches: [throwaway/outdated-pin-check-live]
+
+permissions:
+  contents: read
+
+jobs:
+  behind:
+    name: No pin is outdated or named by an advisory
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare every pin with its current release and its advisories
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          python3 scripts/dev/check-registry-packages.py --behind
+          rc=$?
+          echo "exit code: $rc"
+          exit "$rc"
