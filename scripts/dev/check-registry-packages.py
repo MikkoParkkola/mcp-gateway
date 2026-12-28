@@ -194,7 +194,7 @@ def integrity_failures(entries: list[dict[str, str]], records: dict) -> tuple[di
 def fetch(url: str, body: bytes | None = None) -> tuple[int, bytes]:
     """GET `url`, or POST `body` as JSON when one is given."""
     last: Exception | None = None
-    headers = {"User-Agent": "mcp-gateway-registry-check"}
+    headers = {"User-Agent": "registry-package-check"}
     if body is not None:
         headers.update({"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
     # Without a token GitHub answers 60 requests an hour per address, which
@@ -224,7 +224,7 @@ UNAUTHENTICATED_INITIALIZE = json.dumps({
     "params": {
         "protocolVersion": "2025-06-18",
         "capabilities": {},
-        "clientInfo": {"name": "mcp-gateway-registry-check", "version": "1"},
+        "clientInfo": {"name": "registry-package-check", "version": "1"},
     },
 }).encode()
 
