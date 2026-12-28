@@ -446,6 +446,8 @@ START_ENV = {
     "firebase": {},
     "kubernetes": {},
     "microsoft-365": {},
+    # Also what `add` writes.
+    "semgrep": {"SEMGREP_MCP_DISABLE_TRACING": "true"},
     "sqlite": {"SQLITE_DATABASE": "/work/start-check.db"},
 }
 # Entries whose command ends where the user names a settings file: {path: text},

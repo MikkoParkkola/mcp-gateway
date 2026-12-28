@@ -325,7 +325,7 @@ def o10_real_registry_eligible():
     entries = crp.parse_entries(crp.read_source(REGISTRY))
     eligible = {e["name"] for e in entries if "command" in e and crp.eligibility(e) is None}
     expect(eligible == {"memory", "sequential-thinking", "fetch", "time", "azure", "firebase",
-                        "kubernetes", "microsoft-365", "sqlite"}, sorted(eligible))
+                        "kubernetes", "microsoft-365", "semgrep", "sqlite"}, sorted(eligible))
     expect(set(crp.START_ENV) <= eligible, "a start variable for an entry that is not started")
     argv = crp.docker_run("npm", "v", ["x"], name="n", env=crp.START_ENV["sqlite"])
     expect("SQLITE_DATABASE=/work/start-check.db" in argv, argv)
