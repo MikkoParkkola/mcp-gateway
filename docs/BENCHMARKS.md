@@ -2,24 +2,24 @@
 
 ## Context space
 
-Connect as many tools as you like: the agent's context holds one small set of gateway
-tools, and everything else is a search away. That leaves the window to the work.
+Connect a very large tool catalog and it still takes up only a small, fixed part of the
+context window: one set of gateway tools. The rest of the window is free for the work.
 
-| Tools connected | Tokens when the client loads every definition (modelled) | Share of a 200,000-token window | Tokens through the gateway (measured) | Share of the window |
+| Tools connected | Tokens when the client loads every definition (modelled) | Share of a 200,000-token window | Tokens through the gateway (measured size, 4 bytes per token) | Share of the window |
 |---:|---:|---:|---:|---:|
 | 100 | 15,000 | 7.5% | 3,900 | 1.95% |
 | 1,000 | 150,000 | 75% | 3,900 | 1.95% |
 | 10,000 | 1,500,000 | 750% | 3,900 | 1.95% |
 
 With 10,000 tools, a client that loads everything has no room left to work. Through the
-gateway the same catalog is within reach and about 98% of the window stays free of tool definitions.[^lookup]
+gateway about 98% of the window stays free of tool definitions.[^lookup]
 
 - **Modelled:** 150 tokens for each tool, for a client that loads every definition up
   front. A client that loads definitions on demand uses less.
 - **Measured:** release 3.5.7 on macOS, in front of one stand-in server that listed 100,
-  1,000 and then 10,000 tools. The gateway's own tool list was 17 tools and 15,428 bytes at
-  most, counted at four bytes per token and rounded up. At each size a search found one
-  named tool and a call reached it.
+  1,000 and then 10,000 tools in one answer. The gateway's own tool list was 17 tools and
+  15,428 bytes at most. The token figure is that size at four bytes per token, rounded up.
+  At each size a search found one named tool and a call reached it.
 
 ## Where the numbers live
 
@@ -40,7 +40,7 @@ Public quantitative claims are tracked in [benchmarks/public_claims.json](../ben
 | Meta-tools exposed to the AI | 9 minimum / 11 README benchmark | `benchmarks/public_claims.json` |
 | Built-in capability YAMLs | 119 total (marketed as 110+) | `benchmarks/public_claims.json` + `find capabilities -name '*.yaml' -not -path '*/examples/*' \| wc -l` |
 | Startup time | ~8ms | `hyperfine --shell=none --warmup 3 --runs 20 'target/release/mcp-gateway --help'` |
-| Gateway tool list, release 3.5.7 | 17 tools, ~3,900 tokens, with 100 to 10,000 tools connected | `benchmarks/public_claims.json` |
+| Gateway tool list, release 3.5.7 | 17 tools, ~3,900 tokens (measured size), with 100 to 10,000 tools connected | `benchmarks/public_claims.json` |
 | Model (schema-only), 11 gateway tools | 100 tools → ~2860 gateway tokens → 81% smaller | `python3 benchmarks/token_savings.py --scenario readme` |
 
 ## Startup Performance
@@ -71,7 +71,7 @@ Reference scenario assumptions:
 
 The base discovery quartet stays constant, and the README benchmark scenario adds kill/revive, disabled-capability listing, workflow state control, config reload and capability reload. Surfacing webhook status adds the 11th tool. Stats, cost report, playbooks and profile controls are not in the modelled surface: each is listed only where the configuration that backs it exists, and a deployment with all of them is served 17. The count is an admin caller's; a caller without admin standing is served four fewer.
 
-For the tool definitions of one request, that gives **~2860 gateway tokens**, **81% smaller** than loading all 100 definitions, or a modelled **$182 per 1K requests**. A whole task is modelled separately, by `honest_task_tokens` in the library.
+For the tool definitions of one request, that gives **~2860 gateway tokens**, **81% smaller** than loading all 100 definitions, or **$182 in modelled savings per 1,000 requests** at the stated input price. A whole task is modelled separately, by `honest_task_tokens` in the library.
 
 ## Memory Usage
 
@@ -104,4 +104,4 @@ python3 benchmarks/token_savings.py --scenario readme
 scc . --exclude-dir target --exclude-dir .git
 ```
 
-[^lookup]: Finding a tool adds a search step. In a test on 2026-09-04 (`gpt-5.6-luna`, one short lookup among 50 to 500 tools, two stand-in tools with the gateway not running), searching first used more input tokens in all eight matched pairs, 1.2 to 16.1% on average by list length, and took one more turn. That says nothing about context space, and nobody has measured whole sessions. [Results](../benchmarks/results/mik-6977-live-agent-2026-09-04.json); repeat with `python3 benchmarks/live_agent_tool_selection.py --output-json /tmp/lookup.json`. If a server splits its tool list into pages, search covers only the first page.
+[^lookup]: Finding a tool adds a search step. In a test on 2026-09-04 (`gpt-5.6-luna`, one short lookup among 50 to 500 tools, two stand-in tools with the gateway not running), searching first used more input tokens in all eight matched pairs, 1.2 to 16.1% on average by list length, and took one more turn. This test covered one short lookup and says nothing about context space. [Results](../benchmarks/results/mik-6977-live-agent-2026-09-04.json); repeat with `python3 benchmarks/live_agent_tool_selection.py --output-json /tmp/lookup.json`. If a server splits its tool list into pages, search covers only the first page.

@@ -17,7 +17,7 @@
 
 **One gateway between your AI and every tool it needs, without flooding the context window.**
 
-MCP Gateway is a single Rust binary that sits between an AI client and all of its tools. Connect MCP servers and REST APIs behind it, and the agent sees a compact meta-surface of 9 to 17 tools instead of every backend definition. Your whole catalog is always available, it takes up a small, fixed part of the context window, and the rest of the window is free for the work. See [Benchmarks](docs/BENCHMARKS.md).
+MCP Gateway is a single Rust binary that sits between an AI client and all of its tools. Connect MCP servers and REST APIs behind it, and the agent sees a compact meta-surface of 9 to 17 tools instead of every backend definition. Connect a very large tool catalog and it still takes up only a small, fixed part of the context window; the rest of the window is free for the work. See [Benchmarks](docs/BENCHMARKS.md).
 
 ![demo](demo.gif)
 
@@ -221,8 +221,8 @@ Modes: `--mode proxy` (HTTP), `--mode stdio` (subprocess), `--mode auto` (probe 
 
 ## Why use MCP Gateway?
 
-- **More room for the work.** With 1,000 tools connected, the agent carries ~3,900 tokens of tool definitions (measured) instead of ~150,000 (modelled). With 10,000 it is still ~3,900. See [Benchmarks](docs/BENCHMARKS.md).
-- **Unlimited tools, discovered on demand.** No more choosing which servers fit the budget. The agent searches (`gateway_search_tools`) and invokes (`gateway_invoke`) tools as it needs them.
+- **More room for the work.** With 1,000 tools connected, the agent carries ~3,900 tokens of tool definitions (measured size) instead of ~150,000 (modelled). With 10,000 it is still ~3,900. See [Benchmarks](docs/BENCHMARKS.md).
+- **Very large catalogs, discovered on demand.** No more choosing which servers fit the budget. The agent searches (`gateway_search_tools`) and invokes (`gateway_invoke`) tools as it needs them.
 - **Add any REST API in minutes.** Drop in a YAML file or import an OpenAPI spec with `mcp-gateway cap import`. 110+ capabilities ship built in.
 - **Per-user identity to backends.** Multitenant backends can receive the verified end-user identity with no gateway-stored long-lived credential. See [Multitenant identity](#end-user-identity-v31).
 - **Secure by construction.** A tool-poisoning validator scans every backend tool description before it reaches the agent. SHA-256 capability pinning is optional: unpinned files load, pinned files fail closed on mismatch. OWASP Agentic AI Top 10 coverage is self-assessed in-tree, not a certification. The crate sets `#![deny(unsafe_code)]`, so any unsafe block needs an explicit `#[allow]` opt-in, with optional mTLS, message signing, and agent identity.
@@ -258,10 +258,10 @@ The context window goes to your files, your conversation and your results instea
 | | Client loads every definition | With gateway |
 |---|----------------|--------------|
 | **Tools in context** | Every definition, every request | 9 to 17 gateway tools |
-| **Context used, 100 tools connected** | ~15,000 tokens (modelled) | ~3,900 tokens (measured) |
-| **Context used, 1,000 tools connected** | ~150,000 tokens (modelled) | ~3,900 tokens (measured) |
-| **Context used, 10,000 tools connected** | ~1,500,000 tokens (modelled) | ~3,900 tokens (measured) |
-| **Practical tool limit** | 20 to 50 tools under context pressure | Unlimited, discovered on demand |
+| **Context used, 100 tools connected** | ~15,000 tokens (modelled) | ~3,900 tokens (measured size) |
+| **Context used, 1,000 tools connected** | ~150,000 tokens (modelled) | ~3,900 tokens (measured size) |
+| **Context used, 10,000 tools connected** | ~1,500,000 tokens (modelled) | ~3,900 tokens (measured size) |
+| **Practical tool limit** | 20 to 50 tools under context pressure | Not set by the context window; tools are discovered on demand |
 | **Connect a new REST API** | Build an MCP server (days) | Drop a YAML file or import an OpenAPI spec (minutes) |
 | **Changing MCP config** | Restart the AI session, lose context | Restart gateway (~8ms), session stays alive |
 | **When one tool breaks** | Cascading failures | Circuit breakers isolate it |

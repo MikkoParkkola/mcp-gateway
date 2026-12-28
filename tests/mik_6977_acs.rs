@@ -5,6 +5,7 @@
 use mcp_gateway::honest_task_tokens::{
     DEFAULT_EXTRA_TURNS, TOOL_COUNTS, schema_only_first_request, task_token_matrix, task_tokens,
 };
+use serde::Deserialize;
 use std::fs;
 use std::path::PathBuf;
 
@@ -18,6 +19,194 @@ fn readme() -> String {
 
 fn read(path: &str) -> String {
     fs::read_to_string(repo_file(path)).unwrap_or_else(|error| panic!("{path}: {error}"))
+}
+
+/// The figures behind the context-space pages, from the claims file.
+#[derive(Deserialize)]
+struct Claims {
+    readme_token_savings: PerTool,
+    gateway_tool_list: GatewayToolList,
+}
+
+#[derive(Deserialize)]
+struct PerTool {
+    direct_tokens_per_tool: u64,
+    gateway_tokens_per_tool: u64,
+    gateway_tokens_per_tool_basis: PerToolBasis,
+}
+
+/// The measured list whose size the modelled tokens per gateway tool come from.
+#[derive(Deserialize)]
+struct PerToolBasis {
+    tools: u64,
+    bytes: u64,
+}
+
+/// The real `tools/list` answer of a released gateway in front of a stand-in
+/// server, one size for each catalogue connected behind it.
+#[derive(Deserialize)]
+struct GatewayToolList {
+    release: String,
+    tools: u64,
+    measured: Vec<MeasuredList>,
+    bytes_per_token: u64,
+}
+
+#[derive(Deserialize)]
+struct MeasuredList {
+    connected_tools: u64,
+    bytes: u64,
+}
+
+impl GatewayToolList {
+    fn max_bytes(&self) -> u64 {
+        let sizes = self.measured.iter().map(|list| list.bytes);
+        sizes.max().expect("measured sizes")
+    }
+
+    /// Rounded up, so the published size is never below the measured one.
+    fn published_tokens(&self) -> u64 {
+        self.max_bytes()
+            .div_ceil(self.bytes_per_token)
+            .next_multiple_of(100)
+    }
+}
+
+fn claims() -> Claims {
+    serde_json::from_str(&read("benchmarks/public_claims.json")).expect("valid claims JSON")
+}
+
+/// `1500000` as `1,500,000`, the way the pages print it.
+fn grouped(value: u64) -> String {
+    let digits = value.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// Share of the 200,000-token window the pages compare against, in percent.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "token counts here are far below the integer precision limit of f64"
+)]
+fn window_share(tokens: u64) -> String {
+    format!("{}%", (tokens * 100) as f64 / 200_000.0)
+}
+
+/// The benefit leads both pages, every figure follows from the claims file, and
+/// each one says at the number whether it is modelled or measured.
+#[test]
+fn context_space_figures_follow_the_claims_file_and_name_their_kind() {
+    let claims = claims();
+    let per_tool = claims.readme_token_savings.direct_tokens_per_tool;
+    let list = &claims.gateway_tool_list;
+    let sizes: Vec<u64> = list.measured.iter().map(|m| m.connected_tools).collect();
+    assert_eq!(sizes, [100, 1000, 10_000], "the three sizes the pages name");
+    let gateway_tokens = list.published_tokens();
+    let gateway = grouped(gateway_tokens);
+    let readme = readme();
+    let benchmarks = read("docs/BENCHMARKS.md");
+
+    let first_section = benchmarks
+        .split("\n## ")
+        .nth(1)
+        .expect("benchmark docs should have sections");
+    assert!(
+        first_section.starts_with("Context space"),
+        "benchmark docs should open with the context the gateway leaves free"
+    );
+    for tools in sizes {
+        let direct = tools * per_tool;
+        let row = format!(
+            "| {} | {} | {} | {gateway} | {} |",
+            grouped(tools),
+            grouped(direct),
+            window_share(direct),
+            window_share(gateway_tokens),
+        );
+        assert!(
+            first_section.lines().any(|line| line == row),
+            "context table should contain the derived row {row}"
+        );
+        let row = format!(
+            "| **Context used, {} tools connected** | ~{} tokens (modelled) | ~{gateway} tokens (measured size) |",
+            grouped(tools),
+            grouped(direct)
+        );
+        assert!(
+            readme.lines().any(|line| line == row),
+            "README comparison should contain the derived row {row}"
+        );
+    }
+    for heading in [
+        "loads every definition (modelled)",
+        "through the gateway (measured size, 4 bytes per token)",
+    ] {
+        assert!(
+            first_section.contains(heading),
+            "the context table must name the kind of number: {heading}"
+        );
+    }
+}
+
+/// The pages name the measured release and its size, and every copy of the
+/// figure agrees with the claims file.
+#[test]
+fn every_copy_of_the_measured_list_size_follows_the_claims_file() {
+    let claims = claims();
+    let list = &claims.gateway_tool_list;
+    let gateway = grouped(list.published_tokens());
+    let basis = &claims.readme_token_savings.gateway_tokens_per_tool_basis;
+    let tokens = basis.bytes.div_ceil(list.bytes_per_token);
+    assert_eq!(
+        tokens.div_ceil(basis.tools),
+        claims.readme_token_savings.gateway_tokens_per_tool,
+        "the modelled tokens per gateway tool come from the measured list"
+    );
+
+    let benchmarks = read("docs/BENCHMARKS.md");
+    let unwrapped = benchmarks.split_whitespace().collect::<Vec<_>>().join(" ");
+    let bytes = grouped(list.max_bytes());
+    for fact in [
+        format!("**Measured:** release {} on macOS", list.release),
+        format!("{} tools and {bytes} bytes", list.tools),
+    ] {
+        assert!(
+            unwrapped.contains(&fact),
+            "benchmark docs should say: {fact}"
+        );
+    }
+    let claim = format!(
+        "| Gateway tool list, release {} | {} tools, ~{gateway} tokens (measured size), with 100 to 10,000 tools connected | `benchmarks/public_claims.json` |",
+        list.release, list.tools
+    );
+    assert!(
+        benchmarks.lines().any(|line| line == claim),
+        "the claims table should contain the row {claim}"
+    );
+    let llms = read("llms.txt");
+    let sent = format!(
+        "release {} sends ~{gateway} tokens of tool definitions (measured size, {} bytes per token)",
+        list.release, list.bytes_per_token
+    );
+    assert!(llms.contains(&sent), "llms.txt should say: {sent}");
+    // Every printed copy is counted, so one that is changed alone is found.
+    for (page, text, copies) in [
+        ("README.md", readme(), 5),
+        ("docs/BENCHMARKS.md", benchmarks, 1),
+        ("llms.txt", llms, 1),
+    ] {
+        assert_eq!(
+            text.matches(&format!("~{gateway}")).count(),
+            copies,
+            "{page} should print ~{gateway} {copies} time(s)"
+        );
+    }
 }
 
 #[test]
@@ -90,6 +279,27 @@ fn mik6977_claim_4_the_extra_turn_is_disclosed_in_one_closing_footnote() {
         "benchmarks/results/mik-6977-live-agent-2026-09-04.json",
     ))
     .expect("valid live benchmark JSON");
+    let trials = artifact["trials"].as_array().expect("trial rows");
+    let field = |trial: &serde_json::Value, name: &str| trial[name].as_u64().expect("a count");
+    let mut pairs = 0;
+    for direct in trials.iter().filter(|trial| trial["mode"] == "direct") {
+        let searched: Vec<_> = trials
+            .iter()
+            .filter(|trial| {
+                trial["mode"] == "meta"
+                    && trial["n_tools"] == direct["n_tools"]
+                    && trial["trial"] == direct["trial"]
+            })
+            .collect();
+        assert_eq!(searched.len(), 1, "each direct run has one matching run");
+        assert!(field(searched[0], "input_tokens") > field(direct, "input_tokens"));
+        assert_eq!(
+            field(searched[0], "extra_turns"),
+            field(direct, "extra_turns") + 1
+        );
+        pairs += 1;
+    }
+    assert_eq!(pairs, 8, "the footnote says eight matched pairs");
     let extra: Vec<f64> = artifact["summary"]
         .as_array()
         .expect("summary rows")
@@ -109,7 +319,7 @@ fn mik6977_claim_4_the_extra_turn_is_disclosed_in_one_closing_footnote() {
         "one more turn",
         "the gateway not running",
         "nothing about context space",
-        "nobody has measured whole sessions",
+        "This test covered one short lookup",
         "only the first page",
         "(../benchmarks/results/mik-6977-live-agent-2026-09-04.json)",
     ] {

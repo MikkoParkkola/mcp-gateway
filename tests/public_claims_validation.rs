@@ -26,18 +26,6 @@ struct PublicClaims {
     capability_count: usize,
     startup_benchmark: StartupBenchmark,
     readme_token_savings: TokenSavingsClaim,
-    gateway_tool_list: GatewayToolList,
-}
-
-/// The real `tools/list` answer of a released gateway in front of a stand-in
-/// server, the largest over the catalogue sizes and callers measured.
-#[derive(Debug, Deserialize)]
-struct GatewayToolList {
-    release: String,
-    connected_tools: Vec<u64>,
-    tools: u64,
-    max_bytes: u64,
-    bytes_per_token: u64,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -481,95 +469,6 @@ fn readme_quantitative_claims_match_canonical_benchmark_data() {
     );
 }
 
-/// `1500000` as `1,500,000`, the way the pages print it.
-fn grouped(value: u64) -> String {
-    let digits = value.to_string();
-    let mut out = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
-}
-
-/// Share of the 200,000-token window the pages compare against, in percent.
-#[allow(
-    clippy::cast_precision_loss,
-    reason = "token counts here are far below the integer precision limit of f64"
-)]
-fn window_share(tokens: u64) -> String {
-    format!("{}%", (tokens * 100) as f64 / 200_000.0)
-}
-
-/// The benefit leads both pages, every figure follows from the claims file, and
-/// each one says at the number whether it is modelled or measured.
-#[test]
-fn context_space_figures_follow_the_claims_file_and_name_their_kind() {
-    let claims = load_claims();
-    let per_tool = claims.readme_token_savings.direct_tokens_per_tool;
-    let list = &claims.gateway_tool_list;
-    // Rounded up, so the published size is never below the measured one.
-    let gateway_tokens = list
-        .max_bytes
-        .div_ceil(list.bytes_per_token)
-        .next_multiple_of(100);
-    let gateway = grouped(gateway_tokens);
-    let readme = read_repo_file("README.md");
-    let benchmarks = read_repo_file("docs/BENCHMARKS.md");
-
-    let first_section = benchmarks
-        .split("\n## ")
-        .nth(1)
-        .expect("benchmark docs should have sections");
-    assert!(
-        first_section.starts_with("Context space"),
-        "benchmark docs should open with the context the gateway leaves free"
-    );
-    for &tools in &list.connected_tools {
-        let direct = tools * per_tool;
-        let row = format!(
-            "| {} | {} | {} | {gateway} | {} |",
-            grouped(tools),
-            grouped(direct),
-            window_share(direct),
-            window_share(gateway_tokens),
-        );
-        assert!(
-            first_section.contains(&row),
-            "context table should contain the derived row {row}"
-        );
-        let cells = format!(
-            "| ~{} tokens (modelled) | ~{gateway} tokens (measured) |",
-            grouped(direct)
-        );
-        assert!(
-            readme.contains(&cells),
-            "README comparison should contain the derived cells {cells}"
-        );
-    }
-    for heading in [
-        "loads every definition (modelled)",
-        "through the gateway (measured)",
-    ] {
-        assert!(
-            first_section.contains(heading),
-            "the context table must name the kind of number: {heading}"
-        );
-    }
-    let measured = format!("{} tools and {} bytes", list.tools, grouped(list.max_bytes));
-    assert!(
-        first_section.contains(&format!("release {}", list.release))
-            && first_section.contains(&measured),
-        "benchmark docs should name the measured release and its size: {measured}"
-    );
-    assert!(
-        read_repo_file("llms.txt").contains(&format!("~{gateway} tokens of tool definitions")),
-        "llms.txt should carry the measured size"
-    );
-}
-
 #[test]
 fn honest_model_constants_match_canonical_claims() {
     let claims = load_claims();
@@ -656,7 +555,10 @@ fn benchmark_docs_reference_canonical_claim_source_and_reproduction_commands() {
         "benchmark docs should derive the rounded schema reduction from public_claims.json"
     );
     assert!(
-        benchmarks.contains(&format!("**${:.0} per 1K requests**", savings_usd.round())),
+        benchmarks.contains(&format!(
+            "**${:.0} in modelled savings per 1,000 requests** at the stated input price",
+            savings_usd.round()
+        )),
         "benchmark docs should derive the modeled request-cost delta from public_claims.json"
     );
     assert!(
