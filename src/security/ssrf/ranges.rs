@@ -154,6 +154,12 @@ pub(super) fn is_private_ipv6(addr: Ipv6Addr) -> bool {
         return true;
     }
 
+    // IPv4-translated (::ffff:0:a.b.c.d, ::ffff:0:0:0/96), refused whole like
+    // the translation prefixes above: a host behind a translator may route it.
+    if seg[..6] == [0, 0, 0, 0, 0xFFFF, 0] {
+        return true;
+    }
+
     // Discard-only and dummy prefixes (100::/64, 100:0:0:1::/64)
     if seg[0] == 0x0100 && (seg[1..4] == [0, 0, 0] || seg[1..4] == [0, 0, 1]) {
         return true;

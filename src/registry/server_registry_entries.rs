@@ -87,7 +87,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "filesystem",
         description: "Read, write, and navigate the local file system (append the allowed directories) (Node 24+ recommended)",
-        command: "npx -y @modelcontextprotocol/server-filesystem@2.0.0",
+        command: "npx -y @modelcontextprotocol/server-filesystem@2.6.0",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -265,7 +265,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "memory",
         description: "Persistent knowledge-graph memory for agents (Node 24+ recommended)",
-        command: "npx -y @modelcontextprotocol/server-memory@2.0.0",
+        command: "npx -y @modelcontextprotocol/server-memory@2.2.4",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -308,8 +308,8 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "fetch",
-        description: "Fetch any HTTP URL and return its contents as markdown",
-        command: "uvx mcp-server-fetch@2026.8.18",
+        description: "Fetch a public web page and return its contents as markdown",
+        command: "uvx mcp-server-fetch@2026.12.25",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -325,7 +325,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "sequential-thinking",
         description: "Structured multi-step reasoning and problem decomposition (Node 24+ recommended)",
-        command: "npx -y @modelcontextprotocol/server-sequential-thinking@2.0.0",
+        command: "npx -y @modelcontextprotocol/server-sequential-thinking@2.2.2",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -446,7 +446,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "time",
         description: "Current time and time-zone conversion",
-        command: "uvx mcp-server-time@2026.8.18",
+        command: "uvx mcp-server-time@2026.12.25",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -459,7 +459,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "git",
         description: "Read and change a local git repository: status, diff, log, commit (append --repository <path>)",
-        command: "uvx mcp-server-git@2026.8.18",
+        command: "uvx mcp-server-git@2026.12.25",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,

@@ -3,9 +3,9 @@
     "@benborla29/mcp-server-mysql@2.0.9": "sha512-hjLuI/UOe7t/xwREMGHtB3gGJn8lyvCsv65HT+ePYDKZfBFbirDzxJAaIsAg1DJwlVTMiw0Oq88PpJkRyl1+SQ==",
     "@brave/brave-search-mcp-server@2.1.4": "sha512-a34HBs6os4Ilp0yHPV/j3UrgBQH1uTDLsNA9y5IlO30RCYUFm9QPfC0coh2c7WEDxKcHuWjVsrfuXIJNheu9YA==",
     "@hubspot/mcp-server@0.4.0": "sha512-nNNrqysJrCkPb8XWl3wd2d61nTLf8IAnfWOHag4FCSRKRjSXuIE/2h4GVUcPmVhJVaN7RsIq8C43BMFV+EI9GA==",
-    "@modelcontextprotocol/server-filesystem@2.0.0": "sha512-JT+bt9wrNIMqhGvOr49vEE9NpbkBxdjQxyLVqh3lYHsB2zGgbzePmDOGrm1glBT1DPR5YvkM6h/NXztWSRhywg==",
-    "@modelcontextprotocol/server-memory@2.0.0": "sha512-h+oxQCpK6FOuhlPB9hAcSihAAahcnijuGTZGcXStGOL4UzFYB4ap+pvtSelxchkZlz7tnpY/e0sONaAs24Rurw==",
-    "@modelcontextprotocol/server-sequential-thinking@2.0.0": "sha512-LAljkLByTHuOOPoQHAGNX5EiUJAvYuuTG7yEvdK5pRg7s7oxchNh8LwSkcuW3Y8bvQk4uZgjbjH3x7rNKpJ3Iw==",
+    "@modelcontextprotocol/server-filesystem@2.6.0": "sha512-F3+4O9CY/jEehp3k6vhmi//tD7/ZQ5WafKpfLfeoxS7MgwXpZR/uPqhLckaapy7Sbb0wGwwRPGy1rlIwHed8Fg==",
+    "@modelcontextprotocol/server-memory@2.2.4": "sha512-8ltZxbSU3+dQKDB49UTfCMhSILKdvvTCtsGf8CKiLWq9Plq73fRmSKSJV9tS1Sa+OsKeexln+WXjWPkK9bg+Ow==",
+    "@modelcontextprotocol/server-sequential-thinking@2.2.2": "sha512-FcVD6RQVKQ0Pn80eb4Ju/5jxFVW4nRoa9OXT5RXht2EurhOlAauHkFi6v14/DPyFSqJWxA9Mv2kRCIOaoz7wOg==",
     "@perplexity-ai/mcp-server@1.3.0": "sha512-rPeGlp63861F3ZyMUg6joIqBiQgji3acf6wFwMrTFrO2Zd0kKVV8Pwri5pznDjgJIgjiqOo58E1PDliilcmN8w==",
     "@pinecone-database/mcp@0.3.0": "sha512-hC8nc4VgNi6wbXkergDP3q/8zHnhx67HtuL/lNPtvnlfCmIGNTMEYXX6hkWvvqhHliDTwK+Y8PnIHR3IBRkSVw==",
     "@playwright/mcp@0.0.83": "sha512-oNcl+Ae2/IAjhfPeP46BfIkSakfmprY+aOtkv5MjrQ4lPav4/yNtPhL0iq8SlIM90oApWgBDUxaNKvktazUKOg==",
@@ -32,21 +32,21 @@
       "mcp_grafana-2.0.0-py3-none-win_amd64.whl": "36f1caa7113ad2273bc044df486a6dce254e8e8b712d5edfb4dd58dff97d9e13",
       "mcp_grafana-2.0.0-py3-none-win_arm64.whl": "fe58fab372d7e598b2bd273d601b619a16715f57f7ef873650576b9c52b4805e"
     },
-    "mcp-server-fetch==2026.8.18": {
-      "mcp_server_fetch-2026.8.18-py3-none-any.whl": "6642df733a1032e7f37d0f13849af8a944d46c02420d2c070cc14e0948f8fcc2",
-      "mcp_server_fetch-2026.8.18.tar.gz": "da12533c8218c7a4ee2eb9d789170a317cf758c07cb2cc0211a91bdb0d4b7254"
+    "mcp-server-fetch==2026.12.25": {
+      "mcp_server_fetch-2026.12.25-py3-none-any.whl": "69c0413fbf2dd143035356053aec7493e4184ed4ac34795f8a47480d54400d33",
+      "mcp_server_fetch-2026.12.25.tar.gz": "c5e5757b70bcf78d30e02995774b39e4a5384cae9211c1642758f137d99ba099"
     },
-    "mcp-server-git==2026.8.18": {
-      "mcp_server_git-2026.8.18-py3-none-any.whl": "6c32a8e771564122a9bafac373cf871fb3ab540ddc1ba0ee8e9c8c6e9878aef7",
-      "mcp_server_git-2026.8.18.tar.gz": "96894ca661cfda45174a8882d4ca97d1f5261301c72ccad006ff04f4108f173f"
+    "mcp-server-git==2026.12.25": {
+      "mcp_server_git-2026.12.25-py3-none-any.whl": "7420e1946536158379cb3c3ffc770932b8db39cac3af4a70ab1457e2df5dec19",
+      "mcp_server_git-2026.12.25.tar.gz": "30978685836de52eaed0576e35141fa9d9ae461597c070c3a92c276afe7196d5"
     },
     "mcp-server-qdrant==0.8.1": {
       "mcp_server_qdrant-0.8.1-py3-none-any.whl": "eb7b36105021b431989f5a0f794591e52d48d3a6afb1a033d65fd8a08a68991c",
       "mcp_server_qdrant-0.8.1.tar.gz": "a48db49ee888b0ac7a18bcb800bcf44b51222b0839ddd4be64959d9bda0decf8"
     },
-    "mcp-server-time==2026.8.18": {
-      "mcp_server_time-2026.8.18-py3-none-any.whl": "1407583af42dc0163909d855c9ef20114a12b4981c3975033721a7906cdd212a",
-      "mcp_server_time-2026.8.18.tar.gz": "ec1313feb558a848838217d922bd218e9f7ca217cb0f7b890ee75ab94bf962e0"
+    "mcp-server-time==2026.12.25": {
+      "mcp_server_time-2026.12.25-py3-none-any.whl": "b9b6450e3624f35adce15aaa5adb88cf0e4d3ff028f88529474928e22b0eac1c",
+      "mcp_server_time-2026.12.25.tar.gz": "07517caf1b5a06baab90029ca554737f6115a95defb4b2d20d3955ad83a0bed1"
     },
     "postgres-mcp==0.3.0": {
       "postgres_mcp-0.3.0-py3-none-any.whl": "455dd71ed8deab77a67af2468e6f059dd0f114e05c0031ab47306a7048dc30bf",
