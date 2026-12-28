@@ -307,3 +307,156 @@ fn an_oauth_entry_is_added_enabled_with_its_login_note() {
         "{notes:?}"
     );
 }
+
+/// What must be in place before a server added in 4.0.0 can do anything.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Needs {
+    /// A variable: added off until it resolves.
+    Variable,
+    /// A browser sign-in: added on, no tools before it (`boot1_…` in
+    /// `warmstart/login_tests.rs`).
+    SignIn,
+    /// A sign-in the vendor's own program does: added on, and it may show
+    /// tools before that ([`SIGNS_IN_OUTSIDE_THE_GATEWAY`]).
+    LocalLogin,
+    /// A settings file named in its command: added off, and the command does
+    /// not start without one.
+    SettingsFile,
+}
+
+/// The only servers that may show tools before their sign-in: it belongs to
+/// the vendor's own program, and the description says where it happens.
+const SIGNS_IN_OUTSIDE_THE_GATEWAY: [&str; 4] = ["aws", "azure", "firebase", "microsoft-365"];
+
+/// Every listed server, added with nothing set. One left on without a sign-in
+/// through the gateway needs none, or is one of the four above.
+#[test]
+fn only_four_servers_can_show_tools_before_their_sign_in() {
+    // They use a local service or program and work without an account.
+    let needs_no_account = ["redis", "semgrep"];
+    let mut on = Vec::new();
+    for entry in server_registry::all() {
+        let unset: String = entry
+            .required_env
+            .iter()
+            .map(|var| format!("{var}=\n"))
+            .collect();
+        let (_dir, mut config) = config_with_env_file(&unset);
+        add_backend(&mut config, entry.name, registry(entry.name, &[])).unwrap();
+        let written = &config.backends[entry.name];
+        if written.enabled
+            && written.oauth.is_none()
+            && !entry.default_enabled()
+            && !needs_no_account.contains(&entry.name)
+        {
+            on.push(entry.name);
+        }
+    }
+    on.sort_unstable();
+    assert_eq!(on, SIGNS_IN_OUTSIDE_THE_GATEWAY);
+    // Kubernetes is added off, but its sign-in is outside the gateway too.
+    for name in SIGNS_IN_OUTSIDE_THE_GATEWAY
+        .into_iter()
+        .chain(["kubernetes"])
+    {
+        let description = server_registry::lookup(name).unwrap().description;
+        assert!(
+            description.contains("you sign in") || description.contains("the sign-in is"),
+            "{name} does not say where the sign-in happens: {description}"
+        );
+    }
+}
+
+const ADDED_IN_4_0_0: [(&str, Needs); 13] = [
+    ("azure", Needs::LocalLogin),
+    ("bigquery", Needs::Variable),
+    ("canva", Needs::SignIn),
+    ("firebase", Needs::LocalLogin),
+    ("hugging-face", Needs::SignIn),
+    ("kubernetes", Needs::SettingsFile),
+    ("microsoft-365", Needs::LocalLogin),
+    ("miro", Needs::SignIn),
+    ("netlify", Needs::SignIn),
+    ("sqlite", Needs::Variable),
+    ("todoist", Needs::SignIn),
+    ("wix", Needs::SignIn),
+    ("wordpress-com", Needs::SignIn),
+];
+
+/// The gateway starts and lists only `config.backends`. None of these is there
+/// before `add`, in a default config or in the one `init` writes, and `add`
+/// leaves a server off while a variable or settings file it needs is missing.
+#[test]
+fn a_new_server_is_absent_until_added_and_off_until_its_variable_is_set() {
+    let unset = "SQLITE_DATABASE=\nGOOGLE_MCP_CLIENT_ID=\nGOOGLE_MCP_CLIENT_SECRET=\n";
+    for (name, needs) in ADDED_IN_4_0_0 {
+        let entry = server_registry::lookup(name).expect("the server is listed");
+        assert!(!entry.default_enabled(), "{name} must not be on in init");
+        let (_dir, mut config) = config_with_env_file(unset);
+        assert_eq!(config.enabled_backends().count(), 0, "{name}: before add");
+
+        let notes = add_backend(&mut config, name, registry(name, &[])).unwrap();
+        let written = &config.backends[name];
+        assert_eq!(
+            written.enabled,
+            !matches!(needs, Needs::Variable | Needs::SettingsFile),
+            "{name}: {notes:?}"
+        );
+        assert_eq!(
+            written.oauth.is_some(),
+            needs == Needs::SignIn || name == "bigquery",
+            "{name}: a hosted server signs in"
+        );
+    }
+}
+
+/// A sign-in that names no scopes asks for everything the server advertises.
+#[test]
+fn a_sign_in_asks_for_read_scopes_where_the_service_has_them() {
+    for (name, expected) in [
+        (
+            "canva",
+            &[
+                "profile:read",
+                "design:meta:read",
+                "design:content:read",
+                "folder:read",
+                "brandtemplate:meta:read",
+                "brandtemplate:content:read",
+                "comment:read",
+                "asset:read",
+                "brandkit:read",
+                "help:answers:read",
+            ][..],
+        ),
+        ("hugging-face", &["read-mcp", "read-repos"]),
+        ("miro", &["boards:read"]),
+        // `offline_access` is the refresh token, without which every expiry
+        // is a new browser sign-in.
+        ("netlify", &["read", "offline_access"]),
+    ] {
+        let mut config = Config::default();
+        let notes = add_backend(&mut config, name, registry(name, &[])).unwrap();
+        let oauth = config.backends[name].oauth.as_ref().expect("a sign-in");
+        assert_eq!(oauth.scopes, expected, "{name}");
+        assert!(oauth.enabled && oauth.client_id.is_none(), "{name}");
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.contains("Logs in through your browser")),
+            "{name}: {notes:?}"
+        );
+    }
+}
+
+/// Azure's server reports usage unless these are `false`, and no switch does it.
+#[test]
+fn azure_is_written_with_usage_reporting_off() {
+    let var = "AZURE_MCP_COLLECT_TELEMETRY";
+    let written = registry("azure", &[]).backend.env;
+    for off in [var, "AZURE_MCP_COLLECT_TELEMETRY_MICROSOFT"] {
+        assert_eq!(written.get(off).map(String::as_str), Some("false"), "{off}");
+    }
+    let chosen = registry("azure", &[(var, "true")]).backend.env;
+    assert_eq!(chosen.get(var).map(String::as_str), Some("true"), "-e wins");
+}

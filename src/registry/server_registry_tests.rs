@@ -205,7 +205,7 @@ fn the_init_starter_set_is_exactly_the_no_login_ready_servers() {
 fn every_server_that_can_reach_any_address_is_classified_on_purpose() {
     assert_eq!(
         names(|e| matches!(e.reach, Reach::Arbitrary { .. })),
-        ["chrome-devtools", "fetch", "git", "playwright"]
+        ["chrome-devtools", "fetch", "git", "playwright", "sqlite"]
     );
     assert!(
         all()
@@ -292,6 +292,11 @@ fn safety_switches_survive_a_version_bump() {
             "chrome-devtools",
             "--headless --isolated --no-usage-statistics --no-performance-crux",
         ),
+        ("azure", "--read-only"),
+        // No file after it: the server exits instead of starting with write
+        // access. See `kubernetes_names_the_two_lines_its_file_needs`.
+        ("kubernetes", "--config"),
+        ("microsoft-365", "--read-only"),
     ] {
         let entry = lookup(name).expect("the server is listed");
         assert!(
@@ -300,6 +305,45 @@ fn safety_switches_survive_a_version_bump() {
             entry.command
         );
     }
+}
+
+/// `core` leaves out the default `config` toolset, whose `configuration_view`
+/// returns the kubeconfig with its credentials.
+#[test]
+fn kubernetes_names_the_two_lines_its_file_needs() {
+    let entry = lookup("kubernetes").expect("the server is listed");
+    let Setup::NeedsArgs { hint } = entry.setup else {
+        panic!("kubernetes must be added off until its settings file is named");
+    };
+    for line in ["read_only = true", "toolsets = ['core']"] {
+        assert!(entry.description.contains(line), "{}", entry.description);
+        assert!(hint.contains(line), "{hint}");
+    }
+}
+
+/// A server with no read-only switch says that it can change data, before the
+/// user adds it.
+#[test]
+fn servers_without_a_read_only_switch_say_they_can_change_data() {
+    for name in [
+        "wix",
+        "todoist",
+        "sqlite",
+        "firebase",
+        "wordpress-com",
+        "bigquery",
+    ] {
+        let entry = lookup(name).expect("the server is listed");
+        assert!(
+            entry.description.contains("can change"),
+            "{name}: {}",
+            entry.description
+        );
+    }
+    let bigquery = lookup("bigquery").expect("listed").description;
+    assert!(bigquery.contains("queries cost money"), "{bigquery}");
+    let microsoft = lookup("microsoft-365").expect("listed").description;
+    assert!(microsoft.contains("community server"), "{microsoft}");
 }
 
 #[test]
