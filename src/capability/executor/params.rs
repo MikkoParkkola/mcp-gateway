@@ -289,7 +289,8 @@ impl CapabilityExecutor {
     /// starts with a `{placeholder}` the template named and nothing filled, to
     /// avoid sending empty parameters to APIs. A value is never filtered for
     /// what it looks like: a caller's JSON text or `{env.NAME}`, or a secret
-    /// that begins with a brace, is sent as written (MIK-7857).
+    /// that begins with a brace, is sent as written (MIK-7857). A field that is
+    /// only a list's placeholder is repeated (see [`query_texts`]).
     pub(super) fn substitute_params(
         &self,
         template: &std::collections::HashMap<String, String>,
@@ -298,6 +299,16 @@ impl CapabilityExecutor {
         let mut result = Vec::new();
 
         for (key, value_template) in template {
+            let trimmed = value_template.trim();
+            if is_pure_placeholder(trimmed)
+                && let Some(list @ Value::Array(_)) = params.get(&trimmed[1..trimmed.len() - 1])
+            {
+                let items = query_texts(list)
+                    .into_iter()
+                    .filter(|item| !item.is_empty());
+                result.extend(items.map(|item| (key.clone(), item)));
+                continue;
+            }
             let (value, unfilled) = self.substitute_string_tracked(value_template, params)?;
             if !value.is_empty() && value != "null" && !(unfilled && value.starts_with('{')) {
                 result.push((key.clone(), value));
@@ -322,16 +333,8 @@ impl CapabilityExecutor {
         if let Value::Object(map) = params {
             for (input_name, api_name) in param_map {
                 if let Some(value) = map.get(input_name) {
-                    let value_str = match value {
-                        Value::String(s) => s.clone(),
-                        Value::Number(n) => n.to_string(),
-                        Value::Bool(b) => b.to_string(),
-                        Value::Null => continue, // Skip null values
-                        _ => serde_json::to_string(value).unwrap_or_default(),
-                    };
-                    if !value_str.is_empty() {
-                        result.push((api_name.clone(), value_str));
-                    }
+                    let texts = query_texts(value).into_iter().filter(|t| !t.is_empty());
+                    result.extend(texts.map(|text| (api_name.clone(), text)));
                 }
             }
         }
@@ -569,6 +572,24 @@ impl CapabilityExecutor {
 }
 
 // ── Free helpers ─────────────────────────────────────────────────────────────
+
+/// What one query field carries: a list goes out as the field repeated once
+/// per item, and a null as nothing.
+pub(super) fn query_texts(value: &Value) -> Vec<String> {
+    match value {
+        Value::Null => Vec::new(),
+        Value::String(text) => vec![text.clone()],
+        Value::Array(items) => items
+            .iter()
+            .filter(|item| !item.is_null())
+            .map(|item| {
+                item.as_str()
+                    .map_or_else(|| item.to_string(), str::to_string)
+            })
+            .collect(),
+        other => vec![other.to_string()],
+    }
+}
 
 /// Classified revision the inner cache may key on: exactly the set the outer
 /// classifier can produce, which is `SUPPORTED_VERSIONS` **plus**
