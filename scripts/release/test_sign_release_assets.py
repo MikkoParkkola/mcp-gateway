@@ -291,6 +291,18 @@ class SignReleaseDocuments(SignReleaseAssets):
         self.assertIn("stub failure 3", done.stderr)
         self.assertIn("verify-release-assets: SHA256SUMS.txt: signature check failed", done.stderr)
 
+    def test_the_helper_refuses_every_other_verb(self):
+        calls = self.assets.parent / "calls"
+        executable(self.bin / "cosign", '#!/bin/sh\necho "$1" >> "$STUB_CALLS"\n')
+        for verb in ("sign-blob", "sign", "attest", "verify-attestation", "--help", ""):
+            with self.subTest(verb=verb):
+                done = subprocess.run(
+                    ["bash", str(SCRIPT.with_name("cosign-verify.sh")), verb, "x"], capture_output=True, text=True,
+                    env={**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "STUB_CALLS": str(calls)})
+                self.assertEqual(done.returncode, 2, done.stderr)
+                self.assertIn("usage: cosign-verify.sh verify|verify-blob ARGS...", done.stderr)
+        self.assertFalse(calls.exists(), "cosign ran for a refused verb")
+
     def test_signing_is_bounded_and_never_repeated(self):
         executable(self.bin / "cosign", FLAKY)
         calls = self.assets.parent / "calls"

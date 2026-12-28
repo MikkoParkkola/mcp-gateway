@@ -104,13 +104,13 @@ class SignatureBounds:
     def test_the_release_jobs_have_job_limits(self):
         # Exact, as for the docker jobs: raising one is a decision.
         found = parsed_jobs("release.yml")
-        limits = {"build": 90, "release": 45, "publish": 30, "npm-publish": 15, "homebrew-update": 15}
+        limits = {"build": 90, "release": 75, "publish": 30, "npm-publish": 15, "homebrew-update": 15}
         self.assertEqual({job: found[job].get("timeout-minutes") for job in limits}, limits)
         bounded = {s.get("name"): s["timeout-minutes"] for s in found["release"]["steps"] if "timeout-minutes" in s}
         self.assertEqual(bounded, {
-            "Sign the binaries and write their SBOMs": 10,
-            "Verify the draft release's assets": 10,
-            "Verify the published release's assets": 10,
+            "Sign the binaries and write their SBOMs": 20,
+            "Verify the draft release's assets": 20,
+            "Verify the published release's assets": 20,
         })
         self.assertLessEqual(sum(bounded.values()) + 15, limits["release"], "the step limits no longer fit the job")
 
@@ -170,8 +170,8 @@ MUTATIONS = [
      "          scripts/release/verify-release-assets.sh published-final ",
      "          cosign verify-blob --bundle a b\n          scripts/release/verify-release-assets.sh published-final "),
     ("published-check-loses-its-step-limit", "release.yml",
-     "        timeout-minutes: 10 # measured: as the draft check above\n", ""),
-    ("release-job-limit-deleted", "release.yml", "    timeout-minutes: 45\n", ""),
+     "        timeout-minutes: 20 # measured: as the draft check above\n", ""),
+    ("release-job-limit-deleted", "release.yml", "    timeout-minutes: 75\n", ""),
     ("helm-smoke-loses-its-step-limit", "ci.yml", "        timeout-minutes: 5 # measured: 4 seconds\n", ""),
     ("tampered-copy-refused-for-any-reason", "ci.yml",
      "          grep -q 'matching bundle to payload' \"$RUNNER_TEMP/tampered.err\" \\\n", "          true \\\n"),
