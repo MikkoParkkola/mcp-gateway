@@ -538,3 +538,27 @@ async fn gh452_session_7_public_session_rejects_authenticated_nonowner() {
     prove_ping(&state, ALICE_KEY, &alice).await;
     assert_eq!(state.multiplexer.session_count(), 2);
 }
+
+/// Another caller's session id selects nothing: Bob's call and Bob's stream
+/// each run in a session of his own, and Alice's events reach only Alice.
+#[tokio::test]
+async fn a_foreign_session_id_joins_nothing_on_a_call_or_a_stream() {
+    let (state, _store_dir) = state(true, false, ["alice", "bob"]).await;
+    let mut alice = open_session(&state, Some(ALICE_KEY), None).await;
+
+    let ping = json!({"jsonrpc": "2.0", "id": 7, "method": "ping"});
+    let called = post(&state, BOB_KEY, Some(&alice.id), ping).await;
+    assert_eq!(called.status(), StatusCode::OK);
+    assert_ne!(
+        called.headers()["mcp-session-id"],
+        alice.id,
+        "Bob's call ran in Alice's session"
+    );
+
+    let mut bob = open_session(&state, Some(BOB_KEY), Some(&alice.id)).await;
+    assert_ne!(bob.id, alice.id, "Bob's stream joined Alice's session");
+    // Alice's event is sent first, so on Bob's stream it would come first.
+    prove_original_stream(&state, &mut alice, "for-alice-only").await;
+    prove_original_stream(&state, &mut bob, "for-bob-only").await;
+    prove_ping(&state, ALICE_KEY, &alice).await;
+}
