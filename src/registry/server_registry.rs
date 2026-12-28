@@ -173,6 +173,7 @@ impl ServerCatalogEntry {
 mod entries;
 #[path = "server_registry_entries_vendors.rs"]
 mod entries_vendors;
+#[cfg(any(test, feature = "webui"))]
 pub(crate) use entries_vendors::FIXED_ENV;
 
 const ENTRY_COUNT: usize = entries::REGISTRY.len() + entries_vendors::REGISTRY.len();

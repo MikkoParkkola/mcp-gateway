@@ -7,7 +7,9 @@
 use super::{Auth, CatalogTransport, HttpFlavor, Reach, ServerCatalogEntry, Setup};
 
 /// Variables `add` writes with a value, as (server, variable, value), for a
-/// setting the server takes no switch for. The user's `-e` wins.
+/// setting the server takes no switch for. The user's `-e` wins. Only `add`
+/// reads it, and `add` is built with the web UI.
+#[cfg(any(test, feature = "webui"))]
 pub(crate) const FIXED_ENV: &[(&str, &str, &str)] = &[
     ("azure", "AZURE_MCP_COLLECT_TELEMETRY", "false"),
     // Without this one the server still sets up its exporter to Microsoft.
