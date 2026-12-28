@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::{LIST_DRAIN_BUDGET, MAX_LIST_MIB};
+use super::{LIST_DRAIN_BUDGET, LIST_PAGE_CHARGE, MAX_LIST_MIB};
 
 /// One listing's running totals.
 pub(crate) struct ListBounds {
@@ -29,6 +29,7 @@ impl ListBounds {
     /// next page must not be asked for, if so. The reason is the metric label
     /// and, on the direct route, the error's `data.reason`.
     pub(crate) fn stop_after(&mut self, page: &Value, cursor: &Value) -> Option<&'static str> {
+        self.read.0 += LIST_PAGE_CHARGE;
         // Writing a `Value` into a counter cannot fail.
         let _ = serde_json::to_writer(&mut self.read, page);
         if !self.cursors.insert(cursor.to_string()) {

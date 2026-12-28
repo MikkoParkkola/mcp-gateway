@@ -13,11 +13,15 @@ use crate::config::BackendConfig;
 use crate::runtime::RuntimePlan;
 
 /// How much JSON one paginated `*/list` may read before it stops asking for
-/// pages: 10,000 entries of about 6,700 bytes. Bytes, not pages or entries,
+/// pages: 10,000 entries of about 6,500 bytes in 100 pages. Bytes, not pages or entries,
 /// because only bytes bound what the merged list holds in memory. Checked
 /// between pages, so one more page (itself capped by the transport) can land
 /// on top.
 const MAX_LIST_MIB: usize = 64;
+
+/// Counted for every page on top of its JSON, so endless empty pages reach
+/// [`MAX_LIST_MIB`] after about 4,000 requests.
+const LIST_PAGE_CHARGE: usize = 16 << 10;
 
 /// Wall-clock budget for one paginated `*/list`, across every page
 /// (design §2.G, revision 2). Checked between pages, never mid-request, so

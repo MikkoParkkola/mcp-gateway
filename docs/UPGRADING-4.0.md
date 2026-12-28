@@ -4843,10 +4843,10 @@ These need no action and have no startup notice.
   add the directory to `capabilities.directories`.
 - **Paginated backends show their whole tool catalogue.** The metadata cache now follows
   `nextCursor`, so tools past a backend's first `tools/list` page appear in search, listing
-  and counts, however many pages there are. One refresh reads at most 64 MiB of JSON (about
-  6,700 bytes each for 10,000 tools) and asks for no further page after 120 s, so 100 pages must
-  answer in about 1.2 s each on average. A tool call that has to read the list first waits only
-  for the backend's `timeout` (30 s by default), about 0.3 s a page for 100 pages. A
+  and counts. One refresh stops asking for pages past 64 MiB of JSON, with 16 KiB added for each
+  page (about 6,500 bytes a tool for 10,000 tools in 100 pages), and after 120 s, so 100 pages
+  must answer in about 1.2 s each on average. A tool call that has to read the list first waits
+  only for the backend's `timeout` (30 s by default), about 0.3 s a page for 100 pages. A
   drain that stops early keeps what was read, reports its tool count as "at least", and
   increments `mcp_backend_list_truncated_total{backend,reason}`, where `reason` is
   `size_cap` (64 MiB read), `cursor_repeat` (the backend repeated a `nextCursor`),
