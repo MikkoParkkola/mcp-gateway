@@ -45,7 +45,8 @@ async fn shipped_tools_stop_until_their_address_is_filled_in() {
         ("salesforce_query", "https://acme.my.salesforce.com"),
     ] {
         let text = refusal(&shipped(name)).await;
-        for part in [format!("{name}.yaml").as_str(), "`base_url`", example] {
+        let file = format!("({name}.yaml, unless you renamed it)");
+        for part in [file.as_str(), "`base_url`", example] {
             assert!(text.contains(part), "{name} names {part}: {text}");
         }
     }

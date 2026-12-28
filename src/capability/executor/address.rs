@@ -33,7 +33,8 @@ pub(super) fn require_filled_in(capability: &CapabilityDefinition) -> Result<()>
     };
     let name = &capability.name;
     Err(Error::Config(format!(
-        "'{name}' stops here until its address is filled in. Set `{field}` in {name}.yaml to \
-         your own address, for example {example}, then run `mcp-gateway cap pin` on the file."
+        "'{name}' stops here until its address is filled in. Set `{field}` in the tool's file \
+         ({name}.yaml, unless you renamed it) to your own address, for example {example}, then \
+         run `mcp-gateway cap pin` on the file."
     )))
 }
