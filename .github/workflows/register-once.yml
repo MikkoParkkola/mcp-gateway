@@ -1,7 +1,4 @@
-name: Register once (throwaway)
-
-# Never merge. One client registration per hosted service, by the gateway's
-# own sign-in code, up to the browser address and no further. No secrets.
+name: Hosted sign-in trial (throwaway, never merge)
 
 on:
   push:
@@ -11,28 +8,17 @@ permissions:
   contents: read
 
 jobs:
-  register:
-    name: The gateway registers at each hosted service
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/add-swap
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-      - name: Register once per service
-        run: cargo test --lib live_register_once -- --ignored --nocapture --test-threads=1
-
-  packages:
-    name: Every entry resolves and every package starts
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Resolve every entry
-        run: python3 scripts/dev/check-registry-packages.py
-      - name: Start every eligible package
-        if: ${{ always() }}
-        run: python3 scripts/dev/check-registry-packages.py --start
+      - name: Compile test part three
+        run: scripts/ci/lib-parts.sh export 3 "$RUNNER_TEMP/trial"
+      - name: Ask each service for a client
+        run: |
+          "$RUNNER_TEMP/trial/p3/lib-tests-p3" live_register_once --ignored --nocapture --test-threads=1
