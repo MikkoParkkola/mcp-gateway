@@ -1,4 +1,4 @@
-sha256: 54308d53666d8980a9ddda21cb08c45053deee836e9dc51b4ed3ad7891ce4c35
+sha256: 5b1aa9711fbec34a544565858d3e53feccd491577dcad6aaa931c527e24ecda5
 fulcrum: "1.0"
 name: calendar_list_events
 description: List upcoming calendar events from Google Calendar
@@ -28,7 +28,7 @@ schema:
       order_by:
         type: string
         enum: [startTime, updated]
-        description: Sort order; startTime works only while single_events is true
+        description: Sort order; startTime works only while single_events is true. Left out, the events come in no particular order.
     required: []
   output:
     type: object

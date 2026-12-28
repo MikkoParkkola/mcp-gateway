@@ -309,6 +309,28 @@ fn a_body_field_nothing_fills_is_still_left_out() {
     }
 }
 
+/// A field written as JSON text goes out as JSON when its inputs are given and
+/// is left out whole when one is missing, never sent with the placeholder in it.
+#[test]
+fn a_field_written_as_json_text_is_left_out_with_its_missing_input() {
+    let (_dir, executor) = executor_holding("");
+    let template = json!({
+        "object": r#"{"text":"{a}","more":"{b}"}"#,
+        "list": r#"[{"text":"{b}"}]"#,
+        "kept": "{a}",
+    });
+    let body = |params: serde_json::Value| {
+        executor
+            .substitute_value(&template, &params, super::KeptNulls::None)
+            .unwrap()
+    };
+    assert_eq!(
+        body(json!({ "a": "x", "b": "y" })),
+        json!({ "object": { "text": "x", "more": "y" }, "list": [{ "text": "y" }], "kept": "x" })
+    );
+    assert_eq!(body(json!({ "a": "x" })), json!({ "kept": "x" }));
+}
+
 /// MIK-7888B.BODY.3: a query template whose named placeholders are all filled
 /// is sent, even with literal braces such as `{}` in it.
 #[test]
