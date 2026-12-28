@@ -553,6 +553,11 @@ Identifier matching their issuer. These extensions support strict X.509 clients,
 including Python 3.13's default TLS context. Keep certificate and hostname
 verification enabled.
 
+An issued certificate also names the one side it is for: `serverAuth` from
+`tls issue-server`, `clientAuth` from `tls issue-client`. Use each for that side
+only. A certificate issued earlier names no side and keeps working; reissue it
+to add one.
+
 Check a new generation before deploying it:
 
 ```bash
@@ -575,9 +580,16 @@ chosen maintenance window:
    above in a **new directory**, such as `./tls-next`, rather than in the live
    certificate directory. Protect and store the new CA key offline after issuance.
 2. Distribute a trust bundle containing both old and new CA certificates to the
-   gateway and clients before switching leaf certificates. The gateway's
-   `mtls.ca_cert` accepts a PEM bundle. Restart it after changing its TLS paths or
-   trust bundle, and verify existing clients still authenticate.
+   gateway and clients before switching leaf certificates. Put the old CA first:
+   both CAs can have the same name, and with the new one first some clients
+   refuse the old server certificate.
+
+   ```bash
+   cat /etc/mcp-gateway/tls/ca.crt ./tls-next/ca.crt > bundle.crt
+   ```
+
+   The gateway's `mtls.ca_cert` accepts a PEM bundle. Restart it after changing
+   its TLS paths or trust bundle, and verify existing clients still authenticate.
 3. Switch server and client certificate/key paths to the new generation. Restart
    the gateway and reconnect clients. Verify an actual authenticated MCP
    initialize/tool-list exchange with the new client certificate, as well as
