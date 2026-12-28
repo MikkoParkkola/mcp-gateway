@@ -497,6 +497,21 @@ fn box_extract_sends_the_file_and_the_fields() {
     assert_eq!(body, args);
 }
 
+/// Cloudflare deprecated `/workers/scripts`; its successor sends 10 by default.
+#[test]
+fn cloudflare_list_workers_asks_the_current_address_for_a_full_page() {
+    let cap = shipped("capabilities/infrastructure/cloudflare_list_workers.yaml");
+    let (url, query, _) = rendered(&cap, &json!({ "account_id": "a" }));
+    assert_eq!(
+        url,
+        "https://api.cloudflare.com/client/v4/accounts/a/workers/workers"
+    );
+    assert_eq!(query, pairs(&[("per_page", "100")]));
+    let args = json!({ "account_id": "a", "page": 2, "per_page": 5 });
+    let (_, query, _) = rendered(&cap, &args);
+    assert_eq!(query, pairs(&[("page", "2"), ("per_page", "5")]));
+}
+
 /// MIK-7850.TESTS.1: the response shapes not covered above.
 #[test]
 fn firecrawl_search_accepts_the_v2_response() {
