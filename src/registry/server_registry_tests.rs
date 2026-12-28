@@ -427,7 +427,8 @@ fn microsoft_365_signs_in_with_its_own_command_and_switch() {
 
 /// The standalone `semgrep-mcp` package is archived; the `semgrep` program has
 /// the server now. It scans only inside its start folder, which `add` does not
-/// set, and still reports usage when a scan fetches rules.
+/// set, and still reports usage when a scan fetches rules. Every start asks
+/// semgrep.dev for its sign-in settings, and fails without an answer.
 #[test]
 fn semgrep_says_what_it_sends_and_which_folder_it_needs() {
     let entry = lookup("semgrep").expect("the server is listed");
@@ -442,6 +443,8 @@ fn semgrep_says_what_it_sends_and_which_folder_it_needs() {
     assert!(hint.contains("`cwd`"), "{hint}");
     for text in [entry.description, hint] {
         assert!(text.contains("usage metrics"), "{text}");
+        assert!(text.contains("contacts semgrep.dev"), "{text}");
+        assert!(text.contains("offline"), "{text}");
     }
 }
 
