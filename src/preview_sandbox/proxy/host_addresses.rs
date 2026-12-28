@@ -3,15 +3,20 @@
 //! The host's own addresses, read from /proc at each CONNECT with no new
 //! dependency: the proxy refuses a registry name that resolves to one of them.
 
+#[cfg(any(target_os = "linux", test))]
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::IpAddr;
+#[cfg(any(target_os = "linux", test))]
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 /// False only when the lookup failed with `NotFound`; true on success and every other error.
+#[cfg(any(target_os = "linux", test))]
 pub(super) fn ipv6_tree_present(lookup: io::Result<()>) -> bool {
     !matches!(lookup, Err(e) if e.kind() == io::ErrorKind::NotFound)
 }
 
 /// `Ok(text)` is `Ok(Some(text))`; `NotFound` is `Ok(None)`; other errors are returned unchanged.
+#[cfg(any(target_os = "linux", test))]
 pub(super) fn optional_text(read: io::Result<String>) -> io::Result<Option<String>> {
     match read {
         Ok(text) => Ok(Some(text)),
@@ -22,6 +27,7 @@ pub(super) fn optional_text(read: io::Result<String>) -> io::Result<Option<Strin
 
 /// The host's IPv4 networks from `/proc/net/fib_trie`: every leaf with a
 /// LOCAL route, in every table, with that route's prefix length.
+#[cfg(any(target_os = "linux", test))]
 pub(super) fn fib_trie_local(text: &str) -> io::Result<Vec<(Ipv4Addr, u8)>> {
     let mut addresses = Vec::new();
     let mut current: Option<Ipv4Addr> = None;
@@ -64,6 +70,7 @@ pub(super) fn fib_trie_local(text: &str) -> io::Result<Vec<(Ipv4Addr, u8)>> {
 
 /// The host's IPv6 addresses from `/proc/net/if_inet6`; a missing file means
 /// no IPv6 only when the IPv6 sysctl tree is absent too.
+#[cfg(any(target_os = "linux", test))]
 pub(super) fn if_inet6(text: Option<&str>, ipv6_sysctl_present: bool) -> io::Result<Vec<Ipv6Addr>> {
     let Some(text) = text else {
         return missing_ipv6_file("if_inet6", ipv6_sysctl_present);
@@ -82,6 +89,7 @@ pub(super) fn if_inet6(text: Option<&str>, ipv6_sysctl_present: bool) -> io::Res
 
 /// A missing IPv6 file under `/proc/net` means no IPv6 only when the IPv6
 /// sysctl tree is missing too (IPv6 disabled at boot); otherwise it refuses.
+#[cfg(any(target_os = "linux", test))]
 fn missing_ipv6_file<T>(name: &str, ipv6_sysctl_present: bool) -> io::Result<Vec<T>> {
     if ipv6_sysctl_present {
         Err(io::Error::other(format!(
@@ -93,6 +101,7 @@ fn missing_ipv6_file<T>(name: &str, ipv6_sysctl_present: bool) -> io::Result<Vec
 }
 
 /// A field of exactly `width` hex digits, as its value.
+#[cfg(any(target_os = "linux", test))]
 fn hex_field(field: &str, width: usize) -> Option<u128> {
     if field.len() != width || !field.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
@@ -102,10 +111,12 @@ fn hex_field(field: &str, width: usize) -> Option<u128> {
 
 /// `RTF_LOCAL` in an `ipv6_route` line's flags: the host answers on the
 /// route's whole prefix.
+#[cfg(any(target_os = "linux", test))]
 const RTF_LOCAL: u128 = 0x8000_0000;
 
 /// The host's IPv6 local routes from `/proc/net/ipv6_route`, an `AnyIP`
 /// prefix included; a missing file follows the rule of [`if_inet6`].
+#[cfg(any(target_os = "linux", test))]
 pub(super) fn ipv6_route_local(
     text: Option<&str>,
     ipv6_sysctl_present: bool,
@@ -137,6 +148,7 @@ pub(super) fn ipv6_route_local(
 
 /// Every network the host answers on: the IPv4 LOCAL routes, each IPv6
 /// address, and the IPv6 local routes.
+#[cfg(any(target_os = "linux", test))]
 pub(super) fn networks(
     v4: Vec<(Ipv4Addr, u8)>,
     inet6: Vec<Ipv6Addr>,

@@ -35,7 +35,8 @@ Through a proxy you set (`capabilities.egress_proxy` for capabilities,
 client-constructor names (HTTP, WebSocket, TCP, UDP) in product code, counts
 them per source file and per kind, once per line, and fails when a count
 changes until `scripts/dev/outbound-sites.tsv` is updated. It also fails when a
-listed file is not named on this page.
+listed file is not named on this page, or when product code starts an HTTP
+client anywhere but in `src/outgoing_tls.rs`.
 
 It is a tripwire, not a proof. It does not see a constructor spelled another
 way, one site replaced by another of the same kind in the same file, a new
@@ -146,7 +147,7 @@ too.
 |---|---|---|
 | `src/heartbeat.rs` | a release-build server starts, then hourly; at most one send a UTC day, off with `DO_NOT_TRACK=1` (see [Daily heartbeat](#daily-heartbeat)) | `telemetry.revaluator.ai` |
 | `src/transport/http/client.rs` | the gateway talks to an HTTP backend | the backends you configured (A2A included) |
-| `src/transport/websocket_pinned.rs` | the gateway talks to a WebSocket backend | the backends you configured |
+| `src/strict_first.rs` | the gateway talks to a WebSocket backend | the backends you configured |
 | `src/oauth/client/destination.rs` | a backend needs OAuth | the discovery and token endpoints of the servers you configured, and the client-registration endpoint their metadata advertises (`src/oauth/client/registration.rs`) |
 | `src/identity_propagation/token_exchange.rs` | identity propagation is configured | the identity provider you configured |
 | `src/key_server/oidc_jwks_cache.rs` | the key server verifies a token | the signing keys (JWKS) of the issuers you configured |
@@ -160,6 +161,9 @@ too.
 | `src/commands/doctor/npm_pin.rs` | you run `doctor`; on by default, off with `--no-registry-check` or `security.posture: hardened` (`src/commands/doctor/npm_pin.rs`) | `registry.npmjs.org`, one request per npx package an enabled stdio backend pins. The request path is the package name; the pinned version is compared locally, not sent. The User-Agent is `mcp-gateway-doctor`. An `HTTPS_PROXY` you set is used |
 | `src/commands/doctor.rs`, `src/commands/doctor/ws_reach.rs` | you run `doctor` | your configured HTTP and WebSocket backends |
 | `src/commands/doctor/health.rs`, `src/commands/stats.rs`, `src/commands/dashboard_link_admin.rs`, `src/commands/api.rs`, `src/commands/config_export/mod.rs` | you run `doctor`, `stats`, `dashboard-link`, `api`, `events dead-letters` or `config export` | the gateway your config names, normally this machine's; `stats`, `api` and `events dead-letters` take `--url` to point at another |
+
+`src/outgoing_tls.rs` starts each HTTP client above and sets how it checks a
+server's certificate; it sends nothing itself.
 
 `cap install --from-github` fetches from `raw.githubusercontent.com/<repo>`
 only when you run it (`src/registry/mod.rs`, `src/commands/cap.rs`).

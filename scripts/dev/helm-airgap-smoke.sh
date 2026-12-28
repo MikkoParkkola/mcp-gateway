@@ -28,7 +28,7 @@ cd "$work"
 export COSIGN_PASSWORD=""
 "$COSIGN" generate-key-pair
 SIGN=(--yes --key cosign.key --tlog-upload=false --allow-insecure-registry)
-VERIFY=(--key cosign.pub --insecure-ignore-tlog --allow-insecure-registry)
+VERIFY=(--timeout 2m --key cosign.pub --insecure-ignore-tlog --allow-insecure-registry)
 
 # ── Build + sign + SBOM-attest a scratch image on the SOURCE registry ──────────
 mkdir -p img

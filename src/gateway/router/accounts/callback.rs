@@ -15,6 +15,8 @@ use axum::response::{Html, IntoResponse, Response};
 use super::super::AppState;
 use super::complete::COMPLETE;
 use super::hosted::CALLBACK;
+use crate::backend::google_server;
+use crate::key_server::email_trust::GoogleDomains;
 use crate::personal_accounts::{CallbackOutcome, CallbackRequest, JourneyLimits, JourneyService};
 
 /// Each journey's binding cookie is named for it, so parallel journeys in one
@@ -61,6 +63,8 @@ fn request_of(state: &AppState, uri: &Uri, headers: &HeaderMap) -> Option<Callba
         bindings: bindings_of(headers),
         descriptors: accounts.descriptors.clone().unwrap_or_default(),
         audit: state.transparency_log.clone(),
+        google_server: google_server(&config, &state.backends, None),
+        google_domains: GoogleDomains::of(&config.key_server),
     })
 }
 

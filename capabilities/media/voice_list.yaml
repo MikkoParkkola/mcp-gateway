@@ -1,4 +1,4 @@
-sha256: d7d80e644e757fb45ef773107f3b3c47492c1c1177387cf6a7215309ed6e73bd
+sha256: b5ae08bafca69474c340db8800093961bd59497f068b35058fc72197a2bdc15c
 fulcrum: "1.0"
 name: voice_list
 description: List the AI voices available from HeyGen.
@@ -6,16 +6,33 @@ description: List the AI voices available from HeyGen.
 schema:
   input:
     type: object
-    properties: {}
+    properties:
+      type:
+        type: string
+        enum: [public, private]
+        default: public
+        description: HeyGen's own voices (public) or yours (private)
+      token:
+        type: string
+        description: next_token of the previous answer, for the next page
   output:
     type: object
     properties:
       data:
-        type: object
-      voices:
         type: array
         items:
           type: object
+          properties:
+            voice_id:
+              type: string
+            name:
+              type: string
+            language:
+              type: [string, "null"]
+      has_more:
+        type: boolean
+      next_token:
+        type: [string, "null"]
 
 providers:
   primary:
@@ -24,13 +41,17 @@ providers:
     timeout: 30
     config:
       base_url: https://api.heygen.com
-      path: /v2/voices
+      path: /v3/models/audio/voices
       method: GET
+      params:
+        type: "{type}"
+        token: "{token}"
 
 auth:
   required: true
-  type: bearer
+  type: api_key
   key: "env:HEYGEN_API_KEY"
+  header: x-api-key
   description: >
     Requires a HeyGen API key. Create one in the HeyGen API dashboard and set
     HEYGEN_API_KEY before invoking this tool.
@@ -49,4 +70,4 @@ metadata:
   cost_category: paid
   execution_time: fast
   read_only: true
-  docs: https://docs.heygen.com/reference/list-voices-v2
+  docs: https://developers.heygen.com/openapi/external-api.json

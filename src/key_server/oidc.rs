@@ -76,9 +76,9 @@ pub enum OidcError {
     #[error("No policy matched for identity: {0}")]
     NoPolicyMatch(String),
 
-    /// Network or HTTP error while fetching JWKS.
+    /// Network or HTTP error while fetching JWKS or the discovery document.
     #[error("JWKS fetch error: {0}")]
-    HttpError(#[from] reqwest::Error),
+    HttpError(#[source] FetchError),
 
     /// The OIDC token is older than `max_token_age` (replay protection).
     #[error("OIDC token too old (issued {iat_ago}s ago, max {max}s)")]
@@ -120,6 +120,10 @@ pub enum OidcError {
     #[error("OIDC HTTP client is unavailable; see the startup log")]
     ClientUnavailable,
 
+    /// A discovery document or key set over the limit, and its host.
+    #[error("OIDC provider's answer from {0} is over the 1 MiB limit")]
+    AnswerTooLarge(String),
+
     /// The token's `nonce` is absent or is not the one this sign-in sent.
     #[error("OIDC token nonce does not match this sign-in")]
     NonceMismatch,
@@ -132,6 +136,12 @@ pub enum OidcError {
          apart; upgrade the gateways in the chain, the middle one before this one"
     )]
     MergedAssertionSource,
+}
+
+impl From<reqwest::Error> for OidcError {
+    fn from(error: reqwest::Error) -> Self {
+        Self::HttpError(error.into())
+    }
 }
 
 impl OidcError {
@@ -155,6 +165,7 @@ impl OidcError {
             Self::InsecureFetch => "insecure_fetch",
             Self::DiscoveryStatus(_) => "discovery_status",
             Self::ClientUnavailable => "client_unavailable",
+            Self::AnswerTooLarge(_) => "answer_too_large",
             Self::NonceMismatch => "nonce_mismatch",
             Self::MergedAssertionSource => "merged_assertion_source",
         }
@@ -163,11 +174,14 @@ impl OidcError {
 
 /// Keep a built client, or log once and keep none: a fallback client would
 /// drop the redirect and proxy policy the builder carries.
-fn built(client: reqwest::Result<reqwest::Client>) -> Option<reqwest::Client> {
+fn built(client: anyhow::Result<reqwest::Client>) -> Option<reqwest::Client> {
     client
         .inspect_err(|e| warn!(error = %e, "OIDC HTTP client could not be built"))
         .ok()
 }
+
+mod fetch_error;
+use fetch_error::FetchError;
 
 // The verified identity and everything that touches its fields: `checked`,
 // `stable_actor_id` and the accessors, in one leaf module.
@@ -221,6 +235,7 @@ impl std::fmt::Debug for IdTokenClaims {
             )
             .field("nonce", &shown(self.nonce.is_some()))
             .field("azp", &shown(self.azp.is_some()))
+            .field("auth_time", &shown(self.auth_time.is_some()))
             .field("tenant", &shown(self.tenant.is_some()))
             .finish()
     }
@@ -257,8 +272,8 @@ struct IdTokenClaims {
     /// Groups (custom claim)
     #[serde(default)]
     groups: Option<Vec<String>>,
-    /// Google's hosted (Workspace) domain.
-    #[serde(default)]
+    /// Google's hosted (Workspace) domain, raw as `nonce`.
+    #[serde(default, deserialize_with = "nonce::present")]
     hd: Option<serde_json::Value>,
     /// The gateway's own assertion marks an email its sender trusted.
     #[serde(default)]
@@ -271,6 +286,9 @@ struct IdTokenClaims {
     /// present, not absent.
     #[serde(default, deserialize_with = "nonce::present")]
     azp: Option<serde_json::Value>,
+    /// When the person signed in at the provider (OIDC Core §2), raw as `nonce`.
+    #[serde(default, deserialize_with = "nonce::present")]
+    auth_time: Option<serde_json::Value>,
     /// The gateway assertion's source login provider, raw: read only under
     /// the `mcp-gateway` provider entry, so any other token's claim of this
     /// name, of any type, is ignored.
@@ -301,8 +319,7 @@ fn identity_from_claims(
     if !crate::identity_grants::names_someone(&claims.iss, &claims.sub) {
         return Err(identity::missing_subject());
     }
-    let verified = matches!(&claims.email_verified, Some(serde_json::Value::Bool(true)))
-        || matches!(&claims.email_verified, Some(serde_json::Value::String(v)) if v == "true");
+    let verified = claims.email_is_verified();
     let evidence = super::email_trust::EmailClaims {
         email: claims.email.as_deref(),
         verified,
@@ -328,14 +345,9 @@ fn identity_from_claims(
 
     // Membership reads only the trusted address.
     if !provider.allowed_domains.is_empty() {
-        use super::email_trust::{domain_of, normalize_domain};
+        use super::email_trust::{domain_of, lists_domain};
         let domain = trusted.as_deref().and_then(domain_of);
-        let listed = domain.is_some_and(|got| {
-            provider
-                .allowed_domains
-                .iter()
-                .any(|want| normalize_domain(want).as_deref() == Some(got))
-        });
+        let listed = domain.is_some_and(|got| lists_domain(provider, got));
         if !listed {
             let shown = email_domain(&email).unwrap_or_default().to_string();
             return Err(OidcError::DomainNotAllowed(shown));
@@ -560,21 +572,6 @@ impl OidcVerifier {
             return Err(OidcError::InsecureIssuer);
         }
 
-        // Replay protection: check token age against the caller's cap. The
-        // `ExpOnly` arm leaves `exp` (judged after `decode` below) as the bound.
-        if let TokenAgeCap::MaxIat(max_age_secs) = config.token_age {
-            // A clock that reads before 1970 refuses, as an expired token
-            // would (MIK-8202): the token's age cannot be known.
-            let now_secs = crate::clock::unix_secs().map_err(|_| expired_signature())?;
-            let iat_ago = now_secs.saturating_sub(unverified_claims.iat);
-            if iat_ago > max_age_secs {
-                return Err(OidcError::TokenTooOld {
-                    iat_ago,
-                    max: max_age_secs,
-                });
-            }
-        }
-
         // Get kid from header (clone so `header` stays intact for build_validation)
         let kid = header.kid.clone().ok_or(OidcError::MissingKeyId)?;
 
@@ -605,6 +602,21 @@ impl OidcVerifier {
             .await?;
 
         let (claims, verified_leeway) = signed_unexpired_claims(token, &header, &decoding_key)?;
+        // Replay protection: the token's age against the caller's cap, judged
+        // on the verified claims, so "too old" is never a forger's word. The
+        // `ExpOnly` arm leaves `exp`, judged above, as the bound.
+        if let TokenAgeCap::MaxIat(max_age_secs) = config.token_age {
+            // A clock that reads before 1970 refuses, as an expired token
+            // would (MIK-8202): the token's age cannot be known.
+            let now_secs = crate::clock::unix_secs().map_err(|_| expired_signature())?;
+            let iat_ago = now_secs.saturating_sub(claims.iat);
+            if iat_ago > max_age_secs {
+                return Err(OidcError::TokenTooOld {
+                    iat_ago,
+                    max: max_age_secs,
+                });
+            }
+        }
         // Only a verified token spends the warning: a forgery names any issuer.
         if header.alg == Algorithm::ES256 && self.es256_warned.insert(claims.iss.clone()) {
             warn!(issuer = %claims.iss, "issuer signs ID tokens with ES256 (P-256), which is deprecated; an operator running that IdP should sign with ES384, or RS256 with a key of at least 3072 bits");
@@ -641,7 +653,7 @@ impl OidcVerifier {
 
 /// Extract claims from a JWT without signature verification.
 ///
-/// Used only to read `iss` and `iat` before we know which provider to use.
+/// Used only to read `iss` before we know which provider to use.
 fn extract_unverified_claims(token: &str) -> Result<IdTokenClaims, OidcError> {
     // Split the JWT into parts; base64-decode the payload
     let parts: Vec<&str> = token.splitn(3, '.').collect();
@@ -742,7 +754,7 @@ use urls::{
 
 #[path = "oidc_nonce.rs"]
 mod nonce;
-pub(crate) use nonce::verify_consent_token;
+pub(crate) use nonce::{ConsentClaims, verify_consent_token};
 #[cfg(tp5)]
 #[cfg(test)]
 #[path = "oidc_reserved_tests.rs"]

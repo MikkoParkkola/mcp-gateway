@@ -1365,14 +1365,15 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway provenance public-key` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:375 |
 | `mcp-gateway provenance public-key --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands/trust.rs:375 |
 | `mcp-gateway provenance public-key -h` | KEEP | short alias of `--help` | - | src/cli/subcommands/trust.rs:375 |
-| `mcp-gateway provenance verify` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:382 |
-| `mcp-gateway provenance verify --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands/trust.rs:382 |
-| `mcp-gateway provenance verify -h` | KEEP | short alias of `--help` | - | src/cli/subcommands/trust.rs:382 |
-| `mcp-gateway provenance verify --accept-unbound` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:382 |
-| `mcp-gateway provenance verify --result` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:382 |
-| `mcp-gateway provenance verify --signature-only` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:382 |
-| `mcp-gateway provenance verify --trust` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:382 |
-| `mcp-gateway provenance verify <RECEIPT>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:382 |
+| `mcp-gateway provenance public-key --trust` | KEEP | whoever checks receipts holds the trust file and no seed, and compares its fingerprints here | - | src/cli/subcommands/trust.rs:375 |
+| `mcp-gateway provenance verify` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:386 |
+| `mcp-gateway provenance verify --help` | KEEP | clap-generated: prints this command's usage | - | src/cli/subcommands/trust.rs:386 |
+| `mcp-gateway provenance verify -h` | KEEP | short alias of `--help` | - | src/cli/subcommands/trust.rs:386 |
+| `mcp-gateway provenance verify --accept-unbound` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:386 |
+| `mcp-gateway provenance verify --result` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:386 |
+| `mcp-gateway provenance verify --signature-only` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:386 |
+| `mcp-gateway provenance verify --trust` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:386 |
+| `mcp-gateway provenance verify <RECEIPT>` | KEEP | user-facing command or flag for setup, operation or capability authoring | - | src/cli/subcommands/trust.rs:386 |
 | `mcp-gateway ranking` | INTERNAL | offline evaluation of the adaptive ranker; developer tooling | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:89 |
 | `mcp-gateway ranking --help` | INTERNAL | clap-generated: prints this command's usage | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:89 |
 | `mcp-gateway ranking -h` | INTERNAL | short alias of `--help` | `#[command(hide = true)]`: still runs, gone from `--help`; UPGRADING names it | src/cli/command.rs:89 |
@@ -1646,7 +1647,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `mcp-gateway dashboard-link --json` | KEEP | the link as one JSON document; errors as the shared JSON error | - | src/cli/dashboard_link.rs:41 |
 | `mcp-gateway get --json` | KEEP | the backend as one JSON document, values hidden | - | src/cli/command.rs:431 |
 | `mcp-gateway hash-key --json` | KEEP | the digest as one JSON document | - | src/cli/command.rs:148 |
-| `mcp-gateway provenance verify --json` | KEEP | the verdict as one JSON document, valid or not | - | src/cli/subcommands/trust.rs:407 |
+| `mcp-gateway provenance verify --json` | KEEP | the verdict as one JSON document, valid or not | - | src/cli/subcommands/trust.rs:411 |
 | `mcp-gateway skills list --json` | KEEP | the registry as one JSON document | - | src/cli/skills.rs:113 |
 | `mcp-gateway skills search --json` | KEEP | the hits as one JSON document | - | src/cli/skills.rs:131 |
 | `mcp-gateway skills show --json` | KEEP | the skill as one JSON document | - | src/cli/skills.rs:149 |
@@ -1665,6 +1666,7 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `MCP_GATEWAY_CONFIG` | KEEP | container and service-manager form of the global flags | - | src/cli/mod.rs:158 |
 | `MCP_GATEWAY_CONFIG_DIR` | KEEP | data directory for persisted state (src/gateway/server/persistence.rs:181); volume-mounted deployments set it | - | src/cli/command.rs:507 |
 | `MCP_GATEWAY_CONTROL_PLANE__EXPORT__SINK_PATH` | KEEP | documented overlay spelling of the KEEP `control_plane.export.sink_path` key | - | docs/control_plane.md:132 |
+| `MCP_GATEWAY_CONTROL_PLANE__STORE_DIR` | KEEP | documented overlay spelling of the KEEP `control_plane.store_dir` key | - | docs/DEPLOYMENT.md:733 |
 | `MCP_GATEWAY_DOCTOR_NO_REGISTRY_CHECK` | INTERNAL | env twin of a diagnostic flag | hidden variable: still read and applied; left out of the docs; UPGRADING names it | src/cli/command.rs:468 |
 | `MCP_GATEWAY_EVENTS__STORE_DIR` | KEEP | documented overlay spelling of the KEEP `events.store_dir` key | - | docs/EVENTS.md:21 |
 | `MCP_GATEWAY_FIREWALL_SKIP_KEYS` | KEEP | security policy list (rule 1): replaces the argument keys the injection scan treats as free text, so it can widen or narrow the scan; an explicit operator decision (rule 2) | - | src/security/firewall/input_scanner.rs:85 |
@@ -1781,8 +1783,8 @@ Every lib item becomes INTERNAL. crates.io lists no reverse dependencies for `mc
 | `/ui/api/registry/search` | INTERNAL | private JSON API of the bundled web UI | stays mounted with today's admin/redacted split; documented as the bundled UI's private API, not an integration surface | src/gateway/routes.rs:UI_REGISTRY_SEARCH |
 | `/ui/api/refusals` | INTERNAL | private JSON API of the bundled web UI | admin-only read of what the gateway refused to apply and how to fix it; documented as the bundled UI's private API, not an integration surface | src/gateway/routes.rs:UI_REFUSALS |
 | `/ui/api/reload` | INTERNAL | private JSON API of the bundled web UI | stays mounted with today's admin/redacted split; documented as the bundled UI's private API, not an integration surface | src/gateway/routes.rs:UI_RELOAD |
-| `/ui/api/settings` | INTERNAL | private JSON API of the bundled web UI | admin only; writes gateway.yaml through the audited writer and reloads; a secret goes to the secret store; on write routes, 4xx means nothing was attempted and 5xx means the outcome is not confirmed | src/gateway/routes.rs:UI_SETTINGS |
-| `/ui/api/settings/diff` | INTERNAL | private JSON API of the bundled web UI | admin only; reads gateway.yaml and returns the masked change, writes nothing | src/gateway/routes.rs:UI_SETTINGS_DIFF |
+| `/ui/api/settings` | INTERNAL | private JSON API of the bundled web UI | admin only; writes gateway.yaml through the audited writer and reloads; a secret goes to the secret store; turning SSRF protection off under the hardened posture answers 409 `posture_refused`; on write routes, 4xx means nothing was attempted and 5xx means the outcome is not confirmed | src/gateway/routes.rs:UI_SETTINGS |
+| `/ui/api/settings/diff` | INTERNAL | private JSON API of the bundled web UI | admin only; reads gateway.yaml and returns the masked change, writes nothing; refuses SSRF protection off under the hardened posture as the save does | src/gateway/routes.rs:UI_SETTINGS_DIFF |
 | `/ui/api/settings/secrets/unused` | INTERNAL | private JSON API of the bundled web UI | admin only; lists the secret entries the index records that no config, env file or capability file names, by name, store and write time, and each entry whose delete may still be running as pending, with its age and a fixed error word; never returns a value, but may write the vault index to finish an interrupted delete | src/gateway/routes.rs:UI_SETTINGS_UNUSED |
 | `/ui/api/settings/secrets/unused/{name}` | INTERNAL | private JSON API of the bundled web UI | admin only; deletes one such entry from its store under the reload, config and vault locks after re-checking every naming source; refused while a config write is unsettled; off Unix a files-store entry is refused because its links cannot be checked; on write routes, 4xx means nothing was attempted and 5xx means the outcome is not confirmed | src/gateway/routes.rs:UI_SETTINGS_UNUSED_ENTRY |
 | `/ui/api/status` | INTERNAL | private JSON API of the bundled web UI | stays mounted with today's admin/redacted split; documented as the bundled UI's private API, not an integration surface. Its `access` member reports, per caller, which UI pages and tabs it may open, decided from `src/gateway/ui/access_table.rs`, the table every `/ui/api` route admits its caller through; an auth-on caller with no credential gets none | src/gateway/routes.rs:UI_STATUS |

@@ -89,6 +89,7 @@ pub(crate) async fn issuing_server_with(
         "issuer": origin,
         "authorization_endpoint": format!("{origin}/authorize"),
         "token_endpoint": format!("{origin}/token"),
+        "code_challenge_methods_supported": ["S256"],
     });
     let calls_from = origin.clone();
     let mcp = move |sent: HeaderMap, Json(request): Json<Value>| {

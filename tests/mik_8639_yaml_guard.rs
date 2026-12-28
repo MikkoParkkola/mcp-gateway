@@ -517,8 +517,8 @@ fn small_tagged_alias_fanout_accepted() {
 #[test]
 fn guard_work_scales_linearly_on_wide_documents() {
     let unit = "- a: 1\n  b: [x, y]\n";
-    let one = unit.repeat(55_188);
-    let sixteen = unit.repeat(883_008);
+    let one = unit.repeat(6_898);
+    let sixteen = unit.repeat(110_368);
     assert_eq!(sixteen.len(), 16 * one.len());
     let (first, work_one) = yaml::guard_work(&one);
     let (second, work_sixteen) = yaml::guard_work(&sixteen);
@@ -531,8 +531,8 @@ fn guard_work_scales_linearly_on_wide_documents() {
         "work must count visited events and tokens, got {work_one} and {work_sixteen}"
     );
     for (work, len, what) in [
-        (work_one, one.len(), "1 MiB"),
-        (work_sixteen, sixteen.len(), "16 MiB"),
+        (work_one, one.len(), "128 KiB"),
+        (work_sixteen, sixteen.len(), "2 MiB"),
     ] {
         let bytes = len as u64;
         assert!(

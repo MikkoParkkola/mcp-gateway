@@ -255,6 +255,7 @@ async fn single_attempt_refused(location: &'static str) -> crate::Error {
     let port = serve(app).await;
     let client = super::client::build(None);
     let health = crate::failsafe::HealthTracker::new("test");
+    #[allow(clippy::disallowed_methods, reason = "this row needs such a body")]
     let body = reqwest::Body::wrap_stream(futures::stream::once(async {
         Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"streamed"))
     }));
@@ -301,6 +302,7 @@ async fn a_single_attempt_rejected_redirect_leaves_health_alone() {
     let client = super::client::build(None);
     let health = crate::failsafe::HealthTracker::new("test");
     for _ in 0..3 {
+        #[allow(clippy::disallowed_methods, reason = "this row needs such a body")]
         let body = reqwest::Body::wrap_stream(futures::stream::once(async {
             Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"streamed"))
         }));

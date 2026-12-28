@@ -1,7 +1,7 @@
-sha256: 345064ac364f801544b5002348134629e04e9bcd23b9fa1b7709fcfb8148f8db
+sha256: 302a108a6acddc53ba6de142a67d605f4a3bb09e5be7067bec3b337e6131a845
 fulcrum: "1.0"
 name: salesforce_query
-description: Execute a Salesforce SOQL query to retrieve CRM records
+description: Execute a Salesforce SOQL query to retrieve CRM records. Returns the first page only; if done is false, narrow the query with WHERE or select fewer fields.
 
 schema:
   input:
@@ -27,7 +27,7 @@ schema:
         description: Whether all records have been returned
       nextRecordsUrl:
         type: string
-        description: URL to fetch the next batch of records (if done is false)
+        description: Salesforce address of the next batch (if done is false). This tool cannot open it.
       records:
         type: array
         description: Array of records matching the SOQL query
@@ -58,7 +58,7 @@ auth:
   required: true
   type: bearer
   key: env:SF_ACCESS_TOKEN
-  description: "Obtain an access token via Salesforce OAuth flow or Connected App. Also set SF_INSTANCE_URL env var to your Salesforce instance URL."
+  description: "Obtain an access token via Salesforce OAuth flow or Connected App. Set base_url in this file to your Salesforce address, then run `mcp-gateway cap pin` on the file."
   header: Authorization
   prefix: Bearer
 

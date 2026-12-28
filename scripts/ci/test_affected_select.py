@@ -454,8 +454,8 @@ LANE_PR = ("github.event_name == 'pull_request' && github.base_ref == 'docs/rank
 # Since then the shared writer's root rows add three steps to int-b and three to lib-b, and the shell-completion
 # rows install fish on the legs that run them, now through the shared completion-shells action. The step that
 # runs the upgrade summary rows on the assembled guide also runs the upgrade entry, documentation and preview
-# sandbox tests on it.
-EXISTING_DIGEST = "e96dd38d338e577a511969d85b379a64555b08007605c7b0809caeb77e52eeaf"
+# sandbox tests on it. The integration legs also check, after their suite, that no test changed a tracked file.
+EXISTING_DIGEST = "79c21a7caf6f5a66e09660a5e0fae815379df5055fe1e36702e49cdc3dbf2c3b"
 
 
 def _yaml(name: str) -> dict:

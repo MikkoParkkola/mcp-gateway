@@ -64,6 +64,8 @@ def findings(root: Path, patterns) -> tuple[Counter, dict[str, str], list[str]]:
         source = root / rel
         mods: list = []
         orphan._scan(source, False, mods)
+        if not mods:
+            continue
         # The same file read as loaded through `#[path]`: its plain declarations resolve one directory up.
         alt: list = []
         orphan._scan(source, True, alt)

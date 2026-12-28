@@ -27,7 +27,8 @@ use futures::StreamExt as _;
 use super::{
     HttpError, HttpResponse, ProviderBuildError, ProviderHttp, RetrievalFailure, TerminalFailure,
 };
-use crate::security::ssrf::validate_url_not_ssrf;
+use crate::outgoing_tls::OutgoingTls;
+use crate::security::ssrf::{DestinationPolicy, pinned_client_builder_with, validate_url_not_ssrf};
 
 /// Whole-request bound, connection included.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -45,23 +46,25 @@ pub(crate) struct GatewayProviderHttp {
 /// The one client policy this module has. Production and every test build
 /// from HERE: a second builder would be a second policy, and the one that is
 /// not tested is the one that ships.
-fn strict_builder() -> reqwest::ClientBuilder {
-    crate::security::ssrf::pinned_client_builder()
+fn strict_builder(tls: OutgoingTls) -> Result<reqwest::ClientBuilder, ProviderBuildError> {
+    let builder = pinned_client_builder_with(tls, DestinationPolicy::Public)
+        .map_err(|_| ProviderBuildError::Transport)?
         .timeout(REQUEST_TIMEOUT)
         .connect_timeout(CONNECT_TIMEOUT)
         // Not `Policy::limited(0)`: `none()` also refuses to strip the
         // authorization off a cross-origin hop, because no hop happens.
         .redirect(reqwest::redirect::Policy::none())
-        .https_only(true)
-    // Default roots and default certificate/hostname verification. No
+        .https_only(true);
+    // Default certificate and hostname verification. No
     // `danger_accept_invalid_*` call exists in this file, and adding one
     // is what would make every terminal-failure test meaningless.
+    Ok(builder)
 }
 
 impl GatewayProviderHttp {
     /// Build the client this module owns.
     pub(crate) fn new() -> Result<Self, ProviderBuildError> {
-        Self::build(strict_builder())
+        Self::build(strict_builder(OutgoingTls::system())?)
     }
 
     /// The same strict client with test-supplied additions applied ON TOP.
@@ -77,13 +80,14 @@ impl GatewayProviderHttp {
     /// wins, because `ClientBuilder` is last-call-wins. Nothing here prevents
     /// that. The boundary is a REVIEW boundary: this constructor exists only
     /// under `cfg(test)`, its callers are in one reviewed file, and today they
-    /// pass exactly two additions — `add_root_certificate` and `resolve`. A
+    /// pass exactly two additions: a root in `tls`, and `resolve`. A
     /// change to that is visible in a diff, not blocked by a type.
     #[cfg(test)]
     pub(crate) fn for_test(
+        tls: OutgoingTls,
         configure: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
     ) -> Result<Self, ProviderBuildError> {
-        Self::build(configure(strict_builder()))
+        Self::build(configure(strict_builder(tls)?))
     }
 
     fn build(builder: reqwest::ClientBuilder) -> Result<Self, ProviderBuildError> {
@@ -105,13 +109,23 @@ impl GatewayProviderHttp {
         form: Vec<(String, String)>,
     ) -> Result<HttpResponse, HttpError> {
         guard(&url)?;
-        let request = self
-            .client
-            .post(&url)
-            .header("accept", "application/json")
-            .form(&form);
-        send(request).await
+        post_form(&self.client, &url, &form).await
     }
+}
+
+/// POST `form` to `url` through `client` and read the bounded answer; a
+/// redirect is a failure. Which hosts `client` may reach is the caller's rule:
+/// a server's revoke (`revoke_for_server`) judges its endpoint itself.
+pub(in crate::personal_accounts) async fn post_form(
+    client: &reqwest::Client,
+    url: &str,
+    form: &[(String, String)],
+) -> Result<HttpResponse, HttpError> {
+    let request = client
+        .post(url)
+        .header("accept", "application/json")
+        .form(form);
+    send(request).await
 }
 
 impl ProviderHttp for GatewayProviderHttp {

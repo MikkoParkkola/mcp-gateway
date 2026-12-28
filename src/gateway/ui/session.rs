@@ -20,6 +20,8 @@ use serde_json::json;
 
 use super::errors::{admin_auth_required, flat_error};
 use super::guard::Guard;
+use crate::gateway::auth::failure_limit::limited_response;
+use crate::gateway::auth::judge::{FormLogin, form_address, judge_form};
 use crate::gateway::auth::{
     AuthenticatedClient, Bound, MintingKey, NamedApiKey, Navigation, Now, SessionLimits,
     cookies_are_secure, dashboard_session_who, is_gateway_admin, refused_sign_in, session_cookie,
@@ -34,6 +36,9 @@ pub const LOGOUT_PATH: &str = routes::DASHBOARD_LOGOUT;
 /// Where a refused sign-in form returns a browser. Fixed: nothing in the
 /// request chooses it.
 const SIGNIN_REFUSED_TARGET: &str = "/ui/overview/status#signin-refused";
+
+/// The same for a key that was not checked: its address has to wait.
+const SIGNIN_WAIT_TARGET: &str = "/ui/overview/status#signin-wait";
 
 /// Audit surface of `POST /ui/signin`. This router is outside the E1-f layer,
 /// so the route writes the record itself.
@@ -152,6 +157,7 @@ async fn signin(
     if !is_form(&headers) {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     }
+    let address = form_address(&request, &generation);
     let body = match axum::body::Bytes::from_request(request, &()).await {
         Ok(body) => body,
         Err(rejection) => return rejection.into_response(),
@@ -161,10 +167,15 @@ async fn signin(
     };
     let navigation = Navigation::of(&headers);
     let presented_session = session_cookie_value(&headers);
-    let resolved = generation.auth().validate_token_with_origin(&presented);
+    let login = judge_form(&generation, address, &presented);
     drop(presented);
-    let Some((client, named)) = resolved else {
-        return signin_refused(&state, navigation).await;
+    let (client, named) = match login {
+        FormLogin::Key(key) => *key,
+        FormLogin::Refused => return signin_refused(&state, navigation).await,
+        // Not recorded: the key was not checked, and a flood must not fill the log.
+        FormLogin::Limited => {
+            return refused_sign_in(navigation, limited_response(), SIGNIN_WAIT_TARGET);
+        }
     };
     if !is_gateway_admin(Some(&client)) {
         return signin_refused(&state, navigation).await;

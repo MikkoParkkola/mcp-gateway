@@ -42,16 +42,30 @@ pub(super) fn declares_elicitation(request: &Value) -> bool {
             .has("elicitation")
 }
 
-/// The 403 a legacy client without elicitation gets.
-pub(super) fn refusal() -> RpcHttp {
-    build_http_error_response(None, INVALID_REQUEST, REFUSAL, StatusCode::FORBIDDEN)
+/// The answer to a legacy request that has no session. `named` is the session
+/// id the request carried. With one it gets the 404 that makes a 2025-era
+/// client start a new session, the same for an ended, an unknown and another
+/// caller's id. Without one it gets the 403 that asks for elicitation.
+pub(super) fn refusal(named: Option<&str>) -> RpcHttp {
+    let (message, status) = match named {
+        Some(_) => (
+            "session not found; send a new initialize",
+            StatusCode::NOT_FOUND,
+        ),
+        None => (REFUSAL, StatusCode::FORBIDDEN),
+    };
+    build_http_error_response(None, INVALID_REQUEST, message, status)
 }
 
 /// `/mcp`'s refusal of a request with no session under `hardened`. One that
 /// declared the modern revision in its body and omitted a field is told which
 /// field, as the direct route and a header-declared request are (MIK-8162);
-/// anything else is a legacy client asked to declare elicitation.
-pub(super) fn refuse(request: &Value, declared_version: Option<&str>) -> axum::response::Response {
+/// anything else is a legacy client and gets [`refusal`].
+pub(super) fn refuse(
+    request: &Value,
+    declared_version: Option<&str>,
+    named: Option<&str>,
+) -> axum::response::Response {
     use axum::response::IntoResponse;
     let params = request.get("params");
     if let RequestShape::Malformed { missing } =
@@ -74,7 +88,7 @@ pub(super) fn refuse(request: &Value, declared_version: Option<&str>) -> axum::r
             .into_response(),
         );
     }
-    refusal().into_response()
+    refusal(named).into_response()
 }
 
 /// The direct route's one reading of what a request declared: the header
@@ -134,5 +148,5 @@ pub(super) fn direct_refusal(
         return Some(build_http_response(&Egressed::gateway_own(rpc), status));
     }
     (is_hardened(state) && shape.era() == Era::Legacy && !declares_elicitation(request))
-        .then(refusal)
+        .then(|| refusal(None))
 }

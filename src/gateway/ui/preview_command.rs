@@ -14,6 +14,7 @@ use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 
 use super::Busy;
 use crate::backend::PreviewListing;
+use crate::preview_sandbox::preview::Ended;
 use crate::preview_sandbox::{Preview, REFUSED, REFUSED_AT, Refusal, StartFailed, Started, Target};
 use crate::transport::{PipeFailure, PreviewPipe, Transport as _, preview_handshake};
 
@@ -35,7 +36,12 @@ pub(super) enum PreviewFailure {
     UnsupportedVersion,
     FrameOverCap,
     OverBudget,
+    /// The preview's end took longer than [`TEARDOWN`].
     TeardownOverdue,
+    /// The preview's end was over in time and is not confirmed.
+    EndUnconfirmed,
+    /// The macOS memory watchdog killed the preview, for this fixed reason.
+    Killed(&'static str),
     /// A listing the shared drain refused as unreadable (no JSON-RPC error
     /// and no pipe failure behind it).
     Malformed,
@@ -68,18 +74,18 @@ impl End {
 
 /// How long the answer waits for the preview's end. Linux kills one
 /// namespace; a Mac's end also runs the watchdog's last pass, the escapee
-/// scan, the leader's reap and the home image's detach, about 22 s at their
-/// own limits. Each system waits for its own steps only.
+/// scan, the leader's reap and the home image's detach, each at its own
+/// limit. Each system waits for its own steps only.
 #[cfg(not(target_os = "macos"))]
 pub(super) const TEARDOWN: Duration = Duration::from_secs(5);
 #[cfg(target_os = "macos")]
-pub(super) const TEARDOWN: Duration = Duration::from_secs(22);
+pub(super) const TEARDOWN: Duration = crate::preview_sandbox::MACOS_END_CAP;
 
 impl PreviewFailure {
     pub(super) fn status(self) -> StatusCode {
         match self {
             Self::Deadline => StatusCode::GATEWAY_TIMEOUT,
-            Self::TeardownOverdue => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::TeardownOverdue | Self::EndUnconfirmed => StatusCode::INTERNAL_SERVER_ERROR,
             _ => StatusCode::BAD_GATEWAY,
         }
     }
@@ -113,11 +119,13 @@ impl std::fmt::Display for PreviewFailure {
             }
             Self::FrameOverCap => PipeFailure::FrameOverCap.fmt(f),
             Self::OverBudget => PipeFailure::OverBudget.fmt(f),
+            Self::Killed(cause) => write!(f, "the preview was killed: {cause}"),
             Self::TeardownOverdue => write!(
                 f,
                 "the preview did not finish tearing down within {} s",
                 TEARDOWN.as_secs()
             ),
+            Self::EndUnconfirmed => f.write_str("the preview's end could not be confirmed"),
             Self::Malformed => f.write_str("the server's tools/list result is malformed"),
             Self::Protocol => f.write_str("the server broke the MCP protocol"),
         }
@@ -166,12 +174,16 @@ pub(super) async fn run_on(
     (target, configured): (Target, Option<String>),
     described: Value,
 ) -> Response {
+    run(busy, name, target, protected(state), configured, described).await
+}
+
+/// What `state`'s gateway asks the sandbox to hide beyond its own list.
+pub(super) fn protected(state: &crate::gateway::router::AppState) -> Vec<PathBuf> {
     let config_path = state
         .meta_mcp
         .reload_context()
         .map(|context| context.config_path.clone());
-    let protected = protected_dir(config_path.as_deref());
-    run(busy, name, target, protected, configured, described).await
+    protected_dir(config_path.as_deref())
 }
 
 /// The loaded config file's folder, which the sandbox hides as well; with no
@@ -185,18 +197,19 @@ pub(super) fn protected_dir(config_path: Option<&Path>) -> Vec<PathBuf> {
 }
 
 /// Whether describe may offer `target` a preview: the command's own plan
-/// first, then the host (D1, D2). No token is minted on a refusal.
-pub(super) async fn admit(target: &Target) -> Result<(), Refusal> {
+/// first, then the host (D1, D2), asked with the `protected` paths a start
+/// would get. No token is minted on a refusal.
+pub(super) async fn admit(target: &Target, protected: Vec<PathBuf>) -> Result<(), Refusal> {
     crate::preview_sandbox::check(target)?;
-    host().await
+    host(protected).await
 }
 
-async fn host() -> Result<(), Refusal> {
+async fn host(protected: Vec<PathBuf>) -> Result<(), Refusal> {
     #[cfg(all(test, unix))]
-    if let Some(answer) = seam::host() {
+    if let Some(answer) = seam::host(&protected) {
         return answer;
     }
-    crate::preview_sandbox::availability().await
+    crate::preview_sandbox::availability(protected).await
 }
 
 /// One confirmed command preview, on one 30 s clock (D1).
@@ -206,7 +219,8 @@ async fn host() -> Result<(), Refusal> {
 /// end, and this request waits for it with the deadline only until the start
 /// returns (504 there; the task goes on and keeps Busy until its process is
 /// reaped). From then on the task bounds itself: the handshake and listing
-/// stop at the deadline, and teardown takes at most 5 s more.
+/// stop at the deadline, and the answer waits at most [`TEARDOWN`] more for
+/// the preview's end.
 pub(super) async fn run(
     busy: Busy,
     name: String,
@@ -276,20 +290,43 @@ impl Job {
         // sandbox and everything in it; the reaper holds Busy until the reap.
         let _ = preview.kill();
         let closing = tokio::time::Instant::now();
+        let known = preview.known();
         let reaper = spawn_reaper(preview, busy);
         // Only a reap the reaper confirmed counts: a failed wait, a panicked
-        // reaper or the cap passing is a teardown not known to be done.
-        let confirmed = matches!(tokio::time::timeout(TEARDOWN, reaper).await, Ok(Ok(true)));
-        if !confirmed {
-            return PreviewFailure::TeardownOverdue.answer();
+        // reaper or the cap passing is a teardown not known to be done, and
+        // the answer says what the end had told by then. Only the last of them
+        // is a matter of time.
+        let (ended, open) = match tokio::time::timeout(TEARDOWN, reaper).await {
+            Ok(Ok(ended)) if ended.clean => (ended, None),
+            Ok(Ok(ended)) => (ended, Some(PreviewFailure::EndUnconfirmed)),
+            Ok(Err(_)) => (known.so_far(), Some(PreviewFailure::EndUnconfirmed)),
+            Err(_) => (known.so_far(), Some(PreviewFailure::TeardownOverdue)),
+        };
+        if let Some(failure) = open {
+            return with_end(failure, ended.cause, &ended);
         }
         let teardown = closing.elapsed();
         match listed {
-            Err(failure) => failure.answer(),
+            // The watchdog's reason says more than the exit or closed pipe the
+            // route saw. A finished listing stands, as after any later exit,
+            // and carries the reason.
+            Err(failure) => match ended.cause {
+                Some(cause) => with_end(PreviewFailure::Killed(cause), None, &ended),
+                None => failure.answer(),
+            },
             Ok(listing) => {
                 let mut body = super::listed_body(&listing, self.described, self.began.elapsed());
                 body["preview"]["isolation"] = serde_json::to_value(&isolation).unwrap_or_default();
                 body["preview"]["teardown"] = serde_json::json!({"ms": super::millis(teardown)});
+                if let Some(cause) = ended.cause {
+                    body["preview"]["teardown"]["cause"] = cause.into();
+                }
+                if let Some(group) = ended.group {
+                    body["preview"]["teardown"]["group"] = group.pid.into();
+                }
+                if !ended.killed.is_empty() {
+                    body["preview"]["teardown"]["killed"] = serde_json::json!(ended.killed);
+                }
                 axum::Json(body).into_response()
             }
         }
@@ -457,6 +494,15 @@ async fn classify(pipe: &PreviewPipe, phase: Phase, preview: &mut Preview) -> Pr
     }
 }
 
+/// `failure` as the answer, then `cause`, why the watchdog killed the preview
+/// when `failure` does not say it, then what the end says of the processes.
+fn with_end(failure: PreviewFailure, cause: Option<&str>, ended: &Ended) -> Response {
+    let mut parts = vec![failure.to_string()];
+    parts.extend(cause.map(ToOwned::to_owned));
+    parts.extend(ended.unconfirmed());
+    super::flat_error(failure.status(), parts.join("; ")).into_response()
+}
+
 /// The sandbox's start, or the row's scripted one.
 async fn start(
     target: &Target,
@@ -471,12 +517,12 @@ async fn start(
 }
 
 /// Ends the preview: its kill and the reap, so the kill cannot reach a reused
-/// pid. Whether the reap was confirmed.
-async fn reap(preview: Preview) -> bool {
+/// pid. How that end went.
+async fn reap(preview: Preview) -> Ended {
     #[cfg(all(test, unix))]
     return seam::reap(preview).await;
     #[cfg(not(all(test, unix)))]
-    preview.end().await
+    preview.finish().await
 }
 
 /// Busy as the reaper holds it: let go only by [`ReapGuard::release`] after a
@@ -505,17 +551,17 @@ impl Drop for ReapGuard {
 
 /// Starts a task that ends `preview` and then lets `busy` go, so no next
 /// preview starts while this one's process exists (D4). Only a confirmed
-/// reap releases it; the task answers whether the reap was confirmed. The
-/// guard exists before the task does, so a task aborted before its first
-/// poll drops the guard, never a bare Busy.
-fn spawn_reaper(preview: Preview, busy: Busy) -> tokio::task::JoinHandle<bool> {
+/// reap releases it; the task answers how the end went. The guard exists
+/// before the task does, so a task aborted before its first poll drops the
+/// guard, never a bare Busy.
+fn spawn_reaper(preview: Preview, busy: Busy) -> tokio::task::JoinHandle<Ended> {
     let guard = ReapGuard(Some(busy));
     tokio::spawn(async move {
-        let reaped = reap(preview).await;
-        if reaped {
+        let ended = reap(preview).await;
+        if ended.clean {
             guard.release();
         }
-        reaped
+        ended
     })
 }
 
@@ -581,11 +627,11 @@ pub(super) mod seam;
 #[path = "preview_sandbox_tests.rs"]
 mod tests;
 
-// The real sandbox fetches the package, so these rows are Linux-only.
-#[cfg(tp3)]
+// The real sandbox fetches the package. In a folder of its own, so its rows
+// are in the part of the macOS fetch rows, which need the same helper and npx.
 #[cfg(test)]
-#[cfg(target_os = "linux")]
-#[path = "preview_sandbox_cold_npx_tests.rs"]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "preview_cold_npx/tests.rs"]
 mod cold_npx_tests;
 
 #[cfg(tp3)]

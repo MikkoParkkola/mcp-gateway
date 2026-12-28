@@ -40,6 +40,7 @@ fn key_now(meta: &MetaMcp, retry: &RetryFields) -> String {
         (
             &super::support::CachePrincipal::Caller("alice".to_string()),
             0,
+            crate::transport::form_approval::FormApproval::Undeclared,
         ),
         retry,
         KeyContext {

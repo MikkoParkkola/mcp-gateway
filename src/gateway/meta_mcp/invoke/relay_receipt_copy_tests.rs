@@ -11,7 +11,7 @@ use super::*;
 /// receipt is for the delivered text, not for the one it was staged with.
 #[tokio::test]
 async fn an_answer_is_copied_only_when_a_receipt_was_staged() {
-    use super::super::delivered::RECEIPT_COPIES;
+    use super::super::RECEIPT_COPIES;
     for (staged, copies) in [(false, 0), (true, 1)] {
         let (meta, firewall) = relay_meta();
         let staged_with = text_result(

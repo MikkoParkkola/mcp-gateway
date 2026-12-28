@@ -56,7 +56,7 @@ providers:
       path: /ws/2/{type}
       method: GET
       headers:
-        User-Agent: "MCPGateway/1.0"
+        User-Agent: "mcp-gateway/4.0 (+https://github.com/MikkoParkkola/mcp-gateway)"
         Accept: "application/json"
       params:
         query: "{query}"

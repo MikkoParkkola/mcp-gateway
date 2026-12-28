@@ -1,7 +1,7 @@
-sha256: f7f84c2328cf1d42c184b1646dd7688f27590153966447c26ba91a00ca363b47
+sha256: e10f7a3182a44a0390c191e95c4a2bf2b21e1fbac1c34af1ed522a75462aeb12
 fulcrum: "1.0"
 name: gmail_modify
-description: Modify Gmail message labels (mark read/unread, archive, trash, star, add/remove labels). Use removeLabelIds ["UNREAD"] to mark as read, ["INBOX"] to archive, or addLabelIds ["STARRED"] to star.
+description: Modify Gmail message labels (mark read/unread, archive, trash, star, add/remove labels). Use remove_label_ids ["UNREAD"] to mark as read, ["INBOX"] to archive, or add_label_ids ["STARRED"] to star.
 
 schema:
   input:
@@ -28,9 +28,9 @@ schema:
     properties:
       id:
         type: string
-      thread_id:
+      threadId:
         type: string
-      label_ids:
+      labelIds:
         type: array
         items:
           type: string

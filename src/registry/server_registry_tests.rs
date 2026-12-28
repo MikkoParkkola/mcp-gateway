@@ -165,6 +165,21 @@ fn each_login_kind_matches_its_transport_and_variables() {
                 "{}: OAuth is a hosted server and needs no env",
                 e.name
             ),
+            Auth::OAuthScopes(scopes) => assert!(
+                http && e.required_env.is_empty() && !scopes.is_empty(),
+                "{}: a hosted sign-in that names its scopes and needs no env",
+                e.name
+            ),
+            Auth::OAuthClient {
+                client_id,
+                client_secret,
+                scopes,
+                ..
+            } => {
+                assert!(http, "{}: a sign-in goes on an http backend", e.name);
+                assert_eq!(e.required_env, [client_id, client_secret], "{}", e.name);
+                assert!(!scopes.is_empty(), "{}: no scopes asks for all", e.name);
+            }
             Auth::Header { value, .. } => {
                 assert!(http, "{}: a header goes on an http backend", e.name);
                 let mut vars = template_vars(value);
@@ -195,7 +210,15 @@ fn the_init_starter_set_is_exactly_the_no_login_ready_servers() {
 fn every_server_that_can_reach_any_address_is_classified_on_purpose() {
     assert_eq!(
         names(|e| matches!(e.reach, Reach::Arbitrary { .. })),
-        ["chrome-devtools", "fetch", "git", "playwright"]
+        [
+            "chrome-devtools",
+            "fetch",
+            "firebase",
+            "git",
+            "microsoft-365",
+            "playwright",
+            "sqlite"
+        ]
     );
     assert!(
         all()
@@ -232,33 +255,191 @@ fn chrome_devtools_names_its_chrome_prerequisite() {
     );
 }
 
-/// MIK-8511: the three reference servers move to 2.0.0 (operator ruling
-/// 2026-10-22), whose packages recommend Node 24. `init` writes memory and
-/// sequential-thinking enabled, so the descriptions carry the floor where
-/// users list servers.
-const REFERENCE_SERVERS_2_0_0: [(&str, &str); 3] = [
+/// From 2027-01-11 Stripe's server refuses full-access secret keys and
+/// restricted keys that are not agent keys, so the entry names the one key kind
+/// that keeps working and where to make it. The variable name stays.
+#[test]
+fn stripe_asks_for_an_agent_api_key() {
+    let entry = lookup("stripe").expect("stripe is listed");
+    assert!(
+        entry.description.contains("agent API key")
+            && entry
+                .description
+                .contains("https://docs.stripe.com/keys#agent-keys"),
+        "{}",
+        entry.description
+    );
+    assert!(
+        !entry.description.contains("restricted"),
+        "{}",
+        entry.description
+    );
+    assert_eq!(entry.required_env, ["STRIPE_SECRET_KEY"]);
+}
+
+/// The reference servers' npm packages, which recommend Node 24. `init` writes
+/// memory and sequential-thinking enabled, so the descriptions carry the floor
+/// where users list servers.
+const REFERENCE_SERVERS_NPM: [(&str, &str); 3] = [
     (
         "filesystem",
-        "npx -y @modelcontextprotocol/server-filesystem@2.0.0",
+        "npx -y @modelcontextprotocol/server-filesystem@2.6.0",
     ),
-    ("memory", "npx -y @modelcontextprotocol/server-memory@2.0.0"),
+    ("memory", "npx -y @modelcontextprotocol/server-memory@2.2.4"),
     (
         "sequential-thinking",
-        "npx -y @modelcontextprotocol/server-sequential-thinking@2.0.0",
+        "npx -y @modelcontextprotocol/server-sequential-thinking@2.2.2",
     ),
 ];
 
+/// The reference servers' Python packages.
+const REFERENCE_SERVERS_PYPI: [(&str, &str); 3] = [
+    ("fetch", "uvx mcp-server-fetch@2026.12.25"),
+    ("time", "uvx mcp-server-time@2026.12.25"),
+    ("git", "uvx mcp-server-git@2026.12.25"),
+];
+
+/// Earlier releases of most of these servers have published security
+/// advisories: check upstream's advisory page before changing a pin.
 #[test]
-fn the_reference_servers_are_pinned_to_2_0_0() {
-    for (name, command) in REFERENCE_SERVERS_2_0_0 {
+fn the_reference_servers_are_pinned_to_the_reviewed_releases() {
+    for (name, command) in REFERENCE_SERVERS_NPM
+        .into_iter()
+        .chain(REFERENCE_SERVERS_PYPI)
+    {
         let entry = lookup(name).expect("a reference server is listed");
         assert_eq!(entry.command, command, "{name}");
     }
 }
 
+/// The switches that keep these servers from writing, from reusing the user's
+/// browser profile, or from reporting usage. The version is left out on
+/// purpose: whoever bumps it checks that the new release still honours them.
+#[test]
+fn safety_switches_survive_a_version_bump() {
+    for (name, switches) in [
+        ("postgres", "--access-mode=restricted"),
+        ("mongodb", "--readOnly --disabledTools connect"),
+        ("supabase", "--read-only"),
+        ("grafana", "--disable-write"),
+        ("playwright", "--headless --isolated"),
+        (
+            "chrome-devtools",
+            "--headless --isolated --no-usage-statistics --no-performance-crux",
+        ),
+        ("azure", "--read-only"),
+        // No file after it: the server exits instead of starting with write
+        // access. See `kubernetes_names_the_two_lines_its_file_needs`.
+        ("kubernetes", "--config"),
+        ("microsoft-365", "--read-only"),
+    ] {
+        let entry = lookup(name).expect("the server is listed");
+        assert!(
+            entry.command.ends_with(&format!(" {switches}")),
+            "{name}: {}",
+            entry.command
+        );
+    }
+}
+
+/// `core` leaves out the default `config` toolset, whose `configuration_view`
+/// returns the kubeconfig with its credentials.
+#[test]
+fn kubernetes_names_the_two_lines_its_file_needs() {
+    let entry = lookup("kubernetes").expect("the server is listed");
+    let Setup::NeedsArgs { hint } = entry.setup else {
+        panic!("kubernetes must be added off until its settings file is named");
+    };
+    for line in ["read_only = true", "toolsets = ['core']"] {
+        assert!(entry.description.contains(line), "{}", entry.description);
+        assert!(hint.contains(line), "{hint}");
+    }
+    // `add` copies the variable only when it is set at that moment; without it
+    // the server uses the default file, which may be another cluster.
+    assert!(
+        entry
+            .description
+            .contains("set KUBECONFIG before `add`, or write it under this server's `env`"),
+        "{}",
+        entry.description
+    );
+}
+
+/// A server with no read-only switch says that it can change data, before the
+/// user adds it.
+#[test]
+fn servers_without_a_read_only_switch_say_they_can_change_data() {
+    for name in [
+        "wix",
+        "todoist",
+        "sqlite",
+        "firebase",
+        "wordpress-com",
+        "bigquery",
+    ] {
+        let entry = lookup(name).expect("the server is listed");
+        assert!(
+            entry.description.contains("can change"),
+            "{name}: {}",
+            entry.description
+        );
+    }
+    let bigquery = lookup("bigquery").expect("listed").description;
+    assert!(bigquery.contains("queries cost money"), "{bigquery}");
+    let microsoft = lookup("microsoft-365").expect("listed").description;
+    assert!(microsoft.contains("community server"), "{microsoft}");
+}
+
+/// Both can write to a folder a tool call names: firebase-tools through
+/// `firebase_update_environment` and `firebase_init`, the Microsoft 365 server
+/// through `download-bytes-to-file`, which its `--read-only` keeps.
+#[test]
+fn servers_that_write_to_any_folder_say_so() {
+    for name in ["firebase", "microsoft-365"] {
+        let entry = lookup(name).expect("the server is listed");
+        assert!(
+            entry.description.contains("in any folder"),
+            "{name}: {}",
+            entry.description
+        );
+    }
+}
+
+/// `--read-only` hides the server's own `login` tool, so the sign-in is a
+/// command. It carries the same switch: the permissions asked for follow it.
+#[test]
+fn microsoft_365_signs_in_with_its_own_command_and_switch() {
+    let entry = lookup("microsoft-365").expect("the server is listed");
+    let sign_in = format!("`{} --login`", entry.command);
+    let Setup::NeedsService { hint } = entry.setup else {
+        panic!("microsoft-365 needs a sign-in first");
+    };
+    let Reach::Arbitrary { reason } = entry.reach else {
+        panic!("microsoft-365 is added off, with a reason that says what to do");
+    };
+    for text in [hint, reason] {
+        assert!(text.contains(&sign_in), "{text}");
+    }
+    for text in [entry.description, hint, reason] {
+        assert!(!text.contains("login tool"), "{text}");
+    }
+}
+
+#[test]
+fn every_fixed_variable_belongs_to_a_stdio_server_and_is_not_also_asked_for() {
+    for (name, var, _) in FIXED_ENV {
+        let entry = lookup(name).expect("a fixed variable names a listed server");
+        assert_eq!(entry.transport, CatalogTransport::Stdio, "{name}");
+        assert!(
+            !entry.required_env.contains(var) && !entry.optional_env.contains(var),
+            "{name}: {var}"
+        );
+    }
+}
+
 #[test]
 fn the_reference_servers_recommend_node_24_in_their_description() {
-    for (name, _) in REFERENCE_SERVERS_2_0_0 {
+    for (name, _) in REFERENCE_SERVERS_NPM {
         let entry = lookup(name).expect("a reference server is listed");
         assert!(
             entry.description.ends_with("(Node 24+ recommended)"),
@@ -275,14 +456,14 @@ fn the_reference_servers_recommend_node_24_in_their_description() {
 /// response-cache eligibility, so a
 /// bump that flips it changes visible behaviour (it did, between the date-based
 /// `2026.8.31`, `true` / `true`, and `1.0.0`, `false` / `false`).
-const SEQUENTIAL_THINKING_REVIEWED: (&str, bool, bool) = ("2.0.0", false, false);
+const SEQUENTIAL_THINKING_REVIEWED: (&str, bool, bool) = ("2.2.2", false, false);
 
-/// MIK-8511: 2.0.0's `dist/index.js` keeps `readOnlyHint: false` and
-/// `idempotentHint: false`, the same as 1.0.0, so the move changes nothing the
-/// gateway acts on.
+/// 2.2.2's `dist/index.js` keeps `readOnlyHint: false` and
+/// `idempotentHint: false`, the same as 1.0.0 and 2.0.0, so the move changes
+/// nothing the gateway acts on.
 #[test]
-fn the_reviewed_sequential_thinking_hints_are_those_of_2_0_0() {
-    assert_eq!(SEQUENTIAL_THINKING_REVIEWED, ("2.0.0", false, false));
+fn the_reviewed_sequential_thinking_hints_are_those_of_2_2_2() {
+    assert_eq!(SEQUENTIAL_THINKING_REVIEWED, ("2.2.2", false, false));
 }
 
 /// A later bump of the `sequential-thinking` pin must come with a fresh read of

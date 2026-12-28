@@ -15,7 +15,9 @@
 
 use super::OAuthClient;
 use crate::oauth::metadata::{self, ProtectedResourceMetadata};
-use crate::security::sanitize::{redact_url_for_diagnostics, redact_url_keep_path};
+use crate::security::sanitize::{
+    redact_url_for_diagnostics, redact_url_keep_path, redact_url_or_hide,
+};
 use crate::security::ssrf::is_ssrf_refusal;
 use crate::{Error, Result};
 use tracing::debug;
@@ -166,7 +168,7 @@ impl OAuthClient {
                          URL as the resource the server's metadata names, or ask the server \
                          to publish metadata for it.",
                         redact_url_keep_path(&url),
-                        redact_url_keep_path(&meta.resource),
+                        redact_url_or_hide(&meta.resource),
                         redact_url_keep_path(&self.resource_url),
                     )));
                 }
@@ -246,10 +248,12 @@ impl OAuthClient {
                 return Ok(Fetched::Absent);
             }
         };
-        match response.json::<ProtectedResourceMetadata>().await {
-            Ok(meta) => Ok(Fetched::Found(meta)),
-            Err(_) => Ok(Fetched::Absent),
-        }
+        let text = crate::oauth::answer::error_text(
+            "Failed to read protected resource metadata",
+            response,
+        )
+        .await?;
+        Ok(serde_json::from_str(&text).map_or(Fetched::Absent, Fetched::Found))
     }
 }
 

@@ -47,11 +47,11 @@ done
 signed+=("${docs[@]}")
 
 for file in "${signed[@]}"; do
-  if ! cosign verify-blob \
+  if ! "$here/cosign-verify.sh" verify-blob \
     --bundle "$file.sigstore.json" \
     --certificate-identity "$IDENTITY" \
     --certificate-oidc-issuer "$ISSUER" \
-    "$file" > /dev/null; then
+    "$file"; then
     echo "verify-release-assets: $file: signature check failed" >&2
     exit 1
   fi

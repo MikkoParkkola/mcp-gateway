@@ -94,12 +94,17 @@ impl JourneyService for OfferingJourneys {
         _: JourneyLimits,
         _: String,
         _: AccountKey,
+        _: crate::key_server::email_trust::GoogleDomains,
     ) -> JourneyResult<JourneyStarted> {
         unreachable!("not reached by an offer")
     }
 
     async fn callback(&self, _: CallbackRequest) -> CallbackOutcome {
         unreachable!("not reached by an offer")
+    }
+
+    async fn google_held(&self) -> bool {
+        true
     }
 }
 

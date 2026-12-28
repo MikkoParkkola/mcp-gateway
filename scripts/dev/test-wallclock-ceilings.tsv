@@ -96,7 +96,6 @@ src/gateway/router/direct_audit_tail_tests.rs	1
 src/gateway/router/e5_dashboard_session_tests.rs	1
 src/gateway/router/f13_fetch_on_miss_tests.rs	3
 src/gateway/router/handlers_session_subject_tests.rs	2
-src/gateway/router/handlers_session_tests.rs	1
 src/gateway/router/lookup_budget.rs	1
 src/gateway/router/tests/meta_firewall_verdict/caller_key/tenant_read_streams.rs	1
 src/gateway/router/tests/task_execution_adapter/input_round_clock.rs	3

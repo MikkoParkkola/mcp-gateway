@@ -6,7 +6,7 @@
 //! Design §3.1: `create` makes exactly one admission call and the facade is the
 //! only path that publishes. What a client observes from that is three answers
 //! and no fourth: the same key with the same body is the SAME task (`Existing`),
-//! the same key with a different body is refused `-32602` (`Mismatch`) with no
+//! the same key with a different body is refused `409` (`Mismatch`) with no
 //! second record, and a different key is a different task.
 //!
 //! The counter is what makes each of those mean something. `Existing` that
@@ -111,10 +111,9 @@ async fn x12_the_same_key_with_a_different_body_is_refused_and_writes_no_second_
 
     std::assert_eq!(
         mismatched.pointer("/error/code"),
-        Some(&json!(-32602)),
-        "design §5: a key already used with a different request is `-32602`. \
-         Today's tree runs the call instead, which is transfer R4 and owes a \
-         release note: {mismatched}"
+        Some(&json!(409)),
+        "a key already used with a different request is 409, the code the \
+         synchronous path gives it: {mismatched}"
     );
     assert!(
         mismatched.pointer("/result/taskId").is_none(),

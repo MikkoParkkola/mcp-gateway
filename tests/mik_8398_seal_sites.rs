@@ -174,6 +174,8 @@ fn public_signature_is_written_only_by_the_seal_and_the_event_mint() {
             "seal_receipt",
         ),
         ("src/trust/provenance_public.rs", "provenance_value"),
+        // Not a receipt: the export's manifest, signed under its own domain.
+        ("src/gateway/ui/activity/export.rs", "sign_manifest"),
     ]
     .into_iter()
     .map(|(file, func)| (file.to_owned(), func.to_owned()))

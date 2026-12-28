@@ -203,6 +203,13 @@ fn a_plain_directory_is_not_a_mounted_home() {
     reopen(&mount);
 }
 
+impl ImageDisk {
+    /// A disk whose node is a file a row can make and remove.
+    pub(crate) fn for_row(node: PathBuf) -> Self {
+        Self(node)
+    }
+}
+
 /// Give a bare mode-0000 mount point its owner's access back, so the
 /// temporary tree can be removed after the row.
 fn reopen(mount: &Path) {

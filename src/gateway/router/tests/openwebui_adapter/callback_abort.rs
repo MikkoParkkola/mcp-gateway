@@ -96,7 +96,7 @@ async fn t_c05a_callback_after_revoke_is_fenced_and_revokes_fresh_tokens() {
     // WHEN
     let outcome = complete(&gw, &flow).await;
     // THEN
-    assert_outcome(&outcome, "superseded_grant; provider_revoked");
+    assert_outcome(&outcome, "superseded_grant; the provider has ended");
     let status = journey_status(&gw, ALICE, &flow.id).await;
     assert_eq!(status["status"], "failed");
     assert_eq!(status["reason"], "superseded_grant");
@@ -149,7 +149,7 @@ async fn a_disconnect_fence_revokes_even_when_the_status_write_fails() {
     // WHEN
     let outcome = complete(&gw, &flow).await;
     // THEN
-    assert_outcome(&outcome, "storage_unavailable; provider_revoked");
+    assert_outcome(&outcome, "storage_unavailable; the provider has ended");
     assert_eq!(revoked(&gw, &refresh(2)), 1);
     assert_eq!(gw.fixture.state(&key_of(&gw, ALICE, WORK)).await, "revoked");
 }
@@ -165,14 +165,17 @@ async fn a_disconnect_fence_reports_how_the_revoke_went() {
     gw.fixture.answer(503);
     // WHEN / THEN
     let outcome = complete(&gw, &flow).await;
-    assert_outcome(&outcome, "superseded_grant; provider_revoke_failed");
+    assert_outcome(&outcome, "its access may still be active at the provider");
+    assert_outcome(&outcome, "myaccount.google.com/connections");
+    assert!(!outcome.2.contains("provider_revoke"), "{}", outcome.2);
     assert_eq!(revoked(&gw, &refresh(2)), 1);
     // GIVEN: no revocation endpoint
     let (_owui, gw) = journey_gateway(RevocationEndpoint::Absent).await;
     let flow = fenced_by_a_disconnect(&gw).await;
     // WHEN / THEN
     let outcome = complete(&gw, &flow).await;
-    assert_outcome(&outcome, "superseded_grant; provider_revoke_unsupported");
+    assert_outcome(&outcome, "its access may still be active at the provider");
+    assert!(!outcome.2.contains("provider_revoke"), "{}", outcome.2);
     assert!(
         gw.fixture.received().is_empty(),
         "{:?}",
@@ -416,7 +419,7 @@ async fn a_clock_lost_during_the_exchange_drops_and_keeps_the_connection() {
 type Pending = tokio::task::JoinHandle<Result<axum::response::Response, std::convert::Infallible>>;
 
 /// Fires `flow`'s provider redirect without waiting for its page.
-fn spawn_callback(gw: &Gateway, flow: &Flow) -> Pending {
+pub(super) fn spawn_callback(gw: &Gateway, flow: &Flow) -> Pending {
     let redirect = callback_request(&code_query(flow), &[&flow.cookie]);
     tokio::spawn(gw.router.clone().oneshot(redirect))
 }
@@ -424,7 +427,7 @@ fn spawn_callback(gw: &Gateway, flow: &Flow) -> Pending {
 /// Starts `flow`'s callback and reports whether it had to wait for another
 /// callback's turn on the account (`true`) or went on to exchange its code
 /// at `/token` (`false`).
-async fn queue_or_exchange(gw: &Gateway, flow: &Flow) -> (bool, Pending) {
+pub(super) async fn queue_or_exchange(gw: &Gateway, flow: &Flow) -> (bool, Pending) {
     let waiting = gw.fixture.callback_queued();
     let (at_token, exchanging) = tokio::sync::oneshot::channel::<()>();
     gw.fixture.token.on_next_request(move || {
@@ -448,7 +451,7 @@ fn assert_connected(body: &str) {
 }
 
 /// Status and body of a callback the test spawned.
-async fn page_of(pending: Pending) -> (StatusCode, String) {
+pub(super) async fn page_of(pending: Pending) -> (StatusCode, String) {
     let response = within("the callback finishes", pending)
         .await
         .unwrap()
@@ -483,7 +486,7 @@ async fn a_reconnect_waits_for_the_revoke_of_a_disconnect_fenced_callback() {
     let (a_status, a_body) = page_of(a_pending).await;
     assert_eq!(a_status, StatusCode::OK, "{a_body}");
     assert!(
-        a_body.contains("superseded_grant; provider_revoked"),
+        a_body.contains("superseded_grant; the provider has ended"),
         "{a_body}"
     );
     let (b_status, b_body) = page_of(b_pending).await;

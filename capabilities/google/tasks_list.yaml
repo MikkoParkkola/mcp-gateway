@@ -1,4 +1,4 @@
-sha256: de90646e6f1adc1ad999912c722bb78009440d3ff54126aec931e66b171a8b40
+sha256: 04c5fcf377e3e3d588fa6a40cb0ffee3cb176267073f9cd0e81b00299af5bbe9
 fulcrum: "1.0"
 name: tasks_list
 description: List tasks from Google Tasks
@@ -80,9 +80,9 @@ schema:
               type: array
             updated:
               type: string
-            self_link:
+            selfLink:
               type: string
-      next_page_token:
+      nextPageToken:
         type: string
 
 providers:

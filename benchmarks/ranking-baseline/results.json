@@ -2,17 +2,17 @@
   "criterion": "MIK-3274.RANKING.3",
   "tool_inventory_size": 119,
   "corpus_size": 114,
-  "candidate_pool_size": 143,
+  "candidate_pool_size": 142,
   "overall_top1_hit_rate": 0.7456140350877193,
   "overall_top3_hit_rate": 0.8596491228070176,
   "overall_top5_hit_rate": 0.8771929824561403,
-  "overall_mean_reciprocal_rank": 0.8097553863379726,
+  "overall_mean_reciprocal_rank": 0.809788165439632,
   "by_derivation": {
     "abbreviation": {
       "n": 15,
       "top1_hit_rate": 0.5333333333333333,
       "top3_hit_rate": 0.6666666666666666,
-      "mean_reciprocal_rank": 0.6198005698005697
+      "mean_reciprocal_rank": 0.6198257080610021
     },
     "description_lead": {
       "n": 24,
@@ -36,7 +36,7 @@
       "n": 20,
       "top1_hit_rate": 0.65,
       "top3_hit_rate": 0.65,
-      "mean_reciprocal_rank": 0.6684338462045878
+      "mean_reciprocal_rank": 0.6686018333887228
     },
     "typo": {
       "n": 12,
@@ -768,11 +768,11 @@
       "gold_tools": [
         "contacts_list"
       ],
-      "best_gold_rank": 29,
+      "best_gold_rank": 28,
       "top1_hit": false,
       "top3_hit": false,
       "top5_hit": false,
-      "reciprocal_rank": 0.034482758620689655
+      "reciprocal_rank": 0.03571428571428571
     },
     {
       "id": "tag_query::albums",
@@ -811,11 +811,11 @@
         "confluence_search",
         "jira_search"
       ],
-      "best_gold_rank": 28,
+      "best_gold_rank": 27,
       "top1_hit": false,
       "top3_hit": false,
       "top5_hit": false,
-      "reciprocal_rank": 0.03571428571428571
+      "reciprocal_rank": 0.037037037037037035
     },
     {
       "id": "tag_query::audit",
@@ -853,11 +853,11 @@
         "stripe_charges",
         "stripe_create_payment_intent"
       ],
-      "best_gold_rank": 119,
+      "best_gold_rank": 118,
       "top1_hit": false,
       "top3_hit": false,
       "top5_hit": false,
-      "reciprocal_rank": 0.008403361344537815
+      "reciprocal_rank": 0.00847457627118644
     },
     {
       "id": "tag_query::bus",
@@ -935,11 +935,11 @@
       "gold_tools": [
         "stripe_create_payment_intent"
       ],
-      "best_gold_rank": 120,
+      "best_gold_rank": 119,
       "top1_hit": false,
       "top3_hit": false,
       "top5_hit": false,
-      "reciprocal_rank": 0.008333333333333333
+      "reciprocal_rank": 0.008403361344537815
     },
     {
       "id": "tag_query::climate",
@@ -948,11 +948,11 @@
       "gold_tools": [
         "weather"
       ],
-      "best_gold_rank": 136,
+      "best_gold_rank": 135,
       "top1_hit": false,
       "top3_hit": false,
       "top5_hit": false,
-      "reciprocal_rank": 0.007352941176470588
+      "reciprocal_rank": 0.007407407407407408
     },
     {
       "id": "tag_query::code-review",
@@ -961,11 +961,11 @@
       "gold_tools": [
         "github_create_pr"
       ],
-      "best_gold_rank": 41,
+      "best_gold_rank": 40,
       "top1_hit": false,
       "top3_hit": false,
       "top5_hit": false,
-      "reciprocal_rank": 0.024390243902439025
+      "reciprocal_rank": 0.025
     },
     {
       "id": "tag_query::comments",
@@ -1125,11 +1125,11 @@
       "gold_tools": [
         "github_search_repos"
       ],
-      "best_gold_rank": 52,
+      "best_gold_rank": 51,
       "top1_hit": false,
       "top3_hit": false,
       "top5_hit": false,
-      "reciprocal_rank": 0.019230769230769232
+      "reciprocal_rank": 0.0196078431372549
     },
     {
       "id": "abbreviation::crm",

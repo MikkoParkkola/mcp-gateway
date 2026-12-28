@@ -12,13 +12,6 @@
 //! and empty leading arguments look alike, so every split of the NULs after
 //! the path into padding and up to `argc` empty arguments is read; when two
 //! splits disagree, the answer is `Unreadable`, never a guess.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the macOS flip wires the escapee scan to start_preview"
-    )
-)]
 
 /// Whether the marker entry is in a process's environment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

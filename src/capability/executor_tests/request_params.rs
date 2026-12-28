@@ -280,6 +280,93 @@ fn test_substitute_params_skips_unresolved_placeholders() {
     assert!(!keys.contains(&"unresolved"));
 }
 
+/// A list in the address repeats the field once per item, whichever way the
+/// tool file names it; an empty list sends nothing.
+#[test]
+fn a_list_in_the_query_repeats_the_field() {
+    let executor = CapabilityExecutor::new();
+    let template = std::collections::HashMap::from([("id".to_string(), "{ids}".to_string())]);
+    let map = std::collections::HashMap::from([("ids".to_string(), "id".to_string())]);
+    for (ids, expected) in [
+        (serde_json::json!(["a", 2, true]), vec!["a", "2", "true"]),
+        (serde_json::json!([]), vec![]),
+    ] {
+        let args = serde_json::json!({ "ids": ids });
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|item| ("id".to_string(), item.to_string()))
+            .collect();
+        assert_eq!(
+            executor.substitute_params(&template, &args).unwrap(),
+            expected
+        );
+        assert_eq!(executor.map_params(&map, &args).unwrap(), expected);
+        let fixed = RestConfig {
+            static_params: std::collections::HashMap::from([("id".to_string(), ids)]),
+            ..Default::default()
+        };
+        assert_eq!(executor.build_extra_static_params(&fixed, &args), expected);
+    }
+}
+
+/// The query a call with `args` sends when `size` declares the default 10.
+fn query_with_a_default(method: &str, args: &serde_json::Value) -> Vec<(String, String)> {
+    let config = RestConfig {
+        method: method.to_string(),
+        params: std::collections::HashMap::from([("n".to_string(), "{size}".to_string())]),
+        ..Default::default()
+    };
+    let schema = serde_json::json!({ "properties": { "size": { "default": 10 } } });
+    let params = params::with_url_defaults(&config, &schema, args);
+    CapabilityExecutor::new()
+        .substitute_params(&config.params, &params)
+        .unwrap()
+}
+
+#[test]
+fn a_get_query_sends_its_declared_default_unless_the_caller_said_otherwise() {
+    let sent = |args| query_with_a_default("GET", &args);
+    let n = |value: &str| vec![("n".to_string(), value.to_string())];
+    assert_eq!(sent(serde_json::json!({})), n("10"));
+    assert_eq!(sent(serde_json::json!({ "size": 3 })), n("3"));
+    assert_eq!(sent(serde_json::json!({ "size": null })), []);
+}
+
+/// The same default reaches a query field that `param_map` names.
+#[test]
+fn a_get_query_sends_the_default_of_a_mapped_field() {
+    let config = RestConfig {
+        method: "get".to_string(),
+        param_map: std::collections::HashMap::from([("size".to_string(), "n".to_string())]),
+        ..Default::default()
+    };
+    let schema = serde_json::json!({ "properties": { "size": { "default": 10 } } });
+    let args = serde_json::json!({});
+    let params = params::with_url_defaults(&config, &schema, &args);
+    let sent = CapabilityExecutor::new()
+        .map_params(&config.param_map, &params)
+        .unwrap();
+    assert_eq!(sent, [("n".to_string(), "10".to_string())]);
+}
+
+/// In a call that writes, a default for a field the caller left out would
+/// overwrite what the service holds, in the body or in the query.
+#[test]
+fn a_call_that_writes_never_sends_a_declared_default() {
+    let args = serde_json::json!({ "id": 1 });
+    let schema = serde_json::json!({ "properties": { "ttl": { "default": 300 } } });
+    for method in ["POST", "PUT", "PATCH", "DELETE"] {
+        assert_eq!(query_with_a_default(method, &args), [], "{method}");
+        let config = RestConfig {
+            method: method.to_string(),
+            body: Some(serde_json::json!({ "ttl": "{ttl}" })),
+            ..Default::default()
+        };
+        let params = params::with_url_defaults(&config, &schema, &args);
+        assert!(params.get("ttl").is_none(), "{method}: {params}");
+    }
+}
+
 fn personal_auth_capability() -> CapabilityDefinition {
     crate::capability::parse_capability(
         r"

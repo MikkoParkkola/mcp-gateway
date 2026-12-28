@@ -4,7 +4,7 @@
 //! the gateway itself makes no namespace syscall, and the gateway's own binary
 //! runs inside them as `__preview-sandbox` and `__preview-drop`.
 
-mod ca_bundle;
+use super::ca_bundle;
 use super::control_client;
 mod drop;
 mod fetch_step;
@@ -141,8 +141,8 @@ async fn start_phased(
 /// Here alone the sandbox's stderr is read, from the handle the launch hands
 /// back, when `unshare` ended before any status or the target failed after
 /// one: `/bin/true` runs no package, so the text is `unshare`'s and the
-/// helper's.
-pub(super) async fn probe(helper: &Path) -> Result<(), Refusal> {
+/// helper's. The route's own folders are the macOS probe's to check.
+pub(super) async fn probe(helper: &Path, _: &[PathBuf]) -> Result<(), Refusal> {
     let spawn = |unshare: &Path, plan: &plan::Plan| launch(unshare, helper, plan);
     let deadline = tokio::time::Instant::now() + super::PROBE_DEADLINE;
     probe_with(probe_prepare, spawn, &HostFacts::read(), deadline).await
@@ -748,9 +748,7 @@ mod elf_fixture;
 #[cfg(test)]
 mod fd_scan;
 #[cfg(test)]
-mod fetch_pypi;
-#[cfg(test)]
-mod fetch_registry;
+use super::{fetch_pypi, fetch_registry};
 #[cfg(test)]
 mod fetch_rows;
 #[cfg(test)]

@@ -36,6 +36,17 @@ class GateEnvPython(unittest.TestCase):
         self.assertIn(REPAIR, done.stderr)
         self.assertEqual(done.stdout, "")
 
+    def test_a_refusal_shows_what_uv_said(self):
+        with tempfile.TemporaryDirectory() as td:
+            uv = Path(td) / "uv"
+            uv.write_text('#!/bin/sh\necho "error: Required uv version does not match: uv $*" >&2\nexit 2\n')
+            uv.chmod(0o755)
+            done = run({"PATH": f"{td}{os.pathsep}{os.environ['PATH']}", "GATE_ENV_DIR": td})
+        self.assertEqual(done.returncode, 1, done)
+        self.assertIn("error: Required uv version does not match: uv sync --locked --check ", done.stderr)
+        self.assertIn(REPAIR, done.stderr)
+        self.assertEqual(done.stdout, "")
+
     def test_a_project_that_is_not_synced_is_refused_and_left_alone(self):
         if shutil.which("uv") is None:
             required_mode.skip_or_fail(self, "uv, to exercise the --check path")

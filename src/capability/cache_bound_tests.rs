@@ -39,8 +39,8 @@ fn entries(executor: &CapabilityExecutor) -> usize {
     executor.cache.stats().size
 }
 
-/// Store `k0`, then `CAP` more distinct keys: the cache holds `CAP`, the oldest
-/// is gone and the newest is kept. "Oldest" is by insertion `Instant`, which no
+/// Store `k0`, then `CAP` more distinct keys: the last store drops the oldest
+/// eighth, so the oldest is gone and the newest is kept. "Oldest" is by insertion `Instant`, which no
 /// test can inject, so the 20 ms sleep (past Windows' ~15.6 ms tick) makes `k0`
 /// strictly older than every later key; ties among the later keys do not matter.
 fn assert_bounded(executor: &CapabilityExecutor) {
@@ -53,8 +53,8 @@ fn assert_bounded(executor: &CapabilityExecutor) {
     }
     assert_eq!(
         entries(executor),
-        CAP,
-        "the cache holds at most CAP entries"
+        CAP - CAP / 8 + 1,
+        "the cache dropped an eighth of CAP for the last entry"
     );
     assert!(!cached(executor, "k0"), "the oldest entry was evicted");
     assert!(

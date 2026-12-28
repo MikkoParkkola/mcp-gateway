@@ -4,7 +4,6 @@ src/oauth/callback.rs	shutdown	1	Aborts and joins listener tasks to free the por
 src/oauth/callback.rs	drop	1	CallbackServer::drop aborts listeners and releases the close guard on any exit path; cleanup only, decides nothing.
 src/oauth/token_file.rs	forget	1	Removes a path from the log-dedup set so a re-loosened file logs ERROR again; affects log level only, the mode refusal is made by read_checked_file in token_file::read.
 src/oauth/metadata.rs	deserialize_scopes	1	Serde adapter accepting a space-separated string or an array of scopes; a conversion with no allow/deny decision.
-src/oauth/metadata.rs	supports_pkce	1	AuthorizationServerMetadata::supports_pkce checks for S256 in metadata but has no production caller (only tests), so it gates nothing; the PKCE verifier check lives in the token exchange.
 src/oauth/metadata.rs	authorization_server	1	Getter returning the first advertised authorization server; the issuer match against it is made later by AuthorizationServerMetadata::discover.
 src/oauth/metadata.rs	well_known_url	1	Builds the RFC 8414 well-known URL string; plumbing, the discovered issuer is checked by AuthorizationServerMetadata::discover.
 src/oauth/storage.rs	default_token_type	1	Returns the literal "Bearer" default for a missing token_type; a constant with no decision.

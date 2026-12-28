@@ -10,12 +10,17 @@ use rustls::client::danger::ServerCertVerifier as _;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 
-use super::cert_manager::{CaParams, CertGenerator, LeafCertParams, build_tls_config};
+use super::cert_manager::{CaParams, CertGenerator, CertUse, LeafCertParams, build_tls_config};
 use super::config::MtlsConfig;
 
 fn leaf(ca: &super::GeneratedCert, cn: &str, san_dns: &[&str]) -> super::GeneratedCert {
     CertGenerator::issue_leaf(
         &LeafCertParams {
+            cert_use: if cn == "gateway" {
+                CertUse::Server
+            } else {
+                CertUse::Client
+            },
             cn,
             ou: None,
             san_dns: san_dns.iter().map(ToString::to_string).collect(),
@@ -36,7 +41,9 @@ fn der(pem: &str) -> CertificateDer<'static> {
 fn client_config(ca: &str, client: &super::GeneratedCert) -> rustls::ClientConfig {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(der(ca)).expect("CA");
-    rustls::ClientConfig::builder()
+    rustls::ClientConfig::builder_with_provider(crate::test_tls::provider(None))
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
         .with_root_certificates(roots)
         .with_client_auth_cert(
             vec![der(&client.cert_pem)],
@@ -117,9 +124,12 @@ async fn a_server_leaf_for_loopback_verifies_at_the_address() {
     // An address the leaf does not name is refused by the verifier the client uses.
     let mut roots = rustls::RootCertStore::empty();
     roots.add(der(&pki.ca.cert_pem)).expect("CA");
-    let verifier = rustls::client::WebPkiServerVerifier::builder(Arc::new(roots))
-        .build()
-        .expect("verifier");
+    let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
+        Arc::new(roots),
+        crate::test_tls::provider(None),
+    )
+    .build()
+    .expect("verifier");
     let refused = verifier.verify_server_cert(
         &der(&pki.server.cert_pem),
         &[],

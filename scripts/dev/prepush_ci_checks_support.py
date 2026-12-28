@@ -62,6 +62,9 @@ CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
     ("scripts/ci/os_sensitive_diff.py", ("--base", "HEAD^1", "--head", "HEAD", "--pr", "$PR_NUMBER", "--labels", "$LABELS",
                                          "--expect-second-parent", "$PR_HEAD_SHA")):
         "ci-env: reads the pull request number, labels and head sha from the event payload",
+    ("scripts/ci/os_sensitive_diff.py", ("--windows-shards", "--base", "HEAD^1", "--head", "HEAD", "--labels", "$LABELS",
+                                         "--expect-second-parent", "$PR_HEAD_SHA")):
+        "ci-env: reads the pull request's labels and head sha from the event payload",
     ("scripts/ci/shard_tests.py", ("run-prebuilt-parts", "linux", "${{matrix.shard}}", "<TMP>/lib-bin")):
         "artifact: runs the lib test part binaries linux-lib-build built",
     # The shadow selection needs CI's own inputs: the event payload, the merge commit and the restored map.
@@ -87,9 +90,11 @@ CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
     ("scripts/dev/check-registry-packages.py", ()): "network: live npm/PyPI/HTTP lookups",
     ("scripts/dev/check-registry-packages.py", ("scripts/dev/testdata/registry-dead.rs", "--integrity", "scripts/dev/testdata/registry-dead.integrity.json")): "network: live lookups, CI expects exit 1 (registry-packages.yml, known-dead step)",
     ("scripts/dev/check-registry-packages.py", ("scripts/dev/testdata/registry-integrity.rs", "--integrity", "scripts/dev/testdata/registry-integrity.integrity.json")): "network: live digest lookup, CI expects exit 1 (wrong-digest step)",
-    ("scripts/dev/check-registry-packages.py", ("--start",)): "network: fetches and starts packages in Docker (starts job)",
+    ("scripts/dev/check-registry-packages.py", ("--behind",)): "network: asks npm, PyPI, OSV.dev and GitHub about every pin (behind job)",
+    ("scripts/dev/check-registry-packages.py", ("--start",)):"network: fetches and starts packages in Docker (starts job)",
     ("scripts/dev/check-registry-packages.py", ("--start", "scripts/dev/testdata/registry-integrity.rs", "--integrity", "scripts/dev/testdata/registry-integrity.integrity.json")): "network: real npm pack in Docker, CI expects exit 1 (served-bytes step)",
     ("scripts/dev/check-registry-packages.py", ("--start", "scripts/dev/testdata/registry-wont-start.rs", "--integrity", "scripts/dev/testdata/registry-wont-start.integrity.json")): "network: starts packages in Docker, CI expects exit 1 (won't-start step)",
+    ("scripts/dev/check-tool-services.py", ()): "network: one live call to each keyless service (registry-packages.yml, tool-services job)",
     ("scripts/release/check_known_issues.py", ("--release",)): "release: tag-time form",
     ("scripts/release/check_man_page.py", ("release/mcp-gateway.1", "release/$NAME")): "binary: needs a built release binary (the signing rehearsal)",
     ("scripts/release/check_release_assets.py", ("sbom", "--version", "$version", "--sbom-only", "${{matrix.artifact}}${{matrix.suffix}}")): "binary: needs a built release binary and syft",
@@ -232,7 +237,7 @@ def _steps(root, path, seen):
 # Lines that name a .sh in a non-canonical form and stay so, each CI-only with a reason
 # (workflow file, the line with its whitespace collapsed). Every other such line fails closed.
 CI_ONLY_LINES: dict[tuple[str, str], str] = {
-    ("ci.yml", 'if scripts/release/verify-release-assets.sh tampered "$VERSION" --doc mcp-gateway.1 "$NAME"; then'):
+    ("ci.yml", 'if scripts/release/verify-release-assets.sh tampered "$VERSION" --doc mcp-gateway.1 "$NAME" 2> "$RUNNER_TEMP/tampered.err"; then'):
         "release: the tag release job's tampered-copy check, against a draft release",
     ("ci.yml", 'TAG_COMMIT="$GITHUB_SHA" SIGNER_IDENTITY="$IDENTITY" SIGNER_ISSUER="$SIGNER_ISSUER" '
                'CHART_NOTES="$RUNNER_TEMP/chart-notes.md" scripts/release/publish_pinned_chart.sh "$image" "$repo" '

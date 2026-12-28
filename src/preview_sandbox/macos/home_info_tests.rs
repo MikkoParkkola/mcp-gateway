@@ -107,6 +107,58 @@ fn our_entry_has_its_first_disk_every_whole_disk_and_its_mount() {
 }
 
 #[test]
+fn our_mount_point_must_be_the_entrys_only_mount() {
+    let (_temp, file, mount) = ours();
+    let path = file.display().to_string();
+    let ours_here = mount.display().to_string();
+    let twice = listing(&[image(
+        &path,
+        &[
+            entity("/dev/disk6", Some(&ours_here)),
+            entity("/dev/disk6s1", Some("/Volumes/x")),
+        ],
+    )]);
+    let read = binding(twice.as_bytes(), &file);
+    assert!(
+        read.only_at(&mount).is_none(),
+        "also mounted elsewhere: {read:?}"
+    );
+    assert!(read.ours_here_or_unmounted(&mount).is_none());
+    // Attached with no mount at all (an attach cut short): ours to detach,
+    // though not a mounted home.
+    let bare = listing(&[image(
+        &path,
+        &[entity("/dev/disk6", None), entity("/dev/disk6s1", None)],
+    )]);
+    let read = binding(bare.as_bytes(), &file);
+    assert!(read.only_at(&mount).is_none());
+    assert!(read.ours_here_or_unmounted(&mount).is_some(), "{read:?}");
+}
+
+/// A failed create removes our file and can leave its disk attached, so the
+/// entry is still found by our exact path. An alias of that path can no longer
+/// be resolved: then the read is unknown, never "not attached".
+#[test]
+fn our_entry_is_found_after_our_file_is_gone() {
+    let (_temp, file, mount) = ours();
+    let text = ours_and_another(&file, &mount);
+    std::fs::remove_file(&file).expect("the file goes");
+    let read = binding(text.as_bytes(), &file);
+    assert!(read.ties(Path::new("/dev/disk6")), "{read:?}");
+    assert!(!read.ties(Path::new("/dev/disk4")), "another image's disk");
+    assert!(binding(NONE_ATTACHED.as_bytes(), &file).none());
+    let folder = file.parent().and_then(Path::file_name).expect("a folder");
+    let alias = Path::new("/elsewhere")
+        .join(folder)
+        .join("home.sparseimage");
+    let aliased = listing(&[image(
+        &alias.display().to_string(),
+        &[entity("/dev/disk6", None)],
+    )]);
+    assert_eq!(binding(aliased.as_bytes(), &file), Binding::Unknown);
+}
+
+#[test]
 fn two_entries_for_our_image_are_not_one() {
     let (_temp, file, mount) = ours();
     let path = file.display().to_string();
@@ -171,6 +223,59 @@ fn an_aliased_root_names_the_same_image() {
     assert_eq!(binding(lookalike.as_bytes(), &file), Binding::Unknown);
 }
 
+/// Kills "one half-attached image anywhere makes every read unknown". The
+/// shapes are the ones `hdiutil info` printed on macOS 26.7.3 while other
+/// images were being attached or detached: a container not yet given a disk,
+/// or no entities at all. Such an entry is skipped when it is clearly another
+/// image, and leaves the read unknown when it is ours or names no image.
+#[test]
+fn a_half_attached_neighbour_does_not_hide_our_entry() {
+    let (_temp, file, mount) = ours();
+    let path = file.display().to_string();
+    let no_disk = "<dict><key>content-hint</key><string>container</string></dict>".to_owned();
+    let halves = [
+        vec![
+            entity("/dev/disk8", None),
+            entity("/dev/disk8s1", None),
+            no_disk,
+        ],
+        Vec::new(),
+    ];
+    for half in halves {
+        let neighbour = image("/Users/x/other.dmg", &half);
+        let ours = image(
+            &path,
+            &[
+                entity("/dev/disk6", None),
+                entity("/dev/disk6s1", Some(&mount.display().to_string())),
+            ],
+        );
+        let read = binding(
+            listing(&[neighbour.clone(), ours.clone()]).as_bytes(),
+            &file,
+        );
+        assert!(read.only_at(&mount).is_some(), "ours is read: {read:?}");
+        let alone = binding(listing(std::slice::from_ref(&neighbour)).as_bytes(), &file);
+        assert!(alone.none(), "and ours is listed nowhere: {alone:?}");
+        let own_half = listing(&[image(&path, &half)]);
+        assert_eq!(
+            binding(own_half.as_bytes(), &file),
+            Binding::Unknown,
+            "our own half-attached entry"
+        );
+        for nameless in [
+            neighbour.replace("<key>image-path</key>", "<key>path</key>"),
+            neighbour.replace("/Users/x/other.dmg", ""),
+        ] {
+            assert_eq!(
+                binding(listing(&[nameless, ours.clone()]).as_bytes(), &file),
+                Binding::Unknown,
+                "an entry that names no image could be ours"
+            );
+        }
+    }
+}
+
 #[test]
 fn anything_unexpected_is_unknown_never_empty() {
     let (_temp, file, mount) = ours();
@@ -227,11 +332,11 @@ fn anything_unexpected_is_unknown_never_empty() {
     for (what, text) in cases {
         assert_eq!(binding(text.as_bytes(), &file), Binding::Unknown, "{what}");
     }
-    let missing = file.with_file_name("gone.sparseimage");
+    let nowhere = file.with_file_name("gone").join("home.sparseimage");
     assert_eq!(
-        binding(good.as_bytes(), &missing),
+        binding(good.as_bytes(), &nowhere),
         Binding::Unknown,
-        "our own path does not resolve"
+        "our own folder does not resolve"
     );
     assert!(!Binding::Unknown.none(), "unknown is never 'not attached'");
     assert!(

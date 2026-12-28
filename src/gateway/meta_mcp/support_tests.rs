@@ -5,7 +5,7 @@
 
 use super::internal_invoke_args;
 use super::strip_backend_provenance;
-use super::{Authentication, CachePrincipal, caller_cache_principal};
+use super::{Authentication, CachePrincipal, FormApproval, caller_cache_principal};
 use serde_json::json;
 
 /// The retry suffix for an anonymous caller with these identities, through
@@ -277,7 +277,7 @@ fn response_cache_key_separates_two_answers_to_one_gate() {
             "book",
             &args,
             "",
-            (&CachePrincipal::Anonymous, 0),
+            (&CachePrincipal::Anonymous, 0, FormApproval::Undeclared),
             &retry,
             crate::cache::KeyContext::default(),
         )
@@ -301,7 +301,7 @@ fn response_cache_key_for_an_ordinary_call_adds_only_the_write_count() {
         "tool",
         &args,
         "|proj",
-        (&caller("actor-1"), 0),
+        (&caller("actor-1"), 0, FormApproval::Undeclared),
         &crate::protocol::mrtr::NO_RETRY,
         crate::cache::KeyContext::default(),
     );
@@ -329,7 +329,7 @@ fn response_cache_key_separates_two_principals() {
             "tool",
             &args,
             "",
-            (&caller(p), 0),
+            (&caller(p), 0, FormApproval::Undeclared),
             &crate::protocol::mrtr::NO_RETRY,
             crate::cache::KeyContext::default(),
         )
@@ -442,6 +442,47 @@ async fn d1a_dual_signed_tool_result_carries_a_bound_public_signature() {
     let verified = verify_public(prov, &trust, Some(&bare)).expect("a dual-signed result verifies");
     assert_eq!(verified.status, VerifyStatus::Bound);
     assert_eq!(verified.kid, "prov-test-1");
+}
+
+/// When the second signature cannot be made, the call still answers and its
+/// receipt carries no public signature at all, never half of one.
+#[tokio::test]
+async fn a_failed_second_signature_leaves_the_call_and_drops_the_seal() {
+    use crate::attestation::{BnautAttestationSigner, RESULT_PROVENANCE_DOMAIN_INFO};
+    use crate::gateway::meta_mcp::MetaMcp;
+    use crate::gateway::meta_mcp::invoke::with_minted_receipts;
+    use crate::trust::provenance_public::test_support::{ML_DSA_SIGNING_FAILS, dual_signer};
+
+    let mut meta = MetaMcp::new(std::sync::Arc::new(crate::backend::BackendRegistry::new()));
+    meta.enable_provenance_stamping(
+        BnautAttestationSigner::new(b"prov-key".to_vec(), "unit")
+            .with_audience("test-gateway")
+            .derive_domain(RESULT_PROVENANCE_DOMAIN_INFO),
+    );
+    meta.enable_public_provenance(dual_signer("prov-new"));
+    let sealed = async |fails: bool| {
+        ML_DSA_SIGNING_FAILS.set(fails);
+        let answer = with_minted_receipts(Box::pin(async {
+            let result = serde_json::json!({"content": [{"type": "text", "text": "ok"}]});
+            let mut stamped = meta.stamp_direct_result(result, "github", "search_issues", None);
+            meta.seal_public_provenance(&mut stamped);
+            stamped
+        }))
+        .await;
+        ML_DSA_SIGNING_FAILS.set(false);
+        answer
+    };
+    let good = sealed(false).await;
+    assert!(
+        good.pointer("/_meta/provenance/public_signature/sig_ml_dsa_65")
+            .is_some(),
+        "{good}"
+    );
+    let failed = sealed(true).await;
+    assert_eq!(failed["content"], good["content"]);
+    let prov = &failed["_meta"]["provenance"];
+    assert!(prov.get("receipt").is_some(), "{failed}");
+    assert!(prov.get("public_signature").is_none(), "{failed}");
 }
 
 /// MIK-8398 D1c (tool half, lead row): with the HMAC signer only — the public

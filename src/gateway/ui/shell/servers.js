@@ -15,11 +15,13 @@ import { leave, statusTab as serverStatus, actionsTab as serverActions, settings
 
 /** Registry category to group label; a server with no labelled category goes under Other. */
 export const GROUP_LABELS = {
+  'ai-tools': 'AI tools',
   cloud: 'Cloud',
   code: 'Code',
   communication: 'Communication',
   crm: 'CRM',
   database: 'Databases',
+  design: 'Design',
   'dev-tools': 'Developer tools',
   filesystem: 'Files',
   finance: 'Finance',
@@ -30,6 +32,7 @@ export const GROUP_LABELS = {
   search: 'Search and web',
   utility: 'Utilities',
   'vector-db': 'Vector databases',
+  websites: 'Websites',
 };
 const OTHER = 'Other';
 

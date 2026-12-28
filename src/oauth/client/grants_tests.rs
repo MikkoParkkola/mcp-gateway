@@ -54,6 +54,7 @@ fn client(dir: &std::path::Path, issuer: &str, grants: &[&str]) -> OAuthClient {
             "authorization_endpoint": format!("{issuer}/authorize"),
             "token_endpoint": format!("{issuer}/token"),
             "grant_types_supported": grants,
+            "code_challenge_methods_supported": ["S256"],
         }))
         .unwrap(),
     );

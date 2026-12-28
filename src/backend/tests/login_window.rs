@@ -70,6 +70,7 @@ pub(super) async fn counted_authorization_server() -> (String, Arc<AtomicUsize>)
         "issuer": origin,
         "authorization_endpoint": format!("{origin}/authorize"),
         "token_endpoint": format!("{origin}/token"),
+        "code_challenge_methods_supported": ["S256"],
     });
     let app = Router::new()
         .route(

@@ -8,11 +8,12 @@
 use std::sync::Arc;
 
 use super::{CallbackOutcome, CallbackRequest, CustodyError, CustodyHandle};
+use crate::key_server::email_trust::GoogleDomains;
 use crate::personal_accounts::AccountKey;
 use crate::personal_accounts::AccountRevocation;
 use crate::personal_accounts::config::{AccountDescriptor, AccountsLimits};
 use crate::personal_accounts::provider::{Clock, PersonalOAuthRefresh, ProviderHttp, SecretSource};
-use crate::personal_accounts::service::CredentialReleaseObserver;
+use crate::personal_accounts::service::{CredentialReleaseObserver, ProviderRefreshError};
 use crate::personal_accounts::storage::journey::{
     JourneyError, JourneyId, JourneyLimits, JourneyRefusal, JourneyView, START_WINDOW, StartSecrets,
 };
@@ -81,16 +82,21 @@ pub(crate) trait JourneyService: Send + Sync {
 
     /// Steps 6-8: compare `owner` with the journey's owner, arm the journey,
     /// and build the authorize URL on the pinned endpoint from the minted
-    /// state and verifier.
+    /// state and verifier. `domains` is what a Google account will be held to.
     async fn start(
         &self,
         limits: JourneyLimits,
         id: String,
         owner: AccountKey,
+        domains: GoogleDomains,
     ) -> JourneyResult<JourneyStarted>;
 
     /// `GET /accounts/v1/callback` (design §6.2): admit, exchange, commit.
     async fn callback(&self, request: CallbackRequest) -> CallbackOutcome;
+
+    /// Whether any account holds token material that may be Google's. A store
+    /// that cannot answer counts as holding: that only withholds a revoke.
+    async fn google_held(&self) -> bool;
 }
 
 #[async_trait::async_trait]
@@ -175,6 +181,7 @@ where
         limits: JourneyLimits,
         id: String,
         owner: AccountKey,
+        domains: GoogleDomains,
     ) -> JourneyResult<JourneyStarted> {
         let account = owner.backend_id.clone();
         let armed = self
@@ -184,12 +191,13 @@ where
             Ok(armed) => armed,
             Err(error) => return Ok(Err(error)),
         };
-        // The URL carries exactly the state the store sealed; a URL the
-        // provider cannot build is a descriptor fault, not the user's.
-        let url = self
-            .provider()?
-            .authorize_url_for_verifier(&account, &secrets.state, &secrets.verifier)
-            .map_err(|_| JourneyError::Storage(AccountError::InvalidConfiguration));
+        // The URL carries exactly the state the store sealed.
+        let url = self.provider()?.authorize_url_for_verifier(
+            &account,
+            &secrets.state,
+            &secrets.verifier,
+            &domains,
+        );
         Ok(url.map(|authorize_url| JourneyStarted {
             authorize_url,
             binding: secrets.binding,
@@ -199,6 +207,13 @@ where
 
     async fn callback(&self, request: CallbackRequest) -> CallbackOutcome {
         self.complete_callback(request).await
+    }
+
+    async fn google_held(&self) -> bool {
+        let answered = self
+            .offload(|service| Ok(service.store().google_grant_held()))
+            .await;
+        !matches!(answered, Ok(Ok(false)))
     }
 }
 
@@ -214,6 +229,14 @@ fn arm(
     let secrets = store.start_journey(now, limits, id, owner)?;
     let deadline = store.journey_status(now, limits, id)?.expires_at;
     Ok((secrets, deadline.unwrap_or(now).saturating_sub(now)))
+}
+
+/// An authorize URL the provider cannot build is a descriptor fault, not the
+/// user's.
+impl From<ProviderRefreshError> for JourneyError {
+    fn from(_: ProviderRefreshError) -> Self {
+        Self::Storage(AccountError::InvalidConfiguration)
+    }
 }
 
 impl From<&AccountsLimits> for JourneyLimits {

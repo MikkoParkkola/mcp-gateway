@@ -15,13 +15,16 @@ use sha2::{Digest as _, Sha256};
 use url::Url;
 
 use super::consent_identity::{ConsentIdentity, judge, nonce_for};
-use super::{Clock, PersonalOAuthRefresh, ProviderHttp, SecretSource, required};
+use super::{
+    Clock, HttpError, HttpResponse, PersonalOAuthRefresh, ProviderHttp, SecretSource, required,
+};
+use crate::key_server::email_trust::GoogleDomains;
 use crate::oauth::AuthorizationServerMetadata;
 use crate::personal_accounts::config::{
-    AccessType, AccountDescriptor, AuthorizeExtra, DescriptorMode, Prompt,
+    AccessType, AccountDescriptor, AuthorizeExtra, DescriptorMode, Prompt, is_google_grant,
 };
-use crate::personal_accounts::scope::is_google;
 use crate::personal_accounts::service::{ProviderRefreshError, TokenRefresh};
+use crate::personal_accounts::storage::journey::{JourneyError, JourneyRefusal};
 
 /// An authorization-code exchange: the tokens, and what the exchange proved
 /// about the account that consented.
@@ -100,6 +103,78 @@ fn oauth_error_code(body: &str) -> &'static str {
         .unwrap_or("unrecognized")
 }
 
+/// The `claims` parameter (OIDC Core §5.5) asking Google when the person signed
+/// in. It asks for the time, not for a new sign-in; Google answers it only for
+/// an app whose owner switched that on.
+const SIGN_IN_TIME: &str = r#"{"id_token":{"auth_time":{"essential":true}}}"#;
+
+/// The longest one revoke request may take, answer included.
+const REVOKE_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Ask a provider to end each of `tokens`, in order: one RFC 7009 request per
+/// token, sent by `post` with `credentials` beside it. Accounts and servers
+/// share it; each brings its own connection. Every token is tried even after
+/// a failure: a dead refresh token says nothing about whether the access token
+/// is still live (R3-3). `Confirmed` only if every request was. The log lines
+/// carry `name`, the status and a known error code, never a token, form or
+/// body.
+pub(in crate::personal_accounts) async fn revoke_tokens<F, Fut>(
+    name: &str,
+    tokens: &[(&str, TokenTypeHint)],
+    credentials: &[(String, String)],
+    post: F,
+) -> ProviderRevocation
+where
+    F: Fn(Vec<(String, String)>) -> Fut,
+    Fut: Future<Output = Result<HttpResponse, HttpError>>,
+{
+    let mut outcome = ProviderRevocation::Confirmed;
+    for (token, hint) in tokens {
+        let mut form = vec![
+            ("token".to_string(), (*token).to_string()),
+            ("token_type_hint".to_string(), hint.as_str().to_string()),
+        ];
+        form.extend_from_slice(credentials);
+        let response = match tokio::time::timeout(REVOKE_LIMIT, post(form)).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) => {
+                tracing::warn!(name, ?error, "provider revocation request failed");
+                outcome = ProviderRevocation::Failed;
+                continue;
+            }
+            Err(_) => {
+                tracing::warn!(
+                    name,
+                    "provider revocation request failed: no answer in time"
+                );
+                outcome = ProviderRevocation::Failed;
+                continue;
+            }
+        };
+        let status = response.status;
+        if status == 200 {
+            continue;
+        }
+        let provider_error = oauth_error_code(&response.body);
+        // RFC 7009 §2.2 answers 200 for an invalid token; Google answers 400
+        // `invalid_token` instead, e.g. for the access token its refresh
+        // token's revocation already killed. Either way the token is unusable,
+        // which is all revocation promises.
+        if status == 400 && provider_error == "invalid_token" {
+            tracing::info!(name, "token already invalid at the provider");
+            continue;
+        }
+        tracing::warn!(
+            name,
+            status,
+            provider_error,
+            "provider refused the revocation"
+        );
+        outcome = ProviderRevocation::Failed;
+    }
+    outcome
+}
+
 #[cfg(test)]
 fn random_256() -> String {
     #[allow(clippy::disallowed_methods, reason = "test code: random test values")]
@@ -121,14 +196,20 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
     ///
     /// Built on the PINNED authorization endpoint. Reads no secret and sends
     /// nothing: the URL is handed to a browser, which is no place for a
-    /// client secret.
+    /// client secret. `domains` is what the callback will hold a Google account to.
     pub(crate) fn authorize_url_for_verifier(
         &self,
         account_id: &str,
         state: &str,
         verifier: &str,
-    ) -> Result<Url, ProviderRefreshError> {
+        domains: &GoogleDomains,
+    ) -> Result<Url, JourneyError> {
         let (descriptor, pinned) = self.managed(account_id)?;
+        // The person sees who must fix it; only the log names the account and S256.
+        pinned.require_s256(account_id).map_err(|error| {
+            tracing::warn!(account_id, %error, "personal account sign-in refused");
+            JourneyError::Refused(JourneyRefusal::SignInServerUnsupported)
+        })?;
         let resource = resource_parameter(descriptor)?;
         let client_id = required(descriptor.client_id.as_deref())?;
         let redirect_uri = required(descriptor.redirect_uri.as_deref())?;
@@ -138,10 +219,16 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
             .clone()
             .filter(|scopes| !scopes.is_empty())
             .ok_or(ProviderRefreshError::Unavailable)?;
-        // Google also names the consenting account: `openid` rides along.
-        let google = is_google(descriptor);
-        if google && !scopes.iter().any(|scope| scope == "openid") {
-            scopes.push("openid".to_owned());
+        // Google also names the consenting account: `openid` rides along, and
+        // `email` when that account must be in a listed domain.
+        let google = is_google_grant(descriptor);
+        for (scope, wanted) in [
+            ("openid", google),
+            ("email", google && domains.restricted()),
+        ] {
+            if wanted && !scopes.iter().any(|asked| asked == scope) {
+                scopes.push(scope.to_owned());
+            }
         }
         let scopes = scopes.join(" ");
         let mut url = Url::parse(pinned.authorization_endpoint.as_str())
@@ -157,7 +244,9 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
                 .append_pair("code_challenge", &code_challenge_s256(verifier))
                 .append_pair("code_challenge_method", "S256");
             if google {
-                query.append_pair("nonce", &nonce_for(verifier));
+                query
+                    .append_pair("nonce", &nonce_for(verifier))
+                    .append_pair("claims", SIGN_IN_TIME);
             }
             if let Some(resource) = resource {
                 query.append_pair("resource", resource);
@@ -214,24 +303,34 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
         Ok(Exchanged { tokens, identity })
     }
 
-    /// RFC 7009 revocation at the PINNED revocation endpoint.
-    ///
-    /// Only an endpoint the operator CONFIGURED is used: bootstrap binds a
-    /// configured endpoint to the metadata, and an unconfigured one that the
-    /// metadata merely advertises was never bound, so it gets no token and no
-    /// client secret.
+    /// [`revoke_each`](Self::revoke_each) for one token.
+    #[cfg(test)]
     pub(crate) async fn revoke_token(
         &self,
         account_id: &str,
         token: &str,
         hint: TokenTypeHint,
     ) -> ProviderRevocation {
+        self.revoke_each(account_id, &[(token, hint)]).await
+    }
+
+    /// RFC 7009 revocation at the PINNED revocation endpoint.
+    ///
+    /// The endpoint comes from the metadata pinned at startup, whose issuer is
+    /// the configured one, whether or not the operator also configured it. A
+    /// configured `revocation_endpoint` must equal the metadata's (checked at
+    /// bootstrap), so setting it is how an operator confirms the address.
+    pub(in crate::personal_accounts) async fn revoke_each(
+        &self,
+        account_id: &str,
+        tokens: &[(&str, TokenTypeHint)],
+    ) -> ProviderRevocation {
         let Ok((descriptor, pinned)) = self.managed(account_id) else {
             return ProviderRevocation::Failed;
         };
-        let endpoint = match (&descriptor.revocation_endpoint, &pinned.revocation_endpoint) {
-            (Some(_), Some(endpoint)) => endpoint.as_str(),
-            _ => return ProviderRevocation::Unsupported,
+        let Some(endpoint) = pinned.revocation_endpoint.as_deref() else {
+            tracing::info!(account_id, "the provider lists no revocation endpoint");
+            return ProviderRevocation::Unsupported;
         };
         let Ok(credentials) = self.client_authentication(descriptor) else {
             tracing::warn!(
@@ -240,38 +339,10 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
             );
             return ProviderRevocation::Failed;
         };
-        let mut form = vec![
-            ("token".to_string(), token.to_string()),
-            ("token_type_hint".to_string(), hint.as_str().to_string()),
-        ];
-        form.extend(credentials);
-        match self.http.post_token(endpoint, &form).await {
-            Ok(response) if response.status == 200 => ProviderRevocation::Confirmed,
-            // RFC 7009 §2.2 answers 200 for an invalid token; Google answers
-            // 400 `invalid_token` instead, e.g. for the access token its
-            // refresh token's revocation already killed. Either way the token
-            // is unusable, which is all revocation promises.
-            Ok(response)
-                if response.status == 400
-                    && oauth_error_code(&response.body) == "invalid_token" =>
-            {
-                tracing::info!(account_id, "token already invalid at the provider");
-                ProviderRevocation::Confirmed
-            }
-            Ok(response) => {
-                tracing::warn!(
-                    account_id,
-                    status = response.status,
-                    provider_error = oauth_error_code(&response.body),
-                    "provider refused the revocation"
-                );
-                ProviderRevocation::Failed
-            }
-            Err(error) => {
-                tracing::warn!(account_id, ?error, "provider revocation request failed");
-                ProviderRevocation::Failed
-            }
-        }
+        let http = &self.http;
+        let post =
+            |form: Vec<(String, String)>| async move { http.post_token(endpoint, &form).await };
+        revoke_tokens(account_id, tokens, &credentials, post).await
     }
 
     /// The managed descriptor and its pinned metadata, or a refusal before any
@@ -305,27 +376,42 @@ fn resource_parameter(
     Ok(send.then_some(resource))
 }
 
+/// Tells the operator at start that Google is not sent their `none`: see
+/// [`authorize_extra`].
+pub(super) fn warn_of_a_silent_google_prompt(account_id: &str, descriptor: &AccountDescriptor) {
+    let configured = descriptor.authorize_extra.and_then(|extra| extra.prompt);
+    if is_google_grant(descriptor) && configured == Some(Prompt::Silent) {
+        tracing::warn!(
+            account_id,
+            "authorize_extra.prompt: none is not used for Google; the gateway sends \
+             select_account instead, so people choose which account they connect"
+        );
+    }
+}
+
 /// The descriptor's `authorize_extra` as query pairs. Every key and value is
 /// a literal chosen by an exhaustive match on the closed config type, so no
-/// pair can shadow a pinned parameter.
+/// pair can shadow a pinned parameter. Google always gets the account chooser,
+/// so the person sees which account they connect; `none` cannot go with it.
 fn authorize_extra(descriptor: &AccountDescriptor) -> Vec<(&'static str, &'static str)> {
-    let Some(extra) = descriptor.authorize_extra else {
-        return Vec::new();
-    };
     let AuthorizeExtra {
         access_type,
         prompt,
         include_granted_scopes,
-    } = extra;
+    } = descriptor.authorize_extra.unwrap_or_default();
     let access_type = access_type.map(|value| match value {
         AccessType::Offline => ("access_type", "offline"),
         AccessType::Online => ("access_type", "online"),
     });
-    let prompt = prompt.map(|value| match value {
-        Prompt::Consent => ("prompt", "consent"),
-        Prompt::SelectAccount => ("prompt", "select_account"),
-        Prompt::Silent => ("prompt", "none"),
-    });
+    let prompt = match (is_google_grant(descriptor), prompt) {
+        (true, Some(Prompt::Consent)) => Some("consent select_account"),
+        (true, None | Some(Prompt::SelectAccount | Prompt::Silent))
+        | (false, Some(Prompt::SelectAccount)) => Some("select_account"),
+        (false, Some(Prompt::Consent)) => Some("consent"),
+        (false, Some(Prompt::Silent)) => Some("none"),
+        (false, None) => None,
+    };
+    let prompt = prompt.map(|value| ("prompt", value));
     let include = include_granted_scopes.map(|value| {
         (
             "include_granted_scopes",

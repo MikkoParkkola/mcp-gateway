@@ -110,7 +110,7 @@ async fn sync_then_task_is_refused(auth_on: bool, proof: Proof, what: &str) {
         task.get("result").is_none(),
         "{what}: admitted again: {task}"
     );
-    assert!(task.get("error").is_some(), "{what}: refused: {task}");
+    std::assert_eq!(task["error"]["code"], 409, "{what}: refused: {task}");
     std::assert_eq!(mock.calls(), 1, "{what}: the operation ran twice");
 }
 

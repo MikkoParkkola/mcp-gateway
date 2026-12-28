@@ -126,17 +126,18 @@ fn a_forty_digit_number_member_in_json_text_is_left_alone_and_still_parses() {
     }
 }
 
-/// Declared limit: assignment text with a quoted value INSIDE a JSON string
-/// literal of JSON carried as text is serialized with escaped quotes, and this
-/// rule handles no escapes. Not matched today; a change is noticed.
+/// Assignment text with a quoted value INSIDE a JSON string literal of JSON
+/// carried as text is serialized with escaped quotes: the literal is read
+/// decoded, and only the value is replaced.
 #[test]
-fn assignment_text_with_escaped_quotes_inside_a_json_string_is_not_matched() {
-    let v = value(6);
-    let note = format!("aws_secret_access_key=\"{v}\"");
-    let text = json!({ "note": note }).to_string();
-    let (found, out) = scan(&json!(text));
-    assert!(!fired(&found), "escaped quotes are out of scope: {found:?}");
-    assert_eq!(out, json!(text));
+fn assignment_text_with_escaped_quotes_inside_a_json_string_is_redacted() {
+    let document = |secret: &str| {
+        let note = format!("aws_secret_access_key=\"{secret}\"");
+        json!({ "note": note }).to_string()
+    };
+    let (found, out) = scan(&json!(document(&value(6))));
+    assert!(fired(&found), "{found:?}");
+    assert_eq!(out, json!(document(REDACTED)));
 }
 
 /// Known limit, not an accident: the rule cannot tell a 40-character value from

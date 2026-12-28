@@ -158,7 +158,10 @@ async fn an_untrusted_certificate_is_a_tls_error() {
     let key_der = rustls::pki_types::PrivateKeyDer::from(
         rustls::pki_types::PrivatePkcs8KeyDer::from(key_pair.serialize_der()),
     );
-    let config = rustls::ServerConfig::builder()
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("default versions")
         .with_no_client_auth()
         .with_single_cert(vec![cert_der], key_der)
         .expect("server config");

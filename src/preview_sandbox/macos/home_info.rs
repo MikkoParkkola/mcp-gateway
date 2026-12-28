@@ -33,7 +33,8 @@ pub(crate) enum Binding {
 }
 
 impl Binding {
-    /// The read was complete and binds `disk` to our image.
+    /// The read was complete and binds `disk` to our image (rows only).
+    #[cfg(test)]
     pub(crate) fn ties(&self, disk: &Path) -> bool {
         matches!(self, Self::Entries(entries) if entries.iter().any(|e| e.disks.iter().any(|d| d == disk)))
     }
@@ -56,11 +57,18 @@ impl Binding {
     }
 
     /// The one entry of our image, when the read was complete and lists
-    /// exactly one, mounted at `mount`; None for zero entries, several, or
-    /// an entry mounted elsewhere.
+    /// exactly one, mounted at `mount` and nowhere else; None for zero
+    /// entries, several, or an entry also or only mounted elsewhere.
     pub(crate) fn only_at(&self, mount: &Path) -> Option<&Attached> {
         self.sole()
-            .filter(|one| one.mounts.iter().any(|m| m == mount))
+            .filter(|one| matches!(one.mounts.as_slice(), [only] if only == mount))
+    }
+
+    /// [`Binding::only_at`], or our one entry attached with no mount at all
+    /// (an attach cut short before it mounted): either is ours to detach.
+    pub(crate) fn ours_here_or_unmounted(&self, mount: &Path) -> Option<&Attached> {
+        self.only_at(mount)
+            .or_else(|| self.sole().filter(|one| one.mounts.is_empty()))
     }
 }
 
@@ -76,12 +84,16 @@ impl Attached {
 /// The binding of `image` in `printed`, a complete `hdiutil info -plist`
 /// output. An entry is ours when its unescaped `image-path` equals `image`
 /// after both are resolved (so `/tmp` and `/private/tmp` agree). An entry
-/// whose path cannot be resolved is another image (ours exists, so an
-/// alias of it would resolve), unless it ends in our preview folder's name
-/// and our file name: then the read is `Unknown`. Our own path failing to
-/// resolve, and anything unexpected in the plist, give `Unknown`.
+/// whose path cannot be resolved is another image, unless it ends in our
+/// preview folder's name and our file name: then the read is `Unknown`. Our
+/// file can be gone while its disk stays attached (a failed create leaves
+/// that); its resolved folder and its name then still say which path is ours.
+/// Our own folder failing to resolve, an entry with no path or an empty one,
+/// and anything unexpected in our own entry or in the plist's form give
+/// `Unknown`; the disks of an entry that is clearly another image are not
+/// read.
 pub(crate) fn binding(printed: &[u8], image: &Path) -> Binding {
-    let Ok(image) = std::fs::canonicalize(image) else {
+    let Some(image) = resolved(image) else {
         return Binding::Unknown;
     };
     let Some(Plist::Dict(top)) = parse(printed) else {
@@ -95,15 +107,13 @@ pub(crate) fn binding(printed: &[u8], image: &Path) -> Binding {
         let Plist::Dict(entry) = entry else {
             return Binding::Unknown;
         };
+        // Missing or empty, it does not say whose image this is.
         let Some(Plist::Str(path)) = lookup(entry, "image-path") else {
             return Binding::Unknown;
         };
-        let Some(Plist::Array(entities)) = lookup(entry, "system-entities") else {
+        if path.is_empty() {
             return Binding::Unknown;
-        };
-        let Some(attached) = attached(entities) else {
-            return Binding::Unknown;
-        };
+        }
         let same = Path::new(path) == image
             || match std::fs::canonicalize(path) {
                 Ok(resolved) => resolved == image,
@@ -114,11 +124,29 @@ pub(crate) fn binding(printed: &[u8], image: &Path) -> Binding {
                 Err(_) if tail(Path::new(path)) == tail(&image) => return Binding::Unknown,
                 Err(_) => false,
             };
-        if same {
-            ours.push(attached);
+        // Another image's disks are not looked at: while it is being attached
+        // or detached they can be missing, which says nothing about ours.
+        if !same {
+            continue;
         }
+        let Some(Plist::Array(entities)) = lookup(entry, "system-entities") else {
+            return Binding::Unknown;
+        };
+        let Some(attached) = attached(entities) else {
+            return Binding::Unknown;
+        };
+        ours.push(attached);
     }
     Binding::Entries(ours)
+}
+
+/// `image` resolved, or its resolved folder and its name when the file itself
+/// does not resolve.
+fn resolved(image: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(image).ok().or_else(|| {
+        let folder = std::fs::canonicalize(image.parent()?).ok()?;
+        Some(folder.join(image.file_name()?))
+    })
 }
 
 /// A path's last two components: a preview folder's random name and the

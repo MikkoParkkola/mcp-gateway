@@ -8,7 +8,8 @@
 set -euo pipefail
 dir="${GATE_ENV_DIR:-$(git rev-parse --show-toplevel)/scripts/gate-env}"
 py="$dir/.venv/bin/python"
-if ! command -v uv >/dev/null 2>&1 || ! uv sync --locked --check --project "$dir" >/dev/null 2>&1 || [[ ! -x "$py" ]]; then
+if ! said="$(uv sync --locked --check --project "$dir" 2>&1)" || [[ ! -x "$py" ]]; then
+  printf '%s\n' "$said" >&2 # the cause in uv's own words, such as a uv version this project does not accept
   echo "FAIL: the gate environment is missing or out of date; run: UV_MALWARE_CHECK=1 uv sync --locked --project scripts/gate-env" >&2
   exit 1
 fi

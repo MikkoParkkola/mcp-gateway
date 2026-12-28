@@ -59,3 +59,42 @@ fn the_window_flag_is_hidden_and_parses_before_a_subcommand() {
             .unwrap_or_else(|e| panic!("{argv:?} must parse: {e}"));
     }
 }
+
+#[cfg(unix)]
+#[path = "common/gateway_bin.rs"]
+mod gateway_bin;
+#[cfg(unix)]
+#[path = "../src/cli/man_page_render.rs"]
+mod man_page_render;
+
+/// The release's own man page check passes on the page the release writes: the
+/// real renderer, the real binary and the real script, so a change to one that
+/// the others do not follow fails here and not at a tag.
+#[cfg(unix)]
+#[test]
+fn the_release_check_accepts_the_rendered_man_page() {
+    let home = tempfile::tempdir().expect("a temporary folder");
+    let page = home.path().join("mcp-gateway.1");
+    std::fs::write(
+        &page,
+        man_page_render::render(mcp_gateway::cli::Cli::command()),
+    )
+    .expect("write the page");
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scripts/release/check_man_page.py"
+    );
+    let checked = gateway_bin::wrapped(
+        &["python3", script, page.to_str().expect("a UTF-8 path")],
+        home.path(),
+        gateway_bin::Inherit::Environment,
+    )
+    .output()
+    .expect("run python3");
+    assert!(
+        checked.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+}

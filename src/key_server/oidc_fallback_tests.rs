@@ -352,6 +352,125 @@ fn one_fallback_is_fetched_and_logged_once() {
     assert_eq!(count(&logs, "WARN", "OIDC discovery for"), 1, "{logs:?}");
 }
 
+/// What an issuer's address may carry besides its origin, in [`marked`].
+const MARKS: [&str; 4] = ["my-user", "my-login", "my-tenant", "my-key"];
+
+fn marked(host: &str) -> String {
+    format!("http://my-user:my-login@{host}/my-tenant?key=my-key")
+}
+
+/// Two hosts whose fetches fail, each with the kind of failure: one answers
+/// every path with no JSON, and port 0 is refused by the OS at once.
+async fn failing_hosts() -> [(String, &'static str); 2] {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let answering = listener.local_addr().expect("addr").to_string();
+    let app = Router::new().fallback(|| async { "not json" });
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    [
+        (answering, "response parse failed"),
+        ("127.0.0.1:0".to_owned(), "connection failed"),
+    ]
+}
+
+/// The fallback warning names the issuer by origin only, and nothing else
+/// above DEBUG holds more of it.
+#[test]
+fn the_fallback_warning_names_only_the_issuer_origin() {
+    use crate::test_log_capture::capture_at;
+    let (hosts, log) = capture_at(tracing::Level::INFO, || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        rt.block_on(async {
+            let hosts = failing_hosts().await;
+            for (host, _) in &hosts {
+                crate::key_server::JwksCache::new()
+                    .resolve_derived_jwks_uri(&marked(host))
+                    .await
+                    .expect("a fallback");
+            }
+            hosts
+        })
+    });
+    for (host, says) in &hosts {
+        assert!(
+            log.lines().any(|line| line.contains("OIDC discovery for")
+                && line.contains(&format!("http://{host}"))
+                && line.contains(says)),
+            "{host} {says}: {log}"
+        );
+    }
+    for mark in MARKS {
+        assert!(!log.contains(mark), "{mark}: {log}");
+    }
+    assert!(!log.contains("openid-configuration"), "{log}");
+}
+
+/// At DEBUG the two fetch lines name the issuer and the server they ask by
+/// origin only.
+#[test]
+fn the_debug_log_names_a_fetched_address_by_origin_only() {
+    use crate::test_log_capture::capture_at;
+    let (hosts, log) = capture_at(tracing::Level::DEBUG, || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        rt.block_on(async {
+            let hosts = failing_hosts().await;
+            for (host, _) in &hosts {
+                let address = marked(host);
+                let cache = crate::key_server::JwksCache::new();
+                cache
+                    .resolve_jwks_uri(&address, &address)
+                    .await
+                    .expect_err("no document");
+                cache
+                    .get_or_fetch(&address, &address, false)
+                    .await
+                    .expect_err("no keys");
+            }
+            hosts
+        })
+    });
+    for (host, _) in &hosts {
+        for line in ["Fetching OIDC discovery from", "Fetching JWKS from"] {
+            assert!(
+                log.contains(&format!("{line} http://{host}")),
+                "{line} {host}: {log}"
+            );
+        }
+    }
+    for mark in MARKS {
+        assert!(!log.contains(mark), "{mark}: {log}");
+    }
+}
+
+/// A stored fetch error holds no address in any form: its text, `{:?}`, or
+/// the same of every cause below it.
+#[tokio::test]
+async fn a_stored_fetch_error_holds_no_address() {
+    for (host, says) in failing_hosts().await {
+        let address = marked(&host);
+        let error = crate::key_server::JwksCache::new()
+            .get_or_fetch(&address, &address, false)
+            .await
+            .expect_err("no keys");
+        assert!(error.to_string().contains(says), "{error}");
+        let mut cause: Option<&dyn std::error::Error> = Some(&error);
+        while let Some(shown) = cause {
+            let text = format!("{shown} {shown:?}");
+            for mark in MARKS {
+                assert!(!text.contains(mark), "{mark}: {text}");
+            }
+            cause = shown.source();
+        }
+    }
+}
+
 /// D12: discovery still down after the fallback lapses. The lapsed record is
 /// replaced in place: discovery is asked once more, the fallback is recorded
 /// and logged again, and the renewed record serves the next lookup without

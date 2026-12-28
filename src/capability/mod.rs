@@ -48,6 +48,8 @@ mod backend_rug_pull_locks_tests;
 mod backend_rug_pull_marks_tests;
 #[cfg(test)]
 pub(crate) mod op_gate;
+#[cfg(all(test, feature = "webui"))]
+pub(crate) use backend::catalogue_copies;
 #[cfg(test)]
 pub(crate) use backend::listing_watches_started;
 #[cfg(tp1)]
@@ -60,7 +62,7 @@ pub mod definition;
 #[cfg(feature = "discovery")]
 pub mod discovery;
 mod execution_context;
-mod executor;
+pub(crate) mod executor;
 #[cfg(feature = "webui")]
 pub(crate) mod file_writer;
 #[cfg(feature = "webui")]
@@ -176,7 +178,7 @@ pub(crate) use executor::ProcessNote;
 pub(crate) use executor::credential_form;
 pub use executor::graphql::GraphqlExecutor;
 pub use executor::jsonrpc::JsonRpcExecutor;
-#[cfg(target_os = "linux")]
+#[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "webui"))]
 pub(crate) use executor::resolve_command;
 pub use executor::rest::{ExecutionContext, ProtocolExecutor};
 pub use hash::{compute_capability_hash, rewrite_with_pin, strip_sha256_line};
@@ -184,6 +186,8 @@ pub use loader::CapabilityLoader;
 #[cfg(feature = "webui")]
 pub(crate) use loader::unloadable_issues;
 pub(crate) use loader::{IssueLog, refuse_unloadable};
+#[cfg(any(feature = "discovery", feature = "webui"))]
+pub(crate) use openapi::SPEC_LIMIT;
 #[cfg(feature = "webui")]
 pub(crate) use openapi::is_name_taken;
 pub(crate) use openapi::name_taken;

@@ -5,13 +5,6 @@
 //! what npm installed. Those reads never follow a link and take only regular
 //! files, because on macOS the gateway itself makes them, outside the
 //! sandbox that wrote the files.
-#![cfg_attr(
-    not(any(test, target_os = "linux")),
-    expect(
-        dead_code,
-        reason = "until the macOS fetch is switched on, only the Linux helper calls these"
-    )
-)]
 
 use std::ffi::OsStr;
 use std::fs::File;
@@ -81,6 +74,21 @@ pub(crate) fn fetch_env(
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
         .collect()
+}
+
+/// npm's arguments for the fetch's two steps, in order: `spec` resolved to a
+/// lockfile in the folder `prefix`, then exactly that lock installed there.
+/// Neither runs a package's scripts.
+pub(crate) fn install_args<'a>(prefix: &'a str, spec: &'a str) -> ([&'a str; 6], [&'a str; 4]) {
+    let lock_only = [
+        "install",
+        "--package-lock-only",
+        "--ignore-scripts",
+        "--prefix",
+        prefix,
+        spec,
+    ];
+    (lock_only, ["ci", "--ignore-scripts", "--prefix", prefix])
 }
 
 /// The package a registry spec names: `pkg@1.2.3` is `pkg`, and a scoped
@@ -283,19 +291,6 @@ impl Install {
     }
 }
 
-/// How the run starts the package's bin.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Start<'a> {
-    /// The bin itself; its first line picks the interpreter (Linux).
-    Direct,
-    /// `<node> <bin>` with the node the layout check picked (macOS).
-    #[cfg_attr(
-        all(target_os = "linux", not(test)),
-        expect(dead_code, reason = "only the macOS fetch starts a bin by node")
-    )]
-    ByNode(&'a Path),
-}
-
 /// What the run phase runs after a fetch (npm's here; the uv fetch builds
 /// one too).
 #[derive(Debug, PartialEq, Eq)]
@@ -310,6 +305,9 @@ pub(crate) struct Run {
 
 /// The run of `spec`'s bin from `install`, with `server_args` after it.
 ///
+/// With `node`, the run is `<node> <bin>`: macOS names the node its layout
+/// check picked. Without, the bin's first line picks the interpreter (Linux).
+///
 /// # Errors
 ///
 /// What [`Install::bin`] refuses, or a path that is not UTF-8.
@@ -318,17 +316,17 @@ pub(crate) fn run_after(
     spec: &str,
     server_args: &[String],
     node_dir: &str,
-    start: Start<'_>,
+    node: Option<&Path>,
 ) -> Result<Run, Refusal> {
     let text = |path: &Path| {
         path.to_str()
             .map(str::to_owned)
             .ok_or_else(|| Refusal::Step("the package's entry point is not UTF-8".to_owned()))
     };
-    let mut argv = match start {
-        Start::Direct => Vec::new(),
-        Start::ByNode(node) => vec![text(node)?],
-    };
+    let mut argv = Vec::new();
+    if let Some(node) = node {
+        argv.push(text(node)?);
+    }
     argv.push(text(&install.bin(spec)?)?);
     argv.extend(server_args.iter().cloned());
     Ok(Run {

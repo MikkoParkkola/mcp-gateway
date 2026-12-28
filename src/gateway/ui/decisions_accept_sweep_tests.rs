@@ -69,18 +69,28 @@ fn accept_with_reload_held(
     item: &Value,
     meanwhile: impl FnOnce(),
 ) -> (StatusCode, Value) {
-    let (gate, arrived, release) = Gate::open(Step::Load);
+    accept_held_at(Step::Load, bench, item, meanwhile)
+}
+
+/// [`accept_with_reload_held`], with the reload stopped at `step`.
+fn accept_held_at(
+    step: Step,
+    bench: &Bench,
+    item: &Value,
+    meanwhile: impl FnOnce(),
+) -> (StatusCode, Value) {
+    let (gate, arrived, release) = Gate::open(step);
     let id = item["id"].as_str().expect("an item id").to_owned();
     std::thread::scope(|scope| {
         let accepting = scope.spawn(|| {
-            op_gate::arm(vec![gate]);
+            op_gate::arm_quiet(vec![gate]);
             runtime().block_on(bench.resolve_as(APPROVER, &id, &accept(item)))
         });
         if let Err(why) = arrived.recv_timeout(std::time::Duration::from_secs(30)) {
             // The accept ended, or hangs, before its reload: say what it answered.
             drop(release);
             let answer = accepting.join().expect("the accept returns");
-            panic!("the reload never reached its read ({why}): {answer:?}");
+            panic!("the reload never reached its step ({why}): {answer:?}");
         }
         meanwhile();
         release.send(()).expect("the reload still waits");
@@ -123,7 +133,99 @@ async fn a_discarded_reload_leaves_the_replaced_version_unserved() {
     assert!(off.iter().any(named), "the answer names the file: {body}");
 }
 
-/// As above, with the accepted bytes declaring another name: the live
+/// An ordinary reload is past its last look at the lock, about to swap in the
+/// reviewed bytes it built under the old one, when an accept writes the new
+/// lock. The accept waits for that swap and then turns off what it brought:
+/// before its own reload has read anything, and after its answer, the replaced
+/// version is not served. Fails if the accept does not wait: it then goes on
+/// to its own reload while the other still has to swap. Both are steps the
+/// accept reports, so how fast it runs decides nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_accept_turns_off_what_a_reload_past_its_last_look_swaps_in() {
+    let (mut bench, item) = edited(&[], &[]).await;
+    bench.stop_ticking().await;
+    let (bench, item) = (&bench, &item);
+    let id = item["id"].as_str().expect("an item id");
+    // The reload has to build the reviewed bytes, and the accept to find the
+    // later edit its item shows.
+    std::fs::write(bench.file("s.yaml"), strict("served", "the reviewed text"))
+        .expect("the reviewed bytes, back for the reload");
+    let bound = crate::test_wait::HANG_BOUND;
+    let (during, (status, body)) = std::thread::scope(|scope| {
+        let (swap, at_swap, let_swap) = Gate::open(Step::Swap);
+        let reloading = scope.spawn(move || {
+            op_gate::arm_quiet(vec![swap]);
+            runtime().block_on(bench.backend.reload()).is_ok()
+        });
+        at_swap
+            .recv_timeout(bound)
+            .expect("the reload is past its last look");
+        std::fs::write(bench.file("s.yaml"), strict("served", "a later edit"))
+            .expect("the later edit, back for the accept");
+        let (guard, at_guard, let_wait) = Gate::open(Step::Refresh);
+        let (acquire, at_acquire, let_acquire) = Gate::open(Step::Acquire);
+        let (load, at_load, let_load) = Gate::open(Step::Load);
+        let accepting = scope.spawn(move || {
+            op_gate::arm_quiet(vec![guard, acquire, load]);
+            runtime().block_on(bench.resolve_as(APPROVER, id, &accept(item)))
+        });
+        // The reload holds the guard until it has swapped, so an accept that
+        // asks for the guard waits for the swap. One that never asks turns up
+        // at its own reload instead.
+        let deadline = std::time::Instant::now() + bound;
+        while at_guard.try_recv().is_err() {
+            assert!(
+                at_acquire.try_recv().is_err(),
+                "the accept went on while a reload still had to swap in"
+            );
+            assert!(std::time::Instant::now() < deadline, "no accept arrived");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let_wait.send(()).expect("the accept is at the guard");
+        let_swap.send(()).expect("the reload still waits");
+        assert!(
+            reloading.join().expect("the reload ends"),
+            "the reload installed what it had built"
+        );
+        let_acquire.send(()).expect("the accept goes on");
+        at_load
+            .recv_timeout(bound)
+            .expect("the accept's own reload has not read anything");
+        let during = served_now(bench, "served");
+        touch_lock(bench);
+        let_load.send(()).expect("the accept's reload still waits");
+        (during, accepting.join().expect("the accept returns"))
+    });
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!during, "off before the accept's own reload");
+    assert_eq!(body["reloaded"], false, "{body}");
+    assert!(!served(bench, "served").await, "and off after the answer");
+}
+
+/// No other writer gets the lock's own lock file until the accept's reload is
+/// done: it is refused with the new catalogue in place and only its publish
+/// left, and served after the answer. Fails if the file is let go earlier.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_other_writer_gets_the_lock_file_until_the_accepts_reload_is_done() {
+    let (bench, item) = edited(&[], &[]).await;
+    // What a second writer of the lock does first, without waiting for it.
+    let writer_file = bench.cfg.path().join(".capabilities.lock.lock");
+    let another_writer = || crate::fs_lock::ExclusiveFileLock::try_acquire(&writer_file);
+    let mut during = None;
+    let (status, body) = accept_held_at(Step::BeforePublish, &bench, &item, || {
+        during = another_writer().err().map(|why| why.kind());
+    });
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["reloaded"], true, "{body}");
+    assert_eq!(
+        during,
+        Some(std::io::ErrorKind::WouldBlock),
+        "the accept holds the writer's lock file until its reload is done"
+    );
+    drop(another_writer().expect("the lock file is free after the answer"));
+}
+
+/// A discarded reload, with the accepted bytes declaring another name: the live
 /// definition's name is in neither the accepted entry nor the new file, so
 /// only a judgement by the slot's own key and bytes turns it off.
 #[tokio::test(flavor = "multi_thread")]
@@ -424,35 +526,31 @@ async fn a_repeated_accept_names_the_same_files_turned_off() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_accepts_answer_is_remembered_before_its_item_leaves_the_list() {
     let files = [("b.yaml", cap("fresh", "a new one"))];
-    let (bench, at_gate, go) = gated_over(&files, &[]).await;
+    let (mut bench, at_gate, go) = gated_over(&files, &[]).await;
     let item = first_of(&bench.listed(NEW).await, NEW);
+    bench.stop_ticking().await;
     dropped_mid_write(&bench, &item, at_gate).await;
-    let (held, holding) = std::sync::mpsc::channel();
-    let (release, released) = std::sync::mpsc::channel::<()>();
     let state = Arc::clone(&bench.state);
-    let holder = std::thread::spawn(move || {
+    // The thread that holds the list also watches and lets go, on its own
+    // clock: a list update blocks the runtime's thread it runs on, and that
+    // can stop the runtime's timers, so no wait here may depend on them.
+    let remembered = tokio::task::spawn_blocking(move || {
         let decisions = state.meta_mcp.decisions().expect("a set");
+        let id = item["id"].as_str().expect("an id");
+        let shown = item["scope_digest"].as_str().expect("a digest");
         decisions.update(|_| {
-            held.send(()).expect("the row waits for the hold");
-            // Ends when the row releases it, or fails and drops the sender.
-            let _ = released.recv();
-        });
+            go.send(()).expect("the writer still waits");
+            let deadline = std::time::Instant::now() + crate::test_wait::HANG_BOUND;
+            while decisions.outcome(id, shown).is_none() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            decisions.outcome(id, shown).is_some()
+        })
     });
-    holding.recv().expect("the list is held");
-    go.send(()).expect("the writer still waits");
-    let decisions = bench.state.meta_mcp.decisions().expect("a set");
-    let id = item["id"].as_str().expect("an id");
-    let shown = item["scope_digest"].as_str().expect("a digest");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    while decisions.outcome(id, shown).is_none() {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "nothing remembered while the list waits"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    release.send(()).expect("the holder still waits");
-    holder.join().expect("the holder ends");
+    assert!(
+        remembered.await.expect("the hold ends"),
+        "nothing remembered while the list is held"
+    );
 }
 
 /// The answer is remembered and the item is still listed: a retry gets that

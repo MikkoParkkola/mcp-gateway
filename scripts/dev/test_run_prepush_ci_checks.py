@@ -27,8 +27,8 @@ sys.path.insert(0, str(HERE))
 
 import run_prepush_ci_checks as runner  # noqa: E402
 
-from run_prepush_ci_checks_support import (  # noqa: F401 (Step, Scratch and GatePy are imported so unittest collects them here)
-    PY, Fixture, GatePy, HangFirst, Scratch, Step, alive, dead_within, git, line, process_state, py, touch,
+from run_prepush_ci_checks_support import (  # noqa: F401 (Step, Scratch, Turn and GatePy are imported so unittest collects them here)
+    PY, Fixture, GatePy, HangFirst, Scratch, Step, Turn, alive, dead_within, git, line, process_state, py, touch,
 )
 
 

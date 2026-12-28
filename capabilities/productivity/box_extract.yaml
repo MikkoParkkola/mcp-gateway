@@ -1,29 +1,32 @@
-sha256: 3ec22851f927d0779156c13eb3038cc4984dbce4fa2bc0082bf7d69ebf315e4c
+sha256: dacff55f499a263ac95f3af90b44acc00e76914fb6479414cb43634aaa1c9705
 fulcrum: "1.0"
 name: box_extract
 description: >
-  Box AI Extract API — extract structured data from documents using Box's AI
-  document processing. Supports invoices, receipts, contracts, and custom schemas.
+  Read named fields out of a document stored in Box, using Box's AI. Works on
+  invoices, receipts, contracts and other documents; you say which fields.
   [keywords: document, extraction, ocr, pdf, box, ai, structured-data]
 
 schema:
   input:
     type: object
     properties:
-      operation:
-        type: string
-        description: "Extraction operation"
-        enum:
-          - extract_document
-          - extract_structured
-          - list_extractions
-          - get_status
-      file_id:
-        type: string
-        description: "Box file ID to extract from"
+      items:
+        type: array
+        description: 'The file to read, as [{"id": "<Box file ID>", "type": "file"}]'
+        minItems: 1
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            type:
+              type: string
+              enum: [file]
+          required: [id, type]
       fields:
         type: array
-        description: "Fields to extract (for extract_structured)"
+        description: "Fields to extract"
+        minItems: 1
         items:
           type: object
           properties:
@@ -31,25 +34,31 @@ schema:
               type: string
             description:
               type: string
+            prompt:
+              type: string
+              description: How to find the value
             type:
               type: string
-              enum: [string, number, date, enum]
-      extraction_id:
-        type: string
-        description: "Extraction ID (for get_status)"
+              enum: [string, float, date, enum, multiSelect]
+            options:
+              type: array
+              description: 'The allowed values of an enum or multiSelect field, each as {"key": "..."}'
+              items:
+                type: object
+          required: [key]
     required:
-      - operation
+      - items
+      - fields
   output:
     type: object
     properties:
-      extraction_id:
-        type: string
-      status:
-        type: string
-        enum: [pending, completed, failed]
-      data:
+      answer:
         type: object
-        description: "Extracted key-value pairs"
+        description: "The extracted values, by field key"
+      created_at:
+        type: string
+      completion_reason:
+        type: string
 
 providers:
   primary:
@@ -58,11 +67,14 @@ providers:
     timeout: 60
     config:
       base_url: https://api.box.com
-      path: "/2.0/ai/extract"
+      path: "/2.0/ai/extract_structured"
       method: POST
       headers:
         Authorization: "Bearer {env.BOX_ACCESS_TOKEN}"
         Content-Type: "application/json"
+      body:
+        items: "{items}"
+        fields: "{fields}"
 
 auth:
   required: true
@@ -88,4 +100,4 @@ metadata:
   cost_category: paid
   execution_time: slow
   read_only: true
-  docs: https://developer.box.com/guides/box-ai/extract-metadata-structured/
+  docs: https://developer.box.com/reference/post-ai-extract-structured/

@@ -309,6 +309,65 @@ fn a_body_field_nothing_fills_is_still_left_out() {
     }
 }
 
+/// A field written as JSON text goes out as JSON when its inputs are given and
+/// is left out whole when one is missing, never sent with the placeholder in it.
+#[test]
+fn a_field_written_as_json_text_is_left_out_with_its_missing_input() {
+    let (_dir, executor) = executor_holding("");
+    let template = json!({
+        "object": r#"{"text":"{a}","more":"{b}"}"#,
+        "list": r#"[{"text":"{b}"}]"#,
+        "kept": "{a}",
+    });
+    let body = |params: serde_json::Value| {
+        executor
+            .substitute_value(&template, &params, super::KeptNulls::None)
+            .unwrap()
+    };
+    assert_eq!(
+        body(json!({ "a": "x", "b": "y" })),
+        json!({ "object": { "text": "x", "more": "y" }, "list": [{ "text": "y" }], "kept": "x" })
+    );
+    assert_eq!(body(json!({ "a": "x" })), json!({ "kept": "x" }));
+}
+
+/// In a template that is JSON by itself every placeholder sits inside a string,
+/// so the caller's text stays that string and cannot add or change a field.
+#[test]
+fn caller_text_stays_one_string_in_a_field_written_as_json_text() {
+    let (_dir, executor) = executor_holding("");
+    let text = "a\",\"extra\":\"\\ b\nc";
+    let args = json!({ "k": text, "v": text });
+    let object = r#"{"{k}":"{v}"}"#;
+    let list = r#"["{v}"]"#;
+    let template = json!({ "object": object, "list": list });
+    let body = executor
+        .substitute_value(&template, &args, super::KeptNulls::None)
+        .unwrap();
+    assert_eq!(body, json!({ "object": { text: text }, "list": [text] }));
+    // The same text as a query field.
+    let query = std::collections::HashMap::from([("filter".to_owned(), object.to_owned())]);
+    let pairs = executor.substitute_params(&query, &args).unwrap();
+    let sent: serde_json::Value = serde_json::from_str(&pairs[0].1).expect("still JSON");
+    assert_eq!(sent, json!({ text: text }));
+}
+
+/// A placeholder outside a string makes the template no JSON by itself: the
+/// value goes in as written, and so may an object the caller gives as text.
+#[test]
+fn a_bare_placeholder_in_a_field_written_as_json_text_goes_in_as_written() {
+    let (_dir, executor) = executor_holding("");
+    let template = json!({ "n": r#"{"n": {count}, "more": {more}}"#, "plain": "say {q}" });
+    let args = json!({ "count": 3, "more": { "a": "b" }, "q": "\"hi\\\"" });
+    let body = executor
+        .substitute_value(&template, &args, super::KeptNulls::None)
+        .unwrap();
+    assert_eq!(
+        body,
+        json!({ "n": { "n": 3, "more": { "a": "b" } }, "plain": "say \"hi\\\"" })
+    );
+}
+
 /// MIK-7888B.BODY.3: a query template whose named placeholders are all filled
 /// is sent, even with literal braces such as `{}` in it.
 #[test]

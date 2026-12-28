@@ -268,6 +268,20 @@ impl TaskExecutor {
         self.service.store.set_hook(Some(hook)).await;
     }
 
+    /// Test-only twin of [`Self::barrier_on_publication`] at the store's
+    /// `Deleted` stage: an expired record's file is gone and its readable row
+    /// is not, so a barrier held here stalls the sweep inside one deletion.
+    #[cfg(test)]
+    pub(crate) async fn barrier_on_deletion(&self, barrier: Arc<dyn Fn() + Send + Sync>) {
+        let hook: super::super::store::CommitHook = Arc::new(move |stage| {
+            if matches!(stage, super::super::store::StoreWriteStage::Deleted) {
+                barrier();
+            }
+            Ok(())
+        });
+        self.service.store.set_hook(Some(hook)).await;
+    }
+
     /// Join every owner, then every worker permit, inside one timeout budget.
     ///
     /// Two phases and this order. Ownership is joined first because a handoff

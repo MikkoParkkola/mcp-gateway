@@ -143,6 +143,7 @@ pub struct Registry {
 /// Pinned HTTP client for registry downloads with the SSRF redirect policy. (MIK-8660 seam)
 fn registry_client() -> crate::Result<reqwest::Client> {
     crate::security::ssrf::pinned_client_builder()
+        .map_err(|e| Error::Config(format!("Failed to build HTTP client: {e}")))?
         .timeout(std::time::Duration::from_secs(30))
         .redirect(crate::security::ssrf::ssrf_redirect_policy())
         .build()
@@ -156,17 +157,22 @@ async fn fetch_capability(client: &reqwest::Client, url: &str) -> crate::Result<
             if let Some(refused) = crate::security::http_diagnostics::ssrf_refusal(&e) {
                 return Err(refused);
             }
-            return Err(Error::Http(e));
+            return Err(Error::Http(e.without_url()));
         }
         Ok(response) => response,
     };
     if !response.status().is_success() {
         return Ok(None);
     }
-    let body = response
-        .text()
+    let unread = "Failed to read capability content";
+    let host = crate::security::http_diagnostics::answering_host(&response);
+    let whole = crate::transport::read_within(response, crate::transport::FILE_LIMIT)
         .await
-        .map_err(|e| Error::Transport(format!("Failed to read capability content: {e}")))?;
+        .map_err(|e| Error::Transport(e.message(unread, &host)))?;
+    let body = whole.text().await.map_err(|e| {
+        let e = e.without_url();
+        Error::Transport(format!("{unread}: {e}"))
+    })?;
     Ok(Some(body))
 }
 
@@ -656,7 +662,6 @@ mod tests {
             ("semantic_scholar", "knowledge", false),
             ("github_create_issue", "utility", true),
             ("slack_post_message", "communication", true),
-            ("gmail_send_email", "communication", true),
         ];
 
         for (name, category, requires_key) in expected {
@@ -720,6 +725,65 @@ mod tests {
         assert!(
             err.to_string().contains("SSRF blocked"),
             "expected an SSRF refusal, got: {err}"
+        );
+    }
+
+    /// The error of a fetch from `port`, by an address that carries a
+    /// user name and a query. Neither may be in it.
+    async fn failed_fetch(port: u16) -> crate::Error {
+        let client = super::registry_client().expect("registry client builds");
+        let url = format!("http://visitor7@127.0.0.1:{port}/x.yaml?note=marker-word");
+        let outcome = tokio::time::timeout(
+            crate::test_wait::HANG_BOUND,
+            super::fetch_capability(&client, &url),
+        )
+        .await
+        .expect("bounded");
+        let error = outcome.expect_err("the fetch must fail");
+        for hidden in ["visitor7", "marker-word"] {
+            assert!(!error.to_string().contains(hidden), "{hidden}: {error}");
+        }
+        error
+    }
+
+    #[tokio::test]
+    async fn a_capability_file_over_16_mib_is_refused() {
+        let over = 16 * 1024 * 1024 + 1;
+        let base = crate::test_big_answer::serve(200, over, |_| "name: x\n".to_string()).await;
+        let (_, port) = base.rsplit_once(':').expect("a port");
+        let refused = failed_fetch(port.parse().expect("port")).await;
+        assert!(matches!(refused, crate::Error::Transport(_)), "{refused:?}");
+        crate::test_big_answer::assert_refusal(&refused.to_string(), "16 MiB");
+    }
+
+    #[tokio::test]
+    async fn a_refused_capability_fetch_leaves_out_the_address() {
+        let text = failed_fetch(closed_port()).await.to_string();
+        assert!(text.contains("HTTP error"), "premise: {text}");
+    }
+
+    #[tokio::test]
+    async fn a_cut_off_capability_body_leaves_out_the_address() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let mut request = [0_u8; 2048];
+            let read = stream.read(&mut request).await.expect("request");
+            assert!(read > 0, "premise: a request came");
+            // Promises 64 bytes, sends 3, and hangs up.
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 64\r\n\r\ncut")
+                .await
+                .expect("answer");
+        });
+        let text = failed_fetch(port).await.to_string();
+        assert!(
+            text.contains("Failed to read capability content"),
+            "premise: {text}"
         );
     }
 }

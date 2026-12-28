@@ -148,12 +148,14 @@ pub fn add_backend(
                 "Added disabled. Append {hint} to its command, then set `enabled: true`."
             ));
         }
-        if entry.auth == server_registry::Auth::OAuth {
-            notes.push(
+        match entry.auth {
+            server_registry::Auth::OAuth | server_registry::Auth::OAuthScopes(_) => notes.push(
                 "Logs in through your browser on first use. On a multi-user gateway the \
                  stored token is refused to other users unless oauth.shared_account is true."
                     .to_string(),
-            );
+            ),
+            server_registry::Auth::OAuthClient { note, .. } => notes.push(note.to_string()),
+            _ => {}
         }
     }
     if let Some(entry) = resolved.entry {
@@ -171,19 +173,18 @@ pub fn add_backend(
             }
         }
     }
-    if backend.enabled {
-        // The loader refuses an enabled backend whose reference resolves to
-        // nothing (C4); writing one would break the next start.
-        let unresolved = backend.unresolved_references(name, &config.env_overlay());
-        if !unresolved.is_empty() {
-            backend.enabled = false;
-            notes.push(
-                "Added disabled until these resolve; set them in the environment or an \
-                 env_files entry, then set `enabled: true`:"
-                    .to_string(),
-            );
-            notes.extend(unresolved);
-        }
+    // The loader refuses an enabled backend whose reference resolves to
+    // nothing (C4); writing one would break the next start. One that is off
+    // for another reason is told as well: enabling it needs these too.
+    let unresolved = backend.unresolved_references(name, &config.env_overlay());
+    if !unresolved.is_empty() {
+        backend.enabled = false;
+        notes.push(
+            "Added disabled until these resolve; set them in the environment or an \
+             env_files entry, then set `enabled: true`:"
+                .to_string(),
+        );
+        notes.extend(unresolved);
     }
     // Enabled or not: a secret reference that does not resolve would break
     // the start after it is enabled (ADR-028).
@@ -565,6 +566,13 @@ fn registry_backend(
                 env.entry((*var).to_string())
                     .or_insert_with(|| format!("${{{var}}}"));
             }
+            for (_, var, value) in server_registry::FIXED_ENV
+                .iter()
+                .filter(|(name, ..)| *name == entry.name)
+            {
+                env.entry((*var).to_string())
+                    .or_insert_with(|| (*value).to_string());
+            }
             backend.env = env;
         }
         CatalogTransport::Http {
@@ -578,6 +586,32 @@ fn registry_backend(
             };
             match entry.auth {
                 Auth::OAuth => backend.oauth = Some(crate::config::OAuthConfig::default()),
+                Auth::OAuthScopes(scopes) => {
+                    backend.oauth = Some(crate::config::OAuthConfig {
+                        scopes: scopes.iter().map(|s| (*s).to_string()).collect(),
+                        ..crate::config::OAuthConfig::default()
+                    });
+                }
+                Auth::OAuthClient {
+                    client_id,
+                    client_secret,
+                    scopes,
+                    ..
+                } => {
+                    if let Some(var) = entry.required_env.iter().find(|v| env.contains_key(**v)) {
+                        return Err(format!(
+                            "{var} cannot be given with -e: '{}' reads it from the gateway's \
+                             environment or an env_files entry; set it there",
+                            entry.name
+                        ));
+                    }
+                    backend.oauth = Some(crate::config::OAuthConfig {
+                        scopes: scopes.iter().map(|s| (*s).to_string()).collect(),
+                        client_id: Some(format!("${{{client_id}}}")),
+                        client_secret: Some(format!("${{{client_secret}}}")),
+                        ..crate::config::OAuthConfig::default()
+                    });
+                }
                 Auth::Header { name, value } => {
                     let mut value = value.to_string();
                     for var in entry.required_env {
@@ -762,6 +796,11 @@ mod tests;
 #[cfg(test)]
 #[path = "backend_add_tests.rs"]
 mod backend_add_tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "backend_add_google_tests.rs"]
+mod backend_add_google_tests;
 
 #[cfg(tp3)]
 #[cfg(test)]

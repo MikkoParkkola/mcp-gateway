@@ -8,6 +8,16 @@
 use super::*;
 use crate::gateway::ui::preview::command::{TEARDOWN, spawn_reaper};
 
+/// R10 (asked with), here for the parent's line ceiling: the host check gets
+/// the protected paths unchanged.
+#[tokio::test(flavor = "current_thread")]
+async fn r10a_the_host_check_gets_the_protected_paths() {
+    seam::script(Scripted::host(vec![Ok(())]));
+    let protected = vec![PathBuf::from("/tmp/r10/cfg")];
+    assert_eq!(admit(&f1_target(), protected.clone()).await, Ok(()));
+    assert_eq!(seam::asked_with(), protected);
+}
+
 // ── One clock, teardown before the answer, Busy until the reap (D1, D4) ─────
 
 /// A start refused before the deadline answers 422 with that refusal.
@@ -102,8 +112,25 @@ async fn r9_busy_until_the_reap_then_the_answer() {
     assert!(Busy::for_key(key).is_some(), "free once answered");
 }
 
+/// The answer to an end that was over in time and is not confirmed.
+const UNCLEAN_TEXT: &str = "the preview's end could not be confirmed";
+
+/// The answer to an end that did not report: 500, `sentence`, and on macOS,
+/// plainly, that nobody can say which processes are left, nor whether the
+/// home was cleaned up. Silence there would read as nothing left.
+async fn unreported(response: Response, sentence: &str) {
+    let unknown = if cfg!(target_os = "macos") {
+        "; it is not known which processes are left; \
+         the cleanup of its home image was not confirmed. \
+         Restart the gateway; its next preview tries to clear it."
+    } else {
+        ""
+    };
+    answered(response, 500, &format!("{sentence}{unknown}")).await;
+}
+
 /// R9b: a reap a second past the system's teardown bound (`TEARDOWN`: 5 s
-/// on Linux, 22 s on macOS) answers 500 at the cap and keeps Busy until the
+/// on Linux, 53 s on macOS) answers 500 at the cap and keeps Busy until the
 /// wait returns; one at nine tenths of it answers the usual 200. The
 /// listing runs on the wall clock; the reap seam pauses tokio's clock once
 /// the real wait returned, so the cap and the delay are exact and cost no
@@ -114,7 +141,8 @@ async fn r9b_a_slow_reap_answers_500_and_keeps_busy() {
     seam::script(Scripted::started(started));
     seam::delay_reap_paused(TEARDOWN + Duration::from_secs(1));
     let key = fresh_key();
-    failed_with(confirmed(key, None).await, PreviewFailure::TeardownOverdue).await;
+    let overdue = PreviewFailure::TeardownOverdue.to_string();
+    unreported(confirmed(key, None).await, &overdue).await;
     assert_eq!(seam::reaps(), 0, "the wait is still held");
     assert!(Busy::for_key(key).is_none(), "Busy kept until the reap");
     assert!(freed_within(key, Duration::from_secs(20)).await);
@@ -146,7 +174,7 @@ async fn r34_an_unreaped_start_answers_500_and_keeps_busy() {
 }
 
 /// D4: a wait that fails confirms no reap, so the preview answers that its
-/// teardown did not finish and Busy stays taken: the next preview is refused
+/// end could not be confirmed and Busy stays taken: the next preview is refused
 /// as busy rather than started beside a process that may still exist.
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_reap_keeps_busy_taken() {
@@ -154,7 +182,7 @@ async fn a_failed_reap_keeps_busy_taken() {
     seam::script(Scripted::started(started));
     seam::fail_reap();
     let key = fresh_key();
-    failed_with(confirmed(key, None).await, PreviewFailure::TeardownOverdue).await;
+    answered(confirmed(key, None).await, 500, UNCLEAN_TEXT).await;
     // The answer came after the reaper ended, so its guard has already kept
     // or let go of Busy: no window to wait out.
     assert!(
@@ -171,7 +199,7 @@ async fn a_panicking_reaper_keeps_busy_taken() {
     seam::script(Scripted::started(started));
     seam::panic_reap();
     let key = fresh_key();
-    failed_with(confirmed(key, None).await, PreviewFailure::TeardownOverdue).await;
+    unreported(confirmed(key, None).await, UNCLEAN_TEXT).await;
     // The handler saw the reaper's panic at its join, after the unwind.
     assert!(
         Busy::for_key(key).is_none(),

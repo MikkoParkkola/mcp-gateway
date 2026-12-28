@@ -58,6 +58,7 @@ src/gateway/server/background.rs	poll_export_source	spawn-blocking	1	no-refusal-
 src/gateway/server/background.rs	spawn_export_task	spawn	1	outside-calls	SIEM evidence-export timer loop
 src/gateway/server/background.rs	spawn_health_loop	spawn	1	outside-calls	backend health-check loop
 src/gateway/server/background.rs	spawn_idle_reaper	spawn	1	outside-calls	idle per-user backend reaper loop
+src/gateway/server/background.rs	spawn_idle_reaper	spawn-blocking	1	no-refusal-inside	frees the expired answers of both caches, once a minute
 src/gateway/server/health_floor.rs	checkpoint	spawn-blocking	1	raised-at-join	the restart checkpoint's health save on the blocking pool; a write error returns as Failed and a panic as a join error, both mapped by the awaiting checkpoint (SaveFailed, WorkerLost)
 src/gateway/server/listener.rs	serve	spawn	1	outside-calls	bridges the shutdown signal to the HTTP server's graceful shutdown
 src/gateway/server/persistence.rs	spawn_periodic_save	spawn	1	outside-calls	periodic state save loop
@@ -83,6 +84,7 @@ src/gateway/task_service/store_gate.rs	admitted	spawn-blocking	1	raised-at-join	
 src/gateway/ui/activity/mod.rs	blocking	spawn-blocking	1	no-refusal-inside	web UI activity read from disk
 src/gateway/ui/activity/mod.rs	stream_read	spawn-blocking	1	outside-calls	reads the web UI activity stream from the audit log
 src/gateway/ui/admin_audit.rs	recorded	spawn	1	no-refusal-inside	runs an admin UI handler and writes its admin audit record; no tool call's delivery runs inside
+src/gateway/ui/backends.rs	remove_backend	spawn	1	outside-calls	removes a server from the dashboard and ends its sign-in, also when the browser goes away; no tool call waits on it
 src/gateway/ui/backends/signin_flow.rs	start	spawn	1	outside-calls	runs a web UI backend sign-in; it serves the sign-in page, not a tool call
 src/gateway/ui/backends/slotting.rs	read_expecting	spawn-blocking	1	no-refusal-inside	reads gateway.yaml off the async workers before a backend write stores a secret; a read failure returns as the config refusal
 src/gateway/ui/config_history.rs	history	spawn-blocking	1	no-refusal-inside	reads the config history file off the async workers for the history answer; a read error returns as the fixed 503
@@ -130,7 +132,9 @@ src/personal_accounts/worker.rs	refresh_after_rejection	spawn-blocking	1	raised-
 src/personal_accounts/worker.rs	refresh_if_expired	spawn-blocking	1	raised-at-join	refreshes a credential lease if expired; a refusal returns as AccountServiceError through the join
 src/personal_accounts/worker.rs	release_by	spawn-blocking	1	no-refusal-inside	standalone custody shutdown whose release thread could not start: drops the account store on the blocking pool, and the call waits for its done signal
 src/preview_sandbox/launch.rs	start_with	spawn-blocking	1	outside-calls	a command preview's prepare (plan, version probes, socket binds) on the blocking pool; its refusal returns at the join to the web UI preview route, not to a tool call
+src/preview_sandbox/macos/launch.rs	start	spawn-blocking	1	outside-calls	a macOS command preview's whole launch (checks, home image, fetch, helper start) on the blocking pool; its refusal returns at the join to the web UI preview route, not to a tool call
 src/preview_sandbox/mod.rs	check_with	spawn	1	outside-calls	the preview availability probe, which holds the one-probe lock until its sandbox is cleaned up; its answer goes to the web UI preview route, not to a tool call
+src/preview_sandbox/preview.rs	finish	spawn-blocking	1	no-refusal-inside	a macOS command preview's teardown on the blocking pool; it refuses nothing, and how it ended returns at the join
 src/preview_sandbox/proxy.rs	begin_fetch	spawn	1	outside-calls	the preview fetch's deadline timer: revokes that fetch's proxy credential at the deadline; no call's answer waits on it
 src/preview_sandbox/proxy.rs	bind	spawn	1	outside-calls	the preview proxy's accept loop over its Unix socket, aborted when the proxy drops; it hands each connection to serve_connection, and no call's answer waits on it
 src/preview_sandbox/proxy.rs	serve_connection	spawn	1	outside-calls	serves one connection to the preview sandbox's allowlist proxy (the fetch's npm/uv traffic); its 407/403 answers go to the sandbox, not to a tool call

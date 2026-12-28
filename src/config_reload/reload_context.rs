@@ -459,7 +459,7 @@ impl ReloadContext {
             () = self.stop.cancelled() => return Err(STOPPED.to_owned()),
             reader = self.reader_lock_for_reload(deadline) => reader,
         };
-        let (_sidecar, target) = match reader {
+        let (_sidecar, _shared, target) = match reader {
             crate::config_persistence::lock::ReaderLock::Held(locked) => {
                 // An audited gateway's lock recovered nothing yet: the
                 // recovery intent comes first.
@@ -475,9 +475,12 @@ impl ReloadContext {
                     self.reload_owed
                         .store(true, std::sync::atomic::Ordering::SeqCst);
                 }
-                (Some(locked.held), locked.target)
+                (Some(locked.held), None, locked.target)
             }
-            crate::config_persistence::lock::ReaderLock::Unlocked(target) => (None, target),
+            crate::config_persistence::lock::ReaderLock::Unlocked(target) => (None, None, target),
+            crate::config_persistence::lock::ReaderLock::Shared(target, shared) => {
+                (None, Some(shared), target)
+            }
             crate::config_persistence::lock::ReaderLock::Skip(why) => {
                 self.note_refused_lock();
                 let mut skipped = format!("config reload skipped: {why}; the next change retries");

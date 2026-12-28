@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use tracing::warn;
 
 use crate::protocol::continuation::ContinuationPurpose;
+use crate::transport::form_approval::FormApproval;
 use crate::{Error, Result};
 
 /// Seal one interim exchange into a continuation this caller can redeem, or
@@ -50,6 +51,16 @@ pub(super) async fn mint_continuation(
     };
     let binding = bind(source, quota, target, tool, arguments)?;
     seal_exchange(continuation, binding, backend_request_state, now).await
+}
+
+/// Whether [`bind`] can name this caller and a slot can be charged to it: what
+/// both mints below ask, read before the send so that a question whose answer
+/// could not be carried back is never invited.
+pub(super) fn can_bind(
+    source: crate::protocol::mrtr::PrincipalSource<'_>,
+    quota: Option<&crate::protocol::continuation::QuotaKey>,
+) -> bool {
+    quota.is_some() && crate::protocol::mrtr::source_fingerprint(source).is_some()
 }
 
 /// What an exchange asked by `source` for `tool` is bound to, or `None` for a
@@ -567,6 +578,21 @@ fn direct_source(
         client.map(|client| client.principal.storage_form()),
         crate::gateway::meta_mcp::Authentication::of(client),
     )
+}
+
+/// Whether a direct-route call declares the approval form: the caller declared
+/// it (`declared` is empty for an older client) and the answer can be bound.
+pub(crate) fn direct_form_approval(
+    who: DirectCaller<'_>,
+    declared: crate::protocol::meta::Declared,
+) -> FormApproval {
+    if declared.has_elicitation_mode(crate::protocol::meta::ElicitationMode::Form)
+        && can_bind(direct_source(who), direct_quota_key(who).as_ref())
+    {
+        FormApproval::Declared
+    } else {
+        FormApproval::Undeclared
+    }
 }
 
 /// The tool and the argument object a direct-route `tools/call` names: the two

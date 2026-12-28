@@ -4,6 +4,18 @@ use mcp_gateway::protocol_imports::{ImportRiskKind, ImportSourceKind};
 
 use super::*;
 
+/// Valid but for one list of 800,000 tiny objects.
+#[test]
+fn a_graphql_file_made_of_tiny_items_is_refused() {
+    let items = vec![r#"{"":0}"#; 800_000].join(",");
+    let content = format!(
+        r#"{{"endpoint":"https://api.example.test/graphql","operations":[],"x-items":[{items}]}}"#
+    );
+    let refused = parse_document::<GraphqlImportSpec>("spec", Path::new("g.json"), &content)
+        .expect_err("over the budget");
+    assert!(refused.contains("640 MiB"), "{refused}");
+}
+
 // MIK-8639: the old `guard_untrusted_yaml` rows (alias bomb, 16 MiB, alias
 // count) moved to `tests/mik_8639_yaml_guard.rs`, which pins the same limits
 // on the seam that now guards every caller.

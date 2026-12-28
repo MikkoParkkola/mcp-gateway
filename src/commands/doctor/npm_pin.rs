@@ -20,6 +20,7 @@ use mcp_gateway::config::{BackendConfig, Config, TransportConfig};
 use url::Url;
 
 use super::CheckResult;
+use crate::outgoing_tls::{OutgoingTls, Roots, client_builder};
 
 mod helpers;
 
@@ -323,36 +324,29 @@ impl ClientCfg {
 
 /// The client, or `None` when the route is `Skip` or the builder fails.
 /// Never reads proxies itself (`no_proxy()`), never follows a redirect,
-/// never retries, never consults the platform verifier.
+/// never sends a request twice, never consults the platform verifier.
 pub(super) fn client(cfg: &ClientCfg) -> Option<reqwest::Client> {
     let route = route(&cfg.proxy);
     if matches!(route, Route::Skip) {
         return None;
     }
-    // The injected roots are the only roots: a preconfigured TLS backend
-    // built from them alone, never the platform verifier. HTTP/1.1 is the
-    // only ALPN on offer, matching `http1_only` below.
-    let mut tls = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .ok()?
-    .with_root_certificates(cfg.roots.clone())
-    .with_no_client_auth();
-    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    // The injected roots are the only roots, never the platform verifier.
+    let tls = OutgoingTls {
+        roots: Roots::Only(cfg.roots.clone()),
+        client_identity: None,
+    };
 
     // `no_proxy()` stops the builder reading proxy variables itself, so
     // the route chosen from the snapshot above is the only proxy decision.
-    // No redirects and no retries: one request, one answer, or silence.
-    let mut builder = reqwest::Client::builder()
-        .tls_backend_preconfigured(tls)
+    // No redirects: one request, one answer, or silence. Only a TLS attempt
+    // that carried no request is repeated.
+    let mut builder = client_builder(tls)
+        .ok()?
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
         .connect_timeout(cfg.bounds_override.unwrap_or(CONNECT_TIMEOUT))
         .timeout(cfg.bounds_override.unwrap_or(REQUEST_TIMEOUT))
-        .user_agent(USER_AGENT)
-        .http1_only();
+        .user_agent(USER_AGENT);
     if let Route::Proxy { url, no_proxy } = route {
         let proxy = reqwest::Proxy::https(url.as_str())
             .ok()?

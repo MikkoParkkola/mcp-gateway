@@ -51,9 +51,17 @@ on ReFS where the 64-bit index is not; used by the store tests and by the
 transparency-log rotation fix, so Windows has one audited Win32 wrapper). Callers never see a raw handle,
 pointer or Win32 type.
 
-A CI check fails the build if `allow(unsafe_code)`, `expect(unsafe_code)` or an
-`unsafe` block appears in `src/`, `build.rs`, `benches/` or `examples/` anywhere except `src/win_acl.rs` and the existing test-only
-`src/gateway/server/tests/alloc_meter.rs`.
+A test, `src/unsafe_allowlist_tests.rs`, fails if `allow(unsafe_code)`,
+`expect(unsafe_code)` or any use of `unsafe` appears in the Rust files of `src/`,
+`benches/`, `examples/` or in `build.rs`, except in these files:
+
+- `src/win_acl.rs` and `src/win_acl/relative.rs` (this ADR);
+- `src/win_cred.rs` (ADR-028);
+- `src/transport/stdio_sweep_macos.rs` (ADR-030);
+- `src/gateway/server/tests/alloc_meter.rs` (test only).
+
+It also scans `tests/`, where the files that may use `unsafe` are a second list
+in the same test.
 
 ## Safety contract
 

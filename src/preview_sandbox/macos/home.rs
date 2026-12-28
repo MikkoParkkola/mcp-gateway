@@ -58,16 +58,22 @@ pub(crate) struct Root {
 }
 
 impl Root {
+    /// Where the root under `temp` lies, canonical; nothing is made.
+    pub(crate) fn place(temp: &Path) -> Result<PathBuf, Refusal> {
+        std::fs::canonicalize(temp)
+            .map(|base| base.join(ROOT_NAME))
+            .map_err(|e| {
+                Refusal::Step(format!(
+                    "finding the temporary directory for the preview home ({e})"
+                ))
+            })
+    }
+
     /// The root under `temp` (production passes the system's temporary
     /// directory): made owner-only when missing, then checked whether it was
     /// just made or found.
     pub(crate) fn open(temp: &Path) -> Result<Self, Refusal> {
-        let base = std::fs::canonicalize(temp).map_err(|e| {
-            Refusal::Step(format!(
-                "finding the temporary directory for the preview home ({e})"
-            ))
-        })?;
-        let path = base.join(ROOT_NAME);
+        let path = Self::place(temp)?;
         match std::fs::DirBuilder::new().mode(0o700).create(&path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -88,36 +94,6 @@ impl Root {
     /// The root's canonical path.
     pub(crate) fn path(&self) -> &Path {
         &self.path
-    }
-
-    /// One WARN for the whole root when it holds preview folders: how many,
-    /// that some may belong to a gateway that is still running, and when
-    /// they can be deleted. It names no folder and no device: a ready-made
-    /// command could be stale, or reach another gateway's live preview.
-    /// Nothing is deleted.
-    pub(crate) fn report_leftovers(&self) {
-        let folders = |dir: &Path| {
-            std::fs::read_dir(dir)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .filter_map(|entry| {
-                    entry
-                        .file_type()
-                        .is_ok_and(|kind| kind.is_dir())
-                        .then(|| entry.path())
-                })
-        };
-        let found: usize = folders(&self.path)
-            .map(|gateway| folders(&gateway).count())
-            .sum();
-        if found > 0 {
-            tracing::warn!(
-                root = %self.path.display(),
-                folders = found,
-                "preview folders are left under the preview root; some may belong to a gateway that is still running. They can be deleted once every gateway is stopped and the Mac has restarted"
-            );
-        }
     }
 }
 
@@ -187,6 +163,13 @@ fn identity_of(stat: &rustix::fs::Stat) -> (i128, u64) {
     (i128::from(stat.st_dev), stat.st_ino)
 }
 
+/// Whether a preview folder is made now or was left by an earlier run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaf {
+    Fresh,
+    Left,
+}
+
 impl PreviewDir {
     /// Make `name` (one plain path component) in `gateway`, which must be a
     /// private directory directly in the root; the root is checked again
@@ -196,6 +179,18 @@ impl PreviewDir {
     /// opened, or is not a private directory of this user, is refused and
     /// left in place (nothing proves the name still names what was made).
     pub(crate) fn make(root: &Root, gateway: &Path, name: &str) -> Result<Self, Refusal> {
+        Self::hold(root, gateway, name, Leaf::Fresh)
+    }
+
+    /// Hold `name`, a preview folder an earlier gateway run left in
+    /// `gateway`, with the same checks as [`PreviewDir::make`] but nothing
+    /// made. An attach may have been tried in it, so the never-attached
+    /// evidence never applies.
+    pub(crate) fn reopen(root: &Root, gateway: &Path, name: &str) -> Result<Self, Refusal> {
+        Self::hold(root, gateway, name, Leaf::Left)
+    }
+
+    fn hold(root: &Root, gateway: &Path, name: &str, leaf: Leaf) -> Result<Self, Refusal> {
         root.check()?;
         let plain = matches!(
             Path::new(name).components().collect::<Vec<_>>()[..],
@@ -224,8 +219,10 @@ impl PreviewDir {
         let c_name = CString::new(name).map_err(|_| {
             Refusal::Step("a preview directory name must be one plain component".to_owned())
         })?;
-        rustix::fs::mkdirat(&parent, c_name.as_c_str(), Mode::from_raw_mode(0o700))
-            .map_err(failed)?;
+        if leaf == Leaf::Fresh {
+            rustix::fs::mkdirat(&parent, c_name.as_c_str(), Mode::from_raw_mode(0o700))
+                .map_err(failed)?;
+        }
         let opened = rustix::fs::openat(&parent, c_name.as_c_str(), dir_flags(), Mode::empty())
             .and_then(|dir| rustix::fs::fstat(&dir).map(|stat| (dir, stat)));
         // A directory that cannot be opened, or that is not what a fresh
@@ -245,7 +242,7 @@ impl PreviewDir {
             parent,
             identity: identity_of(&stat),
             removed: std::sync::atomic::AtomicBool::new(false),
-            attach_tried: std::sync::atomic::AtomicBool::new(false),
+            attach_tried: std::sync::atomic::AtomicBool::new(leaf == Leaf::Left),
             dir,
         })
     }
@@ -453,10 +450,6 @@ pub(crate) enum Mount {
     /// Nothing: the mount point is missing or on its parent's device.
     None,
     /// A volume, by the device it is mounted from.
-    #[cfg_attr(
-        all(test, not(target_os = "macos")),
-        expect(dead_code, reason = "only macOS mounts a volume")
-    )]
     Volume {
         /// The whole disk the volume belongs to (`/dev/diskN`), what a
         /// detach names.
@@ -540,6 +533,16 @@ impl Unheld {
             for_dir: dir.identity,
         })
     }
+
+    /// Evidence for a folder with no attach to undo: nothing is mounted at its
+    /// mount point, and a fresh, complete read lists the image nowhere. A
+    /// missing image file proves nothing: a failed create removes the file
+    /// and can leave its disk attached.
+    pub(crate) fn nothing_held(dir: &PreviewDir, listed: &Binding) -> Option<Self> {
+        (dir.mount() == Mount::None && listed.none()).then_some(Self {
+            for_dir: dir.identity,
+        })
+    }
 }
 
 /// An image's own whole disk (`/dev/diskN`), as our `hdiutil attach` of our
@@ -597,10 +600,6 @@ fn gone_or(removed: rustix::io::Result<()>, left: Left) -> Result<(), Left> {
 /// from a [`PreviewDir`].
 #[derive(Debug)]
 pub(crate) struct PreviewHome {
-    #[cfg_attr(
-        all(test, not(target_os = "macos")),
-        expect(dead_code, reason = "a home is only ever mounted on macOS")
-    )]
     path: PathBuf,
 }
 
@@ -623,10 +622,6 @@ impl PreviewHome {
     }
 
     /// The home's canonical path.
-    #[cfg_attr(
-        all(test, not(target_os = "macos")),
-        expect(dead_code, reason = "a home is only ever mounted on macOS")
-    )]
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }

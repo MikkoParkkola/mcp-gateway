@@ -17,6 +17,7 @@
 //! - `file:/path/to/file.json:field` - JSON file with dot-path field extraction
 //! - `{env.VAR}` - Template format for environment variables
 
+mod address;
 mod cli;
 mod cli_argv;
 mod cli_run;
@@ -24,9 +25,11 @@ mod client;
 mod construct;
 mod credential_form;
 mod credentials;
+mod form;
 // The one credential-reference parser, for `cap import --auth-key`.
 pub(crate) use credential_form::credential_form;
 pub mod graphql;
+mod json_text;
 pub mod jsonrpc;
 mod mcp;
 mod params;
@@ -34,12 +37,12 @@ mod process;
 mod readiness;
 mod request;
 pub mod rest;
-mod save_file;
+pub(crate) mod save_file;
 pub(crate) use cli_argv::check_cli_templates;
 pub(crate) use cli_run::ProcessNote;
 pub(crate) use readiness::SeenLogins;
-// The Linux command preview resolves its program the way the executor does.
-#[cfg(target_os = "linux")]
+// The command preview resolves its program the way the executor does.
+#[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "webui"))]
 pub(crate) use cli_run::resolve_command;
 pub use save_file::SaveFileSpec;
 mod xml;
@@ -488,7 +491,7 @@ impl CapabilityExecutor {
         let body_nulls = params::admitted_nulls(&capability.schema.input, params);
         let merged = config.merge_with_static_params(params);
         let effective_params =
-            params::with_path_defaults(config, &capability.schema.input, merged.as_ref());
+            params::with_url_defaults(config, &capability.schema.input, merged.as_ref());
         let params = effective_params.as_ref();
 
         let url = self.build_url(config, params)?;
@@ -497,7 +500,7 @@ impl CapabilityExecutor {
             .inspect_err(|e| record_refusal(e, RefusalTest::Cleartext(&url)))?;
         validate_capability_url_for_context(&url, context)
             .inspect_err(|e| record_refusal(e, RefusalTest::Destination))?;
-        tracing::debug!(url = %url, method = %config.method, "Executing REST request");
+        tracing::debug!(method = %config.method, "Executing REST request");
 
         let method = config.method.parse::<Method>().map_err(|e| {
             Error::Config(format!("Invalid HTTP method '{}': {}", config.method, e))
@@ -581,6 +584,7 @@ impl CapabilityExecutor {
             idempotent,
             &self.health,
             if paced { 1 } else { MAX_SEND_ATTEMPTS },
+            save_file::answer_limit(config.save_file.as_ref()),
         )
         .await?;
         // The paced client follows no redirect: its 3xx is the call's answer.
@@ -628,6 +632,10 @@ fn paced_redirect_error(request_url: &str, response: &reqwest::Response) -> Erro
         response.status().as_u16(),
     ))
 }
+
+#[cfg(tp4)]
+#[cfg(test)]
+mod answer_cap_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]

@@ -703,6 +703,7 @@ mod cancel_guard;
 mod client;
 #[cfg(any(test, feature = "webui"))]
 pub(crate) use budget::is_budget_refusal;
+pub(crate) use budget::{ByteBudget, FILE_LIMIT, ReadFailure, read_within};
 /// The guarded client, for the A2A transport (MIK-8063): the same redirect
 /// policy and pinned resolution as every HTTP backend.
 #[cfg(feature = "a2a")]
@@ -743,6 +744,10 @@ mod sse_decoder_tests;
 
 #[cfg(test)]
 pub(crate) mod start_hook;
+
+#[cfg(tp2)]
+#[cfg(test)]
+mod key_exchange_tests;
 
 #[cfg(tp2)]
 #[cfg(test)]

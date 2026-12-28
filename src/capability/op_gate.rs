@@ -19,6 +19,8 @@ use std::time::Duration;
 pub(crate) enum Step {
     /// Immediately before the operation takes the operation lock.
     Acquire,
+    /// Immediately before the operation waits for the lock refresh guard.
+    Refresh,
     /// Before the directory is read.
     Load,
     /// Inside the catalogue write lock, before the lock state is committed:

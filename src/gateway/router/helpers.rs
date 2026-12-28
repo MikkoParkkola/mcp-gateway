@@ -5,6 +5,7 @@
 use crate::error::rpc_codes::{INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, PARSE_ERROR};
 use crate::gateway::health_metrics::{Origin, RpcError};
 use crate::gateway::meta_mcp::invoke::egress::Egressed;
+use crate::gateway::proxy::{SamplingError, client_answer};
 use axum::{
     Json,
     http::{HeaderValue, StatusCode},
@@ -409,6 +410,24 @@ pub(super) fn parse_elicitation_params(
             StatusCode::BAD_REQUEST,
         )
     })
+}
+
+/// Answer request `id` with what the prompted client said: its `result`, or
+/// its `error` as an error.
+pub(super) fn answer_from_client(
+    id: RequestId,
+    reply: Result<Value, SamplingError>,
+) -> JsonRpcResponse {
+    match reply {
+        Ok(reply) => match client_answer(&reply) {
+            Ok(result) => JsonRpcResponse::success(id, result.clone()),
+            Err(error) => JsonRpcResponse {
+                error: Some(error),
+                ..JsonRpcResponse::internal_error(Some(id))
+            },
+        },
+        Err(e) => JsonRpcResponse::error(Some(id), -32002, e.to_string()),
+    }
 }
 
 /// Extract a `RequestId` from a JSON value.
