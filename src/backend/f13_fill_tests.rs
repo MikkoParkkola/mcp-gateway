@@ -48,6 +48,8 @@ struct Lister {
     pages: Mutex<Vec<(Vec<Value>, Option<&'static str>)>>,
     endless: AtomicBool,
     sleep_per_page: Mutex<Duration>,
+    /// Bytes of filler beside the list on every page.
+    pad: AtomicUsize,
     fail_resources: AtomicBool,
     headers: Mutex<Vec<Vec<(String, String)>>>,
     started: Notify,
@@ -70,6 +72,7 @@ impl Lister {
             pages: Mutex::new(vec![(vec![edit_tool()], None)]),
             endless: AtomicBool::new(false),
             sleep_per_page: Mutex::new(Duration::ZERO),
+            pad: AtomicUsize::new(0),
             fail_resources: AtomicBool::new(false),
             headers: Mutex::new(Vec::new()),
             started: Notify::new(),
@@ -98,6 +101,10 @@ impl Lister {
         let mut result = json!({ "tools": items });
         if let Some(next) = next {
             result["nextCursor"] = json!(next);
+        }
+        let pad = self.pad.load(Ordering::SeqCst);
+        if pad > 0 {
+            result["x-pad"] = json!("x".repeat(pad));
         }
         result
     }

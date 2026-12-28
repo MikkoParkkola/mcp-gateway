@@ -221,7 +221,7 @@ const ADMIN_READERS: &[(&str, &str, usize, &str)] = &[
     (
         "CallerStanding::Admin",
         "src/gateway/meta_mcp/list_paging_e2e.rs",
-        3,
+        4,
         "a cfg(test) module the file-name filter does not see",
     ),
     (

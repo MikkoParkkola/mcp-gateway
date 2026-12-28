@@ -510,12 +510,13 @@ What changes for callers:
   Probes should read `/livez` and `/readyz` (§10) or `status`.
 - **A refused playbook step reads `step not permitted for this caller`** in `step_errors`, instead
   of a refusal naming the target.
-- **The direct route `POST /mcp/{name}` `tools/list`** now follows the upstream `nextCursor` for up
-  to 32 pages, drops entries it cannot parse, keeps only tools that route's `tools/call` admits,
+- **The direct route `POST /mcp/{name}` `tools/list`** now follows the upstream `nextCursor` to the
+  end of the list, drops entries it cannot parse, keeps only tools that route's `tools/call` admits,
   and answers `{ "tools": [...] }` with no `nextCursor` and no other upstream key. An inbound
-  `cursor` is ignored. A catalogue longer than 32 pages is refused with JSON-RPC `-32005`
-  (`data.reason = "direct_list_page_cap"`) and counted in
-  `mcp_direct_tools_list_page_cap_exceeded_total{backend}`, never truncated.
+  `cursor` is ignored. A catalogue over 64 MiB, one that takes longer than 120 s, or one that
+  repeats a `nextCursor` is refused with JSON-RPC `-32005` (`data.reason` is `size_cap`,
+  `fill_budget` or `cursor_repeat`) and counted in
+  `mcp_direct_tools_list_refused_total{backend,reason}`, never truncated.
 - **The quickstart guide's "Cost tracking" section is split** into "Cost report" and
   "Statistics", so a non-admin keeps the `gateway_cost_report` docs.
 
@@ -1978,8 +1979,8 @@ same way; if that refresh fails, the call is judged against the last list.
   `closed`**, where it used to be forwarded. A backend that serves tools it does not list can no
   longer have those tools called under `closed`; set that backend's `input_schema_enforcement:
   standard` to keep serving them (counted as `input_schema_absent_forward`).
-- **When the gateway cannot read a backend's whole tool list** (the list is longer than the
-  32-page cap, repeats a page cursor, or takes longer than the list time budget), a tool outside
+- **When the gateway cannot read a backend's whole tool list** (the list is larger than the
+  64 MiB cap, repeats a page cursor, or takes longer than the list time budget), a tool outside
   the part read cannot be checked: `closed` refuses it; set that backend's
   `input_schema_enforcement: standard` to forward such calls (counted as
   `input_schema_truncated_forward`). `mcp_backend_list_truncated_total`'s `reason` label says
@@ -2017,7 +2018,7 @@ same way; if that refresh fails, the call is judged against the last list.
   [DEPLOYMENT.md](DEPLOYMENT.md#prometheus-metrics).
 - No new config key.
 
-The 32 pages and the 10 s above are the values of `LIST_MAX_PAGES` and `LIST_FILL_COOLDOWN` at
+The 64 MiB and the 10 s above are the values of `MAX_LIST_MIB` and `LIST_FILL_COOLDOWN` at
 release; a test fails the build if either constant changes without this text.
 
 ## 60. Capability pins read CRLF line endings as LF
@@ -4841,10 +4842,13 @@ These need no action and have no startup notice.
   add the directory to `capabilities.directories`.
 - **Paginated backends show their whole tool catalogue.** The metadata cache now follows
   `nextCursor`, so tools past a backend's first `tools/list` page appear in search, listing
-  and counts. One refresh of a paginated backend costs up to 32 list requests or 120 s. A
+  and counts. One refresh stops asking for pages past 64 MiB of JSON, with 16 KiB added for each
+  page (about 6,500 bytes a tool for 10,000 tools in 100 pages), and after 120 s, so 100 pages
+  must answer in about 1.2 s each on average. A tool call that has to read the list first waits
+  only for the backend's `timeout` (30 s by default), about 0.3 s a page for 100 pages. A
   drain that stops early keeps what was read, reports its tool count as "at least", and
   increments `mcp_backend_list_truncated_total{backend,reason}`, where `reason` is
-  `page_cap` (32 pages), `cursor_repeat` (the backend repeated a `nextCursor`),
+  `size_cap` (64 MiB read), `cursor_repeat` (the backend repeated a `nextCursor`),
   `fill_budget` (120 s spent) or `unreadable_page` (a page had no `tools` array; the
   drain reads on, but the catalogue is never treated as complete).
 - **Capability hot-reload heals a silent file watcher.** Every 60 s (the gateway's own interval, not a setting; MIK-8782) the gateway re-checks the watched trees and reloads on drift; a slow reload and a lost event source now warn instead of hanging silently.
