@@ -193,13 +193,21 @@ impl CapabilityExecutor {
                 .text()
                 .await
                 .map_err(|e| unusable("read XML response", e))?;
+            if text.trim().is_empty() {
+                return Ok(no_content());
+            }
             xml_to_json(&text)
                 .map_err(|e| Error::Protocol(format!("Failed to parse XML response: {e}")))?
         } else {
-            response
-                .json()
+            let bytes = response
+                .bytes()
                 .await
-                .map_err(|e| unusable("parse response", e))?
+                .map_err(|e| unusable("parse response", e))?;
+            if bytes.trim_ascii().is_empty() {
+                return Ok(no_content());
+            }
+            serde_json::from_slice(&bytes)
+                .map_err(|e| Error::Protocol(format!("Failed to parse response: {e}")))?
         };
 
         if let Some(ref path) = config.response_path {
@@ -572,6 +580,12 @@ impl CapabilityExecutor {
 }
 
 // ── Free helpers ─────────────────────────────────────────────────────────────
+
+/// The answer to a call that succeeded without one: many services confirm a
+/// change with the status alone.
+fn no_content() -> Value {
+    serde_json::json!({ "success": true, "message": "The service sent no content." })
+}
 
 /// What one query field carries: a list goes out as the field repeated once
 /// per item, and a null as nothing.
