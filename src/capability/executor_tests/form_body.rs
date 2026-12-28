@@ -8,8 +8,11 @@ use serde_json::{Value, json};
 
 const FORM: &str = "application/x-www-form-urlencoded";
 
-/// The content types and the decoded fields of the request `config` sends.
-fn sent(config: &RestConfig, args: &Value) -> crate::Result<(Vec<String>, Vec<(String, String)>)> {
+/// The content types and the decoded fields of a request.
+type Sent = (Vec<String>, Vec<(String, String)>);
+
+/// What `config` sends for `args`.
+fn sent(config: &RestConfig, args: &Value) -> crate::Result<Sent> {
     let executor = CapabilityExecutor::new();
     // A tool file often names the type as a header too: it must not go twice.
     let request = executor

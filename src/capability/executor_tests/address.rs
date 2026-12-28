@@ -68,8 +68,7 @@ async fn an_account_is_not_resolved_for_an_unfilled_address() {
     let error = CapabilityExecutor::new()
         .prepare_account_context(&capability, CapabilityExecutionContext::default())
         .await
-        .err()
-        .expect("the address is not filled in");
+        .expect_err("the address is not filled in");
     assert!(error.to_string().contains("`base_url`"), "{error}");
 }
 

@@ -488,7 +488,7 @@ fn calendar_free_slots_names_each_calendar_as_an_object() {
     assert_eq!(rendered(&cap, &args).2["items"], json!([{ "id": "x" }]));
 }
 
-/// HeyGen ended its v1 and v2 addresses; v3 reads the key from `x-api-key`.
+/// `HeyGen` ended its v1 and v2 addresses; v3 reads the key from `x-api-key`.
 #[test]
 fn heygen_tools_use_the_v3_addresses_and_the_key_header() {
     let base = "https://api.heygen.com/v3";
