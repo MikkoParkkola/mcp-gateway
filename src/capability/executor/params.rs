@@ -10,9 +10,9 @@ use serde_json::Value;
 use crate::{Error, Result};
 
 use super::client::redact_url;
-use super::form;
 use super::xml::xml_to_json;
 use super::{super::RestConfig, CapabilityExecutor};
+use super::{form, json_text};
 
 fn graphql_error_message(body: &Value) -> Option<String> {
     let errors = body.get("errors").and_then(Value::as_array)?;
@@ -272,7 +272,7 @@ impl CapabilityExecutor {
         // a secret holding `{q}` or a caller value holding `{other}` arrives
         // as written (MIK-7888).
         let unfilled = std::cell::Cell::new(false);
-        let json_text = is_json_text(template);
+        let in_json = json_text::is_json(template);
         let caller = |key: &str| {
             let found = params
                 .as_object()
@@ -287,8 +287,8 @@ impl CapabilityExecutor {
             if found.is_none() && is_parameter_name(key) {
                 unfilled.set(true);
             }
-            if json_text {
-                found.map(|text| escaped_for_json(&text))
+            if in_json {
+                found.map(|text| json_text::escaped(&text))
             } else {
                 found
             }
@@ -642,20 +642,6 @@ fn is_pure_placeholder(s: &str) -> bool {
 fn is_parameter_name(name: &str) -> bool {
     let name = name.trim_start();
     !name.trim_end().is_empty() && !name.starts_with('"')
-}
-
-/// Whether `template` is an object or a list in JSON before anything is filled
-/// in. Every placeholder then sits inside a string, so caller text needs
-/// escaping; `{"n": {count}}` is no JSON yet and takes its value as written.
-fn is_json_text(template: &str) -> bool {
-    template.trim_start().starts_with(['{', '['])
-        && serde_json::from_str::<serde::de::IgnoredAny>(template).is_ok()
-}
-
-/// `text` as it stands between the quotes of a JSON string.
-fn escaped_for_json(text: &str) -> String {
-    let quoted = Value::from(text).to_string();
-    quoted[1..quoted.len() - 1].to_string()
 }
 
 /// Returns `true` when a substituted string is still an unresolved placeholder.

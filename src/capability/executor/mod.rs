@@ -29,6 +29,7 @@ mod form;
 // The one credential-reference parser, for `cap import --auth-key`.
 pub(crate) use credential_form::credential_form;
 pub mod graphql;
+mod json_text;
 pub mod jsonrpc;
 mod mcp;
 mod params;
