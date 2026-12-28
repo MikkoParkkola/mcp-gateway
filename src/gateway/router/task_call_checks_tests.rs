@@ -11,6 +11,9 @@ use super::{Answer, configured, fixture, invocations, meta_raw, submit_task_raw,
 use super::{key_admits_policy_denies, key_denies_policy_admits};
 use crate::config::Config;
 
+/// A check's name in the audit record, and a config under which it denies.
+type Denial = (&'static str, fn(&mut Config));
+
 fn refused(answer: &Value) -> bool {
     answer.get("error").is_some() || answer.pointer("/result/isError") == Some(&json!(true))
 }
@@ -19,7 +22,7 @@ fn refused(answer: &Value) -> bool {
 /// refuses the direct call: no task is made and the backend is not called.
 #[tokio::test(flavor = "current_thread")]
 async fn a_new_task_of_a_denied_tool_is_refused_by_the_direct_calls_check() {
-    let rows: [(&str, fn(&mut Config)); 2] = [
+    let rows: [Denial; 2] = [
         ("tool_policy", key_admits_policy_denies),
         ("client_tool_scope", key_denies_policy_admits),
     ];
