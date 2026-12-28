@@ -94,7 +94,6 @@ CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
     ("scripts/dev/check-registry-packages.py", ("--start", "scripts/dev/testdata/registry-integrity.rs", "--integrity", "scripts/dev/testdata/registry-integrity.integrity.json")): "network: real npm pack in Docker, CI expects exit 1 (served-bytes step)",
     ("scripts/dev/check-registry-packages.py", ("--start", "scripts/dev/testdata/registry-wont-start.rs", "--integrity", "scripts/dev/testdata/registry-wont-start.integrity.json")): "network: starts packages in Docker, CI expects exit 1 (won't-start step)",
     ("scripts/dev/check-tool-services.py", ()): "network: one live call to each keyless service (registry-packages.yml, tool-services job)",
-    ("scripts/dev/check-tool-services.py", ("--self-check",)): "network: looks up a name that does not exist (tool-services job)",
     ("scripts/release/check_known_issues.py", ("--release",)): "release: tag-time form",
     ("scripts/release/check_man_page.py", ("release/mcp-gateway.1", "release/$NAME")): "binary: needs a built release binary (the signing rehearsal)",
     ("scripts/release/check_release_assets.py", ("sbom", "--version", "$version", "--sbom-only", "${{matrix.artifact}}${{matrix.suffix}}")): "binary: needs a built release binary and syft",

@@ -133,7 +133,9 @@ def ask(url, headers, fields, config):
 
 def no_answer(error):
     reason = getattr(error, "reason", error)
-    return ("dead" if isinstance(reason, socket.gaierror) else "unclear"), str(reason)
+    # EAI_AGAIN: the name server did not answer, which says nothing of the name.
+    gone = isinstance(reason, socket.gaierror) and reason.errno != socket.EAI_AGAIN
+    return "dead" if gone else "unclear", str(reason)
 
 
 def self_check():
@@ -149,7 +151,8 @@ def self_check():
         (verdict(200, "one,two", ["six"], {"response_format": "text"}), "changed"),
         (verdict(404, "", [], {}), "dead"),
         (verdict(503, "", [], {}), "unclear"),
-        (no_answer(urllib.error.URLError(socket.gaierror("no such name"))), "dead"),
+        (no_answer(urllib.error.URLError(socket.gaierror(socket.EAI_NONAME, "no such name"))), "dead"),
+        (no_answer(urllib.error.URLError(socket.gaierror(socket.EAI_AGAIN, "try again"))), "unclear"),
         (no_answer(TimeoutError("too slow")), "unclear"),
     ]
     for number, ((result, why), expected) in enumerate(cases):

@@ -100,7 +100,7 @@ impl CapabilityExecutor {
                     let filled = self.substitute_value(template, params, KeptNulls::None)?;
                     form::encode(&filled, template)?
                 }
-                None => form::encode(params, params)?,
+                None => form::encode(params, &Value::Null)?,
             };
             // `headers` replaces: a tool file may name the type there too.
             let content_type = HeaderMap::from_iter([(

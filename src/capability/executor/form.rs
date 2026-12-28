@@ -33,8 +33,12 @@ pub(super) fn encode(body: &Value, template: &Value) -> Result<String> {
     Ok(form.finish())
 }
 
-/// A bracket in a filled-in name would make the service read another field.
+/// A bracket in a filled-in name would make the service read another field, and
+/// an empty name would make it read a list item.
 fn check_filled_name(field: &str, name: &str) -> Result<()> {
+    if name.is_empty() {
+        return Err(refused(field, "a name inside it is empty"));
+    }
     if name.contains(['[', ']']) {
         return Err(refused(field, "a name inside it has a square bracket"));
     }
