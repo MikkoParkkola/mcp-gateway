@@ -92,6 +92,49 @@ fn a4_a_missing_entry_fails_the_load_naming_field_and_entry() {
     }
 }
 
+/// An entry that exists but cannot be read stops the load too, for the admin
+/// token and for a server's value. The message names the field and the entry,
+/// and carries the store's whole reason: that is where a repair is named.
+#[test]
+fn an_unreadable_entry_fails_the_load_naming_field_entry_and_reason() {
+    use super::keychain::KeychainError;
+    const TOOL: &str = "kc-tool-key-0123456789abcdef";
+    let repair = "another version saved it; run `security delete-generic-password -s 'NAME'`";
+    let body = "server:\n  port: 0\nauth:\n  enabled: true\n  bearer_token: keychain:gw.bearer\n\
+                backends:\n  tool:\n    command: \"/bin/true\"\n    enabled: true\n    env:\n      API_KEY: keychain:gw.tool\n";
+    for (entry, field) in [
+        ("gw.bearer", "auth.bearer_token"),
+        ("gw.tool", "backends.tool.env.API_KEY"),
+    ] {
+        for (failure, reason) in [
+            (KeychainError::Unavailable(repair.to_owned()), repair),
+            (KeychainError::Locked, "locked"),
+            (KeychainError::Timeout, "timed out"),
+        ] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("gateway.yaml");
+            crate::gateway::test_helpers::write_owner_only(&path, body).expect("write config");
+            let fake = fake();
+            fake.insert("gw.tool", TOOL.as_bytes());
+            // The premise: with every entry readable, this config loads.
+            with_test_keychain(fake.clone(), || Config::load_evaluated(Some(&path)))
+                .expect("loads while every entry is readable");
+            fake.fail(entry, failure);
+            let error = with_test_keychain(fake, || Config::load_evaluated(Some(&path)))
+                .err()
+                .unwrap_or_else(|| panic!("an unreadable {entry} loaded ({reason})"))
+                .to_string();
+            for part in [field, entry, reason] {
+                assert!(error.contains(part), "{part} missing: {error}");
+            }
+            assert!(
+                !error.contains(BEARER) && !error.contains(TOOL),
+                "a value is shown for {entry} ({reason})"
+            );
+        }
+    }
+}
+
 #[test]
 fn a4_the_metrics_token_warns_and_is_absent_when_missing() {
     let fake = fake();
