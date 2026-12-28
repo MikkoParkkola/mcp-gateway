@@ -80,6 +80,12 @@ VERSION_RE = {
 }
 
 
+def read_source(path: Path) -> str:
+    """`path` and the files the entries were split into, `<stem>_*.rs` beside it."""
+    parts = [path, *sorted(path.parent.glob(f"{path.stem}_*{path.suffix}"))]
+    return "\n".join(part.read_text() for part in parts)
+
+
 def parse_entries(source: str) -> list[dict[str, str]]:
     """Every `ServerCatalogEntry { .. }` block; one that yields no name is kept
     with a placeholder so `classify` fails it instead of the check skipping it."""
@@ -113,7 +119,7 @@ def classify(entry: dict[str, str]) -> tuple[str, str, str] | str:
         # The registry writes no client_id for an OAuth entry, so the endpoint
         # must offer dynamic client registration; a header entry must refuse
         # an unauthenticated request rather than serve it.
-        kind = {"OAuth": "http-oauth", "Header": "http-header"}.get(entry.get("auth", ""), "http")
+        kind = {"OAuth": "http-oauth", "OAuthScopes": "http-oauth", "Header": "http-header"}.get(entry.get("auth", ""), "http")
         return (kind, entry["url"], "")
     tokens = entry.get("command", "").split()
     if not tokens:
@@ -193,7 +199,7 @@ def integrity_failures(entries: list[dict[str, str]], records: dict) -> tuple[di
 def fetch(url: str, body: bytes | None = None) -> tuple[int, bytes]:
     """GET `url`, or POST `body` as JSON when one is given."""
     last: Exception | None = None
-    headers = {"User-Agent": "mcp-gateway-registry-check"}
+    headers = {"User-Agent": "registry-package-check"}
     if body is not None:
         headers.update({"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
     # Without a token GitHub answers 60 requests an hour per address, which
@@ -223,7 +229,7 @@ UNAUTHENTICATED_INITIALIZE = json.dumps({
     "params": {
         "protocolVersion": "2025-06-18",
         "capabilities": {},
-        "clientInfo": {"name": "mcp-gateway-registry-check", "version": "1"},
+        "clientInfo": {"name": "registry-package-check", "version": "1"},
     },
 }).encode()
 
@@ -399,6 +405,15 @@ def judge_reply(line: bytes) -> str | None:
 # MIK-8513 CONTENT.2: entries the start check skips although the registry
 # calls them ready, with the reason printed. The product's `Setup` is unchanged.
 START_SKIP = {"playwright": "needs a browser"}
+# Entries that need a login or a file to be useful, but answer `initialize`
+# without one: started anyway, with these variables. No value is a secret.
+START_ENV = {
+    "azure": {"AZURE_MCP_COLLECT_TELEMETRY": "false"},
+    "firebase": {},
+    "kubernetes": {},
+    "microsoft-365": {},
+    "sqlite": {"SQLITE_DATABASE": "/work/start-check.db"},
+}
 
 
 def eligibility(entry: dict[str, str]) -> str | None:
@@ -408,7 +423,9 @@ def eligibility(entry: dict[str, str]) -> str | None:
         return "not an npx or uvx package"
     if entry["name"] in START_SKIP:
         return START_SKIP[entry["name"]]
-    env = [v.strip().strip('"') for v in entry.get("required_env", "").split(",") if v.strip()]
+    if entry["name"] in START_ENV:
+        return None
+    env =[v.strip().strip('"') for v in entry.get("required_env", "").split(",") if v.strip()]
     if env or entry.get("auth", "None") != "None":
         return f"needs credentials: {', '.join(env) or entry.get('auth')}"
     setup = entry.get("setup", "Ready")
@@ -491,10 +508,10 @@ def run_container(argv: list[str], stdin: bytes | None = None, timeout: float | 
         proc.wait()
 
 
-def docker_run(kind: str, volume: str, command: list[str], *, name: str, interactive=False, offline=False) -> list[str]:
-    """A package step: uid 1000, the fixed environment, the entry's volume."""
+def docker_run(kind: str, volume: str, command: list[str], *, name: str, interactive=False, offline=False, env=None) -> list[str]:
+    """A package step: uid 1000, the fixed environment plus `env`, the entry's volume."""
     argv = ["docker", "run", *BASE_FLAGS, "--user", "1000:1000"]
-    for key, value in PACKAGE_ENV.items():
+    for key, value in {**(env or {}), **PACKAGE_ENV}.items():
         argv += ["-e", f"{key}={value}"]
     argv += ["-v", f"{volume}:/work"]
     if interactive:
@@ -568,7 +585,7 @@ def start_one(entry: dict[str, str], plan: tuple[str, str, str], expected) -> tu
         if rc != 0:
             return f"install failed (exit {rc}): {tail_text(err)}", None
         launched.append(names["start"])
-        argv = docker_run(kind, volume, launcher + launch_args(entry), name=names["start"], interactive=True, offline=True)
+        argv = docker_run(kind, volume, launcher + launch_args(entry), name=names["start"], interactive=True, offline=True, env=START_ENV.get(entry["name"]))
         return handshake(argv, CAPS["start"]), None
     except subprocess.TimeoutExpired as e:
         return f"timed out after {e.timeout} s", None
@@ -638,7 +655,7 @@ def parse_args(argv: list[str]) -> tuple[str, Path, Path]:
 
 def main(argv: list[str]) -> int:
     mode, path, integrity = parse_args(argv)
-    source = path.read_text()
+    source = read_source(path)
     entries = parse_entries(source)
     if not entries:
         print(f"FAIL: no registry entries parsed from {path}")

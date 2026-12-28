@@ -55,6 +55,9 @@ pub enum Auth {
     /// A hosted server that logs in through the gateway's backend OAuth flow
     /// (protected-resource metadata, then dynamic client registration).
     OAuth,
+    /// [`Auth::OAuth`] asking for these scopes only, never empty. Without
+    /// them the sign-in asks for everything the server advertises.
+    OAuthScopes(&'static [&'static str]),
     /// [`Auth::OAuth`] with a provider that registers no client by itself: the
     /// user makes one and puts its id and secret in the gateway's environment.
     OAuthClient {
@@ -168,7 +171,27 @@ impl ServerCatalogEntry {
 
 #[path = "server_registry_entries.rs"]
 mod entries;
-use entries::REGISTRY;
+#[path = "server_registry_entries_vendors.rs"]
+mod entries_vendors;
+pub(crate) use entries_vendors::FIXED_ENV;
+
+const ENTRY_COUNT: usize = entries::REGISTRY.len() + entries_vendors::REGISTRY.len();
+
+/// Both entry files as one list, so [`all`] stays a slice.
+static REGISTRY: [ServerCatalogEntry; ENTRY_COUNT] = {
+    let mut all = [entries::REGISTRY[0]; ENTRY_COUNT];
+    let first = entries::REGISTRY.len();
+    let mut i = 0;
+    while i < ENTRY_COUNT {
+        all[i] = if i < first {
+            entries::REGISTRY[i]
+        } else {
+            entries_vendors::REGISTRY[i - first]
+        };
+        i += 1;
+    }
+    all
+};
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
@@ -203,7 +226,7 @@ pub fn search(query: &str) -> Vec<&'static ServerCatalogEntry> {
 /// Return all registry entries in definition order.
 #[must_use]
 pub fn all() -> &'static [ServerCatalogEntry] {
-    REGISTRY
+    &REGISTRY
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

@@ -97,7 +97,8 @@ assert crp.probe("http-oauth", "https://h/mcp", "") is None
 answers["https://as/.well-known/oauth-authorization-server/x"] = (200, json.dumps({"issuer": "https://evil", "registration_endpoint": "https://as/register"}).encode())
 assert "no dynamic client registration" in crp.probe("http-oauth", "https://h/mcp", ""), "issuer mismatch must fail"
 check({"name": "x", "url": "https://h/mcp", "auth": "OAuth"}, ("http-oauth", "https://h/mcp", ""))
-check({"name": "x", "url": "https://h/mcp", "auth": "Header"}, ("http-header", "https://h/mcp", ""))
+check({"name": "x", "url": "https://h/mcp", "auth": "OAuthScopes"}, ("http-oauth", "https://h/mcp", ""))
+check({"name": "x", "url": "https://h/mcp", "auth": "Header"},("http-header", "https://h/mcp", ""))
 assert crp.parse_entries('    ServerCatalogEntry {\n        name: "o",\n        auth: Auth::OAuth,\n    },')[0]["auth"] == "OAuth"
 # npm ranges are not pins; PyPI two-part versions are.
 check({"name": "x", "command": "npx -y pkg@1"}, "not pinned")

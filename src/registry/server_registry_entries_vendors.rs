@@ -1,0 +1,219 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! The second half of the curated entries, split from
+//! `server_registry_entries.rs` to stay under the file-size ceiling. The live
+//! check reads every `server_registry_entries*.rs` file.
+
+use super::{Auth, CatalogTransport, HttpFlavor, Reach, ServerCatalogEntry, Setup};
+
+/// Variables `add` writes with a value, as (server, variable, value), for a
+/// setting the server takes no switch for. The user's `-e` wins.
+pub(crate) const FIXED_ENV: &[(&str, &str, &str)] =
+    &[("azure", "AZURE_MCP_COLLECT_TELEMETRY", "false")];
+
+pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
+    // ── design, tasks and office ────────────────────────────────────────────────────
+    ServerCatalogEntry {
+        name: "canva",
+        description: "Find and read Canva designs, folders and brand templates (Canva-hosted, OAuth, read-only sign-in)",
+        command: "",
+        required_env: &[],
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://mcp.canva.com/mcp",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "design",
+        homepage: "https://www.canva.dev/docs/connect/canva-mcp-server-setup/",
+        auth: Auth::OAuthScopes(&[
+            "profile:read",
+            "design:meta:read",
+            "design:content:read",
+            "folder:read",
+            "brandtemplate:meta:read",
+            "brandtemplate:content:read",
+            "comment:read",
+            "asset:read",
+            "brandkit:read",
+            "help:answers:read",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "miro",
+        description: "Read Miro boards, one team per sign-in (Miro-hosted, OAuth, read-only sign-in)",
+        command: "",
+        required_env: &[],
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://mcp.miro.com/",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "design",
+        homepage: "https://developers.miro.com/docs/miro-mcp",
+        auth: Auth::OAuthScopes(&["boards:read"]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "todoist",
+        description: "Todoist tasks and projects; can change and delete them (Todoist-hosted, OAuth)",
+        command: "",
+        required_env: &[],
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://ai.todoist.net/mcp",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: "https://github.com/todoist/todoist-mcp",
+        auth: Auth::OAuth,
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "microsoft-365",
+        description: "Read Outlook mail and calendar, OneDrive, Excel, OneNote and To Do (community server, read-only; you sign in at Microsoft with the code its login tool shows)",
+        command: "npx -y @softeria/ms-365-mcp-server@0.208.1 --read-only",
+        required_env: &[],
+        optional_env: &[],
+        transport: CatalogTransport::Stdio,
+        category: "productivity",
+        homepage: "https://github.com/Softeria/ms-365-mcp-server",
+        auth: Auth::None,
+        reach: Reach::Bounded,
+        setup: Setup::NeedsService {
+            hint: "a Microsoft account; call its login tool and enter the code it shows",
+        },
+    },
+    // ── websites ────────────────────────────────────────────────────────────────────
+    ServerCatalogEntry {
+        name: "wix",
+        description: "Wix sites and documentation; can change your sites (Wix-hosted, OAuth)",
+        command: "",
+        required_env: &[],
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://mcp.wix.com/mcp",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "websites",
+        homepage: "https://dev.wix.com/docs/sdk/articles/use-the-wix-mcp/about-the-wix-mcp",
+        auth: Auth::OAuth,
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "wordpress-com",
+        description: "WordPress.com and Jetpack sites; can change them, within the access level you pick at sign-in (hosted, OAuth)",
+        command: "",
+        required_env: &[],
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://public-api.wordpress.com/wpcom/v2/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "websites",
+        homepage: "https://developer.wordpress.com/docs/mcp/",
+        auth: Auth::OAuth,
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "netlify",
+        description: "Netlify projects and deploys (Netlify-hosted, OAuth, read-only sign-in)",
+        command: "",
+        required_env: &[],
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://mcp.netlify.com/mcp",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "websites",
+        homepage: "https://docs.netlify.com/build/build-with-ai/netlify-mcp-server/",
+        auth: Auth::OAuthScopes(&["read", "offline_access"]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    // ── databases, cloud and models ─────────────────────────────────────────────────
+    ServerCatalogEntry {
+        name: "sqlite",
+        description: "Query a SQLite database file; can change and delete its data (Google's MCP Toolbox)",
+        command: "npx -y @toolbox-sdk/server@1.21.0 --prebuilt=sqlite --stdio",
+        required_env: &["SQLITE_DATABASE"],
+        optional_env: &[],
+        transport: CatalogTransport::Stdio,
+        category: "database",
+        homepage: "https://github.com/googleapis/mcp-toolbox",
+        auth: Auth::EnvVars,
+        // SQL's own `ATTACH` opens a second file by path.
+        reach: Reach::Arbitrary {
+            reason: "Its SQL tool can also open and change other SQLite files your account can \
+                     reach, not only the one in SQLITE_DATABASE. It is added disabled; set \
+                     `enabled: true` on it if you accept that.",
+        },
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "firebase",
+        description: "Firebase projects, apps and documentation; can change your projects (you sign in with the Firebase CLI: `firebase login`)",
+        command: "npx -y firebase-tools@16.0.1 mcp",
+        required_env: &[],
+        optional_env: &[],
+        transport: CatalogTransport::Stdio,
+        category: "cloud",
+        homepage: "https://firebase.google.com/docs/ai-assistance/mcp-server",
+        auth: Auth::None,
+        reach: Reach::Bounded,
+        setup: Setup::NeedsService {
+            hint: "a Firebase login: run `npx -y firebase-tools@16.0.1 login` once",
+        },
+    },
+    ServerCatalogEntry {
+        name: "azure",
+        description: "Read Azure resources, monitoring and advice (Microsoft, read-only; you sign in with the Azure CLI: `az login`)",
+        command: "npx -y @azure/mcp@3.0.3 server start --read-only",
+        required_env: &[],
+        optional_env: &["AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID"],
+        transport: CatalogTransport::Stdio,
+        category: "cloud",
+        homepage: "https://github.com/microsoft/mcp/tree/main/servers/Azure.Mcp.Server",
+        auth: Auth::None,
+        reach: Reach::Bounded,
+        setup: Setup::NeedsService {
+            hint: "an Azure login: run `az login` once",
+        },
+    },
+    ServerCatalogEntry {
+        name: "kubernetes",
+        description: "Read Kubernetes pods, events, logs and resources, Secrets included if your account may (containers project, read-only; the sign-in is the one in your kubeconfig)",
+        command: "npx -y kubernetes-mcp-server@0.2.0 --read-only --toolsets core",
+        required_env: &[],
+        optional_env: &["KUBECONFIG"],
+        transport: CatalogTransport::Stdio,
+        category: "cloud",
+        homepage: "https://github.com/containers/kubernetes-mcp-server",
+        auth: Auth::None,
+        reach: Reach::Bounded,
+        setup: Setup::NeedsService {
+            hint: "a cluster in ~/.kube/config (KUBECONFIG names another file)",
+        },
+    },
+    ServerCatalogEntry {
+        name: "hugging-face",
+        description: "Search Hugging Face models, datasets, papers and Spaces (hosted, OAuth, read-only sign-in)",
+        command: "",
+        required_env: &[],
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://huggingface.co/mcp",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "ai-tools",
+        homepage: "https://huggingface.co/docs/hub/en/agents-mcp",
+        auth: Auth::OAuthScopes(&["read-mcp", "read-repos"]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+];
