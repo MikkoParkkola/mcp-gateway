@@ -622,7 +622,9 @@ fn forced_in(log: &str) -> (usize, usize) {
 /// detach can unmount the volume and still end 16 with "Resource busy", the
 /// disk left attached for up to about 3 s. Here every plain detach before
 /// it is refused, and so are the first `refused` after it, and the first
-/// `unreadable` listings after it fail; then the real tool. The detaches go
+/// `unreadable` listings after it fail; the next plain detach is answered
+/// with success, the disk still attached. The fake answers it because macOS
+/// can refuse to free the disk for longer than the limit. The detaches go
 /// to `log`, and what the forced one did to `<log>.left`: [`HALF_DONE`].
 fn half_forced(
     base: &std::path::Path,
@@ -640,7 +642,7 @@ fn half_forced(
                  : > \"$after\"; /usr/sbin/diskutil unmount force '{home}' > /dev/null 2>&1\n\
                  echo \"unmounted $?, disk $([ -e \"$last\" ] && echo left)\" > '{log}.left';;\n\
                *) if [ -e \"$after\" ]; then echo x >> \"$after\"\n\
-                 [ $(wc -l < \"$after\") -gt {refused} ] && exec /usr/bin/hdiutil \"$@\"; fi;;\n\
+                 [ $(wc -l < \"$after\") -gt {refused} ] && exit 0; fi;;\n\
                esac\n\
                echo 'hdiutil: detach failed - Resource busy' >&2; exit 16\n\
              fi\n\
@@ -673,25 +675,35 @@ fn a_forced_detach_that_leaves_the_disk_is_finished_by_a_plain_one() {
         let (image, temp) = real_image(&tool, dir, temp);
         let log = temp.path().join("detaches");
         let mut half = half_forced(temp.path(), &path.join("home"), &log, later);
-        // Three refusals with the usual 1 s pause used up at least 3.75 s of
-        // the 5 s and left the real detach about one second (seen on CI).
+        // The refusals and the reads between them must fit inside the 5 s.
         // limit-under-test (absorbed-by: forced): only the gap between tries, inside the 5 s they share
         half.pause = Duration::from_millis(200);
-        let (detached, warnings) =
-            crate::test_log_capture::capture_warnings(|| image.detach(&half));
+        let ours = &image.attached;
+        let (detached, _) =
+            super::super::detach_disk(&half, &image.dir, &ours.image, Some(&ours.volume));
         let left = std::fs::read_to_string(log.with_extension("left")).unwrap_or_default();
         let tries = std::fs::read_to_string(&log).unwrap_or_default();
-        if detached == Detached::Failed && image.detach(&tool) == Detached::Failed {
+        let judged = std::panic::catch_unwind(|| {
+            assert_eq!(left, HALF_DONE, "{later:?}: the case");
+            assert_eq!(detached, Detached::Forced, "{later:?}: {tries}");
+            let (before, forced) = forced_in(&tries);
+            assert_eq!(forced, 1, "forced once only: {tries}");
+            let after = tries.lines().count() - before - 1;
+            let wanted = usize::try_from(later.0).expect("a small count") + 1;
+            assert_eq!(
+                after, wanted,
+                "{later:?}: ends at the accepted one: {tries}"
+            );
+        });
+        // The disk is still attached, whatever the row found: the real tool
+        // frees it, and one it cannot free is kept and named, no failure.
+        if image.detach(&tool) == Detached::Failed {
+            let _ = writeln!(std::io::stderr(), "kept: {}", path.display());
             keep(temp);
         }
-        assert_eq!(left, HALF_DONE, "{later:?}: the case");
-        assert_eq!(detached, Detached::Forced, "{later:?}: {tries}{warnings}");
-        assert_eq!(forced_in(&tries).1, 1, "forced once only: {tries}");
-        assert!(
-            !warnings.contains("may still be attached"),
-            "no warning: {warnings}"
-        );
-        assert!(!path.exists(), "then the folder is removed");
+        if let Err(failed) = judged {
+            std::panic::resume_unwind(failed);
+        }
     }
 }
 
