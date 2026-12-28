@@ -17,6 +17,7 @@
 //! - `file:/path/to/file.json:field` - JSON file with dot-path field extraction
 //! - `{env.VAR}` - Template format for environment variables
 
+mod address;
 mod cli;
 mod cli_argv;
 mod cli_run;

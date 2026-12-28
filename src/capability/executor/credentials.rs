@@ -101,6 +101,9 @@ impl CapabilityExecutor {
         capability: &super::super::CapabilityDefinition,
         mut context: CapabilityExecutionContext,
     ) -> Result<CapabilityExecutionContext> {
+        // Every call passes here before it reads a credential of any kind.
+        super::address::require_filled_in(capability)
+            .inspect_err(|_| crate::gateway::delivery_facts::refused_while_vouched())?;
         let auth = &capability.auth;
         // MIK-8407: the account the meta route resolved and recorded is the
         // one this execution runs under, none and shared included: a
