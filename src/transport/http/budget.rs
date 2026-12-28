@@ -390,6 +390,10 @@ mod tests {
             count.fetch_add(CHUNK, Ordering::Relaxed);
             Ok::<_, std::convert::Infallible>(Bytes::from_static(&[b' '; CHUNK]))
         });
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "test code: an answer without a length that counts what is read; it is never sent"
+        )]
         let body = reqwest::Body::wrap_stream(chunks);
         let answer = reqwest::Response::from(axum::http::Response::new(body));
         assert_eq!(answer.content_length(), None, "premise: no length");

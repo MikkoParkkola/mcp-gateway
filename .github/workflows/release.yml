@@ -245,6 +245,9 @@ jobs:
       # The test step runs tests/completion_shells.rs in required mode (CI is set), as ci.yml's int-a shard does.
       - name: Install fish (completion rows)
         uses: ./.github/actions/completion-shells
+      # As in ci.yml: the read-only mount row (src/config_persistence_lock_read_only_tests.rs) and tests/preview_*.rs.
+      - name: Allow unprivileged user namespaces (preview sandbox tests)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       # The skip names the job that runs the test in full, and its ticket:
       #   a_real_sdk_job_outlives_...: job `task-sdk-recovery`, MIK-7534.
@@ -690,7 +693,7 @@ jobs:
 
           cat > homebrew-tap/Formula/mcp-gateway.rb <<EOF
           class McpGateway < Formula
-            desc "MCP gateway: unlimited MCP servers, tools and APIs at a fixed context cost"
+            desc "Unlimited MCP servers, tools and APIs at a fixed context cost"
             homepage "https://github.com/MikkoParkkola/mcp-gateway"
             # Required because the artifact basename ends in the architecture (arm64/x86_64),
             # which a clean Homebrew install can otherwise mis-detect as the version.
@@ -750,7 +753,7 @@ jobs:
             end
 
             test do
-              assert_match version.to_s, shell_output("#{bin/"mcp-gateway"} --version")
+              assert_match version.to_s, shell_output("#{bin}/mcp-gateway --version")
             end
           end
           EOF

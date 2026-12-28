@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use mcp_gateway::mtls::cert_manager::CertUse;
 use mcp_gateway::mtls::{CaParams, CertGenerator, GeneratedCert, LeafCertParams, MtlsConfig};
 
 use super::dashboard_link::{LinkTls, dashboard_link_base};
@@ -38,6 +39,11 @@ fn ca(cn: &str) -> GeneratedCert {
 fn leaf(ca: &GeneratedCert, cn: &str, san_dns: &[&str]) -> GeneratedCert {
     CertGenerator::issue_leaf(
         &LeafCertParams {
+            cert_use: if cn == "gateway" {
+                CertUse::Server
+            } else {
+                CertUse::Client
+            },
             cn,
             ou: None,
             san_dns: san_dns.iter().map(ToString::to_string).collect(),

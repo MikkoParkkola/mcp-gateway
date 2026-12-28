@@ -51,12 +51,10 @@ fn over(route: impl Fn() -> reqwest::ClientBuilder) -> CapabilityClient {
     let redirects = Arc::new(AtomicU64::new(0));
     let http = configured(route(), Arc::clone(&redirects));
     let paced = settings(route())
-        // A paced call is exactly one request: no hop, which
-        // would be a second request the pacer never admitted, and no
-        // protocol-level resend.
-        // invariant: the normal client above built from the same route and settings.
+        // The pacer admits single requests, so redirects are off. What the
+        // shared builder repeats is a TLS attempt that carried none.
+        // invariant: `http` was built from this route and these settings.
         .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
         .build()
         .expect("Failed to create HTTP client");
     CapabilityClient {

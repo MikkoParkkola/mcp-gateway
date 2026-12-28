@@ -51,6 +51,9 @@ jobs:
       # required mode here as in ci.yml's int-a shard, so this is that shard's step.
       - name: Install fish (completion rows)
         uses: ./.github/actions/completion-shells
+      # As in ci.yml: the read-only mount row (src/config_persistence_lock_read_only_tests.rs) and tests/preview_*.rs.
+      - name: Allow unprivileged user namespaces (preview sandbox tests)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # No build cache: the release calls this, and a restored cache is input
       # nobody reviewed at the tag.
       - name: Run the tests from the packaged crate

@@ -19,6 +19,9 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ClientConfig, RootCertStore};
 use rustls_platform_verifier::Verifier;
 
+use crate::leaked_authorities;
+use crate::strict_first::{self, Hosts};
+
 /// Whom a client trusts to vouch for a server.
 pub(crate) enum Roots {
     /// The operating system's roots.
@@ -73,23 +76,53 @@ impl OutgoingTls {
 /// # Errors
 /// A root or the client identity is unusable, or the system offers no roots.
 pub(crate) fn client_builder(tls: OutgoingTls) -> Result<reqwest::ClientBuilder, rustls::Error> {
+    client_builder_with(tls, Hosts::shared())
+}
+
+/// [`client_builder`] over a given table of old servers.
+pub(crate) fn client_builder_with(
+    tls: OutgoingTls,
+    hosts: &Arc<Hosts>,
+) -> Result<reqwest::ClientBuilder, rustls::Error> {
+    let config = client_config(tls, hosts)?;
+    Ok(reqwest::Client::builder()
+        .http1_only()
+        .connector_layer(strict_first::Watch(Arc::clone(hosts)))
+        .retry(strict_first::repeat())
+        .tls_backend_preconfigured(config))
+}
+
+/// The finished configuration [`client_builder_with`] hands to reqwest, on its
+/// own so that a test can ask it about a server at a fixed time.
+fn client_config(tls: OutgoingTls, hosts: &Arc<Hosts>) -> Result<ClientConfig, rustls::Error> {
     // The provider reqwest itself would pick: the process's, if one is set.
-    let provider = CryptoProvider::get_default().map_or_else(
-        || Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
-        Arc::clone,
-    );
+    let provider = CryptoProvider::get_default()
+        .map_or_else(rustls::crypto::aws_lc_rs::default_provider, |provider| {
+            (**provider).clone()
+        });
+    let provider = Arc::new(CryptoProvider {
+        kx_groups: strict_first::kx_groups(),
+        ..provider
+    });
     let config = ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()?;
+    let asking_the_system = |extra: Vec<CertificateDer<'static>>| {
+        let system = if extra.is_empty() {
+            Verifier::new(Arc::clone(&provider))?
+        } else {
+            Verifier::new_with_extra_roots(extra.clone(), Arc::clone(&provider))?
+        };
+        let guarded = leaked_authorities::guard(Arc::new(system), extra, &provider);
+        Ok::<_, rustls::Error>(guarded)
+    };
     let config = match tls.roots {
         Roots::Only(roots) => config.with_root_certificates(roots),
-        Roots::SystemPlus(extra) if !extra.is_empty() => config
+        Roots::SystemPlus(extra) => config
             .dangerous()
-            .with_custom_certificate_verifier(Arc::new(Verifier::new_with_extra_roots(
-                extra, provider,
-            )?)),
-        Roots::System | Roots::SystemPlus(_) => config
+            .with_custom_certificate_verifier(asking_the_system(extra)?),
+        Roots::System => config
             .dangerous()
-            .with_custom_certificate_verifier(Arc::new(Verifier::new(provider)?)),
+            .with_custom_certificate_verifier(asking_the_system(Vec::new())?),
     };
     let mut config = match tls.client_identity {
         Some(identity) => config.with_client_auth_cert(identity.chain, identity.key)?,
@@ -97,9 +130,8 @@ pub(crate) fn client_builder(tls: OutgoingTls) -> Result<reqwest::ClientBuilder,
     };
     // HTTP/1.1 only, also if reqwest's HTTP/2 feature is ever switched on.
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(reqwest::Client::builder()
-        .http1_only()
-        .tls_backend_preconfigured(config))
+    strict_first::configure(&mut config, hosts);
+    Ok(config)
 }
 
 /// `builder` made unbuildable, as on a machine without usable TLS.
@@ -112,3 +144,8 @@ pub(crate) fn broken(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder 
 #[cfg(test)]
 #[path = "outgoing_tls_tests.rs"]
 mod tests;
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "outgoing_tls_leaked_tests.rs"]
+mod leaked_tests;

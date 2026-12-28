@@ -137,9 +137,9 @@ async fn fp4_a_task_retry_of_a_sync_call_is_refused() {
     assert!(first.get("error").is_none(), "{first}");
     let as_task = keyed_meta(&fx, "gateway_invoke", invoke(), caps, json!({"task": {}})).await;
     assert!(as_task.get("result").is_none(), "admitted again: {as_task}");
-    assert!(
-        as_task.get("error").is_some(),
-        "refused as another call: {as_task}"
+    assert_eq!(
+        as_task["error"]["code"], 409,
+        "refused as another call, with the synchronous path's code: {as_task}"
     );
     assert_eq!(dispatched(&fx), 1);
 }
