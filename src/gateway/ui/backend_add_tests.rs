@@ -351,12 +351,12 @@ fn only_four_servers_can_show_tools_before_their_sign_in() {
     let needs_no_account = ["redis", "semgrep"];
     let mut on = Vec::new();
     for entry in server_registry::all() {
-        let unset: String = entry
+        let unset: Vec<String> = entry
             .required_env
             .iter()
-            .map(|var| format!("{var}=\n"))
+            .map(|var| format!("{var}="))
             .collect();
-        let (_dir, mut config) = config_with_env_file(&unset);
+        let (_dir, mut config) = config_with_env_file(&unset.join("\n"));
         add_backend(&mut config, entry.name, registry(entry.name, &[])).unwrap();
         let written = &config.backends[entry.name];
         if written.enabled
