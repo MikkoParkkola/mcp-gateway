@@ -130,7 +130,7 @@ struct RemovedTool {
 /// other set of names, or when one of them ships again.
 fn add_removed_tools(pool: &mut Vec<(String, String)>) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/mik_3274_ranking_3/removed_tools.json");
+        .join("tests/fixtures/ranking_baseline/removed_tools.json");
     let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     let removed: Vec<RemovedTool> = serde_json::from_str(&raw).expect("parse removed_tools.json");
     let names: Vec<&str> = removed.iter().map(|tool| tool.name.as_str()).collect();

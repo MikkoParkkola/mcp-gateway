@@ -120,7 +120,7 @@ threshold. The floors stand as written and are now reproducible anywhere.
 catalogue, and the corpus still asks for them; because this test measures the
 search and not the shipped list, their published names, descriptions and tags
 stay in the candidate pool as test data
-(`tests/fixtures/mik_3274_ranking_3/removed_tools.json`). The harness accepts
+(`tests/fixtures/ranking_baseline/removed_tools.json`). The harness accepts
 exactly those twelve names and fails if one of them ships again. No query, gold
 label or floor is edited.
 
