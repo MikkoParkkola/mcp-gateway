@@ -154,7 +154,7 @@ pub(crate) struct PooledEntry {
     /// declaration, so the record then carries no effect.
     pub(crate) effect_listed: RwLock<std::collections::HashSet<String>>,
     /// Set when the last drain (MIK 7570 PAGING.1) stopped before the
-    /// catalogue was exhausted (page cap, repeated cursor, or the fill
+    /// catalogue was exhausted (size cap, repeated cursor, or the fill
     /// budget); cleared by the next complete fill. Tools and resources only.
     pub(crate) tools_truncated: AtomicBool,
     pub(crate) resources_truncated: AtomicBool,

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! MIK-8399 S7, S14, S19: a direct `tools/list` drain that is abandoned
-//! (an error frame, a lost transport, the page cap, or cancellation) still
+//! (an error frame, a lost transport, a drain bound, or cancellation) still
 //! revokes resend permission for a write it already read. `t` is seeded
 //! resend-only, so only the resend leg can revoke it.
 
@@ -21,13 +21,25 @@ enum Page {
     ErrorFrame,
     Lost,
     /// Every page from here on: these tools and a next cursor, forever.
-    Endless(Vec<Value>),
+    Endless(Vec<Value>, Endless),
     /// Wait until released.
     Held,
 }
 
+/// What an endless page does, one per bound that has to stop it.
+#[derive(Clone, Copy)]
+enum Endless {
+    /// Carries 16 MiB of filler beside the tools.
+    Large,
+    /// Takes 10 s.
+    Slow,
+    /// Always names cursor `c1`.
+    Stuck,
+}
+
 struct Wire {
     pages: Vec<Page>,
+    requests: std::sync::atomic::AtomicUsize,
     entered: tokio::sync::Notify,
     release: tokio::sync::Notify,
 }
@@ -36,6 +48,8 @@ struct Wire {
 impl crate::transport::Transport for Wire {
     async fn request(&self, method: &str, params: Option<Value>) -> crate::Result<JsonRpcResponse> {
         assert_eq!(method, "tools/list");
+        self.requests
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let n: usize = params
             .as_ref()
             .and_then(|p| p.get("cursor")?.as_str()?.strip_prefix('c')?.parse().ok())
@@ -47,8 +61,18 @@ impl crate::transport::Transport for Wire {
             .cloned()
             .expect("a scripted page");
         let id = RequestId::Number(1);
+        let mut pad = 0;
+        let mut next = n + 1;
         let tools = match page {
-            Page::More(tools) | Page::Endless(tools) => tools,
+            Page::More(tools) => tools,
+            Page::Endless(tools, how) => {
+                match how {
+                    Endless::Large => pad = 16 << 20,
+                    Endless::Slow => tokio::time::sleep(Duration::from_secs(10)).await,
+                    Endless::Stuck => next = 1,
+                }
+                tools
+            }
             Page::ErrorFrame => {
                 return Ok(JsonRpcResponse::error(Some(id), -32603, "upstream failed"));
             }
@@ -61,7 +85,7 @@ impl crate::transport::Transport for Wire {
         };
         Ok(JsonRpcResponse::success(
             id,
-            json!({"tools": tools, "nextCursor": format!("c{}", n + 1)}),
+            json!({"tools": tools, "nextCursor": format!("c{next}"), "x-pad": "x".repeat(pad)}),
         ))
     }
 
@@ -87,6 +111,7 @@ fn write(name: &str) -> Value {
 fn backend(pages: Vec<Page>) -> (Arc<Backend>, Arc<Wire>) {
     let wire = Arc::new(Wire {
         pages,
+        requests: std::sync::atomic::AtomicUsize::new(0),
         entered: tokio::sync::Notify::new(),
         release: tokio::sync::Notify::new(),
     });
@@ -143,13 +168,38 @@ async fn s7b_a_lost_page_after_a_write_revokes_it() {
     assert_revoked_and_nothing_stored(&backend);
 }
 
-/// S7c: the drain reaches the page cap.
-#[tokio::test]
-async fn s7c_a_drain_at_the_page_cap_revokes_what_it_read() {
-    let (backend, _wire) = backend(vec![Page::Endless(vec![write("t")])]);
-    let answer = drain(&backend).await.expect("the cap is an answer");
-    assert!(answer.error.is_some(), "the cap is reported as an error");
+/// S7c: a bound stops an endless list after `requests` pages. The answer is an
+/// error that says which bound, and what was read is revoked.
+async fn assert_stopped(how: Endless, reason: &str, requests: usize) {
+    let (backend, wire) = backend(vec![Page::Endless(vec![write("t")], how)]);
+    let answer = drain(&backend).await.expect("the bound is an answer");
+    assert!(answer.result.is_none(), "a partial list was answered");
+    let error = answer.error.expect("the bound is reported as an error");
+    assert_eq!(error.code, -32005);
+    assert_eq!(error.data, Some(json!({ "reason": reason })));
+    assert_eq!(
+        wire.requests.load(std::sync::atomic::Ordering::SeqCst),
+        requests
+    );
     assert_revoked_and_nothing_stored(&backend);
+}
+
+/// Pages of a little over 16 MiB cross the 64 MiB cap on the 4th.
+#[tokio::test]
+async fn s7c_a_drain_over_the_size_cap_stops_and_revokes_what_it_read() {
+    assert_stopped(Endless::Large, "size_cap", 4).await;
+}
+
+/// 10 s pages spend the 120 s budget on the 12th.
+#[tokio::test(start_paused = true)]
+async fn s7c_a_drain_over_the_time_budget_stops_and_revokes_what_it_read() {
+    assert_stopped(Endless::Slow, "fill_budget", 12).await;
+}
+
+/// The 2nd page names the cursor that led to it.
+#[tokio::test]
+async fn s7c_a_drain_with_a_repeated_cursor_stops_and_revokes_what_it_read() {
+    assert_stopped(Endless::Stuck, "cursor_repeat", 2).await;
 }
 
 /// S14: the drain is dropped while page 2 is on the wire, as

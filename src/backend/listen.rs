@@ -210,7 +210,7 @@ impl Backend {
             .get_resources_for_binding_lent(None, crate::transport::LentCredential::default())
             .await?;
         Ok(ResourceSnapshot {
-            // A read cut by the page cap proves nothing about absence (§7).
+            // A read cut by a list bound proves nothing about absence (§7).
             complete: !self
                 .shared_entry()
                 .resources_truncated
