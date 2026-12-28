@@ -204,6 +204,9 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
         category: "cloud",
         homepage: "https://github.com/microsoft/mcp/tree/main/servers/Azure.Mcp.Server",
         auth: Auth::None,
+        // Bounded on purpose. Two of its read-only tools take any folder, and only
+        // read: speech recognition an audio file (`SttRecognizeCommand.cs`), the
+        // deployment logs `azure.yaml` (`AzdResourceLogService.cs`).
         reach: Reach::Bounded,
         setup: Setup::NeedsService {
             hint: "an Azure login: run `az login` once",
