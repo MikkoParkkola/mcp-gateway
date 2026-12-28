@@ -510,7 +510,7 @@ Remote MCP servers plug in by URL, with no extra code. See [examples/gateway-ful
 
 ## SKILL.md / agentskills.io compatibility
 
-MCP Gateway can ingest [Agent Skills](https://agentskills.io) and Claude Code `SKILL.md` files and expose them as discoverable skills alongside capability YAML. This lets the gateway consume any SKILL.md, whether authored locally, shipped from `agentskills.io`, or pulled from a GitHub release, and surface it through the same meta-tool surface used for capabilities.
+The `skills` commands import [Agent Skills](https://agentskills.io) and Claude Code `SKILL.md` files, from a local path or a URL, into a registry on this machine. You list, search and show them there with the same commands. The gateway does not serve imported skills to connected clients.
 
 ```bash
 # Import a local skill directory (auto-discovers SKILL.md + resources/)
@@ -543,7 +543,7 @@ mcp-gateway skills remove gws-gmail-send
 
 **Security model (read-only)**
 
-Imported skills are stored as data, not executed. Embedded `bash` or `python` blocks are parsed and surfaced to users and agents via `skills show`, but MCP Gateway will never run them automatically. A future release may add opt-in execution gated on per-skill user consent. To run a skill's commands today, copy them from `skills show` and run them in your own shell.
+Imported skills are stored as data, not executed. `skills show` prints embedded `bash` or `python` blocks, but MCP Gateway never runs them. To run a skill's commands, copy them from `skills show` and run them in your own shell.
 
 Registry location: `~/.mcp-gateway/skills.json` (override with `MCP_GATEWAY_SKILLS_REGISTRY` or `--registry`).
 

@@ -269,7 +269,7 @@ src/gateway/router/handlers/sse.rs	open_stream_session	refusal	1	no-record	accou
 src/gateway/router/handlers/sse.rs	open_stream_session	session_capacity_refusal	1	no-record	accounts, SSE, start-up or admin UI: no call delivery
 src/gateway/router/handlers/tasks.rs	frame	refuse_stored_delivery	1	not-delivered	a predicate (is_some)
 src/gateway/router/handlers/tasks.rs	tasks_get_judged	refuse_stored_delivery	1	recorded	tasks/get: StoredAnswer::deliver raises only a policy refusal
-src/gateway/router/hardened_elicitation.rs	direct_refusal	refusal (as value)	1	recorded	the hardened legacy refusal, a 403 the direct recorder classes Denied
+src/gateway/router/hardened_elicitation.rs	direct_refusal	refusal	1	recorded	the hardened legacy refusal, a 403 the direct recorder classes Denied
 src/gateway/router/hardened_elicitation.rs	direct_refusal	request_check_refusal	1	not-a-decision	client-protocol rejection
 src/gateway/router/hardened_elicitation.rs	refuse	refusal	1	no-record	session admission
 src/gateway/router/judged_answer.rs	record_delivery	audit_unavailable_refusal	2	not-a-decision	the audit sink failed

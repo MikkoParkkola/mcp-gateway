@@ -122,6 +122,11 @@ disallowed-methods = [
     { path = "reqwest::ClientBuilder::use_preconfigured_tls", reason = "replaces the shared configuration: use crate::outgoing_tls::client_builder" },
     { path = "reqwest::ClientBuilder::tls_backend_rustls", reason = "replaces the shared configuration: use crate::outgoing_tls::client_builder" },
     { path = "reqwest::ClientBuilder::use_rustls_tls", reason = "replaces the shared configuration: use crate::outgoing_tls::client_builder" },
+    # An old server is reached by repeating the request (src/strict_first.rs), so the repeat rule stays and every
+    # body can be sent again.
+    { path = "reqwest::ClientBuilder::retry", reason = "replaces the repeat an old TLS server needs: src/strict_first.rs" },
+    { path = "reqwest::ClientBuilder::connector_layer", reason = "the shared client's own layer watches each handshake: src/strict_first.rs" },
+    { path = "reqwest::Body::wrap_stream", reason = "a streamed body cannot be sent again: use bytes" },
 ]
 
 # Randomness, as above: rand's thread generator type. getrandom's SysRng cannot be listed: getrandom is not a

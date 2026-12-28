@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
-use axum::http::{Request, StatusCode};
+use axum::http::{HeaderMap, Request, StatusCode};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -73,6 +73,7 @@ async fn gateway(
 struct Reply {
     status: StatusCode,
     session: Option<String>,
+    headers: HeaderMap,
     body: String,
 }
 
@@ -87,6 +88,7 @@ async fn send(state: &Arc<AppState>, request: Request<Body>) -> Reply {
         .get("mcp-session-id")
         .and_then(|value| value.to_str().ok())
         .map(String::from);
+    let headers = response.headers().clone();
     // A served GET is an open stream: only a refusal has a body to read.
     let body = if status.is_success()
         && response
@@ -102,6 +104,7 @@ async fn send(state: &Arc<AppState>, request: Request<Body>) -> Reply {
     Reply {
         status,
         session,
+        headers,
         body,
     }
 }
@@ -160,6 +163,18 @@ fn assert_elicitation_refused(reply: &Reply, what: &str) {
     assert!(
         reply.body.contains("-32600"),
         "{what}: wrong code: {}",
+        reply.body
+    );
+    assert!(reply.session.is_none(), "{what}: a session was minted");
+}
+
+/// The 404 that tells a client its session is over, so it starts a new one.
+fn assert_session_not_found(reply: &Reply, what: &str) {
+    assert_not_elicitation_refused(reply, what);
+    assert_eq!(
+        reply.status,
+        StatusCode::NOT_FOUND,
+        "{what}: {}",
         reply.body
     );
     assert!(reply.session.is_none(), "{what}: a session was minted");
@@ -232,7 +247,7 @@ async fn hardened_refuses_legacy_without_elicitation_get() {
             .unwrap(),
     )
     .await;
-    assert_elicitation_refused(&reply, "GET naming no live session");
+    assert_session_not_found(&reply, "GET naming no live session");
     assert_eq!(
         state.multiplexer.session_count(),
         before,
@@ -271,7 +286,7 @@ async fn hardened_legacy_request_without_session_refused() {
         legacy_post("/mcp", &tools_list(), Some("gw-not-a-live-session")),
     )
     .await;
-    assert_elicitation_refused(&reply, "tools/list naming no live session");
+    assert_session_not_found(&reply, "tools/list naming no live session");
     assert_eq!(
         state.multiplexer.session_count(),
         before,
@@ -296,8 +311,9 @@ async fn hardened_legacy_request_without_session_refused() {
 }
 
 /// Row 9, session half, under hardened: only its owner resumes a session.
-/// Another caller naming its id is answered as if no session existed, on POST
-/// and on GET, and nothing is minted; the owner still resumes it.
+/// Another caller naming its id gets the answer an unknown id gets, word for
+/// word and header for header, on POST, GET and DELETE, and nothing is minted
+/// or ended; the owner still resumes it.
 #[tokio::test]
 async fn hardened_resume_refuses_another_owner() {
     let (state, _store) = gateway(SecurityPosture::Hardened).await;
@@ -311,21 +327,33 @@ async fn hardened_resume_refuses_another_owner() {
     let before = state.multiplexer.session_count();
     let as_other = format!("Bearer {OTHER}");
 
-    let mut post = legacy_post("/mcp", &tools_list(), Some(&session));
-    post.headers_mut()
-        .insert("authorization", as_other.parse().unwrap());
-    let reply = send(&state, post).await;
-    assert_elicitation_refused(&reply, "another owner's POST into the session");
-    let get = Request::builder()
-        .method("GET")
-        .uri("/mcp")
-        .header("accept", "text/event-stream")
-        .header("authorization", as_other.as_str())
-        .header("mcp-session-id", session.as_str())
-        .body(Body::empty())
-        .unwrap();
-    let reply = send(&state, get).await;
-    assert_elicitation_refused(&reply, "another owner's GET of the session");
+    let mut answers = Vec::new();
+    for id in [session.as_str(), "gw-not-a-live-session"] {
+        let mut post = legacy_post("/mcp", &tools_list(), Some(id));
+        post.headers_mut()
+            .insert("authorization", as_other.parse().unwrap());
+        let post = send(&state, post).await;
+        assert_session_not_found(&post, "another caller's POST");
+        let bodyless = |method: &str| {
+            Request::builder()
+                .method(method)
+                .uri("/mcp")
+                .header("accept", "text/event-stream")
+                .header("authorization", as_other.as_str())
+                .header("mcp-session-id", id)
+                .body(Body::empty())
+                .unwrap()
+        };
+        let get = send(&state, bodyless("GET")).await;
+        assert_session_not_found(&get, "another caller's GET");
+        let delete = send(&state, bodyless("DELETE")).await;
+        assert_session_not_found(&delete, "another caller's DELETE");
+        answers.push([post, get, delete].map(|reply| (reply.headers, reply.body)));
+    }
+    assert_eq!(
+        answers[0], answers[1],
+        "a foreign id reads as an unknown one"
+    );
     assert_eq!(
         state.multiplexer.session_count(),
         before,

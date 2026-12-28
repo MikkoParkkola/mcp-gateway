@@ -324,7 +324,7 @@ impl ClientCfg {
 
 /// The client, or `None` when the route is `Skip` or the builder fails.
 /// Never reads proxies itself (`no_proxy()`), never follows a redirect,
-/// never retries, never consults the platform verifier.
+/// never sends a request twice, never consults the platform verifier.
 pub(super) fn client(cfg: &ClientCfg) -> Option<reqwest::Client> {
     let route = route(&cfg.proxy);
     if matches!(route, Route::Skip) {
@@ -338,12 +338,12 @@ pub(super) fn client(cfg: &ClientCfg) -> Option<reqwest::Client> {
 
     // `no_proxy()` stops the builder reading proxy variables itself, so
     // the route chosen from the snapshot above is the only proxy decision.
-    // No redirects and no retries: one request, one answer, or silence.
+    // No redirects: one request, one answer, or silence. Only a TLS attempt
+    // that carried no request is repeated.
     let mut builder = client_builder(tls)
         .ok()?
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
         .connect_timeout(cfg.bounds_override.unwrap_or(CONNECT_TIMEOUT))
         .timeout(cfg.bounds_override.unwrap_or(REQUEST_TIMEOUT))
         .user_agent(USER_AGENT);

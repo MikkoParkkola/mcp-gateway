@@ -75,7 +75,7 @@
 //! - `::ffff:0:0/96` — IPv4-mapped (RFC 4291)
 //! - `2001:db8::/32` — documentation (RFC 3849)
 //! - `3fff::/20` — documentation
-//! - `64:ff9b::/96`, `64:ff9b:1::/48` — IPv4/IPv6 translation
+//! - `64:ff9b::/96`, `64:ff9b:1::/48`, `::ffff:0:0:0/96` — IPv4/IPv6 translation
 //! - `100::/64`, `100:0:0:1::/64` — discard-only / dummy
 //! - `2001::/23` — IETF protocol assignments
 //! - `2620:4f:8000::/48` — AS112
