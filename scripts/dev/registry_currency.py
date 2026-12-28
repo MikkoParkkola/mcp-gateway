@@ -43,8 +43,9 @@ def moment(text: str) -> datetime:
 
 
 def key(version: str) -> tuple[int, ...]:
-    """The numbers of a version, to compare by: 1.6 and 1.6.0 are equal."""
-    parts = [int(n) for n in re.match(r"\d+(?:\.\d+)*", version).group().split(".")]
+    """The numbers of a version, to compare by: 1.6 and 1.6.0 are equal. One
+    with a PyPI epoch (`1!1.0`) raises, so that it is reported as unread."""
+    parts = [int(n) for n in re.match(r"\d+(?:\.\d+)*(?![\d.]*!)", version).group().split(".")]
     while parts and parts[-1] == 0:
         parts.pop()
     return tuple(parts)
@@ -106,8 +107,7 @@ def repositories(homepage: str, doc: dict) -> list[str]:
     """Every `owner/name` on GitHub that the homepage or a link in the package
     record names, each once."""
     urls = (doc.get("info") or {}).get("project_urls") or {}
-    source = doc.get("repository") or ""
-    links = " ".join([homepage, source if isinstance(source, str) else source.get("url", ""), *urls.values()])
+    links = json.dumps([homepage, doc.get("homepage"), doc.get("repository"), doc.get("bugs"), urls])
     names: dict[str, str] = {}
     for owner, name in GITHUB_RE.findall(links):
         name = name.removesuffix(".git")

@@ -139,6 +139,11 @@ for version, affected, hit in (
 ):
     assert rc.affects(affected, version) is hit, (version, affected)
 
+# A PyPI epoch (`1!1.0` is newer than 2.0) is not read as a small number.
+epoch = {"info": {"version": "10!1.0"}, "releases": {v: [{"upload_time_iso_8601": "2026-10-01T00:00:00Z"}] for v in ("1.5.6", "10!1.0")}}
+lines, code = run({**current, "https://pypi.org/pypi/awslabs.aws-api-mcp-server/json": epoch})
+assert code == 2 and any(line.startswith("UNREAD aws: releases") for line in lines), lines
+
 # PyPI reads `.`, `-`, `_` and case as one name; npm does not.
 spelled = {**current, "https://api.github.com/repos/awslabs/mcp/security-advisories?state=published&per_page=100": [advisory("GHSA-y", "AWSLabs.aws_api-mcp-server", "< 9", "9")]}
 assert "ADVISORY aws: awslabs.aws-api-mcp-server 1.5.6: GHSA-y (fixed in 9)" in run(spelled)[0]
@@ -176,6 +181,8 @@ links = {"Funding": "https://github.com/sponsors/o", "Source": "https://github.c
 assert rc.repositories("https://x.y", {"info": {"project_urls": links}}) == ["o/r.js"]
 links = {"Documentation": "https://github.com/o/docs", "Issues": "https://github.com/o/r/issues", "Source": "https://github.com/o/r"}
 assert rc.repositories("https://x.y", {"info": {"project_urls": links}}) == ["o/docs", "o/r"]
+record = {"homepage": "https://github.com/o/home#readme", "repository": None, "bugs": {"url": "https://github.com/o/bugs/issues"}}
+assert rc.repositories("https://x.y", record) == ["o/home", "o/bugs"]
 assert rc.repositories("https://github.com/O/r", {"repository": {"url": "https://github.com/o/R"}}) == ["O/r"]
 assert rc.repositories("https://github.com/a/b", {"repository": {"url": "https://github.com/c/d"}}) == ["a/b", "c/d"]
 assert rc.repositories("https://x.y", {}) == []
