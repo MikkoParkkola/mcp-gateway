@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! `body_content_type: application/x-www-form-urlencoded` sends a form.
+//! `body_content_type: application/x-www-form-urlencoded` sends a form, and
+//! the empty answer such a call often gets is a success.
 
 use super::*;
 use serde_json::{Value, json};
@@ -97,6 +98,41 @@ fn a_form_body_refuses_what_a_form_cannot_say() {
         assert!(error.contains("'field"), "{error}");
         assert!(error.contains("form"), "{error}");
     }
+}
+
+/// What the caller gets when the service answers `status` with `body`.
+async fn answered(status: u16, body: &'static str) -> crate::Result<Value> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let status = axum::http::StatusCode::from_u16(status).unwrap();
+    let answer = move || async move { (status, body) };
+    let app = Router::new().route("/", get(answer));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let executor = CapabilityExecutor::new();
+    let response = executor
+        .client
+        .get(format!("http://{addr}/"))
+        .send()
+        .await
+        .unwrap();
+    let config = RestConfig {
+        response_path: Some("data".to_string()),
+        ..Default::default()
+    };
+    executor.handle_response(response, &config).await
+}
+
+/// Many services answer a change with nothing at all. That is a success; an
+/// empty error, or an answer nobody can read, is still a failure.
+#[tokio::test]
+async fn an_empty_successful_answer_is_a_success() {
+    for (status, body) in [(200, ""), (204, ""), (200, " \n")] {
+        let value = answered(status, body).await.expect("a success");
+        assert_eq!(value["success"], true, "{status}: {value}");
+        assert!(value["message"].is_string(), "{status}: {value}");
+    }
+    assert!(answered(500, "").await.is_err());
+    assert!(answered(200, "plainly not json").await.is_err());
 }
 
 fn payment_tool(name: &str) -> RestConfig {
