@@ -150,6 +150,11 @@ fn the_allowlist_is_exactly_the_registry_npx_packages() {
         "mongodb-mcp-server",
         "@supabase/mcp-server-supabase",
         "@hubspot/mcp-server",
+        "@azure/mcp",
+        "@softeria/ms-365-mcp-server",
+        "@toolbox-sdk/server",
+        "firebase-tools",
+        "kubernetes-mcp-server",
     ]
     .into_iter()
     .map(String::from)
