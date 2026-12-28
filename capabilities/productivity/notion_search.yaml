@@ -1,4 +1,4 @@
-sha256: 516a66fe34cd9c2b2e6cb4c399617d5c249190a86d048a659cdb5b64fb8cbbc7
+sha256: 1f7058ebae07d81f8645783979042d2595ca6d41756605ff08cf841f10b2ca5a
 fulcrum: "1.0"
 name: notion_search
 description: Search the titles of Notion pages and databases using the Notion API
@@ -85,6 +85,8 @@ providers:
         Authorization: "Bearer {env.NOTION_API_KEY}"
         Content-Type: "application/json"
         Notion-Version: "2026-12-01"
+      static_params:
+        page_size: 10
       body:
         query: "{query}"
         filter: "{filter}"

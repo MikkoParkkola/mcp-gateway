@@ -489,7 +489,7 @@ impl CapabilityExecutor {
         let body_nulls = params::admitted_nulls(&capability.schema.input, params);
         let merged = config.merge_with_static_params(params);
         let effective_params =
-            params::with_path_defaults(config, &capability.schema.input, merged.as_ref());
+            params::with_url_defaults(config, &capability.schema.input, merged.as_ref());
         let params = effective_params.as_ref();
 
         let url = self.build_url(config, params)?;

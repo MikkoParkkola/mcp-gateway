@@ -189,7 +189,7 @@ fn sentry_get_issue_refuses_a_zero_id() {
 fn rendered(cap: &CapabilityDefinition, args: &Value) -> (String, Vec<(String, String)>, Value) {
     let config = &provider(cap).config;
     let merged = config.merge_with_static_params(args);
-    let params = super::with_path_defaults(config, &cap.schema.input, merged.as_ref());
+    let params = super::with_url_defaults(config, &cap.schema.input, merged.as_ref());
     let executor = CapabilityExecutor::new();
     let url = executor.build_url(config, &params).unwrap();
     let mut query = executor.substitute_params(&config.params, &params).unwrap();
@@ -391,7 +391,11 @@ fn stripe_list_charges_sends_the_creation_range() {
     let (_, query, _) = rendered(&cap, &json!({ "created_gte": 1, "created_lte": 2 }));
     assert_eq!(
         query,
-        pairs(&[("created[gte]", "1"), ("created[lte]", "2")])
+        pairs(&[
+            ("created[gte]", "1"),
+            ("created[lte]", "2"),
+            ("limit", "10")
+        ])
     );
 }
 

@@ -1,4 +1,4 @@
-sha256: 99100759803a31f4729b6ac9cba961647d32353f8d59078766fcd92c23370478
+sha256: ae26e0edbb53e72c9e490f7022b74ca1d62d05f4d6607f89e8cb1d7fd30b9674
 fulcrum: "1.0"
 name: drive_list
 description: List files and folders in Google Drive
@@ -20,9 +20,7 @@ schema:
         description: Token for pagination (from previous response)
       order_by:
         type: string
-        description: Sort order (e.g., "modifiedTime desc", "name", "folder,modifiedTime desc")
-        default: modifiedTime desc
-      fields:
+        description: Sort order (e.g., "modifiedTime desc", "name", "folder,modifiedTime desc").      fields:
         type: string
         description: Fields to include in response (comma-separated)
         default: "nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,webViewLink)"

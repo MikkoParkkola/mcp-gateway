@@ -317,7 +317,7 @@ fn query_with_a_default(method: &str, args: &serde_json::Value) -> Vec<(String, 
         ..Default::default()
     };
     let schema = serde_json::json!({ "properties": { "size": { "default": 10 } } });
-    let params = params::with_path_defaults(&config, &schema, args);
+    let params = params::with_url_defaults(&config, &schema, args);
     CapabilityExecutor::new()
         .substitute_params(&config.params, &params)
         .unwrap()
@@ -342,7 +342,7 @@ fn a_get_query_sends_the_default_of_a_mapped_field() {
     };
     let schema = serde_json::json!({ "properties": { "size": { "default": 10 } } });
     let args = serde_json::json!({});
-    let params = params::with_path_defaults(&config, &schema, &args);
+    let params = params::with_url_defaults(&config, &schema, &args);
     let sent = CapabilityExecutor::new()
         .map_params(&config.param_map, &params)
         .unwrap();
@@ -362,7 +362,7 @@ fn a_call_that_writes_never_sends_a_declared_default() {
             body: Some(serde_json::json!({ "ttl": "{ttl}" })),
             ..Default::default()
         };
-        let params = params::with_path_defaults(&config, &schema, &args);
+        let params = params::with_url_defaults(&config, &schema, &args);
         assert!(params.get("ttl").is_none(), "{method}: {params}");
     }
 }

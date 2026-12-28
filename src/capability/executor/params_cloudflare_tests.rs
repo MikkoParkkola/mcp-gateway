@@ -27,7 +27,7 @@ fn get_waf_rules_without_a_phase_validates_and_uses_the_default_phase() {
     assert!(valid(&cap, &args), "a call without ruleset_phase is valid");
 
     let provider = cap.primary_provider().expect("a primary provider");
-    let effective = super::with_path_defaults(&provider.config, &cap.schema.input, &args);
+    let effective = super::with_url_defaults(&provider.config, &cap.schema.input, &args);
     let url = CapabilityExecutor::new()
         .build_url(&provider.config, effective.as_ref())
         .unwrap();
@@ -39,7 +39,7 @@ fn get_waf_rules_without_a_phase_validates_and_uses_the_default_phase() {
 
     // A phase the caller names still wins.
     let named = json!({ "zone_id": "z1", "ruleset_phase": "http_ratelimit" });
-    let effective = super::with_path_defaults(&provider.config, &cap.schema.input, &named);
+    let effective = super::with_url_defaults(&provider.config, &cap.schema.input, &named);
     let url = CapabilityExecutor::new()
         .build_url(&provider.config, effective.as_ref())
         .unwrap();
@@ -107,10 +107,9 @@ fn update_dns_record_needs_a_field_to_change() {
     }
 }
 
-/// Only a parameter the path names gets its default: a default for a query or
-/// body field stays the upstream's own to apply.
+/// A parameter that neither the path nor the query names gets no default.
 #[test]
-fn only_path_parameters_get_their_schema_default() {
+fn only_named_parameters_get_their_schema_default() {
     let cap = shipped("cloudflare_get_waf_rules");
     let config = &cap.primary_provider().expect("a primary provider").config;
     let schema = json!({
@@ -120,12 +119,12 @@ fn only_path_parameters_get_their_schema_default() {
         }
     });
     let args = json!({ "zone_id": "z" });
-    let effective = super::with_path_defaults(config, &schema, &args);
+    let effective = super::with_url_defaults(config, &schema, &args);
     assert_eq!(effective["ruleset_phase"], "http_request_firewall_custom");
     assert!(effective.get("page").is_none(), "{effective}");
     // A null counts as not given.
     let nulled = json!({ "zone_id": "z", "ruleset_phase": null });
-    let effective = super::with_path_defaults(config, &schema, &nulled);
+    let effective = super::with_url_defaults(config, &schema, &nulled);
     assert_eq!(effective["ruleset_phase"], "http_request_firewall_custom");
 }
 
@@ -257,7 +256,7 @@ fn every_url_template_gets_its_parameter_defaults() {
         let rest: crate::capability::RestConfig =
             serde_json::from_value(config.clone()).expect("a REST config");
         let args = json!({});
-        let effective = super::with_path_defaults(&rest, &schema, &args);
+        let effective = super::with_url_defaults(&rest, &schema, &args);
         assert_eq!(effective["region"], "eu", "{config}");
     }
 }
@@ -277,10 +276,10 @@ fn an_unpicked_selector_path_gets_no_default() {
     }))
     .expect("a REST config");
     let args = json!({});
-    let effective = super::with_path_defaults(&rest, &schema, &args);
+    let effective = super::with_url_defaults(&rest, &schema, &args);
     assert!(effective.get("region").is_none(), "{effective}");
     let args = json!({ "kind": "b" });
-    let effective = super::with_path_defaults(&rest, &schema, &args);
+    let effective = super::with_url_defaults(&rest, &schema, &args);
     assert_eq!(effective["region"], "eu");
 }
 
@@ -300,9 +299,9 @@ fn the_compatibility_path_gives_no_default_to_another_route() {
     }))
     .expect("a REST config");
     let args = json!({ "kind": "b" });
-    let effective = super::with_path_defaults(&rest, &schema, &args);
+    let effective = super::with_url_defaults(&rest, &schema, &args);
     assert!(effective.get("region").is_none(), "{effective}");
     let args = json!({});
-    let effective = super::with_path_defaults(&rest, &schema, &args);
+    let effective = super::with_url_defaults(&rest, &schema, &args);
     assert_eq!(effective["region"], "eu", "the default route still gets it");
 }

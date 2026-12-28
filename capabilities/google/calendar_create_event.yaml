@@ -1,4 +1,4 @@
-sha256: 8038507f8c6b186fbe34e4e28a1b6a420cd04dab2f4cc125e0540eaaf25595f0
+sha256: 5bf02aa135f292c582604f2f4a3760c2edd27342fe69904f512413b3834b8b8b
 fulcrum: "1.0"
 name: calendar_create_event
 description: Create a new event in Google Calendar
@@ -89,8 +89,7 @@ schema:
       send_updates:
         type: string
         enum: [all, externalOnly, none]
-        description: Whether to send notifications about the event
-        default: all
+        description: Whom to notify about the event. Left out, Google decides; use all to be sure the guests get an invitation.
     required: [summary, start, end]
   output:
     type: object

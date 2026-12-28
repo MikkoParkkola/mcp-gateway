@@ -645,13 +645,15 @@ fn detect_xml_format(headers: &reqwest::header::HeaderMap, response_format: &str
 }
 
 /// The call's parameters plus the schema `default` of every parameter the REST
-/// URL names and the caller left out.
+/// URL, or the query of a GET, names and the caller left out.
 ///
 /// A `{placeholder}` left in a URL is always wrong, and a parameter that
 /// has a default can be left out by design (`ruleset_phase` of a Cloudflare
-/// ruleset call). Only URL parameters get this: a default for a query or body
-/// field stays the upstream's own to apply.
-pub(super) fn with_path_defaults<'a>(
+/// ruleset call), so there a null counts as left out. In a GET query the
+/// default is what the tool promises the caller, and a null declines it. A
+/// call that may write gets no default outside its path: it would overwrite
+/// what the service holds for a field the caller never named.
+pub(super) fn with_url_defaults<'a>(
     config: &crate::capability::definition::RestConfig,
     input_schema: &Value,
     params: &'a Value,
@@ -665,9 +667,19 @@ pub(super) fn with_path_defaults<'a>(
         let Some(default) = property.get("default") else {
             continue;
         };
-        let given = params.get(name).is_some_and(|value| !value.is_null());
         let placeholder = format!("{{{name}}}");
-        if given || !templates.iter().any(|t| t.contains(&placeholder)) {
+        let in_path = || templates.iter().any(|t| t.contains(&placeholder));
+        let in_query = || {
+            config.method.eq_ignore_ascii_case("GET")
+                && (config.param_map.contains_key(name)
+                    || config.params.values().any(|t| t.contains(&placeholder)))
+        };
+        let wanted = match params.get(name) {
+            None => in_path() || in_query(),
+            Some(Value::Null) => in_path(),
+            Some(_) => false,
+        };
+        if !wanted {
             continue;
         }
         merged
@@ -723,7 +735,7 @@ pub(super) fn admitted_nulls(input_schema: &Value, caller: &Value) -> Vec<String
 }
 
 /// `params` with each admitted null restored, over a URL default that
-/// [`with_path_defaults`] put in its place.
+/// [`with_url_defaults`] put in its place.
 pub(super) fn with_nulls<'a>(params: &'a Value, names: &[String]) -> std::borrow::Cow<'a, Value> {
     if names.is_empty() {
         return std::borrow::Cow::Borrowed(params);

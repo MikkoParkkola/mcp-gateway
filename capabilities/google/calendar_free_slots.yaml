@@ -1,4 +1,4 @@
-sha256: e697356e778f1e21255d5b702fd13c0bbec3b3895f7c3c5dd338e0ddb08562cd
+sha256: 14bfa5c22874855a976d41b1c7275b31f39a94df30d657e7bb256db3500d559c
 fulcrum: "1.0"
 name: calendar_free_slots
 description: Find free/busy time slots across one or more calendars
@@ -30,11 +30,9 @@ schema:
       group_expansion_max:
         type: integer
         description: Maximum number of calendars for group expansion
-        default: 50
       calendar_expansion_max:
         type: integer
         description: Maximum number of calendars for which free/busy is returned
-        default: 50
     required: [time_min, time_max]
   output:
     type: object
@@ -79,6 +77,9 @@ providers:
         Authorization: "Bearer {access_token}"
         Content-Type: "application/json"
         Accept: "application/json"
+      static_params:
+        time_zone: UTC
+        calendar_ids: [{ id: primary }]
       body:
         timeMin: "{time_min}"
         timeMax: "{time_max}"
