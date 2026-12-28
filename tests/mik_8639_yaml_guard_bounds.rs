@@ -342,6 +342,157 @@ fn many_documents_accepted() {
     );
 }
 
+/// Small texts of many tiny items, each over the memory budget.
+#[test]
+fn texts_made_of_tiny_items_are_refused() {
+    let scalars = format!("[{}]", vec!["a"; 2_000_000].join(","));
+    let mappings = format!("[{}]", vec!["{a: 1}"; 400_000].join(","));
+    let blank = format!("{}a: 1\n", "\n".repeat(15 * 1024 * 1024));
+    for (input, what) in [
+        (scalars, "scalars"),
+        (mappings, "one-entry mappings"),
+        (blank, "blank lines"),
+    ] {
+        let err = refused(&input, what);
+        assert!(err.to_string().contains("640 MiB"), "{what}: {err}");
+    }
+}
+
+const TINY_DOCUMENT: &str = "---\na: 1\n";
+
+/// The budget is one total for the stream: no document resets it. The one
+/// reading is the refusal, and not one document was built for it.
+#[test]
+fn a_stream_of_tiny_documents_is_refused() {
+    let before = yaml::documents_built();
+    let read = yaml::documents(&TINY_DOCUMENT.repeat(3)).count();
+    let built = yaml::documents_built() - before;
+    assert_eq!((read, built), (3, 3), "premise: built documents count");
+
+    let before = yaml::documents_built();
+    let mut readings = yaml::documents(&TINY_DOCUMENT.repeat(400_000)).collect::<Vec<_>>();
+    assert_eq!(yaml::documents_built() - before, 0, "documents built");
+    assert_eq!(readings.len(), 1, "only the refusal");
+    let err = readings.remove(0).expect_err("over the budget");
+    assert!(err.to_string().contains("640 MiB"), "{err}");
+}
+
+/// The guard stops reading documents where the budget ends, about a third of
+/// the way here. A stream read to its end costs the same work per document as
+/// one inside the budget.
+#[test]
+fn the_guard_stops_within_a_stream_of_tiny_documents() {
+    let (passed, inside) = yaml::guard_work(&TINY_DOCUMENT.repeat(100_000));
+    assert!(passed.is_ok(), "premise: inside the budget, {passed:?}");
+    let (refused, over) = yaml::guard_work(&TINY_DOCUMENT.repeat(800_000));
+    assert_eq!(
+        refused.expect_err("over the budget").limit(),
+        Some(&yaml::Limit::Memory)
+    );
+    let to_the_end = 8 * inside;
+    assert!(over < to_the_end / 4 * 3, "{over} of {to_the_end}");
+}
+
+/// ACCEPTED: 1.7 million scalars are just inside the budget.
+#[test]
+fn a_document_just_inside_the_budget_loads() {
+    let input = format!("[{}]", vec!["a"; 1_700_000].join(","));
+    let list = yaml::from_str::<Vec<String>>(&input).expect("inside the budget");
+    assert_eq!(list.len(), 1_700_000);
+}
+
+/// Past the budget the second pass stops: it visits under half the events here.
+#[test]
+fn the_guard_stops_where_the_budget_ends() {
+    let items = 4_000_000;
+    let (passed, work) = yaml::guard_work(&format!("[{}]", vec!["a"; items].join(",")));
+    assert_eq!(
+        passed.expect_err("over the budget").limit(),
+        Some(&yaml::Limit::Memory)
+    );
+    let tokens = 2 * items as u64;
+    assert!(work < tokens + 2_000_000, "work: {work}");
+}
+
+/// This process's peak resident memory, in bytes.
+#[cfg(target_os = "linux")]
+fn peak() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").expect("own status");
+    let line = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))
+        .expect("a peak");
+    let kib = line.trim().trim_end_matches("kB").trim();
+    1024 * kib.parse::<u64>().expect("a number")
+}
+
+/// The costs are upper bounds: one-entry mappings, the costliest shape, just
+/// inside the budget. Each format is measured in a child run of this test,
+/// where nothing else moves the peak.
+#[cfg(target_os = "linux")]
+#[test]
+fn parsing_just_inside_the_budget_stays_under_640_mib() {
+    const FORMAT: &str = "MCP_GATEWAY_TEST_PEAK_OF";
+    if let Ok(format) = std::env::var(FORMAT) {
+        let (item, count) = match format.as_str() {
+            "yaml" => ("{a: 1}", 370_000),
+            _ => (r#"{"a":1}"#, 660_000),
+        };
+        let text = format!("[{}]", vec![item; count].join(","));
+        let before = peak();
+        let value: serde_json::Value = match format.as_str() {
+            "yaml" => yaml::from_str(&text).expect("inside the budget"),
+            _ => yaml::from_json(&text).expect("inside the budget").0,
+        };
+        let grown = peak() - before;
+        assert_eq!(value.as_array().map(Vec::len), Some(count));
+        println!("{format} grew by {grown} bytes");
+        assert!(grown <= 640 * 1024 * 1024, "{format}: {grown} bytes");
+        return;
+    }
+    for format in ["yaml", "json"] {
+        let child = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args([
+                "--exact",
+                "parsing_just_inside_the_budget_stays_under_640_mib",
+                "--nocapture",
+            ])
+            .env(FORMAT, format)
+            .output()
+            .expect("the child run started");
+        let said = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && said.contains(" grew by "),
+            "{format}: {said}{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
+}
+
+/// ACCEPTED: just under 16 MiB, with names and texts of ordinary length.
+#[test]
+fn a_large_ordinary_document_passes_the_guard() {
+    let mut input = String::from("paths:\n");
+    let mut row = 0;
+    while input.len() < MAX_YAML_BYTES - 1024 {
+        let _ = writeln!(input, "  - operationId: list-resources-number-{row}");
+        input.push_str(
+            "    summary: Lists the resources of one account
+    parameters:
+      - {name: page, in: query}
+    description: Returns every resource the signed-in account may read, newest first.
+",
+        );
+        row += 1;
+    }
+    let (passed, work) = yaml::guard_work(&input);
+    assert!(passed.is_ok(), "{passed:?}");
+    assert!(work <= 2 * input.len() as u64, "work: {work}");
+    let read: std::collections::HashMap<String, Vec<serde_json::Value>> =
+        yaml::from_str(&input).expect("an ordinary document loads");
+    assert_eq!(read["paths"].len(), row, "every row");
+}
+
 #[test]
 fn anchor_reuse_after_multibyte_reports_byte_offset() {
     let input = String::from("note: \"ä€😀\"\nx: &a 1\ny: &a 2\n");

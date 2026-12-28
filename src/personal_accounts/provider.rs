@@ -50,7 +50,10 @@ pub(crate) use consent_identity::ConsentIdentity;
 
 pub(crate) use http::GatewayProviderHttp;
 // For `revoke`, the one caller outside this module of the RFC 7009 half.
-pub(in crate::personal_accounts) use grant_flow::{ProviderRevocation, TokenTypeHint};
+pub(in crate::personal_accounts) use grant_flow::{
+    ProviderRevocation, TokenTypeHint, revoke_tokens,
+};
+pub(in crate::personal_accounts) use http::post_form;
 
 #[cfg(tp5)]
 #[cfg(test)]
@@ -309,8 +312,10 @@ impl<H: ProviderHttp, C: Clock, S: SecretSource> PersonalOAuthRefresh<H, C, S> {
             if descriptor.mode != DescriptorMode::PersonalManaged {
                 continue;
             }
+            grant_flow::warn_of_a_silent_google_prompt(account_id, descriptor);
             let (metadata, jwks_uri) = discover(&http, descriptor).await?;
-            if let Some(jwks_uri) = jwks_uri.filter(|_| super::scope::is_google(descriptor)) {
+            if let Some(jwks_uri) = jwks_uri.filter(|_| super::config::is_google_grant(descriptor))
+            {
                 consent_keys.insert(account_id.clone(), jwks_uri);
             }
             pinned.insert(account_id.clone(), metadata);

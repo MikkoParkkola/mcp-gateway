@@ -81,6 +81,14 @@ async fn peer() -> (String, Log) {
                             "error": format!("refused {BAD_BODY_NEEDLE}")});
                         return (StatusCode::OK, body.to_string()).into_response();
                     }
+                    // A subscribe to a `bigbody` URI: a valid answer, one byte
+                    // over the backend's answer limit.
+                    if method == "resources/subscribe" && uri.contains("bigbody") {
+                        let lead = json!({"jsonrpc": "2.0", "id": frame["id"], "result": {}});
+                        let over = 16 * 1024 * 1024 + 1;
+                        return crate::test_big_answer::body(&lead.to_string(), over)
+                            .into_response();
+                    }
                     if method == "resources/subscribe" && uri.contains("echo") {
                         let notice = json!({"jsonrpc": "2.0",
                             "method": "notifications/resources/updated", "params": {"uri": uri}});
@@ -358,6 +366,26 @@ async fn the_watch_filter_compares_the_redacted_uri() {
             "watcher expecting {expects}: {note:?}"
         );
     }
+}
+
+/// A listener request's answer stops at the backend's answer limit.
+#[tokio::test]
+async fn a_listener_answer_over_the_backend_limit_is_refused() {
+    let (url, _log) = peer().await;
+    let (_transport, session) = session(&url, None);
+    let _stream = Arc::clone(&session)
+        .unsolicited(Watched::default())
+        .await
+        .map_err(|_| "refused")
+        .expect("handshake");
+    let refused = Arc::clone(&session)
+        .legacy_interest(LegacyPin::default(), "file:///bigbody", true)
+        .await
+        .expect_err("over the limit");
+    assert!(
+        matches!(refused, crate::Error::ResponseTooLarge { limit } if limit == 16 * 1024 * 1024),
+        "{refused:?}"
+    );
 }
 
 /// G4: a listener answer that fails to parse is named by its

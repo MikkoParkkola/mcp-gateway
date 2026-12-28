@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::protocol::extensions::Extension;
 use crate::protocol::meta::{KEY_CLIENT_CAPABILITIES, KEY_PROTOCOL_VERSION, MODERN_VERSIONS};
+use crate::transport::form_approval::{self, FormApproval::Declared};
 use crate::{Error, Result};
 
 /// Re-assert on a modern peer's request what the revision requires of it.
@@ -137,13 +138,14 @@ pub(crate) fn with_modern_meta(method: &str, params: Option<Value>) -> Result<Op
         KEY_PROTOCOL_VERSION.to_string(),
         Value::String(MODERN_VERSIONS[0].to_string()),
     );
-    // Matches what the legacy handshake already declares for this client
-    // (`"capabilities": {}`), so the two paths cannot disagree about the
-    // gateway's own capabilities.
-    meta.insert(
-        KEY_CLIENT_CAPABILITIES.to_string(),
-        Value::Object(serde_json::Map::new()),
-    );
+    // Empty, as the legacy handshake declares, but for the one capability a
+    // `tools/call` may carry for its caller. Whatever `params` held is replaced.
+    let capabilities = if method == "tools/call" && form_approval::current() == Declared {
+        serde_json::json!({"elicitation": {"form": {}}})
+    } else {
+        serde_json::json!({})
+    };
+    meta.insert(KEY_CLIENT_CAPABILITIES.to_string(), capabilities);
     params.insert("_meta".to_string(), Value::Object(meta));
     Ok(Some(Value::Object(params)))
 }
@@ -166,7 +168,7 @@ pub(super) const TASK_CAPABILITY_METHODS: [&str; 3] = ["tools/call", "tasks/get"
 /// same facts here as on any other modern request, and a second copy of them
 /// would be a second thing to keep in step. This adds exactly one key —
 /// `_meta[clientCapabilities].extensions["io.modelcontextprotocol/tasks"] = {}`
-/// — on top of the empty capabilities that path always writes.
+/// — on top of the capabilities that path writes.
 ///
 /// What it does NOT do is preserve a caller's own `extensions`. The declaration
 /// is the transport's, about what this gateway implements; forwarding whatever
@@ -193,12 +195,8 @@ pub(super) fn with_task_capability_meta(
         Extension::Tasks.id().to_string(),
         Value::Object(serde_json::Map::new()),
     );
-    let mut capabilities = serde_json::Map::new();
-    capabilities.insert("extensions".to_string(), Value::Object(extensions));
-    meta.insert(
-        KEY_CLIENT_CAPABILITIES.to_string(),
-        Value::Object(capabilities),
-    );
+    // Added to what the envelope declares, never in its place.
+    meta[KEY_CLIENT_CAPABILITIES]["extensions"] = Value::Object(extensions);
     Ok(Some(Value::Object(params)))
 }
 
@@ -237,6 +235,27 @@ mod refusal_tests {
         };
         assert!(message.contains("`params` must be an object"), "{message}");
         assert!(message.contains("tools/call"), "{message}");
+    }
+
+    /// The form and the tasks extension are declared side by side, and only a
+    /// `tools/call` sent for a declaring caller carries the form.
+    #[tokio::test]
+    async fn the_form_and_the_tasks_extension_do_not_erase_each_other() {
+        let tasks = serde_json::json!({(Extension::Tasks.id()): {}});
+        let sent = |method: &str| {
+            let sent = with_task_capability_meta(method, None).unwrap().unwrap();
+            sent["_meta"][KEY_CLIENT_CAPABILITIES].clone()
+        };
+        let (call, poll) = form_approval::with_form_approval(Declared, async {
+            (sent("tools/call"), sent("tasks/get"))
+        })
+        .await;
+        assert_eq!(
+            call,
+            serde_json::json!({"elicitation": {"form": {}}, "extensions": tasks})
+        );
+        assert_eq!(poll, serde_json::json!({"extensions": tasks}));
+        assert_eq!(sent("tools/call"), serde_json::json!({"extensions": tasks}));
     }
 
     /// MIK-8195 W1 (`with_modern_meta`, critical d): a caller's non-object

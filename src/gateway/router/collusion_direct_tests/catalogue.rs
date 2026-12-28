@@ -394,3 +394,6 @@ async fn meta_catalogue_relay_refusal_records_refused() {
     let row = rows.last().expect("a delivery record");
     assert_eq!(row["response_effect"], "refused", "{row}");
 }
+
+#[path = "catalogue/withheld.rs"]
+mod withheld;

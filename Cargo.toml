@@ -90,6 +90,7 @@ include = [
     "docs/identity_grants.md",
     "docs/MULTI_USER.md",
     "docs/PRIVACY.md",
+    "docs/REMOTE_BACKENDS.md",
     "docs/release/4.0.0-beta.2-notes.md",
     "docs/release/4.0.0-beta.3-notes.md",
     "docs/release/4.0.0-beta.4-notes.md",
@@ -118,6 +119,7 @@ include = [
     # leave at release preparation, so no exact path can name them (MIK-8185).
     "upgrading.d/*.md",
     "gateway.example.yaml",
+    "scripts/release/check_man_page.py",
     "scripts/release/nfr_upgrade_1_rehearsal.sh",
     "scripts/release/upgrading-startup-grammar.json",
     "server.json",
@@ -396,7 +398,8 @@ runtime-substrate = []
 ## NEVER in a release build: the crate refuses to compile it without
 ## debug_assertions, and release clippy takes its list from
 ## scripts/ci/release_features.py, which leaves it out.
-sandbox-fixtures = []
+## Implies `webui`, because previews exist only there.
+sandbox-fixtures = ["webui"]
 
 [[bin]]
 name = "mcp-gateway"

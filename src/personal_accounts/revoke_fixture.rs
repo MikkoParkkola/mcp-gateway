@@ -133,7 +133,8 @@ impl SecretSource for FixedSecret {
     }
 }
 
-/// Whether the managed descriptor configures a `revocation_endpoint`.
+/// Whether the provider has a revocation endpoint: the metadata names it and
+/// the managed descriptor configures it, or neither does.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RevocationEndpoint {
     Configured,
@@ -212,12 +213,14 @@ enum Flavour {
     Fixture,
     /// [`Self::Fixture`] whose metadata does not announce S256.
     WithoutS256,
-    /// Provider `google`, an `https://` scope, and metadata naming the JWKS
-    /// the fake transport serves for the signing key. `issuer` is what the
-    /// descriptors, the metadata and the ID tokens call the provider.
+    /// An `https://` scope, and metadata naming the JWKS the fake transport
+    /// serves for the signing key. `issuer` is what the descriptors, the
+    /// metadata and the ID tokens call the provider; `label` is the
+    /// descriptors' free-text `provider`.
     Google {
         key: Arc<crate::gateway::oauth::GatewayKeyPair>,
         issuer: &'static str,
+        label: &'static str,
     },
 }
 
@@ -236,6 +239,18 @@ impl Flavour {
             Self::WithoutS256 => "plain",
             Self::Fixture | Self::Google { .. } => "S256",
         }
+    }
+}
+
+fn store_config(base: &std::path::Path) -> StoreConfig {
+    StoreConfig {
+        instance_id: "revoke-fixture".into(),
+        store_dir: base.join("records"),
+        authority_dir: base.join("authority"),
+        current_key_id: "current".into(),
+        keys: BTreeMap::from([("current".into(), vec![7_u8; 32])]),
+        max_entries: 64,
+        max_authority_bytes: 1 << 20,
     }
 }
 
@@ -352,8 +367,8 @@ impl RevokeFixture {
     ) -> Self {
         let shape = |mut descriptor: AccountDescriptor| {
             descriptor.authorize_extra = extra;
-            if let Flavour::Google { issuer, .. } = flavour {
-                descriptor.provider = "google".to_string();
+            if let Flavour::Google { issuer, label, .. } = flavour {
+                descriptor.provider = label.to_string();
                 descriptor.issuer = Some(issuer.to_string());
                 descriptor.client_id = Some(GOOGLE_CLIENT.to_string());
                 descriptor.scopes = Some(vec![GOOGLE_SCOPE.to_string()]);
@@ -363,15 +378,7 @@ impl RevokeFixture {
         let clock = FixtureClock::default();
         let root = tempfile::tempdir().unwrap();
         let base = root.path().canonicalize().unwrap();
-        let config = StoreConfig {
-            instance_id: "revoke-fixture".into(),
-            store_dir: base.join("records"),
-            authority_dir: base.join("authority"),
-            current_key_id: "current".into(),
-            keys: BTreeMap::from([("current".into(), vec![7_u8; 32])]),
-            max_entries: 64,
-            max_authority_bytes: 1 << 20,
-        };
+        let config = store_config(&base);
         let store = PersonalAccountStore::initialize(config.clone()).unwrap();
         for (key, record, how) in seeds {
             seed(&store, key, record, *how);
@@ -407,9 +414,13 @@ impl RevokeFixture {
         };
         let method = flavour.pkce_method();
         let named = flavour.issuer();
+        let advertised = match endpoint {
+            RevocationEndpoint::Configured => format!(r#""revocation_endpoint":"{REVOKE_URL}","#),
+            RevocationEndpoint::Absent => String::new(),
+        };
         let metadata = format!(
             r#"{{"issuer":"{named}","authorization_endpoint":"{ISSUER}/authorize",
-                "token_endpoint":"{ISSUER}/token","revocation_endpoint":"{REVOKE_URL}",
+                "token_endpoint":"{ISSUER}/token",{advertised}
                 "code_challenge_methods_supported":["{method}"]{jwks_field}}}"#
         );
         let descriptors: BTreeMap<String, AccountDescriptor> = account_ids
@@ -486,6 +497,12 @@ impl RevokeFixture {
     /// account to finish.
     pub(crate) fn callback_queued(&self) -> Arc<tokio::sync::Notify> {
         self.custody.callback_queued()
+    }
+
+    /// Close custody as a gateway stop does: refuse new work, let the work
+    /// under way finish, release the store.
+    pub(crate) async fn close(&self) {
+        self.custody.shutdown().await.expect("custody closes");
     }
 
     /// Script the `/revoke` answer for one `token_type_hint`, body included.

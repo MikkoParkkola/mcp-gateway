@@ -163,10 +163,10 @@ backend" and "fails a capability file" first.**
 | 135 | `cisco_scanner` scans skills locally through `skill-scanner`; its `scan_mcp_server` operation and `trawl_extract` are held and refuse to run, because the gateway cannot confine where those tools connect | Use the skill-scanning operation; no action for the held ones, `trawl_extract` refuses with a message naming MIK-7788, and a `scan_mcp_server` call fails input validation with a message naming `scan_skill_file` and MIK-7788. `trawl_extract` lost its `js`, `plan_only` and `no_cache` flags, which the old template never passed |
 | 136 | `gmail_save_attachment` writes only into `capabilities.files.downloads` and no longer takes `output_dir`; `calendar_get_attachment` returns Google's field names (`fileUrl`, `fileId`, `mimeType`, `iconLink`) | Set `capabilities.files.downloads` (and optionally `downloads_quota_bytes`); read `fileUrl`/`fileId` instead of `file_url`/`file_id` |
 | 137 | A stdio backend may send one JSON-RPC message of at most 16 MiB (one newline-terminated line); a longer one fails the call and stops that backend's process. An HTTP backend's response body has the same limit; a longer one fails that call only, with `RESPONSE_TOO_LARGE` and `retry: false`. Before 4.0 there was no limit | Set `backends.<name>.max_frame_bytes` (64 KiB to 1 GiB) on a backend whose responses are legitimately larger |
-| 138 | `mcp_gateway::key_server::oidc::OidcError` gained three variants (`InsecureIssuer`, `InsecureFetch`, `ClientUnavailable`) and is not `#[non_exhaustive]`, so an exhaustive `match` on it no longer compiles | Add the three arms, or end the `match` with a wildcard arm |
+| 138 | `mcp_gateway::key_server::oidc::OidcError` gained six variants (`InsecureIssuer`, `InsecureFetch`, `DiscoveryStatus`, `ClientUnavailable`, `NonceMismatch`, `MergedAssertionSource`) and is not `#[non_exhaustive]`, so an exhaustive `match` on it no longer compiles. The payload of `HttpError` is no longer a `reqwest::Error` | Add the six arms, or end the `match` with a wildcard arm. Read the `reqwest::Error` through `source()` on the `HttpError` payload |
 | 139 | A relay refusal of a catalogue read (`prompts/get`, `resources/read`) on the meta route now answers HTTP 403, as a `tools/call` relay refusal does; before it was HTTP 200 with the error in the body | A client that branches on the HTTP status of a refused catalogue read should treat 403 as a refusal; the JSON-RPC error (`-32002`) is unchanged |
 | 140 | `RuntimeProvenanceReceipt::backend_ok` is now `Option<bool>`, and an event receipt carries none (the JSON has no `backend_ok` field). Before, an event receipt claimed `true`, which nothing had observed | An embedder that reads or builds the field uses `Some(..)`; a verifier reads `subject_kind` first and treats a missing `backend_ok` as not observed. Receipts already stored still read |
-| 141 | A successful `cli` or `mcp` capability result no longer carries a credential the gateway injected into the child (an env value, or the resolved `token_env`): every string value and key is rewritten to `[redacted]` and the document is otherwise intact; with the `firewall` feature the credential scanner runs on it too. Values the caller sent are left in the result, since a tool legitimately returns them (with the `firewall` feature the scanner can still replace one that looks like a credential). Without the `firewall` feature only the literal removal of injected values applies: a credential the child invents or reads from elsewhere is not recognised, in results or in error text. The removal is literal: a credential the child encodes (base64, URL escapes) or splits across separate values is not matched. Numbers are redacted only for an injected value of 4 or more digits: a number that contains it, or that equals it once its leading zeros are dropped (an injected `0042` redacts the number 42 wherever it appears); the sign is ignored, so -42, 42.0 and -42.0 are redacted too, and a redacted key that collides with another is renamed `[redacted]#2`, `#3`, ... | A capability whose tool must return an injected value cannot: read it from the child's own source instead |
+| 141 | A successful `cli` or `mcp` capability result no longer carries a credential the gateway injected into the child (an env value, or the resolved `token_env`): wherever a string value or key contains it, that part is replaced with a marker, usually `[redacted]`, and a number, `true`, `false` or `null` equal to it becomes the marker as a string; with the `firewall` feature the credential scanner runs on it too. Values the caller sent are left in the result, since a tool legitimately returns them (with the `firewall` feature the scanner can still replace one that looks like a credential). Without the `firewall` feature only the literal removal of injected values applies: a credential the child invents or reads from elsewhere is not recognised, in results or in error text. The removal is literal: a credential the child encodes (base64, URL escapes) or splits across separate values is not matched. A JSON number is redacted only when its value equals an injected one, whatever its length: an injected `0042` redacts the number 42 wherever it appears, and an injected `1234` leaves the number 912345 whole; the sign is ignored, so -42, 42.0 and -42.0 are redacted too. A number read as floating point is compared after rounding (item 141 below). A redacted key that collides with another is renamed `[redacted]#2`, `#3`, ..., and its entry is dropped if no safe name is found | A capability whose tool must return an injected value cannot: read it from the child's own source instead |
 | 142 | `mcp_gateway::gateway::destructive_confirmation::ConfirmationOutcome` gained the variant `Undelivered` and is not `#[non_exhaustive]`, so an exhaustive `match` on it no longer compiles. `require_destructive_confirmation` now returns `Undelivered` when no session could carry the question; a timed-out or cancelled question stays `Unsupported` | Add an `Undelivered` arm handled like `Unsupported`, or end the `match` with a wildcard arm |
 | 143 | The `gateway_search_tools` output schema describes each `matches` row as `anyOf` a tool row (`server`, `tool`, `description`, `score`) or an event row (`kind: event`, `name`, `description`, `inputSchema`); it described tool rows only, so a strict client rejected an answer holding an event. `limit` now caps tool and event rows together: an answer could hold `limit` tools plus `limit` events | A client that reads the row schema at `items.properties` reads `items.anyOf[0].properties` for tool rows and `items.anyOf[1]` for event rows; one that sizes for `2 × limit` rows gets at most `limit` |
 | 144 | `ProvidersConfig::process` and `ProvidersConfig::integrity` are no longer public fields: a program built on the crate reads them through `process()` and `integrity()` and cannot set them, so only the loader marks a definition `Integrity::Verified`; `register_capability` replacing a definition drops its cached answers | An embedder that read the fields calls the getters; one that set `integrity` loads the definition through the capability loader instead |
@@ -3428,14 +3428,19 @@ Everything here applies only under `security.posture: hardened`; `standard` is u
   both HTTP routes, session admission on `/mcp`, and backend routing and the task-method and
   retry-field checks on `/mcp/{backend}`. It runs before tool policy and dispatch, so a call
   the policy would refuse gets `-32602` for a malformed nonce instead of the policy refusal, and
-  is counted as an invalid-nonce rejection. Under `standard` with `message_signing` enabled,
-  where only a `gateway_invoke` is signed, its nonce is judged after the invocation policy
-  instead, on `/mcp` and over `serve --stdio` alike: a denied call gets the policy refusal and
-  counts no nonce rejection. Answers
+  is counted as an invalid-nonce rejection. Answers
   given before the nonce is
   admitted are delivered unsigned and leave the nonce unspent: a task-augmented destructive
   call's confirmation challenge or refusal, and on `/mcp/{backend}` a tool-policy or
   undeclared-key refusal. A result that cannot be signed is refused `-32603`.
+
+  Under `standard` with `message_signing` enabled, only a `gateway_invoke` is signed. A call to
+  a tool or backend the caller may not use is refused either way. If its nonce is also
+  malformed, the error depends on the route: `/mcp` answers HTTP 200 with `-32603` "Response
+  signing failed" and counts no nonce rejection, but one in
+  `mcp_message_signing_failures_total`; `serve --stdio` answers `-32602` "Invalid signing
+  nonce" and counts one invalid-nonce rejection. On both routes a malformed tool name or a
+  missing attestation is refused before the nonce is judged, and counts no nonce rejection.
 - **Elicitation.** A legacy (2025-era) client must declare `elicitation` in `initialize`.
   Without it, `initialize` is refused with 403 and `-32600 "client must declare elicitation
   (security.posture=hardened)"` and no session is created. Every other legacy request, and
@@ -3742,8 +3747,9 @@ without it, while `add` printed the key as set. Now `add` writes:
 
 - for a stdio server, `env: { NAME: "${NAME}" }` for each variable it needs (or the value you gave
   with `-e NAME=...`);
-- for a hosted server that logs in with OAuth, `oauth: {}`, so the first use opens the login in a
-  browser; for one that takes a token in a header, the header with a `${VAR}` reference (or the
+- for a hosted server that logs in with OAuth and lets the gateway register itself, `oauth: {}`, so
+  the first use opens the login in a browser; Google's servers need an OAuth client that you create
+  first ([setup](REMOTE_BACKENDS.md#googles-own-servers)); for one that takes a token in a header, the header with a `${VAR}` reference (or the
   value from `-e`);
 - `streamable_http` as the endpoint speaks it, for a registry server; for `--url`, nothing, and the
   gateway detects the transport at connect (item 148).
@@ -3893,7 +3899,9 @@ which still default to `GET`.
 
 These capabilities loaded in 3.x but never ran. Each is now pinned and runs one `gws` subcommand with structured arguments. Their input schemas were rewritten to the parameters the tool accepts, and defaults declared in a schema now fill missing parameters.
 
-**Action:** install `gws`, sign in, and update callers to the new parameter names.
+These capabilities, and the shipped Gmail, Calendar, Drive, Tasks and contacts ones, call Google's REST APIs. From 1 February 2027 Google wants outside AI agents to use its own MCP servers or `gwscli` instead; an organisation's own internal agents are exempt.
+
+**Action:** install `gws`, sign in, and update callers to the new parameter names. Before 1 February 2027, set up [Google's own servers](REMOTE_BACKENDS.md#googles-own-servers).
 
 ## 133. cloudflare_manage is replaced by Cloudflare REST capabilities
 
@@ -3937,13 +3945,30 @@ An HTTP backend's response body is held to the same limit (for a streamed answer
 
 **Action:** a backend whose single responses can exceed 16 MiB (a large base64 payload or export) sets `max_frame_bytes` under `backends.<name>`, for example `max_frame_bytes: 67108864`. The range is 64 KiB to 1 GiB, and it is valid on a backend declared with a `command` or a `url`.
 
-## 138. `OidcError` gained three variants
+## 138. `OidcError` gained six variants
 
-**Startup:** no notice, a library API change rather than a change to running behaviour
+**Startup:** no notice, a library API change
 
-`mcp_gateway::key_server::oidc::OidcError` is a public enum, and it is not `#[non_exhaustive]`. Since 3.5.x it has three new variants, all unit variants with no payload because the refused URL is never echoed (it can carry userinfo, a path or a query): `InsecureIssuer` (a provider issuer that is cleartext and off this machine), `InsecureFetch` (a discovery or JWKS fetch that names such a URL) and `ClientUnavailable` (the HTTP client could not be built at startup). A `match` on `OidcError` that lists every variant and has no wildcard arm no longer compiles. The gateway binary and its configuration are not affected.
+`mcp_gateway::key_server::oidc::OidcError` is a public enum, and it is not `#[non_exhaustive]`. Since 3.5.x it has six new variants:
 
-**Action:** an embedder that matches on `OidcError` adds the three arms, or ends the `match` with `_ =>`. Treat all three as a refusal of the token or the provider, the same as `InsecureJwksUri`.
+- `InsecureIssuer`: a provider issuer that is cleartext and off this machine. The URL is not echoed, since it can carry userinfo, a path or a query.
+- `InsecureFetch`: a discovery or JWKS fetch that names such a URL, not echoed either.
+- `DiscoveryStatus(u16)`: the discovery request was answered with this HTTP status instead of a document.
+- `ClientUnavailable`: the HTTP client could not be built at startup.
+- `NonceMismatch`: the token's `nonce` is absent or is not the one this sign-in sent.
+- `MergedAssertionSource`: the assertion comes through an older gateway that does not keep the people of different login providers apart.
+
+A `match` on `OidcError` that lists every variant and has no wildcard arm no longer compiles. The payload of `HttpError` changed too: it was a `reqwest::Error`, and is now a type that code outside the crate cannot name, with the address taken off the error. These compile-time changes do not affect the gateway binary or its configuration. `MergedAssertionSource` does show at run time: token verification refuses such an assertion.
+
+**Action:** an embedder that matches on `OidcError` adds the six arms, or ends the `match` with `_ =>`. Treat all six as a refusal of the token or the provider, the same as `InsecureJwksUri`. If an older gateway in front of this one passes on its users' identities, upgrade that gateway first. Code that used the `reqwest::Error` in `HttpError` first matches the variant, then calls `source()` on the payload it holds. Called on the `OidcError` itself, `source()` gives the type that cannot be named, so a downcast there compiles and is always `None`. The downcast needs the same resolved `reqwest` crate as the gateway; with any other copy it compiles and returns `None`:
+
+```rust
+OidcError::HttpError(e) => {
+    let cause = std::error::Error::source(&e)
+        .and_then(|s| s.downcast_ref::<reqwest::Error>());
+    // `cause` is an `Option<&reqwest::Error>`
+}
+```
 
 ## 139. A catalogue relay refusal answers HTTP 403 on the meta route
 
@@ -3965,9 +3990,9 @@ With relay detection set to `block`, a `prompts/get` whose arguments, or a `reso
 
 **Startup:** no notice, the first successful `cli` or `mcp` capability call returns the redacted result
 
-A `cli` or `mcp` capability is started with credentials the gateway injects (an `env` value, or the resolved `token_env`). Before 4.0 a tool that echoed one of them in a successful result handed it to the caller. Now every string value and key of the result that contains an injected value has it replaced with `[redacted]`, and the rest of the document is unchanged; numbers are redacted only for an injected value of 4 or more digits, either a number that contains it or one equal to it by value, since a child that prints `012345` as a JSON number writes `12345` (an injected `0042` therefore redacts every number 42 in the result). The sign is ignored on that comparison, since an injected value has none: -42, 42.0 and -42.0 are redacted as well. A redacted key that collides with another is renamed `[redacted]#2`, `#3`, and so on. A credential-shaped value the gateway did not inject (one the child read from elsewhere) is not removed here: it reaches the response firewall whole, as on every other route, so the firewall's rules, its Block and its audit finding apply to it; the same holds for the error excerpt of a failed `cli` or `mcp` call, except that a credential the 2 KiB excerpt cut would split is dropped whole. With the firewall off, or `credential_redaction` off, such a value reaches the caller unchanged, as a REST capability result does. Values the caller sent are left in place, since a tool legitimately returns them. The match is literal: a credential the child encodes (base64, URL escapes) or splits across values is not found.
+A `cli` or `mcp` capability is started with credentials the gateway injects (an `env` value, or the resolved `token_env`). Before 4.0 a tool that echoed one of them in a successful result handed it to the caller. Now every string value and key of the result that contains an injected value has it replaced with a marker. The marker is `[redacted]`. If that text itself contains an injected value (`red`, say), the marker is `<removed>`, then `{hidden}`; if all three contain one, the value is removed and nothing takes its place. An injected `true`, `false` or `null` also redacts that JSON literal wherever it appears, and a redacted literal or number becomes the marker as a string. A JSON number is redacted only when its value equals an injected one, whatever its length. The comparison is by value since a child that prints `012345` as a JSON number writes `12345`, so an injected `0042` redacts every number 42 in the result. A number that merely has the injected digits inside it is left whole: an injected `1234` does not touch 912345. Integers are compared exactly. A number read as floating point (one with a fraction or an exponent, or an integer too large for 64 bits) is compared after rounding, so a different number that rounds to the same value is redacted too. The sign is ignored: -42, 42.0 and -42.0 are redacted as well. A redacted key that collides with another is renamed `[redacted]#2`, `#3`, and so on; if 1,024 tries find no free name without an injected value in it, the entry is dropped. A credential-shaped value the gateway did not inject (one the child read from elsewhere) is not removed here: it reaches the response firewall whole, as on every other route, so the firewall's rules, its Block and its audit finding apply to it; the same holds for the error excerpt of a failed `cli` or `mcp` call, except that a credential the 2 KiB excerpt cut would split is dropped whole. With the firewall off, or `credential_redaction` off, such a value reaches the caller unchanged, as a REST capability result does. Values the caller sent are left in place, since a tool legitimately returns them. The match is literal: a credential the child encodes (base64, URL escapes) or splits across values is not found.
 
-**Action:** a capability whose tool must return an injected value can no longer do so through the result; read the value from its own source instead. A client that compares results byte for byte should expect `[redacted]` where an injected value used to appear.
+**Action:** a capability whose tool must return an injected value can no longer do so through the result; read the value from its own source instead. A client that compares results byte for byte, or expects a number, `true`, `false` or `null` in a field, should allow for a marker string, usually `[redacted]`, where an injected value used to appear.
 
 ## 142. `ConfirmationOutcome` gained `Undelivered`
 

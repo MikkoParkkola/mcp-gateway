@@ -12,6 +12,7 @@ use tracing::{debug, warn};
 use super::{
     HeldCredential, Result, SessionFrame, SessionId, SessionOwner, Unsent, session_fp, told,
 };
+use crate::protocol::meta::Declared;
 
 /// Client session state
 #[derive(Debug)]
@@ -47,6 +48,8 @@ pub(super) struct ClientSession {
     pub(super) last_seen: RwLock<Option<DateTime<Utc>>>,
     /// What the peer says it is. Display only; see [`ReportedName`].
     pub(super) reported_name: ReportedName,
+    /// What the client's latest `initialize` said it can be asked for.
+    pub(super) declared: RwLock<Declared>,
     /// The identity that created this session.
     ///
     /// A session id arrives in a header the caller controls, so without this a
@@ -155,6 +158,32 @@ impl ClientSession {
 }
 
 impl super::NotificationMultiplexer {
+    /// Keep what `owner` said at its latest `initialize` on `session_id`, in
+    /// place of anything it said before.
+    pub(crate) fn record_declared(
+        &self,
+        session_id: &str,
+        owner: &SessionOwner,
+        declared: Declared,
+    ) {
+        let sessions = self.sessions.read();
+        if let Some(session) = sessions.get(session_id).filter(|s| s.owner == *owner) {
+            *session.declared.write() = declared;
+        }
+    }
+
+    /// What `owner` declared on `session_id`, while the session has an open
+    /// event stream; nothing without one, for then it cannot be asked. Two open
+    /// streams both show a question: they are one client, and its first answer
+    /// counts.
+    pub(crate) fn declared_while_open(&self, session_id: &str, owner: &SessionOwner) -> Declared {
+        self.sessions
+            .read()
+            .get(session_id)
+            .filter(|s| s.owner == *owner && s.receiver_count() > 0)
+            .map_or(Declared::NONE, |s| *s.declared.read())
+    }
+
     /// Generate a unique event ID
     pub fn next_event_id(&self) -> String {
         let id = self

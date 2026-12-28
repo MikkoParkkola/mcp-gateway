@@ -1,0 +1,2 @@
+src/personal_accounts/provider/grant_flow.rs	warn_of_a_silent_google_prompt	1	Logs that a configured prompt of none is not sent to Google; authorize_extra chooses what is sent
+src/personal_accounts/worker_callback_google.rs	with_advice	1	Adds what the person can do to a page whose outcome is already decided

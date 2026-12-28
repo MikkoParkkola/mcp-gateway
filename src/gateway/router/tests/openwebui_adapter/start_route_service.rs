@@ -64,12 +64,17 @@ impl JourneyService for Busy {
         _: JourneyLimits,
         _: String,
         _: AccountKey,
+        _: crate::key_server::email_trust::GoogleDomains,
     ) -> JourneyResult<JourneyStarted> {
         Err(CustodyError::ShuttingDown)
     }
 
     async fn callback(&self, _: CallbackRequest) -> CallbackOutcome {
         unreachable!("start never completes a callback")
+    }
+
+    async fn google_held(&self) -> bool {
+        true
     }
 }
 
@@ -255,12 +260,17 @@ impl JourneyService for Owner {
         _: JourneyLimits,
         _: String,
         _: AccountKey,
+        _: crate::key_server::email_trust::GoogleDomains,
     ) -> JourneyResult<JourneyStarted> {
         unreachable!("the owner API never starts")
     }
 
     async fn callback(&self, _: CallbackRequest) -> CallbackOutcome {
         unreachable!("the owner API never completes a callback")
+    }
+
+    async fn google_held(&self) -> bool {
+        true
     }
 }
 

@@ -75,7 +75,7 @@ async fn signed_saturated_state(
     (state, store)
 }
 
-/// S-mismatch: the key reused for other arguments (-32602).
+/// S-mismatch: the key reused for other arguments (409).
 #[tokio::test]
 async fn s3c_mismatch_refusal_gives_the_nonce_back() {
     let mock = MockBackend::answering(Answer::ok());
@@ -99,7 +99,7 @@ async fn s3c_mismatch_refusal_gives_the_nonce_back() {
         "S-mismatch",
         &first,
         &second,
-        -32602,
+        409,
         "idempotency key already used with a different request",
     );
     std::assert_eq!(mock.calls(), 1, "premise: no refusal dispatched");

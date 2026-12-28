@@ -16,8 +16,10 @@ use sha2::{Digest as _, Sha256};
 use super::super::consent_identity::{ConsentIdentity, nonce_for};
 use super::super::grant_flow::{
     ProviderRevocation, TokenTypeHint, code_challenge_s256, new_code_verifier, new_state,
+    revoke_tokens,
 };
 use super::*;
+use crate::key_server::email_trust::GoogleDomains;
 use crate::personal_accounts::{AccountError, JourneyError, JourneyRefusal};
 
 const REDIRECT: &str = "https://gateway.example.com/oauth/callback";
@@ -76,7 +78,7 @@ async fn authorize_url_is_the_pinned_endpoint_with_every_pinned_parameter_once()
     let before = trace.all().len();
 
     let url = provider
-        .authorize_url_for_verifier("workspace", STATE, VERIFIER)
+        .authorize_url_for_verifier("workspace", STATE, VERIFIER, &GoogleDomains::default())
         .expect("managed descriptor builds an authorize URL");
 
     assert_eq!(url.as_str().split('?').next(), Some(GOOGLE_AUTH));
@@ -96,7 +98,7 @@ async fn authorize_url_is_the_pinned_endpoint_with_every_pinned_parameter_once()
     assert_eq!(one(&url, "code_challenge"), code_challenge_s256(VERIFIER));
     assert_eq!(one(&url, "code_challenge_method"), "S256");
     assert_eq!(one(&url, "access_type"), "offline");
-    assert_eq!(one(&url, "prompt"), "consent");
+    assert_eq!(one(&url, "prompt"), "consent select_account");
     assert!(
         values(&url, "resource").is_empty(),
         "explicit false omits it"
@@ -132,13 +134,14 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
         expect_bootstrap(vec![("workspace", d), ("login", undeclared)], http, NOW).await;
 
     let url = provider
-        .authorize_url_for_verifier("workspace", STATE, VERIFIER)
+        .authorize_url_for_verifier("workspace", STATE, VERIFIER, &GoogleDomains::default())
         .expect("declared true builds");
     assert_eq!(one(&url, "resource"), RESOURCE);
     assert_eq!(one(&url, "scope"), "a.read b.write openid");
-    for key in ["access_type", "prompt", "include_granted_scopes"] {
+    for key in ["access_type", "include_granted_scopes"] {
         assert!(values(&url, key).is_empty(), "no extra adds no `{key}`");
     }
+    assert_eq!(one(&url, "prompt"), "select_account", "Google always");
 
     let rows = [
         (
@@ -153,7 +156,8 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
             r#"{"prompt":"none","include_granted_scopes":false,"access_type":"offline"}"#,
             [
                 ("access_type", "offline"),
-                ("prompt", "none"),
+                // Google is never asked for a silent connect.
+                ("prompt", "select_account"),
                 ("include_granted_scopes", "false"),
             ],
         ),
@@ -161,7 +165,7 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
     for (extra, expected) in rows {
         let (_, provider) = extras_rig(extra, false).await;
         let url = provider
-            .authorize_url_for_verifier("workspace", STATE, VERIFIER)
+            .authorize_url_for_verifier("workspace", STATE, VERIFIER, &GoogleDomains::default())
             .expect("extras build");
         for (key, value) in expected {
             assert_eq!(one(&url, key), value, "{extra}");
@@ -169,13 +173,14 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
         assert_eq!(one(&url, "state"), STATE, "an extra never shadows state");
     }
 
+    let any = GoogleDomains::default();
     assert_eq!(
-        provider.authorize_url_for_verifier("login", STATE, VERIFIER),
+        provider.authorize_url_for_verifier("login", STATE, VERIFIER, &any),
         Err(JourneyError::Storage(AccountError::InvalidConfiguration)),
         "undeclared send_resource_parameter is refused, not defaulted"
     );
     assert_eq!(
-        provider.authorize_url_for_verifier("other-account", STATE, VERIFIER),
+        provider.authorize_url_for_verifier("other-account", STATE, VERIFIER, &any),
         Err(JourneyError::Storage(AccountError::InvalidConfiguration))
     );
 }
@@ -208,7 +213,8 @@ fn a_provider_without_s256_refuses_sign_in_and_still_renews() {
         let (_, provider) = runtime.block_on(announcing_rig(methods));
 
         let (refused, logged) = crate::test_log_capture::capture_warnings(|| {
-            provider.authorize_url_for_verifier("workspace", STATE, VERIFIER)
+            let any = GoogleDomains::default();
+            provider.authorize_url_for_verifier("workspace", STATE, VERIFIER, &any)
         });
 
         assert_eq!(
@@ -239,7 +245,7 @@ async fn a_provider_announcing_s256_gets_a_sign_in() {
     for methods in [&["S256"][..], &["plain", "S256"][..]] {
         let (_, provider) = announcing_rig(Some(methods)).await;
         let url = provider
-            .authorize_url_for_verifier("workspace", STATE, VERIFIER)
+            .authorize_url_for_verifier("workspace", STATE, VERIFIER, &GoogleDomains::default())
             .expect("S256 is announced");
         assert_eq!(one(&url, "code_challenge_method"), "S256", "{methods:?}");
     }
@@ -282,7 +288,7 @@ async fn exchange_posts_the_authorization_code_form_to_the_pinned_token_endpoint
     let issued = token_ok(r#","refresh_token":"fresh-refresh""#);
     let (trace, provider) = google_rig(issued, false, NOW).await;
     let authorize = provider
-        .authorize_url_for_verifier("workspace", STATE, VERIFIER)
+        .authorize_url_for_verifier("workspace", STATE, VERIFIER, &GoogleDomains::default())
         .expect("authorize URL");
 
     let exchanged = provider
@@ -579,14 +585,86 @@ async fn a_failed_revocation_request_logs_no_request_material() {
     }
 }
 
-/// A revocation endpoint the operator did not configure was never bound at
-/// bootstrap, so even when the metadata advertises one it receives neither the
-/// token nor the client secret.
+/// Disconnecting an account the provider offers no way to revoke leaves a line
+/// that names the account and the reason.
 #[tokio::test]
-async fn revoke_without_a_configured_endpoint_is_unsupported_and_sends_nothing() {
+async fn an_account_that_cannot_be_revoked_is_named_in_the_log() {
+    let mut account = descriptor(GOOGLE_ISSUER, RESOURCE, false);
+    account.revocation_endpoint = None;
+    let document = google_doc().replace("\"revocation_endpoint\"", "\"nothing\"");
+    let answers = TraceHttp::new(vec![(GOOGLE_RFC8414, ok(&document))], ok(""));
+    let (_trace, mail) = expect_bootstrap(vec![("mail", account)], answers, NOW).await;
+    let tokens = [
+        (REFRESH_TOKEN, TokenTypeHint::RefreshToken),
+        ("access-token-alpha", TokenTypeHint::AccessToken),
+    ];
+    let log = logged(async {
+        let outcome = mail.revoke_each("mail", &tokens).await;
+        assert_eq!(outcome, ProviderRevocation::Unsupported);
+    })
+    .await;
+    let line = log.lines().find(|l| l.contains("no revocation endpoint"));
+    let named = line.is_some_and(|l| l.contains(r#" account_id="mail""#));
+    assert!(named, "mail: a line names the account and the reason");
+    for (token, hint) in tokens {
+        let leaked = log.contains(token);
+        assert!(!leaked, "mail: no {hint:?} in the log");
+    }
+}
+
+/// A provider that never answers ends each request at the limit, and the log
+/// says so without a token. The paused clock jumps over the wait.
+#[tokio::test(start_paused = true)]
+async fn a_provider_that_never_answers_is_logged_as_no_answer_in_time() {
+    let tokens = [
+        (REFRESH_TOKEN, TokenTypeHint::RefreshToken),
+        ("access-token-alpha", TokenTypeHint::AccessToken),
+    ];
+    let log = logged(async {
+        let never = |_form| std::future::pending();
+        let revoked = revoke_tokens("workspace", &tokens, &[], never).await;
+        assert_eq!(revoked, ProviderRevocation::Failed);
+    })
+    .await;
+
+    let unanswered = log.lines().filter(|l| l.contains("no answer in time"));
+    let lines: Vec<&str> = unanswered.collect();
+    assert_eq!(lines.len(), 2, "workspace: one line for each token");
+    let named = lines.iter().all(|l| l.contains(r#" name="workspace""#));
+    assert!(named, "workspace: each line names the account");
+    for (token, hint) in tokens {
+        let leaked = log.contains(token);
+        assert!(!leaked, "workspace: no {hint:?} in the log");
+    }
+}
+
+/// The endpoint the issuer's own metadata lists is used when the operator
+/// configured none.
+#[tokio::test]
+async fn revoke_uses_an_advertised_endpoint_the_operator_did_not_configure() {
     let mut d = descriptor(GOOGLE_ISSUER, RESOURCE, false);
     d.revocation_endpoint = None;
     let http = TraceHttp::new(vec![(GOOGLE_RFC8414, ok(&google_doc()))], ok(""));
+    let (trace, provider) = expect_bootstrap(vec![("workspace", d)], http, NOW).await;
+
+    let revoked = provider
+        .revoke_token("workspace", REFRESH_TOKEN, TokenTypeHint::RefreshToken)
+        .await;
+
+    assert_eq!(revoked, ProviderRevocation::Confirmed);
+    let calls = trace.token_calls();
+    assert_eq!(calls.len(), 1, "one request");
+    assert_eq!(calls[0].0, GOOGLE_REVOKE);
+}
+
+/// With no endpoint configured or listed, nothing is sent and no client
+/// secret is read.
+#[tokio::test]
+async fn revoke_without_an_advertised_endpoint_is_unsupported_and_sends_nothing() {
+    let mut d = descriptor(GOOGLE_ISSUER, RESOURCE, false);
+    d.revocation_endpoint = None;
+    let unlisted = google_doc().replace("\"revocation_endpoint\"", "\"other_endpoint\"");
+    let http = TraceHttp::new(vec![(GOOGLE_RFC8414, ok(&unlisted))], ok(""));
     let (trace, provider) = expect_bootstrap(vec![("workspace", d)], http, NOW).await;
 
     let revoked = provider

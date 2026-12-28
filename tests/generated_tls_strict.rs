@@ -9,6 +9,7 @@
 #[path = "common/gateway_bin.rs"]
 mod gateway_bin;
 
+use mcp_gateway::mtls::cert_manager::CertUse;
 use mcp_gateway::mtls::{CaParams, CertGenerator, GeneratedCert, LeafCertParams};
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyIdMethod, KeyPair,
@@ -77,6 +78,11 @@ fn check_leaf(ca: &GeneratedCert, server: bool) {
     let expected_id = issuer_key_id(ca);
     assert!(!expected_id.is_empty());
     let params = LeafCertParams {
+        cert_use: if server {
+            CertUse::Server
+        } else {
+            CertUse::Client
+        },
         cn: if server {
             "localhost"
         } else {
@@ -222,6 +228,7 @@ fn external_ca_client_leaf_reuses_prespecified_issuer_ski() {
 fn issued_sans(san_dns: &[&str]) -> Vec<String> {
     let ca = generated_ca();
     let params = LeafCertParams {
+        cert_use: CertUse::Server,
         cn: "gateway",
         ou: None,
         san_dns: san_dns.iter().map(ToString::to_string).collect(),

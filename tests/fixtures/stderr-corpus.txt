@@ -1,0 +1,139 @@
+## https://github.com/modelcontextprotocol/servers/issues/2421
+2025-07-24 13:22:30.407 [info] user-sequential-thinking: Starting new stdio process with command: npx -y @modelcontextprotocol/server-sequential-thinking
+2025-07-24 13:22:31.779 [error] user-sequential-thinking: node:internal/modules/esm/resolve:274
+    throw new ERR_MODULE_NOT_FOUND(
+          ^
+Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/USER/.npm/_npx/de2bd410102f5eda/node_modules/zod/index.js' imported from /Users/USER/.npm/_npx/de2bd410102f5eda/node_modules/@modelcontextprotocol/sdk/dist/types.js
+    at finalizeResolution (node:internal/modules/esm/resolve:274:11)
+    at moduleResolve (node:internal/modules/esm/resolve:859:10)
+    at ModuleLoader.defaultResolve (node:internal/modules/esm/loader:801:12)
+    at #cachedDefaultResolve (node:internal/modules/esm/loader:725:25)
+    at ModuleLoader.getModuleJobForImport (node:internal/modules/esm/loader:309:38)
+    at #link (node:internal/modules/esm/module_job:208:49) {
+  code: 'ERR_MODULE_NOT_FOUND',
+  url: 'file:///Users/USER/.npm/_npx/de2bd410102f5eda/node_modules/zod/index.js'
+}
+Node.js v24.4.1
+2025-07-24 13:22:31.785 [info] user-sequential-thinking: Client closed for command
+## https://github.com/modelcontextprotocol/servers/issues/4330
+Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'zod' imported from .../dist/index.js
+Did you mean to import "zod/index.cjs"?
+## https://github.com/modelcontextprotocol/servers/issues/4288
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    at Object.getPackageJSONURL (node:internal/modules/package_json_reader:301:9)
+    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:708:38)
+    at ModuleJob.syncLink (node:internal/modules/esm/module_job:163:33) {
+## https://github.com/modelcontextprotocol/servers/issues/3174
+2026-01-02 14:59:42.735 [info] Starting server from LocalProcess extension host
+2026-01-02 14:59:44.911 [warning] [server stderr] Secure MCP Filesystem Server running on stdio
+2026-01-02 14:59:44.931 [warning] [server stderr] Skipping invalid path or inaccessible: file:///c%3A/temp
+2026-01-02 14:59:44.932 [warning] [server stderr] No valid root directories provided by client
+## https://github.com/modelcontextprotocol/servers/issues/3412
+2026-02-26T15:12:22.731Z [Filesystem] [info] Server started and connected successfully
+2026-02-26T15:12:22.877Z [Filesystem] [error] Server disconnected.
+## https://github.com/modelcontextprotocol/servers/issues/879
+docs-mcp-server  | Docs MCP Server running on stdio
+## https://github.com/modelcontextprotocol/python-sdk/issues/2416
+ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)
+  +-+---------------- 1 ----------------
+        | Traceback (most recent call last):
+        |   File "mcp/server/lowlevel/server.py", line 703, in _handle_message
+        |     await self._handle_request(message, req, session, lifespan_context, raise_exceptions)
+        |     await message.respond(response)
+        |     assert not self._completed, "Request already responded to"
+        | AssertionError: Request already responded to
+        +------------------------------------
+## https://github.com/modelcontextprotocol/python-sdk/issues/3833
+ERROR mcp.server.streamable_http: Error in standalone SSE writer
+Traceback (most recent call last):
+  File ".../mcp/server/streamable_http.py", line 723, in standalone_sse_writer
+    async for event_message in standalone_stream_reader:
+    raise ClosedResourceError from None
+anyio.ClosedResourceError
+## https://github.com/modelcontextprotocol/python-sdk/issues/915
+an error occurred during closing of asynchronous generator <async_generator object streamablehttp_client at 0xffffa53755d0>
+  |         "unhandled errors in a TaskGroup", self._exceptions
+    |   File "/workspaces/test/.venv/lib/python3.13/site-packages/httpx/_transports/default.py", line 101, in map_httpcore_exceptions
+    |     resp = await self._pool.handle_async_request(req)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/workspaces/test/.venv/lib/python3.13/site-packages/httpcore/_async/connection_pool.py", line 256, in handle_async_request
+    |     stream = await self._network_backend.connect_tcp(**kwargs)
+    |     ...<5 lines>...
+    |          ~~~~~~~~~~~~~~^^^^^^^^^
+    |   File "/usr/local/lib/python3.13/contextlib.py", line 162, in __exit__
+    |     raise to_exc(exc) from exc
+    | httpcore.ConnectError: All connection attempts failed
+    | The above exception was the direct cause of the following exception:
+    |   File "/workspaces/test/.venv/lib/python3.13/site-packages/mcp/client/streamable_http.py", line 251, in _handle_post_request
+## https://github.com/modelcontextprotocol/java-sdk/issues/882
+Exception in thread "main" java.lang.RuntimeException: Client failed to initialize by explicit API call
+	at io.modelcontextprotocol.client.LifecycleInitializer.lambda$withInitialization$2(LifecycleInitializer.java:288)
+	at reactor.core.publisher.FluxOnErrorResume$ResumeSubscriber.onError(FluxOnErrorResume.java:94)
+	at reactor.core.publisher.SerializedSubscriber.onError(SerializedSubscriber.java:124)
+	at reactor.core.publisher.FluxTimeout$TimeoutMainSubscriber.handleTimeout(FluxTimeout.java:296)
+	at reactor.core.publisher.FluxTimeout$TimeoutTimeoutSubscriber.onNext(FluxTimeout.java:420)
+	at reactor.core.publisher.FluxOnErrorReturn$ReturnSubscriber.onNext(FluxOnErrorReturn.java:162)
+	at reactor.core.publisher.MonoDelay$MonoDelayRunnable.propagateDelay(MonoDelay.java:270)
+	at reactor.core.scheduler.SchedulerTask.call(SchedulerTask.java:68)
+	at java.base/java.util.concurrent.FutureTask.run$$$capture(FutureTask.java:264)
+	at java.base/java.util.concurrent.ScheduledThreadPoolExecutor$ScheduledFutureTask.run(ScheduledThreadPoolExecutor.java:304)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635)
+	at java.base/java.lang.Thread.run(Thread.java:833)
+	Suppressed: java.lang.Exception: #block terminated with an error
+		at reactor.core.publisher.BlockingSingleSubscriber.blockingGet(BlockingSingleSubscriber.java:104)
+## https://github.com/modelcontextprotocol/java-sdk/issues/360
+	Suppressed: reactor.core.publisher.FluxOnAssembly$OnAssemblyException:
+Assembly trace from producer [reactor.core.publisher.MonoTimeout] :
+Error has been observed at the following site(s):
+	*__Mono.timeout ⇢ at io.modelcontextprotocol.spec.McpClientSession.sendRequest(McpClientSession.java:245)
+	|_ Mono.flatMap ⇢ at io.modelcontextprotocol.client.McpAsyncClient.initialize(McpAsyncClient.java:343)
+## https://github.com/modelcontextprotocol/csharp-sdk/issues/1050
+Unhandled exception. ModelContextProtocol.McpException: The WWW-Authenticate header does not contain a resource_metadata parameter
+   at ModelContextProtocol.Authentication.ClientOAuthProvider.ExtractProtectedResourceMetadata(HttpResponseMessage response, Uri serverUrl, CancellationToken cancellationToken)
+   at ModelContextProtocol.Authentication.ClientOAuthProvider.HandleUnauthorizedResponseAsync(String scheme, HttpResponseMessage response, CancellationToken cancellationToken)
+   at ModelContextProtocol.Authentication.AuthenticatingMcpHttpClient.SendAsync(HttpRequestMessage request, JsonRpcMessage message, CancellationToken cancellationToken)
+   at ModelContextProtocol.Client.AutoDetectingClientSessionTransport.InitializeAsync(JsonRpcMessage message, CancellationToken cancellationToken)
+   at ModelContextProtocol.Client.McpClient.CreateAsync(IClientTransport clientTransport, McpClientOptions clientOptions, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+## https://github.com/modelcontextprotocol/csharp-sdk/issues/1862
+ModelContextProtocol.McpException: Streamable HTTP POST response completed without a reply to request with ID: 1
+   at ModelContextProtocol.Client.McpClientImpl.ConnectAsync(...)
+## https://github.com/modelcontextprotocol/csharp-sdk/issues/2030
+fail: "no_such_tool" threw an unhandled exception.
+ModelContextProtocol.McpProtocolException: Unknown tool: 'no_such_tool'
+## https://github.com/golang/go/issues/83893
+panic: runtime error: invalid memory address or nil pointer dereference
+[signal SIGSEGV: segmentation violation code=0x1 addr=0x8 pc=...]
+goroutine 1 [running]:
+cmd/internal/obj/loong64.preprocess(...)
+	src/cmd/internal/obj/loong64/obj.go:440
+main.main()
+## https://github.com/golang/go/issues/84378
+compress/zlib.(*Writer).Close(0x...)
+	.../src/compress/zlib/writer.go:203 +0xac
+## https://github.com/npm/cli/issues/4652
+npm WARN deprecated read-package-tree@5.3.1: The functionality that this package provided is now in @npmcli/arborist
+npm WARN deprecated uuid@3.4.0: Please upgrade  to version 7 or higher.  Older versions may use Math.random() in certain circumstances, which is known to be problematic.  See https://v8.dev/blog/math-random for details.
+npm WARN deprecated request@2.88.2: request has been deprecated, see https://github.com/request/request/issues/3142
+npm WARN deprecated feathers-logger@0.3.2: This module is no longer maintained. See https://github.com/feathersjs-ecosystem/feathers-logger#migrating for more information on using a standard logger
+npm WARN deprecated superagent@7.1.2: Deprecated due to bug in CI build https://github.com/visionmedia/superagent/pull/1677\#issuecomment-1081361876
+npm ERR! code ECONNRESET
+npm ERR! network request to https://registry.npmjs.org/remove-trailing-separator/-/remove-trailing-separator-1.1.0.tgz failed, reason: Client network socket disconnected before secure TLS connection was established
+npm ERR! network In most cases you are behind a proxy or have bad network settings.
+npm ERR! network 'proxy' config is set properly.  See: 'npm help config'
+npm ERR! A complete log of this run can be found in:
+npm ERR!     /root/.npm/_logs/2022-03-31T11_49_10_091Z-debug-0.log
+## https://github.com/npm/cli/issues/4377
+npm WARN using --force Recommended protections disabled.
+npm WARN audit Updating @docusaurus/core to undefined,which is a SemVer major change.
+npm ERR! notarget No matching version found for @docusaurus/core@undefined.
+## https://github.com/npm/cli/issues/9943
+npm warn deprecated tslint@6.1.3: TSLint has been deprecated in favor of ESLint. Please see https://github.com/palantir/tslint/issues/4534 for more information.
+npm notice run objection@0.0.0 prepare
+npm notice run frida-compile src/index.ts -o ../objection/agent.js -T none
+npm error path /tmp/objection/agent
+npm error command sh -c npm run build
+## https://github.com/npm/cli/issues/8258
+npm error code ERESOLVE
+npm error ERESOLVE unable to resolve dependency tree
+npm error While resolving: alpha@0.0.0

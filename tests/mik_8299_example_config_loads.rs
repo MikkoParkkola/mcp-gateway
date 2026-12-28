@@ -36,7 +36,7 @@ fn key_of(rest: &str) -> Option<&str> {
     (!key.is_empty()
         && key
             .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-'))
     .then_some(key)
 }
 
@@ -212,7 +212,7 @@ const EXPECTED_BLOCKS: &[&str] = &[
     "pieces",
     "gitmcp_mcp_gateway",
     "gitmcp_docs",
-    "google",
+    "google-tasks",
 ];
 
 #[test]
