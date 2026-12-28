@@ -3710,14 +3710,17 @@ that works with it:
 | pagerduty | the vendor's server repository is archived |
 | asana | Asana shut down the `https://mcp.asana.com/sse` endpoint on 5 August 2026 (it answers HTTP 410). Its V2 server, `https://mcp.asana.com/v2/mcp`, has no dynamic client registration, so it needs an OAuth client you register with Asana, and `add` writes no client ID. To use it: `mcp-gateway add --url https://mcp.asana.com/v2/mcp asana`, then set `oauth.client_id`, `oauth.client_secret` and an `oauth.callback_port` matching the app's Redirect URL on the backend ([OAUTH_CONFIG.md](OAUTH_CONFIG.md), [Asana's guide](https://developers.asana.com/docs/integrating-with-asanas-mcp-server)). A backend already pointing at `/sse` is not migrated, and `add` refuses a name that already exists: run `mcp-gateway remove asana` first, then add it as above |
 
-**Action:** none for existing configs, except an `asana` backend, whose `/sse` URL no longer answers:
-replace it as its row says. To keep using a removed server, add it with an explicit
-command or URL: `mcp-gateway add <name> -- <command>` or `mcp-gateway add --url <url> <name>`.
+**Action:** none for existing configs, except an `asana` backend and a `stripe` backend that connects
+with a key.
 
-If you use `stripe`, put an [agent API key](https://docs.stripe.com/keys#agent-keys) in
-`STRIPE_SECRET_KEY` before 11 January 2027. From that date
-[Stripe's server](https://docs.stripe.com/mcp) refuses full-access secret keys and restricted keys
-that are not agent keys.
+- `asana`: its `/sse` URL no longer answers. Replace it as its row says.
+- `stripe` with a key: put an [agent API key](https://docs.stripe.com/keys#agent-keys) in
+  `STRIPE_SECRET_KEY` before 11 January 2027. From that date
+  [Stripe's server](https://docs.stripe.com/mcp) refuses full-access secret keys and restricted keys
+  that are not agent keys. Signing in through the browser stays possible and needs no key.
+
+To keep using a removed server, add it with an explicit command or URL:
+`mcp-gateway add <name> -- <command>` or `mcp-gateway add --url <url> <name>`.
 
 ## 125. A listen stream opens with the acknowledgement notification
 
