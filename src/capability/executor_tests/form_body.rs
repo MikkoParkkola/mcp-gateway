@@ -25,7 +25,10 @@ fn sent(config: &RestConfig, args: &Value) -> crate::Result<(Vec<String>, Vec<(S
         .iter()
         .map(|value| value.to_str().unwrap().to_string())
         .collect();
-    let body = request.body().and_then(reqwest::Body::as_bytes).unwrap_or(b"");
+    let body = request
+        .body()
+        .and_then(reqwest::Body::as_bytes)
+        .unwrap_or(b"");
     let mut fields: Vec<_> = url::form_urlencoded::parse(body).into_owned().collect();
     fields.sort();
     Ok((types, fields))

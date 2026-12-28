@@ -4,11 +4,13 @@
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::Response;
+use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::Value;
 
 use crate::{Error, Result};
 
 use super::client::redact_url;
+use super::form;
 use super::xml::xml_to_json;
 use super::{super::RestConfig, CapabilityExecutor};
 
@@ -81,6 +83,8 @@ impl CapabilityExecutor {
     /// is present the template is substituted and the resulting string is sent
     /// verbatim (no JSON encoding).  This is required for databases such as
     /// `SurrealDB` whose `/sql` endpoint only accepts raw SQL as `text/plain`.
+    ///
+    /// `"application/x-www-form-urlencoded"` sends a form (see [`form`]).
     pub(super) fn attach_request_body(
         &self,
         mut request: reqwest::RequestBuilder,
@@ -89,6 +93,21 @@ impl CapabilityExecutor {
         body_nulls: &[String],
     ) -> Result<reqwest::RequestBuilder> {
         let use_plain_text = config.body_content_type.eq_ignore_ascii_case("text/plain");
+
+        if config.body_content_type.eq_ignore_ascii_case(form::FORM) {
+            let body = match &config.body {
+                Some(template) => {
+                    form::encode(&self.substitute_value(template, params, KeptNulls::None)?)?
+                }
+                None => form::encode(params)?,
+            };
+            // `headers` replaces: a tool file may name the type there too.
+            let content_type = HeaderMap::from_iter([(
+                reqwest::header::CONTENT_TYPE,
+                HeaderValue::from_static(form::FORM),
+            )]);
+            return Ok(request.headers(content_type).body(body));
+        }
 
         if let Some(ref body_template) = config.body {
             if use_plain_text {
