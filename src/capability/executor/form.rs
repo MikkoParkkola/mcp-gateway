@@ -13,19 +13,38 @@ pub(super) const FORM: &str = "application/x-www-form-urlencoded";
 /// Stripe documents: `a[b]=1`, `list[]=x`, and `list[0][b]=1` for a list of
 /// objects. A top-level null was not given. What has no such form is refused,
 /// so the service never receives half of what the caller asked for.
-pub(super) fn encode(body: &Value) -> Result<String> {
+///
+/// `template` is what `body` was filled from. The message names a field only
+/// when it stands there: any other name can hold what was filled in.
+pub(super) fn encode(body: &Value, template: &Value) -> Result<String> {
     let Value::Object(fields) = body else {
         return Err(refused("body", "it has no named fields"));
     };
     let mut form = url::form_urlencoded::Serializer::new(String::new());
     for (name, value) in fields.iter().filter(|(_, value)| !value.is_null()) {
-        append(&mut form, name, value)?;
+        let field = if template.get(name).is_some() {
+            name
+        } else {
+            check_filled_name("body", name)?;
+            "body"
+        };
+        append(&mut form, field, name, value)?;
     }
     Ok(form.finish())
 }
 
+/// A bracket in a filled-in name would make the service read another field.
+fn check_filled_name(field: &str, name: &str) -> Result<()> {
+    if name.contains(['[', ']']) {
+        return Err(refused(field, "a name inside it has a square bracket"));
+    }
+    Ok(())
+}
+
+/// Append `value` under `name`; `field` is what a refusal names.
 fn append(
     form: &mut url::form_urlencoded::Serializer<'_, String>,
+    field: &str,
     name: &str,
     value: &Value,
 ) -> Result<()> {
@@ -36,20 +55,27 @@ fn append(
         Value::Number(_) | Value::Bool(_) => {
             form.append_pair(name, &value.to_string());
         }
-        Value::Null => return Err(refused(name, "it is null")),
-        Value::Array(items) if items.is_empty() => return Err(refused(name, "the list is empty")),
-        Value::Object(map) if map.is_empty() => return Err(refused(name, "the object is empty")),
+        Value::Null => return Err(refused(field, "it holds a null")),
+        Value::Array(items) if items.is_empty() => {
+            return Err(refused(field, "it holds an empty list"));
+        }
+        Value::Object(map) if map.is_empty() => {
+            return Err(refused(field, "it holds an empty object"));
+        }
         Value::Object(map) => {
             for (key, value) in map {
-                append(form, &format!("{name}[{key}]"), value)?;
+                check_filled_name(field, key)?;
+                append(form, field, &format!("{name}[{key}]"), value)?;
             }
         }
         Value::Array(items) => {
             for (index, item) in items.iter().enumerate() {
                 match item {
-                    Value::Array(_) => return Err(refused(name, "it is a list inside a list")),
-                    Value::Object(_) => append(form, &format!("{name}[{index}]"), item)?,
-                    _ => append(form, &format!("{name}[]"), item)?,
+                    Value::Array(_) => {
+                        return Err(refused(field, "it holds a list inside a list"));
+                    }
+                    Value::Object(_) => append(form, field, &format!("{name}[{index}]"), item)?,
+                    _ => append(form, field, &format!("{name}[]"), item)?,
                 }
             }
         }
@@ -57,6 +83,6 @@ fn append(
     Ok(())
 }
 
-fn refused(name: &str, why: &str) -> Error {
-    Error::Config(format!("'{name}' cannot be sent in a form: {why}"))
+fn refused(field: &str, why: &str) -> Error {
+    Error::Config(format!("'{field}' cannot be sent in a form: {why}"))
 }

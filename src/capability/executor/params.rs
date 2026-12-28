@@ -97,9 +97,10 @@ impl CapabilityExecutor {
         if config.body_content_type.eq_ignore_ascii_case(form::FORM) {
             let body = match &config.body {
                 Some(template) => {
-                    form::encode(&self.substitute_value(template, params, KeptNulls::None)?)?
+                    let filled = self.substitute_value(template, params, KeptNulls::None)?;
+                    form::encode(&filled, template)?
                 }
-                None => form::encode(params)?,
+                None => form::encode(params, params)?,
             };
             // `headers` replaces: a tool file may name the type there too.
             let content_type = HeaderMap::from_iter([(
@@ -271,6 +272,7 @@ impl CapabilityExecutor {
         // a secret holding `{q}` or a caller value holding `{other}` arrives
         // as written (MIK-7888).
         let unfilled = std::cell::Cell::new(false);
+        let json_text = is_json_text(template);
         let caller = |key: &str| {
             let found = params
                 .as_object()
@@ -285,7 +287,11 @@ impl CapabilityExecutor {
             if found.is_none() && is_parameter_name(key) {
                 unfilled.set(true);
             }
-            found
+            if json_text {
+                found.map(|text| escaped_for_json(&text))
+            } else {
+                found
+            }
         };
         let value = self.secret_resolver.resolve_with(template, &caller)?;
         Ok((value, unfilled.get()))
@@ -636,6 +642,20 @@ fn is_pure_placeholder(s: &str) -> bool {
 fn is_parameter_name(name: &str) -> bool {
     let name = name.trim_start();
     !name.trim_end().is_empty() && !name.starts_with('"')
+}
+
+/// Whether `template` is an object or a list in JSON before anything is filled
+/// in. Every placeholder then sits inside a string, so caller text needs
+/// escaping; `{"n": {count}}` is no JSON yet and takes its value as written.
+fn is_json_text(template: &str) -> bool {
+    template.trim_start().starts_with(['{', '['])
+        && serde_json::from_str::<serde::de::IgnoredAny>(template).is_ok()
+}
+
+/// `text` as it stands between the quotes of a JSON string.
+fn escaped_for_json(text: &str) -> String {
+    let quoted = Value::from(text).to_string();
+    quoted[1..quoted.len() - 1].to_string()
 }
 
 /// Returns `true` when a substituted string is still an unresolved placeholder.
