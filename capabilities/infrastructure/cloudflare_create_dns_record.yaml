@@ -1,4 +1,4 @@
-sha256: 0c8873ca2025d201f1cfa0812a6632848014348d0f8b7bc28485eae3afd513b7
+sha256: c1723310858a9e18c1c2f9a451d8f21736751026e6c44922c9ad533cb71fb27c
 fulcrum: '1.0'
 name: cloudflare_create_dns_record
 description: Create a DNS record in a Cloudflare zone.
@@ -22,6 +22,11 @@ schema:
       ttl:
         type: integer
         description: TTL in seconds (1 = automatic)
+      priority:
+        type: integer
+        minimum: 0
+        maximum: 65535
+        description: Required for MX records; the lowest number is tried first
       proxied:
         type: boolean
         description: Proxy through Cloudflare
@@ -56,6 +61,7 @@ providers:
         name: '{name}'
         content: '{content}'
         ttl: '{ttl}'
+        priority: '{priority}'
         proxied: '{proxied}'
         comment: '{comment}'
 cache:

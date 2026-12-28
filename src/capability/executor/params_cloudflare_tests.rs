@@ -95,6 +95,7 @@ fn update_dns_record_needs_a_field_to_change() {
         json!({ "name": "www" }),
         json!({ "content": "192.0.2.1" }),
         json!({ "ttl": 300 }),
+        json!({ "priority": 10 }),
         json!({ "proxied": false }),
         json!({ "comment": "c" }),
     ] {
@@ -208,6 +209,32 @@ fn update_dns_record_sends_a_brace_wrapped_comment() {
         .substitute_value(template, &args, super::KeptNulls::None)
         .unwrap();
     assert_eq!(body, json!({ "comment": "{literal}" }), "{body}");
+}
+
+/// Cloudflare refuses an MX record without a priority.
+#[test]
+fn the_dns_record_tools_send_the_priority_of_a_mail_record() {
+    let record = json!({ "type": "MX", "name": "a", "content": "mx.a", "priority": 10 });
+    for (name, ids) in [
+        ("cloudflare_create_dns_record", json!({ "zone_id": "z" })),
+        (
+            "cloudflare_update_dns_record",
+            json!({ "zone_id": "z", "dns_record_id": "r" }),
+        ),
+    ] {
+        let cap = shipped(name);
+        let mut args = record.clone();
+        args.as_object_mut()
+            .unwrap()
+            .extend(ids.as_object().unwrap().clone());
+        assert!(valid(&cap, &args), "{name}: {args}");
+        let provider = cap.primary_provider().expect("a primary provider");
+        let template = provider.config.body.as_ref().expect("a body template");
+        let body = CapabilityExecutor::new()
+            .substitute_value(template, &args, super::KeptNulls::None)
+            .unwrap();
+        assert_eq!(body, record, "{name}");
+    }
 }
 
 /// MIK-7943 finding 4: a default reaches every URL template `build_url` can
