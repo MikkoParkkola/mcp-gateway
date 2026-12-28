@@ -213,11 +213,12 @@ def report(pins: list[tuple], fetch, now: datetime) -> tuple[list[str], int]:
 
 def announce(lines: list[str], environ) -> list[str]:
     """The lines as the job prints them: on GitHub, a warning is an annotation,
-    and the run summary gets every line."""
+    and the run summary gets every line. Each stays one line: a break in an
+    advisory's text would let the rest of it start a workflow command."""
+    lines = [" ".join(line.split()) for line in lines]
     if environ.get("GITHUB_STEP_SUMMARY"):
         with open(environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-            summary.writelines(f"- {' '.join(line.split())}\n" for line in lines)
+            summary.writelines(f"- {line}\n" for line in lines)
     if environ.get("GITHUB_ACTIONS") != "true":
         return lines
-    escape = str.maketrans({"%": "%25", "\r": "%0D", "\n": "%0A"})
-    return ["::warning::" + line.translate(escape) if line.startswith(("BEHIND ", "WARN ")) else line for line in lines]
+    return ["::warning::" + line.replace("%", "%25") if line.startswith(("BEHIND ", "WARN ")) else line for line in lines]

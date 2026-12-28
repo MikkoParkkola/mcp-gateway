@@ -96,10 +96,14 @@ for bad in (RuntimeError("down"), (403, b""), (404, b""), (200, b"<html>"), (200
     assert code == 0 and any(line.startswith("WARN aws: is github.com/awslabs/mcp archived? unknown") for line in lines), (bad, code, lines)
 
 # On GitHub a warning is an annotation, and the run summary holds every line.
+# Text from an advisory cannot start a line of its own, where GitHub would read
+# `::` as a command.
+assert rc.announce(["ADVISORY a: x\r\n::error::y"], {}) == ["ADVISORY a: x ::error::y"]
+assert rc.announce(["ADVISORY a: x\n::error::y"], {"GITHUB_ACTIONS": "true"}) == ["ADVISORY a: x ::error::y"]
 with tempfile.TemporaryDirectory() as tmp:
     summary = Path(tmp) / "summary"
     said = rc.announce(["BEHIND a: 1%\n::error::x", "WARN b", "NOTE c", "done"], {"GITHUB_ACTIONS": "true", "GITHUB_STEP_SUMMARY": str(summary)})
-    assert said == ["::warning::BEHIND a: 1%25%0A::error::x", "::warning::WARN b", "NOTE c", "done"], said
+    assert said == ["::warning::BEHIND a: 1%25 ::error::x", "::warning::WARN b", "NOTE c", "done"], said
     assert summary.read_text() == "- BEHIND a: 1% ::error::x\n- WARN b\n- NOTE c\n- done\n", summary.read_text()
 assert rc.announce(["BEHIND a"], {}) == ["BEHIND a"]
 

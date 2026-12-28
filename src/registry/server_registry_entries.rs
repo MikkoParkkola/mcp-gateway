@@ -347,7 +347,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
         auth: Auth::None,
         reach: Reach::Bounded,
         setup: Setup::NeedsService {
-            hint: "the Semgrep engine: first use downloads it (~100 MB). Set `cwd` on this backend to your project folder: it scans only there, and refuses to scan when started in your home folder or above it. When a scan fetches rules, Semgrep gets usage metrics",
+            hint: "the Semgrep engine: first use downloads it (~100 MB). Set `cwd` on this backend to your project folder: it reads files to scan only there, or in the folder your MCP client reports, which comes first. With neither, your home folder or one above it is refused. When a scan fetches rules, Semgrep gets usage metrics",
         },
     },
     ServerCatalogEntry {

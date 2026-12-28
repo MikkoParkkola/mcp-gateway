@@ -151,7 +151,7 @@ jobs:
           printf '%s\n' "$out"
           [ "$rc" -eq 0 ] || { echo "expected exit 0, got $rc"; exit 1; }
           # A parser miss that made every entry ineligible must not pass.
-          for name in memory sequential-thinking fetch time azure firebase kubernetes microsoft-365 sqlite; do
+          for name in memory sequential-thinking fetch time azure firebase kubernetes microsoft-365 semgrep sqlite; do
             grep -qx "PASS $name" <<<"$out" || { echo "missing PASS $name"; exit 1; }
           done
-          grep -qx '9/9 eligible entries start' <<<"$out"
+          grep -qx '10/10 eligible entries start' <<<"$out"
