@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Task-token comparison that is allowed to lose (MIK-6977).
 //!
-//! The README 93% figure is a *schema-only first-request* model: 100 tools ×
-//! 150 tokens versus the README meta-surface × 100 tokens, with extra
+//! The published 81% figure is a *schema-only first-request* model: 100 tools ×
+//! 150 tokens versus the README meta-surface × 260 tokens, with extra
 //! discovery turns counted as zero. This module counts those turns, the caller-supplied host
 //! context carried by every request, and accumulated discovery responses.
 //! Each extra turn reloads both the host context and the meta-surface, so a
@@ -14,8 +14,9 @@
 
 /// Direct-connect tool-definition size used by `benchmarks/public_claims.json`.
 pub const DIRECT_TOKENS_PER_TOOL: u64 = 150;
-/// Meta-tool definition size used by `benchmarks/public_claims.json`.
-pub const META_TOKENS_PER_TOOL: u64 = 100;
+/// Meta-tool definition size used by `benchmarks/public_claims.json`: the
+/// measured average (11 tools, 11,417 bytes, four bytes per token), rounded up.
+pub const META_TOKENS_PER_TOOL: u64 = 260;
 /// README benchmark meta-surface. Eleven, not nine: `webhooks.enabled`
 /// defaults to true, so a default HTTP deployment is served
 /// `gateway_webhook_status`, and it has a reload context, so it is served
@@ -147,8 +148,8 @@ mod tests {
     fn schema_only_100_tools_matches_readme_model() {
         let row = schema_only_first_request(100);
         assert_eq!(row.eager_tokens, 15_000);
-        assert_eq!(row.meta_tokens, 1_100);
-        assert!((row.savings_percent - 92.667).abs() < 0.01);
+        assert_eq!(row.meta_tokens, 2_860);
+        assert!((row.savings_percent - 80.933).abs() < 0.01);
         assert!(row.meta_wins());
     }
 

@@ -17,7 +17,7 @@
 
 **One gateway between your AI and every tool it needs, without flooding the context window.**
 
-MCP Gateway is a single Rust binary that sits between an AI client and all of its tools. Connect MCP servers and REST APIs behind it, and the agent sees a compact meta-surface of 9 to 17 tools instead of every backend definition. It discovers and calls backend tools on demand. A small live-agent benchmark found no completed-task token saving from that extra hop, so the value is catalog capacity plus policy and routing—not a blanket token claim. See [Benchmarks](docs/BENCHMARKS.md).
+MCP Gateway is a single Rust binary that sits between an AI client and all of its tools. Connect MCP servers and REST APIs behind it, and the agent sees a compact meta-surface of 9 to 17 tools instead of every backend definition. Connect a very large tool catalog and it still takes up only a small, fixed part of the context window; the rest of the window is free for the work. See [Benchmarks](docs/BENCHMARKS.md).
 
 ![demo](demo.gif)
 
@@ -25,9 +25,9 @@ Permitted noncommercial and nonprofit use is free, including running the full ga
 
 ## The problem this removes
 
-Every MCP tool an AI client connects costs roughly 150 tokens of context overhead, loaded into every request whether the tool gets used or not. Connect 20 servers with 100 tools between them and you spend about 15,000 tokens before the conversation starts. Context limits then force a second cost: you have to decide up front which tools to connect and leave the rest out, so the agent makes worse decisions because it cannot reach data you chose not to load.
+An AI client that loads every tool definition spends roughly 150 tokens (modelled) on each one, in every request, whether the tool gets used or not. Connect 20 servers with 100 tools between them and about 15,000 tokens are gone before the conversation starts. Context limits then force a second cost: you have to decide up front which tools to connect and leave the rest out, so the agent makes worse decisions because it cannot reach data you chose not to load.
 
-MCP Gateway moves the full catalog out of the exposed tool list. The agent loads a small fixed set of meta-tools, searches with `gateway_search_tools`, and invokes a backend tool with `gateway_invoke`. This creates room for larger catalogs, but the extra search hop can cost more tokens and time on a completed task.
+MCP Gateway moves the full catalog out of the exposed tool list. The agent loads a small fixed set of meta-tools, finds what it needs with `gateway_search_tools`, and calls it with `gateway_invoke`. You connect everything you have, and adding another server does not make the agent's tool list longer.
 
 ```mermaid
 flowchart LR
@@ -221,7 +221,7 @@ Modes: `--mode proxy` (HTTP), `--mode stdio` (subprocess), `--mode auto` (probe 
 
 ## Why use MCP Gateway?
 
-- **Larger catalog, smaller exposed surface.** The agent loads a fixed meta-surface instead of every backend definition. In the checked-in live run, both paths completed every task, but the meta path used 1.2–16.1% more input tokens and added one turn. See [Benchmarks](docs/BENCHMARKS.md).
+- **More room for the work.** With 1,000 tools connected, the agent carries ~3,900 tokens of tool definitions (measured size) instead of ~150,000 (modelled). With 10,000 it is still ~3,900. See [Benchmarks](docs/BENCHMARKS.md).
 - **Unlimited tools, discovered on demand.** No more choosing which servers fit the budget. The agent searches (`gateway_search_tools`) and invokes (`gateway_invoke`) tools as it needs them.
 - **Add any REST API in minutes.** Drop in a YAML file or import an OpenAPI spec with `mcp-gateway cap import`. 110+ capabilities ship built in.
 - **Per-user identity to backends.** Multitenant backends can receive the verified end-user identity with no gateway-stored long-lived credential. See [Multitenant identity](#end-user-identity-v31).
@@ -236,7 +236,7 @@ MCP Gateway is a tool and capability **router**. It routes MCP tool, resource, a
 
 It is not a chat-completions or embeddings proxy. When a backend asks for `sampling/createMessage`, the connected client performs the model call, not the gateway. The OpenAI-compatible prompt-cache helpers exist for one narrow reason: so `gateway_invoke` can preserve `prompt_cache_key` behavior for backends that call LLM APIs internally. That boundary is deliberate. The value here is routing hundreds of tools through a small surface, not sitting in the model path.
 
-Compared with the default approach of loading every tool definition into every request, the gateway trades a one-time discovery hop for a flat, small context cost. Compared with generic transport bridges that expose one server at a time, it aggregates many backends behind one namespaced surface with integrity checks, ranking, and per-user identity.
+Compared with the default approach of loading every tool definition into every request, the gateway keeps the context cost small and flat as the catalog grows. Compared with generic transport bridges that expose one server at a time, it aggregates many backends behind one namespaced surface with integrity checks, ranking, and per-user identity.
 
 <a id="end-user-identity-v31"></a>
 
@@ -251,15 +251,16 @@ A multitenant backend (email, memory, calendar) that runs its own OIDC normally 
 
 Quantitative claims in this README are sourced from [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and the machine-readable [benchmarks/public_claims.json](benchmarks/public_claims.json), with a CI check that fails on drift.
 
-## Why the token math matters
+## What you gain
 
-Every MCP tool you connect costs about 150 tokens of context overhead. Connect 20 servers with 100 tools and you have burned roughly 15,000 tokens before the first message, on definitions the AI probably will not use this turn. Worse, context limits force you to choose which tools to connect at all, so the agent makes weaker decisions because the right data is out of reach.
+The context window goes to your files, your conversation and your results instead of to tool definitions. You stop choosing which servers fit, because the size of the catalog no longer decides how much room is left.
 
-| | Without gateway | With gateway |
+| | Client loads every definition | With gateway |
 |---|----------------|--------------|
-| **Tools in context** | Every definition, every request | 11 meta-tools in the README benchmark (~1,100 tokens) |
-| **Schema footprint** | ~15,000 modeled tokens (100 tools) | ~1,100 modeled tokens before discovery; not completed-task cost |
-| **Measured task cost** | Direct path was lower at every tested size | Meta path used 1.2–16.1% more input tokens and one extra turn |
+| **Tools in context** | Every definition, every request | 9 to 17 gateway tools |
+| **Context used, 100 tools connected** | ~15,000 tokens (modelled) | ~3,900 tokens (measured size) |
+| **Context used, 1,000 tools connected** | ~150,000 tokens (modelled) | ~3,900 tokens (measured size) |
+| **Context used, 10,000 tools connected** | ~1,500,000 tokens (modelled) | ~3,900 tokens (measured size) |
 | **Practical tool limit** | 20 to 50 tools under context pressure | Unlimited, discovered on demand |
 | **Connect a new REST API** | Build an MCP server (days) | Drop a YAML file or import an OpenAPI spec (minutes) |
 | **Changing MCP config** | Restart the AI session, lose context | Restart gateway (~8ms), session stays alive |

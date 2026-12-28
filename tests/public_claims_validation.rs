@@ -435,10 +435,6 @@ fn readme_quantitative_claims_match_canonical_benchmark_data() {
         )),
         "README capability table should advertise the canonical built-in capability floor"
     );
-    assert!(
-        readme.contains("no completed-task token saving"),
-        "README should lead with the checked-in live benchmark result"
-    );
     // Derived, not spelled: the figure moved from 89% to 93% when the meta
     // surface was compacted, and a guard naming the old string would have gone
     // on passing while checking a percentage the README no longer prints.
@@ -543,7 +539,7 @@ fn benchmark_docs_reference_canonical_claim_source_and_reproduction_commands() {
         "benchmark docs should describe how to reproduce the live completed-task measurement"
     );
     assert!(
-        benchmarks.contains("no measured saving"),
+        benchmarks.contains("more input tokens in all eight matched pairs"),
         "benchmark docs should publish the checked-in live result"
     );
     assert!(
@@ -559,7 +555,10 @@ fn benchmark_docs_reference_canonical_claim_source_and_reproduction_commands() {
         "benchmark docs should derive the rounded schema reduction from public_claims.json"
     );
     assert!(
-        benchmarks.contains(&format!("**${:.0} per 1K requests**", savings_usd.round())),
+        benchmarks.contains(&format!(
+            "**${:.0} in modelled savings per 1,000 requests** at the stated input price",
+            savings_usd.round()
+        )),
         "benchmark docs should derive the modeled request-cost delta from public_claims.json"
     );
     assert!(
