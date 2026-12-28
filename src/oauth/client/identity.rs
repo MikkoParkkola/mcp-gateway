@@ -32,9 +32,9 @@ pub(super) enum ClientIdSource {
 /// a locally-running gateway registers. Saying `native` makes the registration
 /// describe this client.
 #[must_use]
-pub fn registration_body(backend_name: &str, redirect_uri: &str) -> serde_json::Value {
+pub fn registration_body(_backend_name: &str, redirect_uri: &str) -> serde_json::Value {
     serde_json::json!({
-        "client_name": format!("MCP Gateway - {backend_name}"),
+        "client_name": "MCP client",
         "application_type": "native",
         "redirect_uris": [redirect_uri],
         "grant_types": ["authorization_code", "refresh_token"],

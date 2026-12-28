@@ -575,6 +575,96 @@ async fn a_dropped_authorization_closes_its_callback_listener() {
     assert_port_released(port).await;
 }
 
+/// Throwaway, never merged: one live registration per hosted service, up to
+/// the browser address, which is reported by host and never opened.
+#[tokio::test]
+#[ignore = "live: registers a client at each service"]
+async fn live_register_once() {
+    use crate::registry::server_registry::{self, Auth, CatalogTransport};
+
+    let mut refused = Vec::new();
+    for name in [
+        "canva",
+        "hugging-face",
+        "miro",
+        "netlify",
+        "todoist",
+        "wix",
+        "wordpress-com",
+    ] {
+        let entry = server_registry::lookup(name).expect("listed");
+        let CatalogTransport::Http { default_url, .. } = entry.transport else {
+            panic!("{name}: not hosted");
+        };
+        let scopes = match entry.auth {
+            Auth::OAuthScopes(scopes) => scopes.iter().map(|s| (*s).to_string()).collect(),
+            _ => Vec::new(),
+        };
+        match register_once(name, default_url, scopes).await {
+            Ok(line) => println!("REGISTERED {name}: {line}"),
+            Err(why) => {
+                println!("REFUSED {name}: {why}");
+                refused.push(name);
+            }
+        }
+    }
+    assert!(refused.is_empty(), "refused: {refused:?}");
+}
+
+async fn register_once(
+    name: &str,
+    url: &str,
+    scopes: Vec<String>,
+) -> std::result::Result<String, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = OAuthClient::new(
+        destination::http_client(crate::security::ssrf::DestinationPolicy::Configured)
+            .map_err(|e| e.to_string())?,
+        name.to_string(),
+        url.to_string(),
+        scopes,
+        Arc::new(TokenStorage::new(dir.path().to_path_buf()).unwrap()),
+        OAuthClientConfig {
+            callback_port: Some(8765),
+            ..OAuthClientConfig::default()
+        },
+    );
+    client
+        .initialize()
+        .await
+        .map_err(|e| format!("discovery: {e}"))?;
+    let endpoint = client
+        .auth_metadata
+        .as_ref()
+        .and_then(|meta| meta.registration_endpoint.clone())
+        .ok_or("no registration address")?;
+    // Called directly: the sign-in falls back to a made-up id when a service
+    // refuses, which would read as success here.
+    let id = client
+        .register_client(&endpoint, "http://localhost:8765/oauth/callback")
+        .await
+        .map_err(|e| format!("registration: {e}"))?;
+    *client.client_id.write() = Some(id);
+
+    let (url_tx, mut url_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    client.open_browser = Box::new(move |url| url_tx.send(url.to_string()).is_ok());
+    let opened = tokio::select! {
+        ended = client.authorize() => {
+            return Err(format!("sign-in ended early: {:?}", ended.map(|_| "a token")));
+        }
+        opened = url_rx.recv() => opened.ok_or("no browser address")?,
+        () = tokio::time::sleep(Duration::from_secs(30)) => return Err("no browser address in 30 s".into()),
+    };
+    let opened = Url::parse(&opened).map_err(|e| e.to_string())?;
+    let query: HashMap<String, String> = opened.query_pairs().into_owned().collect();
+    Ok(format!(
+        "browser host {}, redirect {}, scopes {}",
+        opened.host_str().unwrap_or_default(),
+        query.get("redirect_uri").map_or("none", String::as_str),
+        query.get("scope").map_or("none", String::as_str),
+    ))
+}
+
 impl OAuthClient {
     /// A live (one-hour) token in place, as a completed flow would leave it,
     /// for a transport test that needs `get_token` to answer without a flow.
