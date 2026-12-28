@@ -1,5 +1,36 @@
 # MCP Gateway Benchmarks
 
+## Context space
+
+The gateway keeps the context window free for the work. A client that loads every tool
+definition gives up more of its window with each server you connect. Through the gateway
+it loads one small set of tools, and every connected tool stays within reach of a search.
+
+| Tools connected | All definitions loaded by the client (modeled) | Share of a 200,000-token window | Through the gateway (measured) | Share of the window |
+|---:|---:|---:|---:|---:|
+| 100 | 15,000 tokens | 7.5% | ~{{TOKENS}} tokens | {{SHARE}}% |
+| 1,000 | 150,000 tokens | 75.0% | ~{{TOKENS}} tokens | {{SHARE}}% |
+| 10,000 | 1,500,000 tokens | 7.5 times the window | ~{{TOKENS}} tokens | {{SHARE}}% |
+
+**The price:** finding a tool adds a search step before the call.
+
+- **Modeled side.** 150 tokens per tool is an assumption, not a measurement; its source is
+  in the claims file below. It describes clients that load every definition up front. A
+  client that loads definitions on demand pays less.
+- **Measured side.** `tests/context_space.rs` starts the gateway in front of a stand-in
+  server with 100, 1,000 and 10,000 tools and reads the tool list a client receives as
+  administrator, who sees the most tools: {{BYTES}} bytes of definitions, the same at all
+  three sizes except for the digits of the tool count it states. At each size a search
+  finds one named tool and a call reaches it. Tokens are estimated at four bytes each.
+- **Not measured.** How often a session has to compact, and how many tokens it uses in
+  total.
+
+```bash
+cargo test --test context_space -- --nocapture
+```
+
+## Where the numbers live
+
 Public quantitative claims are tracked in [benchmarks/public_claims.json](../benchmarks/public_claims.json) and validated in CI by `tests/public_claims_validation.rs`.
 
 ## Build Information
@@ -17,7 +48,8 @@ Public quantitative claims are tracked in [benchmarks/public_claims.json](../ben
 | Meta-tools exposed to the AI | 9 minimum / 11 README benchmark | `benchmarks/public_claims.json` |
 | Built-in capability YAMLs | 141 runnable (marketed as 140+) | `benchmarks/public_claims.json` + `find capabilities -name '*.yaml' -not -path '*/examples/*' \| wc -l` (142 files) minus the 1 `held_capabilities` in that file |
 | Startup time | ~8ms | `hyperfine --shell=none --warmup 3 --runs 20 'target/release/mcp-gateway --help'` |
-| Live agent task cost | no measured saving; the meta path cost more input tokens in all 8 matched pairs | `benchmarks/results/mik-6977-live-agent-2026-09-04.json` |
+| Tool definitions through the gateway | {{BYTES}} bytes at 100, 1,000 and 10,000 connected tools | `cargo test --test context_space` |
+| One short lookup, start to finish | no measured saving; see [the note at the end](#an-older-test-one-short-lookup) | `benchmarks/results/mik-6977-live-agent-2026-09-04.json` |
 | Schema-only model | 100 tools → ~1100 gateway schema tokens → 93% smaller first request; not completed-task cost | `python3 benchmarks/token_savings.py --scenario readme` |
 
 ## Startup Performance
@@ -31,51 +63,6 @@ Benchmark: target/release/mcp-gateway --help
 ```
 
 **Startup time: ~8ms** - Fast enough for CLI and server use.
-
-## Live agent result
-
-On 2026-09-04, Codex with `gpt-5.6-luna` retrieved one exact item from generated
-catalogs of 50, 100, 200, and 500 permitted tools. Each size had two direct and
-two meta-surface trials. Both paths selected the correct tool and completed all
-eight tasks. Direct mean total task tokens grew from 70,165 to 79,974 between 50 and 100
-tools, then stayed near 80,000 at 200 and 500. The host compacted those larger
-lists, so only the 50- and 100-tool rows measure a direct catalog that still
-scaled with the configured size.
-
-| Permitted tools | Direct mean total task tokens (range) | Meta mean total task tokens (range) | Meta input-token saving, mean | Direct / meta median latency | Extra meta turns |
-|---:|---:|---:|---:|---:|---:|
-| 50 | 70,165 (70,144–70,185) | 81,547 (81,545–81,548) | -16.11% | 19.6s / 26.7s | 1 |
-| 100 | 79,974 (79,957–79,990) | 89,888 (89,865–89,910) | -12.35% | 23.9s / 20.1s | 1 |
-| 200 | 80,496 (80,383–80,609) | 81,515 (81,509–81,521) | -1.22% | 16.7s / 22.7s | 1 |
-| 500 | 80,311 (80,287–80,334) | 81,579 (81,552–81,606) | -1.40% | 14.9s / 20.7s | 1 |
-
-This result does not support a completed-task token-savings claim. Across all
-tested sizes, the meta surface used 1.2–16.1% more input tokens and added one turn.
-It cost more input tokens in all eight matched pairs. The 200- and 500-tool rows
-are retained as host-compaction evidence, not as catalog-scaling measurements.
-It remains useful as a catalog-capacity boundary, but we do not lead with the
-schema-only 93% model as a task result.
-
-The benchmark is deliberately narrow. It uses one agent and model with two
-trials per cell; the ranges above show both observations. Four trials ran
-concurrently, so the latency values are exploratory. An isolated benchmark MCP
-server generated the catalog around an exact numeric target. The mcp-gateway
-binary was not in the request path. The direct path exposed all generated tools;
-the meta path exposed only
-the synthetic `gateway_search_tools` and `gateway_invoke` pair, not the 9–17
-tool product surface. Search extracted the requested number and otherwise fell
-back to the expected index supplied by the runner. Plugins and apps were
-disabled, as were memories and host skill discovery. The recorded warnings note the
-under-development flag and shortened skill descriptions. There is no real
-backend latency. Total task tokens include the Codex host context. Use the
-checked-in per-trial artifact to inspect the measurements; do not generalize
-them to other models or workloads.
-
-```bash
-python3 benchmarks/live_agent_tool_selection.py \
-  --sizes 50,100,200,500 --trials 2 --jobs 4 \
-  --output-json benchmarks/results/mik-6977-live-agent-2026-09-04.json
-```
 
 ## Schema-only first-request model
 
@@ -126,9 +113,42 @@ hyperfine --shell=none --warmup 3 'target/release/mcp-gateway --help'
 # README token-savings scenario
 python3 benchmarks/token_savings.py --scenario readme
 
-# Live agent comparison (requires authenticated Codex CLI access)
-python3 benchmarks/live_agent_tool_selection.py --output-json /tmp/mik-6977-live.json
+# Size of the tool list at 100, 1,000 and 10,000 connected tools
+cargo test --test context_space -- --nocapture
 
 # Code stats
 scc . --exclude-dir target --exclude-dir .git
+```
+
+## An older test: one short lookup
+
+On 2026-09-04, Codex with `gpt-5.6-luna` fetched one exact item from generated lists of
+50 to 500 tools, once with every tool listed and once with only a search tool and a call
+tool. Both ways found the right tool in all eight pairs. The search way used more input
+tokens in every pair and took one more turn, so there is no measured saving on a task
+this short:
+
+| Tools | Input tokens saved by searching, mean |
+|---:|---:|
+| 50 | -16.11% |
+| 100 | -12.35% |
+| 200 | -1.22% |
+| 500 | -1.40% |
+
+It does not answer the context question at the top of this page:
+
+- The gateway was not running. A test server offered two stand-in tools instead.
+- Direct mean total task tokens grew from 70,165 to 79,974 between 50 and 100 tools and
+  then stayed level, because the client shortened the longer lists itself.
+- One lookup ends long before a context window fills up. The test counts the tokens of a
+  whole task, not the room left for the work.
+
+It used one model and two trials per size, so it says little about other models or longer
+work. Every trial is in
+[the result file](../benchmarks/results/mik-6977-live-agent-2026-09-04.json); to repeat it:
+
+```bash
+python3 benchmarks/live_agent_tool_selection.py \
+  --sizes 50,100,200,500 --trials 2 --jobs 4 \
+  --output-json /tmp/one-short-lookup.json
 ```

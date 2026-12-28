@@ -493,7 +493,8 @@ def print_live_results(results: dict) -> None:
             f"{row['meta']['input_tokens_mean']:10,.1f}  "
             f"{row['measured_input_token_savings_percent']:15.2f}%"
         )
-    print("Result: no completed-task token saving in any matched pair.")
+    print("Result: more input tokens in every matched pair of one short lookup.")
+    print("Not a measure of context space: see the first table in docs/BENCHMARKS.md.")
     print(f"Source: {LIVE_RESULTS_PATH}")
     print()
 

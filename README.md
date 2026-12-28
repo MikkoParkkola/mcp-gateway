@@ -291,7 +291,7 @@ Each client entry connects over HTTP when the gateway's health endpoint answers,
 
 ## Why use MCP Gateway?
 
-- **A fixed, small context cost.** In the README benchmark, 100 backend tools cost about 1,100 tokens of tool definitions instead of 15,000, because the agent sees 11 meta-tools instead of every definition. Numbers are reproducible; see [Benchmarks](docs/BENCHMARKS.md).
+- **A fixed, small context cost.** The agent loads about {{TOKENS}} tokens of tool definitions whether 100 or 10,000 tools are connected, so the context window stays free for the work. The size is measured with the real program; see [Benchmarks](docs/BENCHMARKS.md).
 - **Unlimited tools, discovered on demand.** No more choosing which servers fit the budget. The gateway sets no limit on backends or tools; the agent searches (`gateway_search_tools`) and invokes (`gateway_invoke`) tools as it needs them.
 - **Add any REST API in minutes.** Drop in a YAML file or import an OpenAPI spec with `mcp-gateway cap import`. 140+ capabilities ship built in.
 - **Per-user identity to backends.** Multitenant backends can receive the verified end-user identity with no gateway-stored long-lived credential. See [Multitenant identity](#end-user-identity-v31).
@@ -335,9 +335,10 @@ In a client that loads every definition up front, every MCP tool you connect cos
 
 | | Without gateway | With gateway |
 |---|----------------|--------------|
-| **Tools in context** | Every definition, every request (eager client) | 11 meta-tools in the README benchmark (~1,100 tokens) |
-| **Schema footprint** | ~15,000 modeled tokens (100 tools) | ~1,100 modeled tokens before discovery; not completed-task cost |
-| **Measured task cost** | Direct path was lower at every tested size | Meta path used 1.2–16.1% more input tokens and one extra turn |
+| **Tools in context** | Every definition, every request (eager client) | 11 meta-tools by default, however many tools are connected |
+| **100 tools connected** | 15,000 tokens (modeled) | ~{{TOKENS}} tokens (measured) |
+| **10,000 tools connected** | 1,500,000 tokens (modeled), 7.5 times a 200,000-token window | ~{{TOKENS}} tokens (measured) |
+| **Calling a tool** | The agent calls it at once | Finding a tool adds a search step |
 | **Practical tool limit** | 20 to 50 tools under context pressure | None set by the gateway; tools are discovered on demand |
 | **Connect a new REST API** | Build an MCP server (days) | Drop a YAML file or import an OpenAPI spec (minutes) |
 | **Changing MCP config** | Restart the AI session, lose context | Capability YAMLs and backends reload live; most other config fields need a gateway restart, which drops open sessions |

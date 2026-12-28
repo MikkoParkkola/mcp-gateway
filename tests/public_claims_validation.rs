@@ -33,6 +33,78 @@ struct PublicClaims {
     held_operations: Vec<HeldOperation>,
     startup_benchmark: StartupBenchmark,
     readme_token_savings: TokenSavingsClaim,
+    context_space: ContextSpace,
+}
+
+impl PublicClaims {
+    /// Modeled tokens of `tools` definitions when a client loads them all.
+    fn direct_tokens(&self, tools: u64) -> u64 {
+        tools * self.readme_token_savings.direct_tokens_per_tool
+    }
+}
+
+/// How much of a context window tool definitions take. The gateway's side is
+/// measured by `tests/context_space.rs`, which also holds this file to it.
+#[derive(Debug, Deserialize)]
+struct ContextSpace {
+    window_tokens: u64,
+    catalogue_sizes: Vec<u64>,
+    gateway_list_bytes: u64,
+    bytes_per_token: u64,
+}
+
+impl ContextSpace {
+    fn gateway_tokens(&self) -> u64 {
+        self.gateway_list_bytes / self.bytes_per_token
+    }
+
+    /// The gateway's tokens as the pages print them, to the nearest hundred.
+    fn served_tokens(&self) -> String {
+        grouped((self.gateway_tokens() + 50) / 100 * 100)
+    }
+
+    /// `tokens` as a share of the window; past a full window, how many fit.
+    fn share(&self, tokens: u64) -> String {
+        let tenths = |whole: u64| format!("{}.{}", whole / 10, whole % 10);
+        if tokens <= self.window_tokens {
+            format!("{}%", tenths(tokens * 1000 / self.window_tokens))
+        } else {
+            format!(
+                "{} times the window",
+                tenths(tokens * 10 / self.window_tokens)
+            )
+        }
+    }
+}
+
+/// `1500000` as `1,500,000`.
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut out = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// The percentages of the 2026-09-04 test of one short lookup, as printed.
+fn old_live_percentages() -> Vec<String> {
+    let artifact: serde_json::Value = serde_json::from_str(&read_repo_file(
+        "benchmarks/results/mik-6977-live-agent-2026-09-04.json",
+    ))
+    .expect("the checked-in result is valid JSON");
+    let mut printed = vec!["16.1%".to_string()];
+    for row in artifact["summary"].as_array().expect("summary rows") {
+        let saved = row["measured_input_token_savings_percent"]
+            .as_f64()
+            .expect("a percentage");
+        printed.push(format!("{:.2}%", saved.abs()));
+    }
+    assert_eq!(printed.len(), 5, "four sizes and the range's upper end");
+    printed
 }
 
 /// A shipped capability that loads but does not run, and why.
@@ -325,10 +397,36 @@ fn readme_quantitative_claims_match_canonical_benchmark_data() {
         )),
         "README capability table should advertise the canonical built-in capability floor"
     );
+    let served = claims.context_space.served_tokens();
+    for expected in [
+        format!(
+            "| **100 tools connected** | 15,000 tokens (modeled) | ~{served} tokens (measured) |"
+        ),
+        format!(
+            "| **10,000 tools connected** | {} tokens (modeled), {} | ~{served} tokens (measured) |",
+            grouped(claims.direct_tokens(10_000)),
+            claims
+                .context_space
+                .share(claims.direct_tokens(10_000))
+                .replace("the window", "a 200,000-token window"),
+        ),
+        format!("about {served} tokens of tool definitions whether 100 or 10,000 tools"),
+    ] {
+        assert!(
+            readme.contains(&expected),
+            "README should state the context space from public_claims.json: {expected}"
+        );
+    }
     assert!(
-        readme.contains("no completed-task token saving"),
-        "README should lead with the checked-in live benchmark result"
+        readme.contains("Finding a tool adds a search step"),
+        "README must state the price beside the gain"
     );
+    for old in old_live_percentages() {
+        assert!(
+            !readme.contains(&old),
+            "README must not judge the product by one short lookup: {old}"
+        );
+    }
     // Derived, not spelled: the figure moved from 89% to 93% when the meta
     // surface was compacted, and a guard naming the old string would have gone
     // on passing while checking a percentage the README no longer prints.
@@ -391,7 +489,6 @@ fn honest_model_constants_match_canonical_claims() {
 fn benchmark_docs_reference_canonical_claim_source_and_reproduction_commands() {
     let claims = load_claims();
     let benchmarks = read_repo_file("docs/BENCHMARKS.md");
-    let (gateway_tokens, savings_percent, savings_usd) = readme_savings_metrics(&claims);
 
     assert!(
         benchmarks.contains("benchmarks/public_claims.json"),
@@ -440,10 +537,92 @@ fn benchmark_docs_reference_canonical_claim_source_and_reproduction_commands() {
         benchmarks.contains("python3 benchmarks/live_agent_tool_selection.py"),
         "benchmark docs should describe how to reproduce the live completed-task measurement"
     );
-    assert!(
-        benchmarks.contains("no measured saving"),
-        "benchmark docs should publish the checked-in live result"
+}
+
+/// The page leads with context space; the old result is still told, after
+/// everything else, with its numbers, its result and its limits.
+#[test]
+fn benchmark_docs_lead_with_context_space_and_still_tell_the_old_result() {
+    let claims = load_claims();
+    let benchmarks = read_repo_file("docs/BENCHMARKS.md");
+    let (page, old_test) = benchmarks
+        .split_once("## An older test: one short lookup")
+        .expect("benchmark docs should keep the old live result");
+    for told in [
+        "no measured saving",
+        "more input\ntokens in every pair",
+        "The gateway was not running.",
+        "It does not answer the context question",
+        "benchmarks/results/mik-6977-live-agent-2026-09-04.json",
+    ] {
+        assert!(
+            old_test.contains(told),
+            "the old result should say {told:?}"
+        );
+    }
+    for percentage in old_live_percentages() {
+        assert!(
+            !page.contains(&percentage),
+            "the page must not judge the product by one short lookup: {percentage}"
+        );
+    }
+    for percentage in &old_live_percentages()[1..] {
+        assert!(
+            old_test.contains(percentage),
+            "the old result must stay disclosed: {percentage}"
+        );
+    }
+
+    let space = &claims.context_space;
+    let served = space.served_tokens();
+    let mut at = benchmarks
+        .find("## Context space")
+        .expect("benchmark docs should lead with context space");
+    assert_eq!(
+        benchmarks.find("\n## "),
+        Some(at - 1),
+        "context space should be the first section"
     );
+    assert!(
+        page.contains("(modeled) |") && page.contains("(measured) |"),
+        "the table must say which side is a model and which is measured"
+    );
+    for &tools in &space.catalogue_sizes {
+        let direct = claims.direct_tokens(tools);
+        let row = format!(
+            "| {} | {} tokens | {} | ~{served} tokens | {} |",
+            grouped(tools),
+            grouped(direct),
+            space.share(direct),
+            space.share(space.gateway_tokens())
+        );
+        let found = benchmarks[at..]
+            .find(&row)
+            .unwrap_or_else(|| panic!("the first table should have the row {row}"));
+        at += found;
+    }
+    for told in [
+        "assumption, not a measurement",
+        "clients that load every definition up front",
+        "on demand pays less",
+        "finding a tool adds a search step",
+        "**Not measured.** How often a session has to compact",
+        "cargo test --test context_space",
+    ] {
+        assert!(page.contains(told), "benchmark docs should say {told:?}");
+    }
+    assert!(
+        page.contains(&format!("{} bytes", grouped(space.gateway_list_bytes))),
+        "benchmark docs should state the measured size from public_claims.json"
+    );
+}
+
+#[test]
+fn benchmark_docs_label_the_first_request_model() {
+    let claims = load_claims();
+    let benchmarks = read_repo_file("docs/BENCHMARKS.md");
+    let (gateway_tokens, savings_percent, savings_usd) = readme_savings_metrics(&claims);
+
     assert!(
         benchmarks.contains("schema-only"),
         "benchmark docs must label the first-request percentage as schema-only math"

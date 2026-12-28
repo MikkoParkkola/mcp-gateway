@@ -35,5 +35,12 @@
     "requests": 1000,
     "model": "Claude Opus",
     "input_cost_per_million_usd": 15.0
+  },
+  "context_space": {
+    "window_tokens": 200000,
+    "catalogue_sizes": [100, 1000, 10000],
+    "gateway_list_bytes": 0,
+    "gateway_list_bytes_basis": "Measured: the tool definitions in the built program's tools/list answer to an administrator over HTTP, one stand-in server behind it (tests/context_space.rs).",
+    "bytes_per_token": 4
   }
 }

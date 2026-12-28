@@ -23,7 +23,7 @@ Start with the [README](../README.md); this directory is the depth behind it.
 
 | Document | Covers |
 | --- | --- |
-| [BENCHMARKS](BENCHMARKS.md) | The numbers, how they were measured, and where the model is optimistic |
+| [BENCHMARKS](BENCHMARKS.md) | How much of the context window tool definitions take, what is measured and what is modeled |
 | [OWASP_AGENTIC_AI_COMPLIANCE](OWASP_AGENTIC_AI_COMPLIANCE.md) | A scoped self-assessment, not a certification |
 | [SECURITY_AUDIT](SECURITY_AUDIT.md) | Findings and their disposition |
 | [spec-divergences](spec-divergences.md) | Where this gateway departs from the MCP specification, and why |

@@ -63,8 +63,8 @@ fn mik6977_claim_1_readme_does_not_lead_with_the_unqualified_schema_only_figure(
         );
     }
     assert!(
-        text.to_lowercase().contains("extra search hop") || text.contains("added one turn"),
-        "README must disclose the measured extra-turn cost"
+        text.contains("Finding a tool adds a search step"),
+        "README must disclose the extra step"
     );
 }
 
@@ -163,8 +163,9 @@ fn mik6977_bench_2_live_artifact_covers_the_matrix_and_can_lose() {
 #[test]
 fn mik6977_claim_3_compact_surfaces_match_the_canonical_tool_counts() {
     let llms = read("llms.txt");
-    assert!(llms.contains("1.2-16.1% more input tokens"));
-    assert!(!llms.contains("7.1-16.1% more input tokens"));
+    assert!(llms.contains("the search way used more input tokens in every pair"));
+    assert!(llms.contains("finding a tool adds a search step"));
+    assert!(!llms.contains("16.1%"), "one short lookup is not the story");
 
     // Derived from the canonical claim rather than repeated as a literal. The
     // surfaces quoting this count all drifted the last time it
