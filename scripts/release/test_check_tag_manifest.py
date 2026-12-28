@@ -25,6 +25,8 @@ import sys as _sys
 
 _sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "dev"))
 from workflow_shell import HEREDOC, heredocs_dropped, joined, segments  # noqa: E402,F401
+_sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from signature_bounds import REGISTRY_CHECK, SignatureBounds  # noqa: E402
 
 spec = importlib.util.spec_from_file_location(
     "check_tag_manifest", pathlib.Path(__file__).with_name("check_tag_manifest.py")
@@ -3217,7 +3219,7 @@ def release_step(name):
     raise AssertionError(f"release.yml publish-mcp-registry: no step named {name!r}")
 
 
-class ReleaseBounds(unittest.TestCase):
+class ReleaseBounds(SignatureBounds, unittest.TestCase):
     """A release run cannot stall to GitHub's 6-hour job limit.
 
     v3.5.3's verify ran 66 minutes on one image and was killed at 6 hours on
@@ -3243,14 +3245,6 @@ class ReleaseBounds(unittest.TestCase):
         # The third failure exits non-zero instead of falling out of the loop.
         self.assertIn('if [ "${attempt}" -eq 3 ]', pieces)
         self.assertEqual(pieces[pieces.index('if [ "${attempt}" -eq 3 ]') + 1], "then exit 1")
-
-    def test_the_docker_jobs_have_job_timeouts(self):
-        # Exact: a leg took 10.5 minutes, so 45 is about four times that, and
-        # 60 covers six SBOMs, signatures and a 15-minute verify. Raising
-        # either is a decision, not a drift.
-        for job, limit in (("docker-build", 45), ("docker-manifest", 60)):
-            found = re.findall(r"(?m)^    timeout-minutes:\s*(\d+)\s*$", jobs("ci.yml")[job])
-            self.assertEqual(found, [str(limit)], f"ci.yml {job}: job timeout-minutes is not {limit}")
 
     def test_the_registry_listing_waits_for_its_packages_not_for_ci(self):
         self.assertNotIn("publish-mcp-registry", jobs("ci.yml"))
@@ -3282,7 +3276,7 @@ class ReleaseBounds(unittest.TestCase):
         self.assertIn("completed/success/*) break", wait)
         self.assertRegex(wait, r"completed/\*\)[^\n]*exit 1")
         self.assertIn('SIGNER="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/ci.yml@refs/tags/${TAG}"', wait)
-        self.assertRegex(wait, r'cosign verify --timeout 2m [^\n]*--certificate-identity "\$\{SIGNER\}" "\$\{IMAGE%:\*\}@\$\{DIGEST\}" > /dev/null')
+        self.assertRegex(wait, rf"(?m)^\s*{re.escape(REGISTRY_CHECK)}$")
         self.assertIn("deadline=$((SECONDS + 180 * 60))", wait)
         # Exactly the index docker-manifest verified, as the attempt whose
         # job succeeded recorded it: any other digest it signed at the tag
@@ -3291,8 +3285,8 @@ class ReleaseBounds(unittest.TestCase):
         self.assertIn('--name "verified-index-digests-${RUN_ATTEMPT}"', wait)
         self.assertIn('VERIFIED="$(cat verified-index-digests/default)"', wait)
         self.assertIn('if [ "${DIGEST}" != "${VERIFIED}" ]; then', wait)
-        self.assertLess(wait.index('"${DIGEST}" != "${VERIFIED}"'), wait.index("cosign verify"))
-        self.assertLess(wait.index("cosign verify"), wait.index('echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"'))
+        self.assertLess(wait.index('"${DIGEST}" != "${VERIFIED}"'), wait.index(REGISTRY_CHECK))
+        self.assertLess(wait.index(REGISTRY_CHECK), wait.index('echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"'))
         record = "\n".join(joined(step_named("docker-manifest", "Record the verified release index digests")))
         self.assertIn('printf \'%s\\n\' "${LIST}" > verified-index-digests/default', record)
         self.assertIn("LIST: ${{ steps.list.outputs.list }}", "\n".join(record.splitlines()))

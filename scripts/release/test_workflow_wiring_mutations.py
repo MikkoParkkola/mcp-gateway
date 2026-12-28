@@ -36,6 +36,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve()
+sys.path.insert(0, str(HERE.parent))
+import signature_bounds  # noqa: E402
+
 WORKFLOWS = HERE.parents[2] / ".github" / "workflows"
 SUITE = HERE.with_name("test_check_tag_manifest.py")
 
@@ -1310,13 +1313,6 @@ CASES = [
         CAUGHT,
     ),
     (
-        "registry-gate-skips-the-signature-on-what-the-tag-serves",
-        "release.yml",
-        '          cosign verify --timeout 2m --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \\\n',
-        '          true --timeout 2m --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \\\n',
-        CAUGHT,
-    ),
-    (
         "registry-readback-without-a-request-timeout",
         "release.yml",
         '          URL=\'https://registry.modelcontextprotocol.io/v0.1/servers/io.github.MikkoParkkola%2Fmcp-gateway/versions/latest\'\n',
@@ -1641,6 +1637,7 @@ CASES = [
         "          MINGW_DOWNLOAD_SECONDS: 3000\n",
         TOLERATED,
     ),
+    *((*case, CAUGHT) for case in signature_bounds.MUTATIONS),
 ]
 
 # The rehearsal verify (the rehearsal readonly verify design)
