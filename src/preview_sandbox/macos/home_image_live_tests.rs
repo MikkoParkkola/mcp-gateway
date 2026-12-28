@@ -672,7 +672,11 @@ fn a_forced_detach_that_leaves_the_disk_is_finished_by_a_plain_one() {
         let tool = Hdiutil::system();
         let (image, temp) = real_image(&tool, dir, temp);
         let log = temp.path().join("detaches");
-        let half = half_forced(temp.path(), &path.join("home"), &log, later);
+        let mut half = half_forced(temp.path(), &path.join("home"), &log, later);
+        // Three refusals with the usual 1 s pause used up at least 3.75 s of
+        // the 5 s and left the real detach about one second (seen on CI).
+        // limit-under-test (absorbed-by: forced): only the gap between tries, inside the 5 s they share
+        half.pause = Duration::from_millis(200);
         let (detached, warnings) =
             crate::test_log_capture::capture_warnings(|| image.detach(&half));
         let left = std::fs::read_to_string(log.with_extension("left")).unwrap_or_default();
@@ -681,7 +685,7 @@ fn a_forced_detach_that_leaves_the_disk_is_finished_by_a_plain_one() {
             keep(temp);
         }
         assert_eq!(left, HALF_DONE, "{later:?}: the case");
-        assert_eq!(detached, Detached::Forced, "{later:?}: {tries}");
+        assert_eq!(detached, Detached::Forced, "{later:?}: {tries}{warnings}");
         assert_eq!(forced_in(&tries).1, 1, "forced once only: {tries}");
         assert!(
             !warnings.contains("may still be attached"),
