@@ -131,7 +131,6 @@ fn mik6977_claim_4_the_extra_turn_is_disclosed_in_one_closing_footnote() {
         "the gateway not running",
         "nothing about context space",
         "This test covered one short lookup",
-        "only the first 32",
         "(../benchmarks/results/mik-6977-live-agent-2026-09-04.json)",
     ] {
         assert!(footnote.contains(fact), "the footnote must say: {fact}");

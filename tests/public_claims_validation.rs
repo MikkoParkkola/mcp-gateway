@@ -48,16 +48,27 @@ impl PublicClaims {
 #[derive(Debug, Deserialize)]
 struct ContextSpace {
     window_tokens: u64,
-    catalogue_sizes: Vec<u64>,
-    gateway_list_bytes: u64,
+    measured: Vec<MeasuredList>,
     bytes_per_token: u64,
 }
 
+/// The size of the gateway's own list with `connected_tools` behind it.
+#[derive(Debug, Deserialize)]
+struct MeasuredList {
+    connected_tools: u64,
+    bytes: u64,
+}
+
 impl ContextSpace {
+    fn max_bytes(&self) -> u64 {
+        let sizes = self.measured.iter().map(|list| list.bytes);
+        sizes.max().expect("measured sizes")
+    }
+
     /// The gateway's tokens as the pages print them: rounded up to a hundred,
     /// so the published size is never below the measured one.
     fn served_tokens(&self) -> u64 {
-        self.gateway_list_bytes
+        self.max_bytes()
             .div_ceil(self.bytes_per_token)
             .next_multiple_of(100)
     }
@@ -505,7 +516,9 @@ fn context_space_figures_follow_the_claims_file_and_name_their_kind() {
         first_section.starts_with("Context space"),
         "benchmark docs should open with the context the gateway leaves free"
     );
-    for &tools in &space.catalogue_sizes {
+    let sizes: Vec<u64> = space.measured.iter().map(|m| m.connected_tools).collect();
+    assert_eq!(sizes, [100, 1000, 10_000], "the three sizes the pages name");
+    for tools in sizes {
         let direct = claims.direct_tokens(tools);
         let row = format!(
             "| {} | {} | {} | {gateway} | {} |",
@@ -529,13 +542,13 @@ fn context_space_figures_follow_the_claims_file_and_name_their_kind() {
         );
     }
     let model = &claims.readme_token_savings;
-    let tokens = space.gateway_list_bytes.div_ceil(space.bytes_per_token);
+    let tokens = space.max_bytes().div_ceil(space.bytes_per_token);
     assert_eq!(
         tokens.div_ceil(model.gateway_tools),
         model.gateway_tokens_per_tool,
         "the modelled tokens per gateway tool come from the measured list"
     );
-    let bytes = format!("{} bytes", grouped(space.gateway_list_bytes));
+    let bytes = format!("{} bytes", grouped(space.max_bytes()));
     for told in [
         "loads every definition (modelled)",
         "through the gateway (measured size, 4 bytes per token)",

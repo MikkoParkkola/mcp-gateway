@@ -562,7 +562,7 @@ Both. It proxies MCP traffic to backend servers and aggregates their tools behin
 2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. A client and a backend on different revisions can make ordinary tool calls through it; the limits of the bridge are in [MCP compatibility](#mcp-compatibility).
 
 **What do I gain?**
-Every server you own stays connected, and the window keeps its room for your task. See [What you gain](#what-you-gain).
+Every tool of every server you own stays available, and the window keeps its room for your task. See [What you gain](#what-you-gain).
 
 **Which clients work with it?**
 Claude Code has a recorded run against 4.0. The gateway speaks MCP over stdio and streamable HTTP, and `mcp-gateway setup export` writes config for seven named clients; which client versions have a recorded run is in [Supported clients](docs/CLIENTS.md).

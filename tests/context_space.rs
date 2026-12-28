@@ -177,8 +177,9 @@ async fn the_tool_list_stays_the_same_size_while_the_catalogue_grows() {
     let modeled = number(&claims["readme_token_savings"]["direct_tokens_per_tool"]);
 
     let mut sizes = Vec::new();
-    for count in space["catalogue_sizes"].as_array().expect("sizes") {
-        let count = number(count);
+    let claimed = space["measured"].as_array().expect("measured sizes");
+    for claim in claimed {
+        let count = number(&claim["connected_tools"]);
         let tools = Value::Array(catalogue(count)).to_string();
         // The stand-in is no smaller or larger than the tools the model is
         // about, or the comparison would flatter one side.
@@ -205,11 +206,12 @@ async fn the_tool_list_stays_the_same_size_while_the_catalogue_grows() {
         most - least <= DIGITS,
         "the list grew with the catalogue: {sizes:?}"
     );
-    let published = number(&space["gateway_list_bytes"]);
+    let published: Vec<usize> = claimed.iter().map(|c| number(&c["bytes"])).collect();
     // Never below what is measured, and at most a twentieth above it.
+    let holds = |(bytes, claim): (&usize, &usize)| (*bytes..=bytes + bytes / 20).contains(claim);
     assert!(
-        (most..=most + most / 20).contains(&published),
-        "measured {most} bytes, published {published}: \
-         update context_space.gateway_list_bytes and docs/BENCHMARKS.md"
+        sizes.iter().zip(&published).all(holds),
+        "measured {sizes:?} bytes, published {published:?}: \
+         update context_space.measured and docs/BENCHMARKS.md"
     );
 }

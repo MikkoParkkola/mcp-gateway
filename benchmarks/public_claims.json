@@ -38,9 +38,12 @@
   },
   "context_space": {
     "window_tokens": 200000,
-    "catalogue_sizes": [100, 1000, 10000],
-    "gateway_list_bytes": 0,
-    "gateway_list_bytes_basis": "Measured: the tool definitions in the built program's tools/list answer to an administrator over HTTP, one stand-in server behind it (tests/context_space.rs).",
+    "measured": [
+      { "connected_tools": 100, "bytes": 0 },
+      { "connected_tools": 1000, "bytes": 0 },
+      { "connected_tools": 10000, "bytes": 0 }
+    ],
+    "measured_basis": "Measured: the tool definitions in the built program's tools/list answer to an administrator over HTTP, one stand-in server behind it (tests/context_space.rs).",
     "bytes_per_token": 4
   }
 }

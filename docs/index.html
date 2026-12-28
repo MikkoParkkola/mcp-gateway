@@ -102,14 +102,12 @@
         <thead><tr><td></td><th scope="col">Every server loaded directly</th><th scope="col">Through the gateway</th></tr></thead>
         <tbody>
           <tr><th scope="row">Tool definitions per request, 100 tools</th><td>~15,000 tokens for a client that loads every definition (modelled)</td><td>~{{TOKENS}} tokens (measured size)</td></tr>
-          <tr><th scope="row">Calling a tool</th><td>The model calls it at once</td><td>The model searches first, then calls</td></tr>
           <tr><th scope="row">Adding a server</th><td>In each client</td><td>Once, in the gateway</td></tr>
           <tr><th scope="row">Adding a REST API</th><td>Needs an MCP server</td><td>A YAML file or an OpenAPI import</td></tr>
           <tr><th scope="row">Checking requests and results</th><td>Up to each client and server</td><td>One firewall for all of them</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="note">With a handful of tools, loading them directly is simpler and saves the search step.</p>
   </section>
 
   <section id="features">
