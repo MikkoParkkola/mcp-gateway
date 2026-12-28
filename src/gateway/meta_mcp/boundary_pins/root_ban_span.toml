@@ -103,3 +103,6 @@ reqwest::ClientBuilder::tls_backend_preconfigured
 reqwest::ClientBuilder::use_preconfigured_tls
 reqwest::ClientBuilder::tls_backend_rustls
 reqwest::ClientBuilder::use_rustls_tls
+reqwest::ClientBuilder::retry
+reqwest::ClientBuilder::connector_layer
+reqwest::Body::wrap_stream
