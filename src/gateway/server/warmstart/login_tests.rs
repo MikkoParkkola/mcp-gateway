@@ -150,7 +150,8 @@ fn never_signed_in(
     (origin, backend, browser, dir)
 }
 
-/// B1: no token at all: no browser, never signed in, one sign-in line.
+/// B1: no token at all: no browser, never signed in, one sign-in line, and no
+/// tools to show.
 #[test]
 fn boot1_a_warm_start_opens_no_browser_and_says_how_to_sign_in() {
     let rt = runtime();
@@ -163,6 +164,7 @@ fn boot1_a_warm_start_opens_no_browser_and_says_how_to_sign_in() {
         true,
         warm(&rt, &backend),
     );
+    assert!(!backend.holds_tools_for(None), "tools before the sign-in");
 }
 
 /// Whether a signed-in backend's stored token lapses before the restart.

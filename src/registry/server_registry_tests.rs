@@ -165,6 +165,11 @@ fn each_login_kind_matches_its_transport_and_variables() {
                 "{}: OAuth is a hosted server and needs no env",
                 e.name
             ),
+            Auth::OAuthScopes(scopes) => assert!(
+                http && e.required_env.is_empty() && !scopes.is_empty(),
+                "{}: a hosted sign-in that names its scopes and needs no env",
+                e.name
+            ),
             Auth::OAuthClient {
                 client_id,
                 client_secret,
@@ -205,7 +210,7 @@ fn the_init_starter_set_is_exactly_the_no_login_ready_servers() {
 fn every_server_that_can_reach_any_address_is_classified_on_purpose() {
     assert_eq!(
         names(|e| matches!(e.reach, Reach::Arbitrary { .. })),
-        ["chrome-devtools", "fetch", "git", "playwright"]
+        ["chrome-devtools", "fetch", "git", "playwright", "sqlite"]
     );
     assert!(
         all()
@@ -292,12 +297,54 @@ fn safety_switches_survive_a_version_bump() {
             "chrome-devtools",
             "--headless --isolated --no-usage-statistics --no-performance-crux",
         ),
+        ("azure", "--read-only"),
+        // `core` leaves out the default `config` toolset, whose
+        // `configuration_view` returns the kubeconfig with its credentials.
+        ("kubernetes", "--read-only --toolsets core"),
+        ("microsoft-365", "--read-only"),
     ] {
         let entry = lookup(name).expect("the server is listed");
         assert!(
             entry.command.ends_with(&format!(" {switches}")),
             "{name}: {}",
             entry.command
+        );
+    }
+}
+
+/// A server with no read-only switch says that it can change data, before the
+/// user adds it.
+#[test]
+fn servers_without_a_read_only_switch_say_they_can_change_data() {
+    for name in [
+        "wix",
+        "todoist",
+        "sqlite",
+        "firebase",
+        "wordpress-com",
+        "bigquery",
+    ] {
+        let entry = lookup(name).expect("the server is listed");
+        assert!(
+            entry.description.contains("can change"),
+            "{name}: {}",
+            entry.description
+        );
+    }
+    let bigquery = lookup("bigquery").expect("listed").description;
+    assert!(bigquery.contains("queries cost money"), "{bigquery}");
+    let microsoft = lookup("microsoft-365").expect("listed").description;
+    assert!(microsoft.contains("community server"), "{microsoft}");
+}
+
+#[test]
+fn every_fixed_variable_belongs_to_a_stdio_server_and_is_not_also_asked_for() {
+    for (name, var, _) in FIXED_ENV {
+        let entry = lookup(name).expect("a fixed variable names a listed server");
+        assert_eq!(entry.transport, CatalogTransport::Stdio, "{name}");
+        assert!(
+            !entry.required_env.contains(var) && !entry.optional_env.contains(var),
+            "{name}: {var}"
         );
     }
 }
