@@ -118,8 +118,8 @@ threshold. The floors stand as written and are now reproducible anywhere.
 
 **Removed tools, 2026-12-28.** Thirteen tools were removed from the shipped
 catalogue, and the corpus still asks for them; because this test measures the
-search and not the shipped list, their published names, descriptions and tags
-stay in the candidate pool as test data
+search and not the shipped list, their published names, descriptions and tags,
+without tracker ids, stay in the candidate pool as test data
 (`tests/fixtures/ranking_baseline/removed_tools.json`). The harness accepts
 exactly those thirteen names and fails if one of them ships again. No query, gold
 label or floor is edited.
