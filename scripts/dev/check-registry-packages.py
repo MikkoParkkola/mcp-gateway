@@ -34,9 +34,11 @@ bytes, then starts every eligible stdio entry with its network off and
 requires an answer to `initialize`.
 
 --behind, on the daily schedule only, reports pins that newer releases have
-passed for over 14 days or that an advisory names (registry_currency.py).
-It exits 1 for either, 2 when only a source could not be read after retries or
-an advisory names no package, so that somebody has to read it.
+passed for over 14 days, that an advisory names, or whose GitHub project is
+archived (registry_currency.py). It exits 1 for an advisory or an archived
+project, 2 when only a source could not be read after retries or an advisory
+names no package, so that somebody has to read it. A pin that is only behind,
+or a project GitHub would not say is archived or not, is a warning and exit 0.
 It cannot see an advisory that exists only in release notes, nor one on the
 project page of a package that names no GitHub project (hubspot today).
 """
@@ -732,7 +734,7 @@ def main(argv: list[str]) -> int:
         plans = [(entry, classify(entry)) for entry in entries]
         pins = [(e["name"], e.get("homepage", ""), *p) for e, p in plans if not isinstance(p, str) and p[0] in ("npm", "pypi")]
         lines, code = registry_currency.report(pins, fetch, datetime.now(timezone.utc))
-        print("\n".join(lines))
+        print("\n".join(registry_currency.announce(lines, os.environ)))
         return code
     records, errors = load_integrity(integrity)
     missing, orphans = integrity_failures(entries, records)
