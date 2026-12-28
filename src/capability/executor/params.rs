@@ -552,10 +552,14 @@ impl CapabilityExecutor {
             if substituted.is_null() && !v.as_str().is_some_and(|s| kept.keeps(s)) {
                 continue;
             }
-            if unfilled
-                && let Value::String(ref s) = substituted
-                && is_unresolved_placeholder(s)
-            {
+            // A field written as JSON text parses with the placeholder still
+            // inside, so an object or a list is left out whole.
+            let left_out = match &substituted {
+                Value::String(s) => is_unresolved_placeholder(s),
+                Value::Object(_) | Value::Array(_) => true,
+                _ => false,
+            };
+            if unfilled && left_out {
                 continue;
             }
             result.insert(k.clone(), substituted);
