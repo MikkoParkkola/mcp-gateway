@@ -19,6 +19,7 @@ use super::super::grant_flow::{
     revoke_tokens,
 };
 use super::*;
+use crate::key_server::email_trust::GoogleDomains;
 use crate::personal_accounts::{AccountError, JourneyError, JourneyRefusal};
 
 const REDIRECT: &str = "https://gateway.example.com/oauth/callback";
@@ -77,7 +78,7 @@ async fn authorize_url_is_the_pinned_endpoint_with_every_pinned_parameter_once()
     let before = trace.all().len();
 
     let url = provider
-        .authorize_url_for_verifier("workspace", STATE, VERIFIER)
+        .authorize_url_for_verifier("workspace", STATE, VERIFIER, &GoogleDomains::default())
         .expect("managed descriptor builds an authorize URL");
 
     assert_eq!(url.as_str().split('?').next(), Some(GOOGLE_AUTH));
@@ -97,7 +98,7 @@ async fn authorize_url_is_the_pinned_endpoint_with_every_pinned_parameter_once()
     assert_eq!(one(&url, "code_challenge"), code_challenge_s256(VERIFIER));
     assert_eq!(one(&url, "code_challenge_method"), "S256");
     assert_eq!(one(&url, "access_type"), "offline");
-    assert_eq!(one(&url, "prompt"), "consent");
+    assert_eq!(one(&url, "prompt"), "consent select_account");
     assert!(
         values(&url, "resource").is_empty(),
         "explicit false omits it"
@@ -133,13 +134,14 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
         expect_bootstrap(vec![("workspace", d), ("login", undeclared)], http, NOW).await;
 
     let url = provider
-        .authorize_url_for_verifier("workspace", STATE, VERIFIER)
+        .authorize_url_for_verifier("workspace", STATE, VERIFIER, &GoogleDomains::default())
         .expect("declared true builds");
     assert_eq!(one(&url, "resource"), RESOURCE);
     assert_eq!(one(&url, "scope"), "a.read b.write openid");
-    for key in ["access_type", "prompt", "include_granted_scopes"] {
+    for key in ["access_type", "include_granted_scopes"] {
         assert!(values(&url, key).is_empty(), "no extra adds no `{key}`");
     }
+    assert_eq!(one(&url, "prompt"), "select_account", "Google always");
 
     let rows = [
         (
@@ -154,7 +156,8 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
             r#"{"prompt":"none","include_granted_scopes":false,"access_type":"offline"}"#,
             [
                 ("access_type", "offline"),
-                ("prompt", "none"),
+                // Google is never asked for a silent connect.
+                ("prompt", "select_account"),
                 ("include_granted_scopes", "false"),
             ],
         ),
@@ -162,7 +165,7 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
     for (extra, expected) in rows {
         let (_, provider) = extras_rig(extra, false).await;
         let url = provider
-            .authorize_url_for_verifier("workspace", STATE, VERIFIER)
+            .authorize_url_for_verifier("workspace", STATE, VERIFIER, &GoogleDomains::default())
             .expect("extras build");
         for (key, value) in expected {
             assert_eq!(one(&url, key), value, "{extra}");
@@ -170,13 +173,14 @@ async fn authorize_url_honours_send_resource_parameter_and_the_closed_extras() {
         assert_eq!(one(&url, "state"), STATE, "an extra never shadows state");
     }
 
+    let any = GoogleDomains::default();
     assert_eq!(
-        provider.authorize_url_for_verifier("login", STATE, VERIFIER),
+        provider.authorize_url_for_verifier("login", STATE, VERIFIER, &any),
         Err(JourneyError::Storage(AccountError::InvalidConfiguration)),
         "undeclared send_resource_parameter is refused, not defaulted"
     );
     assert_eq!(
-        provider.authorize_url_for_verifier("other-account", STATE, VERIFIER),
+        provider.authorize_url_for_verifier("other-account", STATE, VERIFIER, &any),
         Err(JourneyError::Storage(AccountError::InvalidConfiguration))
     );
 }
@@ -209,7 +213,8 @@ fn a_provider_without_s256_refuses_sign_in_and_still_renews() {
         let (_, provider) = runtime.block_on(announcing_rig(methods));
 
         let (refused, logged) = crate::test_log_capture::capture_warnings(|| {
-            provider.authorize_url_for_verifier("workspace", STATE, VERIFIER)
+            let any = GoogleDomains::default();
+            provider.authorize_url_for_verifier("workspace", STATE, VERIFIER, &any)
         });
 
         assert_eq!(
@@ -240,7 +245,7 @@ async fn a_provider_announcing_s256_gets_a_sign_in() {
     for methods in [&["S256"][..], &["plain", "S256"][..]] {
         let (_, provider) = announcing_rig(Some(methods)).await;
         let url = provider
-            .authorize_url_for_verifier("workspace", STATE, VERIFIER)
+            .authorize_url_for_verifier("workspace", STATE, VERIFIER, &GoogleDomains::default())
             .expect("S256 is announced");
         assert_eq!(one(&url, "code_challenge_method"), "S256", "{methods:?}");
     }
@@ -283,7 +288,7 @@ async fn exchange_posts_the_authorization_code_form_to_the_pinned_token_endpoint
     let issued = token_ok(r#","refresh_token":"fresh-refresh""#);
     let (trace, provider) = google_rig(issued, false, NOW).await;
     let authorize = provider
-        .authorize_url_for_verifier("workspace", STATE, VERIFIER)
+        .authorize_url_for_verifier("workspace", STATE, VERIFIER, &GoogleDomains::default())
         .expect("authorize URL");
 
     let exchanged = provider

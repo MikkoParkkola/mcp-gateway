@@ -32,6 +32,8 @@ pub(crate) struct Admitted {
     pub(crate) descriptor_revision: String,
     pub(crate) expected: ConsentExpectation,
     pub(crate) return_path: String,
+    /// When the browser was sent to the provider.
+    pub(crate) started_at: Option<u64>,
     /// When the journey's callback window ends, as read at admission.
     pub(crate) deadline: Option<u64>,
 }
@@ -133,6 +135,7 @@ fn admitted(id: JourneyId, record: &JourneyRecord) -> Result<Admitted, JourneyRe
         descriptor_revision: record.descriptor_revision.clone(),
         expected: record.expected.clone(),
         return_path: record.return_path.clone(),
+        started_at: record.started_at,
         deadline: record.deadline(),
     })
 }

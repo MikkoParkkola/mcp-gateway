@@ -18,9 +18,8 @@ use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
 use super::{ProviderHttp, is_https_with_host};
-use crate::key_server::oidc::verify_consent_token;
-use crate::personal_accounts::config::AccountDescriptor;
-use crate::personal_accounts::scope::is_google;
+use crate::key_server::oidc::{ConsentClaims, verify_consent_token};
+use crate::personal_accounts::config::{AccountDescriptor, is_google_grant};
 
 const NONCE_DOMAIN: &[u8] = b"mcp-gateway/consent-nonce/v1\0";
 
@@ -38,8 +37,8 @@ pub(crate) fn nonce_for(verifier: &str) -> String {
 pub(crate) enum ConsentIdentity {
     /// Not a Google descriptor: no identity was asked for.
     NotRequired,
-    /// The ID token verified; its `sub`.
-    Verified(String),
+    /// The ID token verified; what it says.
+    Verified(ConsentClaims),
     /// Missing, invalid or not this sign-in's: nothing may be saved.
     Unverified,
 }
@@ -73,7 +72,7 @@ pub(super) async fn judge<H: ProviderHttp>(
     body: &str,
     code_verifier: &str,
 ) -> ConsentIdentity {
-    if !is_google(descriptor) {
+    if !is_google_grant(descriptor) {
         return ConsentIdentity::NotRequired;
     }
     let token = serde_json::from_str::<IdTokenField>(body)
@@ -98,7 +97,7 @@ pub(super) async fn judge<H: ProviderHttp>(
     };
     let nonce = nonce_for(code_verifier);
     match verify_consent_token(&token, &keys, issuer, client_id, &nonce) {
-        Ok(sub) => ConsentIdentity::Verified(sub),
+        Ok(claims) => ConsentIdentity::Verified(claims),
         Err(error) => {
             tracing::warn!(reason = error.reason_code(), "refused a consent ID token");
             ConsentIdentity::Unverified
