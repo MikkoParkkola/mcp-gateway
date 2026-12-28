@@ -210,7 +210,15 @@ fn the_init_starter_set_is_exactly_the_no_login_ready_servers() {
 fn every_server_that_can_reach_any_address_is_classified_on_purpose() {
     assert_eq!(
         names(|e| matches!(e.reach, Reach::Arbitrary { .. })),
-        ["chrome-devtools", "fetch", "git", "playwright", "sqlite"]
+        [
+            "chrome-devtools",
+            "fetch",
+            "firebase",
+            "git",
+            "microsoft-365",
+            "playwright",
+            "sqlite"
+        ]
     );
     assert!(
         all()
@@ -358,6 +366,41 @@ fn servers_without_a_read_only_switch_say_they_can_change_data() {
     assert!(bigquery.contains("queries cost money"), "{bigquery}");
     let microsoft = lookup("microsoft-365").expect("listed").description;
     assert!(microsoft.contains("community server"), "{microsoft}");
+}
+
+/// Both can write to a folder a tool call names: firebase-tools through
+/// `firebase_update_environment` and `firebase_init`, the Microsoft 365 server
+/// through `download-bytes-to-file`, which its `--read-only` keeps.
+#[test]
+fn servers_that_write_to_any_folder_say_so() {
+    for name in ["firebase", "microsoft-365"] {
+        let entry = lookup(name).expect("the server is listed");
+        assert!(
+            entry.description.contains("in any folder"),
+            "{name}: {}",
+            entry.description
+        );
+    }
+}
+
+/// `--read-only` hides the server's own `login` tool, so the sign-in is a
+/// command. It carries the same switch: the permissions asked for follow it.
+#[test]
+fn microsoft_365_signs_in_with_its_own_command_and_switch() {
+    let entry = lookup("microsoft-365").expect("the server is listed");
+    let sign_in = format!("`{} --login`", entry.command);
+    let Setup::NeedsService { hint } = entry.setup else {
+        panic!("microsoft-365 needs a sign-in first");
+    };
+    let Reach::Arbitrary { reason } = entry.reach else {
+        panic!("microsoft-365 is added off, with a reason that says what to do");
+    };
+    for text in [hint, reason] {
+        assert!(text.contains(&sign_in), "{text}");
+    }
+    for text in [entry.description, hint, reason] {
+        assert!(!text.contains("login tool"), "{text}");
+    }
 }
 
 #[test]

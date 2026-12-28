@@ -337,16 +337,19 @@ enum Needs {
     /// A settings file named in its command: added off, and the command does
     /// not start without one.
     SettingsFile,
+    /// The user's consent to what it can do on this computer: added off with
+    /// the reason. Its sign-in is the vendor's own too.
+    Consent,
 }
 
 /// The only servers that may show tools before their sign-in: it belongs to
 /// the vendor's own program, and the description says where it happens.
-const SIGNS_IN_OUTSIDE_THE_GATEWAY: [&str; 4] = ["aws", "azure", "firebase", "microsoft-365"];
+const SIGNS_IN_OUTSIDE_THE_GATEWAY: [&str; 2] = ["aws", "azure"];
 
 /// Every listed server, added with nothing set. One left on without a sign-in
-/// through the gateway needs none, or is one of the four above.
+/// through the gateway needs none, or is one of the two above.
 #[test]
-fn only_four_servers_can_show_tools_before_their_sign_in() {
+fn only_two_servers_can_show_tools_before_their_sign_in() {
     // They use a local service or program and work without an account.
     let needs_no_account = ["redis", "semgrep"];
     let mut on = Vec::new();
@@ -369,11 +372,9 @@ fn only_four_servers_can_show_tools_before_their_sign_in() {
     }
     on.sort_unstable();
     assert_eq!(on, SIGNS_IN_OUTSIDE_THE_GATEWAY);
-    // Kubernetes is added off, but its sign-in is outside the gateway too.
-    for name in SIGNS_IN_OUTSIDE_THE_GATEWAY
-        .into_iter()
-        .chain(["kubernetes"])
-    {
+    // These are added off, but their sign-in is outside the gateway too.
+    let added_off = ["firebase", "kubernetes", "microsoft-365"];
+    for name in SIGNS_IN_OUTSIDE_THE_GATEWAY.into_iter().chain(added_off) {
         let description = server_registry::lookup(name).unwrap().description;
         assert!(
             description.contains("you sign in") || description.contains("the sign-in is"),
@@ -386,10 +387,10 @@ const ADDED_IN_4_0_0: [(&str, Needs); 13] = [
     ("azure", Needs::LocalLogin),
     ("bigquery", Needs::Variable),
     ("canva", Needs::SignIn),
-    ("firebase", Needs::LocalLogin),
+    ("firebase", Needs::Consent),
     ("hugging-face", Needs::SignIn),
     ("kubernetes", Needs::SettingsFile),
-    ("microsoft-365", Needs::LocalLogin),
+    ("microsoft-365", Needs::Consent),
     ("miro", Needs::SignIn),
     ("netlify", Needs::SignIn),
     ("sqlite", Needs::Variable),
@@ -400,7 +401,7 @@ const ADDED_IN_4_0_0: [(&str, Needs); 13] = [
 
 /// The gateway starts and lists only `config.backends`. None of these is there
 /// before `add`, in a default config or in the one `init` writes, and `add`
-/// leaves a server off while a variable or settings file it needs is missing.
+/// leaves a server off while a variable, settings file or consent is missing.
 #[test]
 fn a_new_server_is_absent_until_added_and_off_until_its_variable_is_set() {
     let unset = "SQLITE_DATABASE=\nGOOGLE_MCP_CLIENT_ID=\nGOOGLE_MCP_CLIENT_SECRET=\n";
@@ -414,7 +415,7 @@ fn a_new_server_is_absent_until_added_and_off_until_its_variable_is_set() {
         let written = &config.backends[name];
         assert_eq!(
             written.enabled,
-            !matches!(needs, Needs::Variable | Needs::SettingsFile),
+            matches!(needs, Needs::SignIn | Needs::LocalLogin),
             "{name}: {notes:?}"
         );
         assert_eq!(
