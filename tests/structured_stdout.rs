@@ -174,7 +174,7 @@ fn every_machine_readable_format_writes_one_document_to_stdout() {
     // reflects what they check, so only stdout's shape is asserted.
     let capability = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/capabilities/automation/agent_search.yaml"
+        "/capabilities/search/tavily_search.yaml"
     );
     let resources = concat!(
         env!("CARGO_MANIFEST_DIR"),
