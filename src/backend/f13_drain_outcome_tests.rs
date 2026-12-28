@@ -85,11 +85,11 @@ fn f13_t7d_absence_from_a_voided_list_is_unavailable_not_absent() {
 /// Why a drain stopped early (the three `tools_truncated` causes).
 #[derive(Clone, Copy, Debug)]
 enum Stop {
-    /// 33+ pages: the `LIST_MAX_PAGES` cap.
-    PageCap,
+    /// Pages of 16 MiB past the 64 MiB listing cap.
+    SizeCap,
     /// Page 2 repeats page 1's `nextCursor`.
     CursorRepeat,
-    /// 10 s pages, past the 120 s `CACHE_LIST_DRAIN_BUDGET`.
+    /// 10 s pages, past the 120 s `LIST_DRAIN_BUDGET`.
     FillBudget,
 }
 
@@ -103,7 +103,10 @@ fn truncating(
 ) -> (Arc<Backend>, Option<&'static str>) {
     let lister = Lister::new(Mode::Serve);
     match stop {
-        Stop::PageCap => lister.endless.store(true, Ordering::SeqCst),
+        Stop::SizeCap => {
+            lister.endless.store(true, Ordering::SeqCst);
+            lister.pad.store(16 << 20, Ordering::SeqCst);
+        }
         Stop::CursorRepeat => {
             let tool = |n: &str| json!({"name": n, "inputSchema": {"type": "object"}});
             *lister.pages.lock() = vec![
@@ -151,18 +154,18 @@ fn truncating(
 /// F13-T10: a drain that stops structurally leaves a truncated slot, and a
 /// tool not in the pages kept cannot be checked. One row per stop cause, on
 /// a `Shared` slot (no credential) and on a `PerUser` slot. `closed`: text P
-/// exactly as rendered from `LIST_MAX_PAGES` (no config key),
+/// naming the 64 MiB cap (no config key),
 /// `input_schema_refused_truncated` +1. `standard`: forwarded,
 /// `input_schema_truncated_forward` +1, `input_schema_unknown` +0. Red on
 /// base: no fetch, the call is forwarded. Mutants M6 (forward truncated under
-/// `closed`), M6e (hard-coded page count) and M10 (count it `unknown`).
+/// `closed`), M6e (another cap in the text) and M10 (count it `unknown`).
 #[test]
 fn f13_t10_absence_from_a_truncated_list_is_its_own_outcome() {
     let modes = [
         InputSchemaEnforcement::Closed,
         InputSchemaEnforcement::Standard,
     ];
-    for stop in [Stop::PageCap, Stop::CursorRepeat, Stop::FillBudget] {
+    for stop in [Stop::SizeCap, Stop::CursorRepeat, Stop::FillBudget] {
         for per_user in [false, true] {
             for mode in modes {
                 let (out, rendered) = metered(true, async move {
@@ -186,8 +189,8 @@ fn f13_t10_absence_from_a_truncated_list_is_its_own_outcome() {
                 if mode == InputSchemaEnforcement::Closed {
                     assert_eq!(out, Some(text_partial()), "{row}");
                     assert!(!text_partial().contains("input_schema_enforcement"));
-                    let cap = format!("{}-page cap", crate::backend::LIST_MAX_PAGES);
-                    assert!(text_partial().contains(&cap), "{row}: names another cap");
+                    let text = text_partial();
+                    assert!(text.contains("64 MiB cap"), "{row}: {text}");
                     let refused = kind(&rendered, "input_schema_refused_truncated");
                     assert_eq!(refused, 1, "{row}: {rendered}");
                 } else {

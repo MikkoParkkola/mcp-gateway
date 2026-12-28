@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The direct route's `tools/list` contract (A3 design §3, GitHub #555).
 //!
-//! 1. Follow upstream `nextCursor` server-side for at most
-//!    [`DIRECT_LIST_MAX_PAGES`] pages, starting at page 1 whatever cursor the
-//!    caller sent, so a crafted cursor cannot steer the drain.
+//! 1. Follow upstream `nextCursor` server-side within the
+//!    [`crate::backend::ListBounds`] the metadata cache's drain also keeps,
+//!    starting at page 1 whatever cursor the caller sent, so a crafted cursor
+//!    cannot steer the drain.
 //! 2. Drop every entry that does not parse as `Tool` (in
 //!    `normalize_tools_list_response`).
 //! 3. Keep the entries the direct `tools/call` predicate admits
@@ -13,7 +14,7 @@
 //!    sibling key: a filtered page cannot carry an upstream cursor honestly,
 //!    since the cursor or a sibling may name a withheld tool.
 //!
-//! A catalogue longer than the cap is an error, never a partial list.
+//! A catalogue a bound cuts short is an error, never a partial list.
 
 use serde_json::{Value, json};
 
@@ -27,15 +28,10 @@ use crate::protocol::{JsonRpcResponse, RequestId, Tool};
 use crate::trust::project_tool_descriptors_trust_cards;
 use tracing::warn;
 
-/// Pages drained before the route reports the catalogue as too long. Defined
-/// from the one shared cap (MIK 7570 PAGING.1 design §2.C) so this route and
-/// the backend metadata cache drain cannot fall out of step.
-pub(super) const DIRECT_LIST_MAX_PAGES: usize = crate::backend::LIST_MAX_PAGES;
-
 /// Drain the upstream catalogue into one `{tools}` result.
 ///
 /// An upstream error on any page is returned as an error only, any `result`
-/// beside it dropped; the cap overflow is
+/// beside it dropped; a list a bound cuts short is
 /// JSON-RPC `-32005` (unused elsewhere in `src`, so a client can tell it from
 /// `-32603`), answered with HTTP 200 like the route's other application errors.
 pub(super) async fn drain(
@@ -48,7 +44,7 @@ pub(super) async fn drain(
 ) -> crate::Result<JsonRpcResponse> {
     let credential = propagated_headers;
     // Every page read so far. Armed until the listing is remembered, so an
-    // early return, `?`, the page cap, a cancellation or an unwind still
+    // early return, `?`, a bound, a cancellation or an unwind still
     // revokes from what was read (MIK-8399).
     let mut read = Abandoned {
         backend,
@@ -68,7 +64,8 @@ pub(super) async fn drain(
     // the hint 0.
     let mut ttl: Option<u64> = None;
     let mut cursor: Option<Value> = None;
-    for _ in 0..DIRECT_LIST_MAX_PAGES {
+    let mut bounds = crate::backend::ListBounds::start();
+    let reason = loop {
         let mut page_params = params
             .filter(|p| p.is_object())
             .cloned()
@@ -103,7 +100,12 @@ pub(super) async fn drain(
         }
         read.tools.extend(items.into_iter().flatten().cloned());
         match result.get("nextCursor") {
-            Some(next) if !next.is_null() => cursor = Some(next.clone()),
+            Some(next) if !next.is_null() => {
+                if let Some(reason) = bounds.stop_after(&result, next) {
+                    break reason;
+                }
+                cursor = Some(next.clone());
+            }
             _ => {
                 // MIK-7570.SCHEMA.1: the slot `tools/call` is judged against.
                 let credentialed = !credential.headers.is_empty();
@@ -140,19 +142,20 @@ pub(super) async fn drain(
                 return Ok(JsonRpcResponse::success(id.clone(), merged));
             }
         }
-    }
+    };
     // An abandoned drain is never shown and never remembered: it judges no
     // descriptor, and `read` revokes from what it read as it drops (MIK-8399).
     telemetry_metrics::counter!(
-        "mcp_direct_tools_list_page_cap_exceeded_total",
-        "backend" => backend_name.to_owned()
+        "mcp_direct_tools_list_refused_total",
+        "backend" => backend_name.to_owned(),
+        "reason" => reason
     )
     .increment(1);
     Ok(JsonRpcResponse::error_with_data(
         Some(id.clone()),
         -32005,
-        "tool catalogue exceeds the direct-route page cap",
-        json!({ "reason": "direct_list_page_cap", "max_pages": DIRECT_LIST_MAX_PAGES }),
+        "the backend's tool list could not be read to its end",
+        json!({ "reason": reason }),
     ))
 }
 
