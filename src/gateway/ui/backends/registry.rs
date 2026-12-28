@@ -67,9 +67,9 @@ impl From<&'static server_registry::ServerCatalogEntry> for RegistryEntryJson {
             login: match e.auth {
                 server_registry::Auth::None => "none".to_string(),
                 server_registry::Auth::EnvVars => format!("env: {}", e.required_env.join(", ")),
-                server_registry::Auth::OAuth | server_registry::Auth::OAuthClient { .. } => {
-                    "oauth".to_string()
-                }
+                server_registry::Auth::OAuth
+                | server_registry::Auth::OAuthScopes(_)
+                | server_registry::Auth::OAuthClient { .. } => "oauth".to_string(),
                 server_registry::Auth::Header { name, .. } => {
                     format!("header: {name} ({})", e.required_env.join(", "))
                 }

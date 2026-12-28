@@ -31,7 +31,7 @@ Users can manage backends via CLI (`add`/`remove`/`list`) but the Web UI at `/ui
 | `/ui/api/backends` | POST | Add backend `{name, command?, url?, env?, description?}` |
 | `/ui/api/backends/:name` | DELETE | Remove backend by name |
 | `/ui/api/backends/:name` | PATCH | Update backend config |
-| `/ui/api/registry` | GET | List built-in server registry (48 entries) |
+| `/ui/api/registry` | GET | List built-in server registry |
 | `/ui/api/registry/search?q=` | GET | Search registry by keyword |
 | `/ui/api/capabilities` | GET | List all capability YAML files |
 | `/ui/api/capabilities/:name` | GET | Get single capability YAML content |
@@ -47,7 +47,7 @@ Users can manage backends via CLI (`add`/`remove`/`list`) but the Web UI at `/ui
 **Tab: Servers** (extend existing)
 - Each server card gets Edit/Remove buttons
 - "Add Server" button opens inline form:
-  - Registry dropdown with search (autocomplete from 48 entries)
+  - Registry dropdown with search (autocomplete)
   - OR custom: name + command/URL + env vars
   - Submit -> POST `/ui/api/backends` -> auto-reload
 - Remove -> confirmation dialog -> DELETE -> auto-reload
