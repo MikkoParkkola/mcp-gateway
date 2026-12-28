@@ -255,6 +255,28 @@ fn chrome_devtools_names_its_chrome_prerequisite() {
     );
 }
 
+/// From 2027-01-11 Stripe's server refuses full-access secret keys and
+/// restricted keys that are not agent keys, so the entry names the one key kind
+/// that keeps working and where to make it. The variable name stays.
+#[test]
+fn stripe_asks_for_an_agent_api_key() {
+    let entry = lookup("stripe").expect("stripe is listed");
+    assert!(
+        entry.description.contains("agent API key")
+            && entry
+                .description
+                .contains("https://docs.stripe.com/keys#agent-keys"),
+        "{}",
+        entry.description
+    );
+    assert!(
+        !entry.description.contains("restricted"),
+        "{}",
+        entry.description
+    );
+    assert_eq!(entry.required_env, ["STRIPE_SECRET_KEY"]);
+}
+
 /// The reference servers' npm packages, which recommend Node 24. `init` writes
 /// memory and sequential-thinking enabled, so the descriptions carry the floor
 /// where users list servers.

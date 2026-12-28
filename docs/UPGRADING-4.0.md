@@ -149,7 +149,7 @@ backend" and "fails a capability file" first.**
 | 121 | A task still running when the shutdown drain runs out is cancelled before the task store closes, and the next start settles it as interrupted (a task with a configured upstream recovery adapter stays managed, as after any restart) | None. Over HTTP a running task gets at most 8 s to finish at shutdown; see below for when a larger `server.shutdown_timeout` still lengthens it |
 | 122 | A capability that declares `providers.fallback` logs a CAP-011 warning at load; the fallback was never executed and still is not. A malformed fallback entry now fails that capability's load instead of being dropped | Remove the `fallback` block; fix or remove a malformed entry |
 | 123 | A capability provider key the gateway does not read logs a CAP-012 warning naming its path; `cap validate` runs the structural checks and fails on a structural error | Fix or delete the keys CAP-012 names; expect `cap validate` to fail where the loader would skip the file |
-| 124 | `mcp-gateway add <name>` uses a pinned, existing package or the vendor-hosted endpoint for every built-in server; 19 built-in entries that `add` could not set up are removed and `jira` is now `atlassian` | Re-add a removed server with `--command`/`--url`; existing `gateway.yaml` entries are not changed, but an `asana` backend still on `https://mcp.asana.com/sse` must be replaced (see the item) |
+| 124 | `mcp-gateway add <name>` uses a pinned, existing package or the vendor-hosted endpoint for every built-in server; 19 built-in entries that `add` could not set up are removed and `jira` is now `atlassian` | Re-add a removed server with `--command`/`--url`; existing `gateway.yaml` entries are not changed, but an `asana` backend still on `https://mcp.asana.com/sse` must be replaced, and a `stripe` backend that uses a key needs an agent API key before 11 January 2027 (see the item) |
 | 125 | A 2026-07-28 `subscriptions/listen` stream opens with a `notifications/subscriptions/acknowledged` notification instead of a JSON-RPC response | A client that read the subscription id from the response `result` reads it from the notification `params._meta` |
 | 126 | `mcp-gateway add <registry name>` writes the server's `${VAR}` env or header references, its OAuth stanza and its transport dialect; it writes the server disabled when a reference does not resolve or the server can reach any address (Playwright, Chrome DevTools, fetch, git without a pinned repository). `init` (local profile) enables memory, sequential-thinking, context7 and time. Enabling a backend with an unresolved reference is refused | Set the named variable, then `enabled: true`; nothing changes for backends already in `gateway.yaml` |
 | 127 | `service: cli` capabilities now run: a pinned capability whose command is on the `capabilities.process_commands` list starts a local process (no shell, private directories, cleared environment). Unpinned ones and unlisted commands are refused | Set `capabilities.process_execution: disabled` to keep the 3.x behaviour; list your own CLI capabilities in `capabilities.process_commands`; set `capabilities.files.*` roots for path parameters |
@@ -650,6 +650,7 @@ the governance audit log and any 3.x grant and policy rows (item 25).
 
 Both still serve the bearer token over plain HTTP inside the cluster. Item 38 makes that a
 declared choice, `cleartext_http: cluster_internal`, rather than a silent one.
+
 ## 22. The governance store location is configurable
 
 **Startup:** no notice
@@ -1715,6 +1716,7 @@ account cannot delete or alter records already landed.
 
 A log written before this release is read as segment 0 and verifies unchanged. If it is over
 256 MiB, verify still refuses it; archive it before upgrading.
+
 ## 50. A stalled audit disk answers 503 within seconds instead of hanging
 
 **Startup:** no notice
@@ -3303,6 +3305,7 @@ chain nonce. Tasks, Code Mode, playbooks and capability backends are not chained
 **Action:** none unless you chain gateways. The three backend settings are refused at startup,
 naming the field, when `chain_origins` or `chain_signer` is missing or names a key absent from
 `trusted_keys`, or when this gateway has no `security.signature_chain`.
+
 ## 108. A delivered `cacheScope` is never `public`
 
 **Startup:** no notice
@@ -3687,6 +3690,7 @@ the same file the loader would skip.
 
 **Action:** fix or delete the keys CAP-012 names. A script that runs `cap validate` should expect a
 failure for a file the loader would refuse.
+
 ## 124. The built-in server registry points at servers that exist
 
 **Startup:** no notice
@@ -3723,6 +3727,10 @@ packages 3.5 wrote for them are archived or never existed.
 **Action:** none for existing configs, except an `asana` backend, whose `/sse` URL no longer answers:
 replace it as its row says.
 
+If your `stripe` backend uses a key, create an agent API key in the Stripe Dashboard and put it where
+the current key is. [Stripe](https://docs.stripe.com/mcp) stops taking every other kind on January 11,
+2027.
+
 If 3.5 wrote your `sqlite` or `bigquery` backend, its old command stays in `gateway.yaml` and does not
 work, and `add` refuses a name that is already there. Run `mcp-gateway remove <name>`, then
 `mcp-gateway add <name>`:
@@ -3736,7 +3744,8 @@ work, and `add` refuses a name that is already there. Run `mcp-gateway remove <n
 
 A backend with one of these names and a command you wrote yourself keeps working.
 
-To keep using a removed server, add it with an explicit command or URL: `mcp-gateway add <name> -- <command>` or `mcp-gateway add --url <url> <name>`.
+To keep using a removed server, add it with an explicit command or URL:
+`mcp-gateway add <name> -- <command>` or `mcp-gateway add --url <url> <name>`.
 
 ## 125. A listen stream opens with the acknowledgement notification
 
@@ -3756,6 +3765,7 @@ updates, so its stream just closes, with no response.
 
 **Action:** a client written against the beta that read the subscription id from the response
 `result` reads it from the notification instead.
+
 ## 126. `add` writes the whole server, and leaves it off when it cannot start
 
 **Startup:** no notice
@@ -4668,6 +4678,7 @@ authentication on. Now:
 Library users: `AuthState` has a new public field, `agent_auth`. Code that
 builds `AuthState` with a struct literal sets it to the same `AgentAuthState`
 the router's agent middleware uses, so delivery checks the same registry.
+
 ## 172. No protected-resource metadata without an authorization server
 
 **Startup:** no notice
