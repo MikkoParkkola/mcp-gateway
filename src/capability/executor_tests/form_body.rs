@@ -95,7 +95,7 @@ fn a_form_body_refuses_what_a_form_cannot_say() {
         let error = sent(&form(None), &json!({ "field": value }))
             .expect_err("no form for this")
             .to_string();
-        assert!(error.contains("'field"), "{error}");
+        assert!(error.contains("'body'"), "{error}");
         assert!(error.contains("form"), "{error}");
     }
 }
@@ -109,6 +109,7 @@ fn a_refused_form_names_only_the_field_of_the_tool_file() {
     let whole = json!(r#"{"{key}":[]}"#);
     for (template, args) in [
         (None, nested),
+        (None, json!({ "inner-name": [] })),
         (Some(filled), json!({ "key": "inner-name" })),
         (Some(whole), json!({ "key": "inner-name" })),
     ] {
@@ -120,23 +121,36 @@ fn a_refused_form_names_only_the_field_of_the_tool_file() {
 }
 
 /// `a[b][c]` is read as `c` inside `b`, so a caller's name with a bracket in it
-/// would reach another field. A name in the tool file is the author's own.
+/// would reach another field, and an empty name makes `a[]`, a list item. A name
+/// in the tool file is the author's own.
 #[test]
 fn a_form_refuses_a_nested_name_with_a_bracket() {
-    for key in ["a][b", "a[b", "a]b"] {
+    for key in ["a][b", "a[b", "a]b", ""] {
         let list = json!({ "field": [{ key: "x" }] });
         for args in [json!({ "field": { key: "x" } }), list] {
-            let error = sent(&form(None), &args)
-                .expect_err("reads as another field")
-                .to_string();
-            assert!(error.contains("'field'"), "{error}");
+            assert!(sent(&form(None), &args).is_err(), "'{key}'");
         }
+        let args = json!({ "key": key });
+        let field = form(Some(json!({ "field": r#"{"{key}":"x"}"# })));
+        let error = sent(&field, &args)
+            .expect_err("reads as another field")
+            .to_string();
+        assert!(error.contains("'field'"), "{error}");
         let whole = form(Some(json!(r#"{"{key}":"x"}"#)));
-        assert!(sent(&whole, &json!({ "key": key })).is_err(), "{key}");
+        assert!(sent(&whole, &args).is_err(), "'{key}'");
     }
     let named = form(Some(json!({ "created[gte]": "{from}" })));
     let (_, sent) = sent(&named, &json!({ "from": 1 })).unwrap();
     assert_eq!(sent, fields(&[("created[gte]", "1")]));
+}
+
+/// Without a template every name is the caller's, the top-level ones too.
+#[test]
+fn a_form_without_a_template_refuses_a_bracket_in_a_top_level_name() {
+    for name in ["a[b]", "a]b", ""] {
+        let args = json!({ name: "x" });
+        assert!(sent(&form(None), &args).is_err(), "'{name}'");
+    }
 }
 
 /// What the caller gets when the service answers `status` with `body`.
