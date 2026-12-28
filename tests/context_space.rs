@@ -206,8 +206,9 @@ async fn the_tool_list_stays_the_same_size_while_the_catalogue_grows() {
         "the list grew with the catalogue: {sizes:?}"
     );
     let published = number(&space["gateway_list_bytes"]);
+    // Never below what is measured, and at most a twentieth above it.
     assert!(
-        most.abs_diff(published) <= published / 20,
+        (most..=most + most / 20).contains(&published),
         "measured {most} bytes, published {published}: \
          update context_space.gateway_list_bytes and docs/BENCHMARKS.md"
     );

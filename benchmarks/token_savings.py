@@ -466,8 +466,8 @@ def print_readme_results(results: dict) -> None:
     print(f"Token savings:   {results['savings_percent']:.1f}%")
     # Half away from zero, matching the Rust claim check that asserts these
     # same figures appear in docs/BENCHMARKS.md. Python's default `.0f` rounds
-    # half to even, and the README saving lands exactly on $208.50, so the two
-    # renderings of one number would disagree by a dollar.
+    # half to even, so the two renderings of one number would disagree by a
+    # dollar whenever a saving lands exactly on 50 cents.
     def dollars(value: float) -> str:
         return f"{decimal.Decimal(value).quantize(0, rounding=decimal.ROUND_HALF_UP)}"
 

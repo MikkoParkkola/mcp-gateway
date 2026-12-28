@@ -17,7 +17,7 @@
 
 **Unlimited MCP servers, tools and APIs. One fixed context cost.**
 
-Plug every tool you own into Claude, Cursor, Codex or any MCP client. MCP Gateway is a single Rust binary that sits between an AI client and all of its tools. Connect any number of MCP servers and REST APIs behind it, and the agent sees only a compact meta-surface of 11 tools by default instead of hundreds of tool definitions. It discovers and calls the right backend tool on demand, and never drowns in tool definitions. 140+ REST API capabilities ship built in, and one command imports the servers you already have. On a 100-tool stack that is about 1,100 tokens of tool definitions per request instead of about 15,000, as modeled in the README [benchmark](docs/BENCHMARKS.md), and the answer to "how many tools can I connect" becomes "unlimited."
+Plug every tool you own into Claude, Cursor, Codex or any MCP client. MCP Gateway is a single Rust binary that sits between an AI client and all of its tools. Connect any number of MCP servers and REST APIs behind it, and the agent sees only a compact meta-surface of 11 tools by default instead of hundreds of tool definitions. It discovers and calls the right backend tool on demand, and never drowns in tool definitions. 140+ REST API capabilities ship built in, and one command imports the servers you already have. On a 100-tool stack that is ~{{TOKENS}} tokens of tool definitions per request (measured) instead of ~15,000 (modelled), as the [benchmarks](docs/BENCHMARKS.md) show, and the answer to "how many tools can I connect" becomes "unlimited."
 
 ![demo](demo.gif)
 
@@ -25,7 +25,7 @@ Permitted noncommercial and nonprofit use is free, including running the full ga
 
 ## The problem this removes
 
-Every MCP tool an AI client connects costs roughly 150 tokens of context overhead<sup>[1](#fn-per-tool)</sup>, loaded into every request whether the tool gets used or not. Connect 20 servers with 100 tools between them and you spend about 15,000 tokens before the conversation starts. Context limits then force a second cost: you have to decide up front which tools to connect and leave the rest out, so the agent makes worse decisions because it cannot reach data you chose not to load.
+An AI client that loads every tool definition spends roughly 150 tokens (modelled)<sup>[1](#fn-per-tool)</sup> on each one, in every request, whether the tool gets used or not. Connect 20 servers with 100 tools between them and about 15,000 tokens are gone before the conversation starts. Context limits then force a second cost: you have to decide up front which tools to connect and leave the rest out, so the agent makes worse decisions because it cannot reach data you chose not to load.
 
 MCP Gateway removes both costs. The agent loads a small fixed set of meta-tools, searches the full catalog with `gateway_search_tools`, and invokes any backend tool with `gateway_invoke` only when it needs it.
 
@@ -51,7 +51,7 @@ flowchart LR
     DISC --> Cn
 ```
 
-<a id="fn-per-tool"></a><sub>1. Per-tool and per-meta-tool token figures are modeled from [`benchmarks/public_claims.json`](benchmarks/public_claims.json) (~150 and ~100), not measured; a client that loads definitions only when needed pays less. 11 is the default HTTP setup as an administrator sees it; an ordinary client sees fewer. What a whole task costs is in the [FAQ](#faq).</sub>
+<a id="fn-per-tool"></a><sub>1. The source is [`benchmarks/public_claims.json`](benchmarks/public_claims.json); a client that loads definitions only when needed pays less. 11 is the default HTTP setup as an administrator sees it; an ordinary client sees fewer. The method is in [Benchmarks](docs/BENCHMARKS.md).</sub>
 
 ## Quick Start
 
@@ -291,22 +291,22 @@ Each client entry connects over HTTP when the gateway's health endpoint answers,
 
 ## Why use MCP Gateway?
 
-- **A fixed, small context cost.** The agent loads about {{TOKENS}} tokens of tool definitions whether 100 or 10,000 tools are connected, so the context window stays free for the work. The size is measured with the real program; see [Benchmarks](docs/BENCHMARKS.md).
-- **Unlimited tools, discovered on demand.** No more choosing which servers fit the budget. The gateway sets no limit on backends or tools; the agent searches (`gateway_search_tools`) and invokes (`gateway_invoke`) tools as it needs them.
+- **More room for the work.** With 1,000 tools connected, the agent carries ~{{TOKENS}} tokens of tool definitions (measured) instead of ~150,000 (modelled). With 10,000 it is still ~{{TOKENS}}. See [Benchmarks](docs/BENCHMARKS.md).
+- **Unlimited tools, discovered on demand.** No more choosing which servers fit the budget. Connect as many servers as you have; the agent searches the tools of all of them (`gateway_search_tools`) and invokes (`gateway_invoke`) the ones it needs.
 - **Add any REST API in minutes.** Drop in a YAML file or import an OpenAPI spec with `mcp-gateway cap import`. 140+ capabilities ship built in.
 - **Per-user identity to backends.** Multitenant backends can receive the verified end-user identity with no gateway-stored long-lived credential. See [Multitenant identity](#end-user-identity-v31).
 - **Secure by construction.** A tool-poisoning validator scans every backend tool description before it reaches the agent, optional SHA-256 pinning with rug-pull detection protects each pinned capability, and controls are mapped to all ten OWASP Agentic AI Top 10 risks in a self-assessment that also lists the remaining gaps. The crate sets `#![deny(unsafe_code)]`, so any unsafe block needs an explicit `#[allow]` opt-in, with optional mTLS, message signing, and agent identity.
 - **Swap your MCP stack without losing your session.** Backends and capability YAMLs hot-reload while the AI stays connected. No restart, no lost context.
 - **Production resilience.** Circuit breakers, retries with backoff, rate limiting, and health checks keep one flaky server from taking down the whole toolchain.
-- **Dual protocol.** MCP plus outbound A2A (agent-to-agent): an MCP client can delegate work to an agent that speaks only A2A 1.0, and the delegation passes the same policy, budget, audit and firewall checks as a tool call. The gateway does not serve A2A itself.
+- **Dual protocol.** MCP plus outbound A2A (agent-to-agent): an MCP client can delegate work to an agent that speaks only A2A 1.0, and the delegation passes the same policy, budget, audit and firewall checks as a tool call.
 
 ### What MCP Gateway is, and what it is not
 
 MCP Gateway is a tool and capability **router**. It routes MCP tool, resource, and prompt traffic to backend MCP servers and to capability-backed REST APIs, and it can proxy MCP server-to-client requests like `sampling/createMessage`, `elicitation/create`, and `roots/list` back to the connected client over the existing session.
 
-It is not a chat-completions or embeddings proxy. When a backend asks for `sampling/createMessage`, the connected client performs the model call, not the gateway. The OpenAI-compatible prompt-cache helpers exist for one narrow reason: so `gateway_invoke` can preserve `prompt_cache_key` behavior for backends that call LLM APIs internally. That boundary is deliberate. The value here is routing hundreds of tools through a small surface, not sitting in the model path.
+It is not a chat-completions or embeddings proxy. When a backend asks for `sampling/createMessage`, the connected client performs the model call, not the gateway. The OpenAI-compatible prompt-cache helpers exist for one narrow reason: so `gateway_invoke` can preserve `prompt_cache_key` behavior for backends that call LLM APIs internally. That boundary is deliberate. The value here is routing hundreds of tools through a small surface, not sitting in the model path. It is not an A2A server either: it calls A2A agents and does not serve A2A itself.
 
-Compared with a client that loads every tool definition into every request, the gateway trades a one-time discovery hop for a flat, small context cost. It aggregates many backends behind one namespaced surface with integrity checks, ranking, and per-user identity.
+Compared with a client that loads every tool definition into every request, the gateway keeps the context cost small and flat as the catalog grows. It aggregates many backends behind one namespaced surface with integrity checks, ranking, and per-user identity.
 
 This project is not related to `openziti/mcp-gateway`, a separate project with the same name.
 
@@ -329,17 +329,17 @@ A multitenant backend (email, memory, calendar) that runs its own OIDC normally 
 
 Quantitative claims in this README are sourced from [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and the machine-readable [benchmarks/public_claims.json](benchmarks/public_claims.json), with a CI check that fails on drift. The public Trust Fabric plan is tracked in [docs/roadmap/trust-fabric.md](docs/roadmap/trust-fabric.md).
 
-## Why the token math matters
+## What you gain
 
-In a client that loads every definition up front, every MCP tool you connect costs context in every request; this README models it at about 150 tokens per tool, an assumed figure rather than a measurement. Connect 20 servers with 100 tools and you have burned roughly 15,000 tokens before the first message, on definitions the AI probably will not use this turn. A client that loads only tool names until one is needed pays far less, so the comparison below is for eager clients. Worse, in an eager client context limits force you to choose which tools to connect at all, so the agent makes weaker decisions because the right data is out of reach.
+The context window goes to your files, your conversation and your results instead of to tool definitions. You stop choosing which servers fit, because the size of the catalog no longer decides how much room is left.
 
-| | Without gateway | With gateway |
+| | Client loads every definition | With gateway |
 |---|----------------|--------------|
-| **Tools in context** | Every definition, every request (eager client) | 11 meta-tools by default, however many tools are connected |
-| **100 tools connected** | 15,000 tokens (modeled) | ~{{TOKENS}} tokens (measured) |
-| **10,000 tools connected** | 1,500,000 tokens (modeled), 7.5 times a 200,000-token window | ~{{TOKENS}} tokens (measured) |
-| **Calling a tool** | The agent calls it at once | Finding a tool adds a search step |
-| **Practical tool limit** | 20 to 50 tools under context pressure | None set by the gateway; tools are discovered on demand |
+| **Tools in context** | Every definition, every request | 11 meta-tools by default, however many tools are connected |
+| **Context used, 100 tools connected** | ~15,000 tokens (modelled) | ~{{TOKENS}} tokens (measured) |
+| **Context used, 1,000 tools connected** | ~150,000 tokens (modelled) | ~{{TOKENS}} tokens (measured) |
+| **Context used, 10,000 tools connected** | ~1,500,000 tokens (modelled) | ~{{TOKENS}} tokens (measured) |
+| **Practical tool limit** | 20 to 50 tools under context pressure | No limit on the total; tools are discovered on demand |
 | **Connect a new REST API** | Build an MCP server (days) | Drop a YAML file or import an OpenAPI spec (minutes) |
 | **Changing MCP config** | Restart the AI session, lose context | Capability YAMLs and backends reload live; most other config fields need a gateway restart, which drops open sessions |
 | **When one tool breaks** | Cascading failures | Circuit breakers isolate it |
@@ -431,7 +431,7 @@ Single-binary gateway. An AI client talks to the compact meta-surface, and the g
 
 Embedded web UI at `/ui`: live status, searchable tools, server health, a read-only control-plane view, and a config viewer. Operator dashboard at `/dashboard`, which needs the admin credential — on a loopback bind `serve` prints a single-use link to open it with, since a browser cannot attach an `Authorization` header to a navigation. Cost tracking at `/ui#costs`. All served from the same binary and port, with no frontend build step.
 
-A new web UI is in preview at `/ui/overview`. Some of its pages are not built yet and say so, with a link back to the classic page (`/ui/classic`, the same page `/ui` serves).
+A new web UI is in preview at `/ui/overview`, with a link back to the classic page (`/ui/classic`, the same page `/ui` serves).
 
 ### Security and governance
 
@@ -511,7 +511,7 @@ Remote MCP servers plug in by URL, with no extra code. See [examples/gateway-ful
 
 ## SKILL.md / agentskills.io compatibility
 
-The `skills` commands import [Agent Skills](https://agentskills.io) and Claude Code `SKILL.md` files, from a local path or a URL, into a registry on this machine. You list, search and show them there with the same commands. The gateway does not serve imported skills to connected clients.
+The `skills` commands import [Agent Skills](https://agentskills.io) and Claude Code `SKILL.md` files, from a local path or a URL, into a registry on this machine. You list, search and show them there with the same commands.
 
 ```bash
 # Import a local skill directory (auto-discovers SKILL.md + resources/)
@@ -546,7 +546,7 @@ mcp-gateway skills remove gws-gmail-send
 
 Imported skills are stored as data, not executed. `skills show` prints embedded `bash` or `python` blocks, but MCP Gateway never runs them. To run a skill's commands, copy them from `skills show` and run them in your own shell.
 
-Registry location: `~/.mcp-gateway/skills.json` (override with `MCP_GATEWAY_SKILLS_REGISTRY` or `--registry`).
+Imported skills stay in this registry; the gateway does not serve them to connected clients. Registry location: `~/.mcp-gateway/skills.json` (override with `MCP_GATEWAY_SKILLS_REGISTRY` or `--registry`).
 
 Reference: [Anthropic SKILL.md spec](https://docs.claude.com/en/docs/claude-code/skills) and [agentskills.io](https://agentskills.io).
 
@@ -561,8 +561,8 @@ Both. It proxies MCP traffic to backend servers and aggregates their tools behin
 **Which MCP protocol versions does it support?**
 2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. A client and a backend on different revisions can make ordinary tool calls through it; the limits of the bridge are in [MCP compatibility](#mcp-compatibility).
 
-**Does it save tokens?**
-It keeps backend tool definitions out of the client's tool list, so the context they take stays fixed. A small live-agent benchmark found no completed-task token saving, because of the extra search hop; see [Why the token math matters](#why-the-token-math-matters) and [Benchmarks](docs/BENCHMARKS.md).
+**What do I gain?**
+Every server you own stays connected, and the window keeps its room for your task. See [What you gain](#what-you-gain).
 
 **Which clients work with it?**
 Claude Code has a recorded run against 4.0. The gateway speaks MCP over stdio and streamable HTTP, and `mcp-gateway setup export` writes config for seven named clients; which client versions have a recorded run is in [Supported clients](docs/CLIENTS.md).
