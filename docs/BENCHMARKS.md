@@ -12,7 +12,7 @@ tools, and everything else is a search away. That leaves the window to the work.
 | 10,000 | 1,500,000 | 750% | 3,900 | 1.95% |
 
 With 10,000 tools, a client that loads everything has no room left to work. Through the
-gateway the same catalog is within reach and about 98% of the window stays free.[^lookup]
+gateway the same catalog is within reach and about 98% of the window stays free of tool definitions.[^lookup]
 
 - **Modelled:** 150 tokens for each tool, for a client that loads every definition up
   front. A client that loads definitions on demand uses less.
