@@ -199,9 +199,9 @@ is the tested replacement, not an assumed cutoff.
 | `google/contacts_list.yaml` | none (search only) | Retire, lost |
 | `google/tasks_list.yaml` | Tasks `list_tasks` | Retire |
 | `google/youtube_search.yaml` | no Google MCP exists | Keep |
-| `google/youtube_history.yaml` | no Google MCP exists | Keep |
+| `google/youtube_history.yaml` | no Google MCP exists | Removed in 4.0.0 |
 | `google/youtube_subscriptions.yaml` | no Google MCP exists | Keep |
-| `google/youtube_subscription_videos.yaml` | no Google MCP exists | Keep |
+| `google/youtube_subscription_videos.yaml` | no Google MCP exists | Removed in 4.0.0 |
 | `knowledge/gemini_embedding.yaml` | not a Workspace service | Keep |
 
 YouTube stays because the clause applies only where Google makes an MCP
