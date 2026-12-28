@@ -17,9 +17,16 @@
     "direct_tools": 100,
     "direct_tokens_per_tool": 150,
     "gateway_tools": 11,
-    "gateway_tokens_per_tool": 100,
+    "gateway_tokens_per_tool": 260,
     "requests": 1000,
     "model": "Claude Opus",
     "input_cost_per_million_usd": 15.0
+  },
+  "gateway_tool_list": {
+    "release": "3.5.7",
+    "connected_tools": [100, 1000, 10000],
+    "tools": 17,
+    "max_bytes": 15428,
+    "bytes_per_token": 4
   }
 }
