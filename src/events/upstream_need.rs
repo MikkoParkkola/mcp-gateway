@@ -225,7 +225,7 @@ impl Snapshot {
         true
     }
 
-    /// Record a successful read; `complete` is false when the page cap cut it.
+    /// Record a successful read; `complete` is false when a list bound cut it.
     /// It judges every grant: a read with no known start.
     #[cfg(test)]
     pub(crate) fn read(&mut self, uris: std::collections::HashSet<String>, complete: bool) {

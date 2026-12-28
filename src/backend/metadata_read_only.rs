@@ -191,7 +191,7 @@ impl Backend {
     }
 
     /// A direct drain that ended without being remembered (an error frame, a
-    /// lost transport, the page cap, a cancellation) revokes from the pages
+    /// lost transport, a list bound, a cancellation) revokes from the pages
     /// it read, as a page that is not stored does (MIK-8399). Nothing is
     /// stored and no verdict is committed. Pages that listed nothing revoke
     /// nothing.
