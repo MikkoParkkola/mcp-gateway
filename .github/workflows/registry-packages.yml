@@ -23,6 +23,8 @@ on:
       - "scripts/dev/check-registry-packages.py"
       - "scripts/dev/test_check_registry_packages.py"
       - "scripts/dev/test_check_registry_content.py"
+      - "scripts/dev/registry_currency.py"
+      - "scripts/dev/test_registry_currency.py"
       - "scripts/dev/registry-integrity.json"
       - "scripts/dev/testdata/**"
       - ".github/workflows/registry-packages.yml"
@@ -45,6 +47,22 @@ permissions:
   contents: read
 
 jobs:
+  # Red here means "read the lines and update a pin", so it runs on the daily
+  # schedule alone: a release somebody else made must not fail a change.
+  behind:
+    name: No pin is outdated or named by an advisory (daily)
+    if: ${{ github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare every pin with its current release and its advisories
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/dev/check-registry-packages.py --behind
+
   resolve:
     name: Every registry entry resolves (live)
     runs-on: ubuntu-latest
@@ -132,7 +150,7 @@ jobs:
           printf '%s\n' "$out"
           [ "$rc" -eq 0 ] || { echo "expected exit 0, got $rc"; exit 1; }
           # A parser miss that made every entry ineligible must not pass.
-          for name in memory sequential-thinking fetch time; do
+          for name in memory sequential-thinking fetch time azure firebase kubernetes microsoft-365 sqlite; do
             grep -qx "PASS $name" <<<"$out" || { echo "missing PASS $name"; exit 1; }
           done
-          grep -qx '4/4 eligible entries start' <<<"$out"
+          grep -qx '9/9 eligible entries start' <<<"$out"
