@@ -337,7 +337,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "semgrep",
-        description: "Static analysis and security scanning via Semgrep (scans run on your computer; when a scan fetches rules, Semgrep gets usage metrics)",
+        description: "Static analysis and security scanning via Semgrep (contacts semgrep.dev at every start and does not start offline; scans run on your computer; when a scan fetches rules, Semgrep gets usage metrics)",
         command: "uvx semgrep@1.190.0 mcp",
         required_env: &[],
         optional_env: &["SEMGREP_APP_TOKEN"],
@@ -347,7 +347,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
         auth: Auth::None,
         reach: Reach::Bounded,
         setup: Setup::NeedsService {
-            hint: "the Semgrep engine: first use downloads it (~100 MB). Set `cwd` on this backend to your project folder: it reads files to scan only there, or in the folder your MCP client reports, which comes first. With neither, your home folder or one above it is refused. When a scan fetches rules, Semgrep gets usage metrics",
+            hint: "the Semgrep engine: first use downloads it (~100 MB). It contacts semgrep.dev at every start and does not start offline. Set `cwd` on this backend to your project folder: it reads files to scan only there, or in the folder your MCP client reports, which comes first. With neither, your home folder or one above it is refused. When a scan fetches rules, Semgrep gets usage metrics",
         },
     },
     ServerCatalogEntry {

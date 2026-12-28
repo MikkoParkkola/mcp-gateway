@@ -432,8 +432,14 @@ def judge_reply(line: bytes) -> str | None:
 
 
 # MIK-8513 CONTENT.2: entries the start check skips although the registry
-# calls them ready, with the reason printed. The product's `Setup` is unchanged.
-START_SKIP = {"playwright": "needs a browser"}
+# calls them ready, or for a reason its hint does not lead with. The reason is
+# printed. The product's `Setup` is unchanged.
+START_SKIP = {
+    "playwright": "needs a browser",
+    # Asks for its sign-in settings before it answers, also over stdio; no
+    # setting turns that off. The start check has no network.
+    "semgrep": "contacts semgrep.dev while starting",
+}
 # Entries that need a login or a file to be useful, but answer `initialize`
 # without one: started anyway, with these variables. No value is a secret.
 START_ENV = {
@@ -446,8 +452,6 @@ START_ENV = {
     "firebase": {},
     "kubernetes": {},
     "microsoft-365": {},
-    # Also what `add` writes.
-    "semgrep": {"SEMGREP_MCP_DISABLE_TRACING": "true"},
     "sqlite": {"SQLITE_DATABASE": "/work/start-check.db"},
 }
 # Entries whose command ends where the user names a settings file: {path: text},
