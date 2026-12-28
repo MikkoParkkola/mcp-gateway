@@ -66,12 +66,13 @@ def behind(kind: str, version: str, doc: dict, now: datetime) -> str | None:
             for v, files in doc["releases"].items()
             if files and (v in (version, latest) or not all(f.get("yanked") for f in files))
         }
-    # Two known limits, which can only delay this notice; advisories are checked
-    # apart from it. A PyPI post-release (1.0.post1) counts as its base version,
-    # and after a change of numbering scheme the 14 days can start again.
-    if latest == version or (key(latest) <= key(version) and published[latest] <= published[version]):
+    # A known limit, which can only delay this notice; advisories are checked
+    # apart from it. A PyPI post-release (1.0.post1) counts as its base version.
+    ours, current, since = key(version), key(latest), published[version]
+    if latest == version or (current <= ours and published[latest] <= since):
         return None
-    newer = [t for v, t in published.items() if not PREVIEW_RE.search(v.split("+")[0]) and key(version) < key(v) <= key(latest)]
+    final = [(key(v), t) for v, t in published.items() if not PREVIEW_RE.search(v.split("+")[0])]
+    newer = [t for k, t in final if k <= current and (k > ours or (current < ours and t > since))]
     first = min([published[latest], *newer])
     if now - first <= GRACE:
         return None

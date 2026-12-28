@@ -108,6 +108,10 @@ assert behind("1.2.0", build) == "current is 1.2.0, newer releases since 2026-10
 # A project that went from dates to version numbers: the newer one reads lower.
 dated = npm("2.6.0", {"2026.8.31": "2026-08-31T00:00:00.000Z", "2.6.0": "2026-11-01T00:00:00.000Z"})
 assert rc.behind("npm", "2026.8.31", dated, NOW) == "current is 2.6.0, newer releases since 2026-11-01"
+# Its weekly releases do not start the 14 days again; one from before the pin does not count.
+weekly = {"2.4.0": "2026-08-01", "2026.8.31": "2026-08-31", "2.5.0-rc.1": "2026-09-20", "2.5.0": "2026-10-10", "2.6.0": "2026-12-20"}
+dated = npm("2.6.0", {v: f"{day}T00:00:00.000Z" for v, day in weekly.items()})
+assert rc.behind("npm", "2026.8.31", dated, NOW) == "current is 2.6.0, newer releases since 2026-10-10"
 # PyPI lists the files of a release in no promised order; the earliest counts.
 files = [{"upload_time_iso_8601": f"2026-{day}T00:00:00.000000Z"} for day in ("12-20", "11-02")]
 wheels = {"info": {"version": "1.1.0"}, "releases": {"1.0.0": [{"upload_time_iso_8601": "2026-10-01T00:00:00.000000Z"}], "1.1.0": files}}
