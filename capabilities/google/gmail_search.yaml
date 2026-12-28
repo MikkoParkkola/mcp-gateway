@@ -1,4 +1,4 @@
-sha256: ad5d9b1f3fd696a3858b92a9eb2783faf8c3e31855deb2c115e0245f9755a363
+sha256: 419f93142837be1c8b548d0c626b4ccd93429ae708c69e23c3d62e5f9ffea8d4
 fulcrum: "1.0"
 name: gmail_search
 description: Search Gmail messages with advanced query syntax. Returns message ids; read a message with gmail_get_message.
@@ -23,6 +23,9 @@ schema:
         items:
           type: string
         description: Filter by label IDs (INBOX, SENT, DRAFT, etc.)
+      page_token:
+        type: string
+        description: nextPageToken of the previous answer, for the next page
     required: [query]
   output:
     type: object
@@ -58,6 +61,7 @@ providers:
         maxResults: "{max_results}"
         includeSpamTrash: "{include_spam_trash}"
         labelIds: "{label_ids}"
+        pageToken: "{page_token}"
 
 cache:
   strategy: exact

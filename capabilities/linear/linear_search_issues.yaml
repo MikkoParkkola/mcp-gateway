@@ -1,4 +1,4 @@
-sha256: cdc6fffa707edefbfc9ab286690a2f7f54ab17ef5d998e1478dbd4da61baed5c
+sha256: 2151eba00975b0c1dddbea3d90fbd2c3d1e9f32605a6c106724035152c0e3dc6
 fulcrum: "1.0"
 name: linear_search_issues
 description: Search Linear issues by text
@@ -24,10 +24,14 @@ schema:
       issues:
         type: array
         description: Matching issues
+      pageInfo:
+        type: object
+        description: hasNextPage, and endCursor to send as `after` for the next page
 
 transform:
   project:
     - nodes
+    - pageInfo
   rename:
     nodes: issues
 

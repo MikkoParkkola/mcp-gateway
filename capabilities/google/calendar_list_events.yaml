@@ -1,4 +1,4 @@
-sha256: 5b1aa9711fbec34a544565858d3e53feccd491577dcad6aaa931c527e24ecda5
+sha256: 230ceffdbd6f64d6836f0e079d54480017257637e1a1383cab1214d5d5703908
 fulcrum: "1.0"
 name: calendar_list_events
 description: List upcoming calendar events from Google Calendar
@@ -29,6 +29,9 @@ schema:
         type: string
         enum: [startTime, updated]
         description: Sort order; startTime works only while single_events is true. Left out, the events come in no particular order.
+      page_token:
+        type: string
+        description: nextPageToken of the previous answer, for the next page
     required: []
   output:
     type: object
@@ -73,6 +76,7 @@ providers:
         timeMax: "{time_max}"
         singleEvents: "{single_events}"
         orderBy: "{order_by}"
+        pageToken: "{page_token}"
 
 cache:
   strategy: exact

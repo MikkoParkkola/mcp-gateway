@@ -1,4 +1,4 @@
-sha256: 411bcccca4cb96a8ff475f5bbc0996288f2c76216da49b6c2a83975ddc4efa58
+sha256: ba314a84652f02d0b472fd62c065419304deb3c23771e1d948bc1b0d242601ea
 fulcrum: "1.0"
 name: youtube_search
 description: Search YouTube videos with filtering and sorting options
@@ -31,6 +31,9 @@ schema:
       published_after:
         type: string
         description: Filter videos published after this date (RFC 3339 format)
+      page_token:
+        type: string
+        description: nextPageToken of the previous answer, for the next page
     required: [query]
   output:
     type: object
@@ -85,6 +88,7 @@ providers:
         type: "{type}"
         videoDuration: "{duration}"
         publishedAfter: "{published_after}"
+        pageToken: "{page_token}"
 
 cache:
   strategy: exact
