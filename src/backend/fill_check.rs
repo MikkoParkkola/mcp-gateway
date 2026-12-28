@@ -447,7 +447,7 @@ pub(crate) fn text_absent(tool: &str) -> String {
 #[cfg(tp3)]
 #[cfg(test)]
 mod tests {
-    use super::{LIST_FILL_COOLDOWN, LIST_MAX_PAGES};
+    use super::LIST_FILL_COOLDOWN;
 
     /// MIK-7979: a cold tools/list fill that runs out of time has not sent the
     /// tools/call it was checking for, so it is a pre-send refusal.
@@ -473,9 +473,10 @@ mod tests {
         let section = section.split_whitespace().collect::<Vec<_>>().join(" ");
         let secs = LIST_FILL_COOLDOWN.as_secs();
         for quoted in [
-            format!("{LIST_MAX_PAGES}-page cap"),
+            // `text_partial` prints the constant and f13_t10 pins it to 64.
+            "64 MiB cap".to_owned(),
             format!("{secs} s."),
-            format!("The {LIST_MAX_PAGES} pages and the {secs} s above"),
+            format!("The 64 MiB and the {secs} s above"),
             // A3: both answers to a failed list are described.
             "the same error a failed tool call to that backend gets".to_owned(),
             "not counted as a backend failure".to_owned(),
