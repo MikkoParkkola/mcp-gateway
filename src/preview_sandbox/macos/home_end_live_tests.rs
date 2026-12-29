@@ -61,9 +61,16 @@ fn an_image_listed_a_moment_after_its_detach_ends_clean() {
     );
     let detached = image.detach(&late);
     let ran = steps(temp.path());
+    let shown = std::fs::read_to_string(format!("{old}.read")).unwrap_or_default();
     if detached == Detached::Failed && image.detach(&Hdiutil::system()) == Detached::Failed {
         keep(temp);
     }
+    // The system names a temporary folder with or without its `/private`.
+    let ours = path.join("home.sparseimage").display().to_string();
+    assert!(
+        shown.contains(ours.trim_start_matches("/private")),
+        "the old listing was read and shows our image: {ran:?}, {shown}"
+    );
     assert!(
         matches!(detached, Detached::Plain | Detached::Forced),
         "{detached:?} after {ran:?}"
@@ -128,9 +135,11 @@ fn a_mounted_image_missing_from_one_listing_is_still_detached() {
     );
     let detached = image.detach(&late);
     let ran = steps(temp.path());
+    let gap_used = Path::new(&seen).exists();
     if detached == Detached::Failed && image.detach(&Hdiutil::system()) == Detached::Failed {
         keep(temp);
     }
+    assert!(gap_used, "one listing lacked the image: {ran:?}");
     assert_eq!(unseen, Detached::Failed, "{unseen_steps:?}");
     assert!(
         unseen_steps.iter().all(|step| step == "info"),
