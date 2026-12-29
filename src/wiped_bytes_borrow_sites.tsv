@@ -8,7 +8,7 @@
 # Limits, stated: W6 counts borrow SITES, not what a site does with the bytes; a row's class is its
 # reviewer's judgement. A borrow lent on (an accessor returning &str, a helper taking the slice) is
 # seen at the lending site only: what a caller or helper then makes of it is outside this row.
-src/cli/credential/mod.rs	read_keychain	BORROW:1	a length check against the read bound (:176)
+src/cli/credential/mod.rs	read_keychain	BORROW:1	a length check against the read bound (:181)
 src/commands/doctor.rs	run_doctor_command	BORROW:1	the guarded config text parsed in place for the custody line (:209)
 src/commands/login.rs	attempt	BORROW:1	the key checked as text in place, lent to the probe, the store's write and the redaction list (:125)
 src/commands/login.rs	read_key	BORROW:1	the guarded input checked and copied into its own owner, the stripped key (:59)
