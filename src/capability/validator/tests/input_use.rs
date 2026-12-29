@@ -83,11 +83,29 @@ fn an_input_of_a_command_or_a_tool_call_is_sent() {
 
 #[test]
 fn an_input_of_a_graphql_or_json_rpc_call_is_sent() {
-    for service in ["graphql", "jsonrpc"] {
-        assert_all_sent(&format!(
-            "    service: {service}\n    config:\n      endpoint: https://api.example.com/v1\n"
-        ));
+    let endpoint = "    config:\n      endpoint: https://api.example.com/v1\n";
+    assert_all_sent(&format!("    service: jsonrpc\n{endpoint}"));
+    for used in [
+        "      body: {query: 'query { a(q: \"{q}\", p: {page}) { id } }'}\n",
+        "      body: 'query { a(q: \"{q}\", p: {page}) { id } }'\n",
+        "      headers: {X-Page: '{page}'}\n      body: {query: 'query { a(q: \"{q}\") { id } }'}\n",
+    ] {
+        assert_all_sent(&format!("    service: graphql\n{endpoint}{used}"));
     }
+}
+
+/// A GraphQL call sends the query, the headers and the inputs named `query`
+/// and `variables`. Any other input it does not name is lost.
+#[test]
+fn a_graphql_input_that_the_query_does_not_name_is_warned() {
+    let call = "    service: graphql\n    config:\n      endpoint: https://api.example.com/v1\n      body: {query: 'query { a(first: 5) { id } }', note: '{page}'}\n      static_params: {n: '{page}'}\n";
+    let found = issues(&yaml(call), "CAP-013");
+    assert_eq!(found.len(), 2, "{found:?}");
+    let own = yaml(call)
+        .replace("q: {type: string}", "query: {type: string}")
+        .replace("page: {type: integer}", "variables: {type: object}");
+    let found = issues(&own, "CAP-013");
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]

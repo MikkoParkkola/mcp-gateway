@@ -14,6 +14,7 @@ use crate::capability::definition::ProcessConfig;
 use crate::capability::executor::CapabilityExecutor;
 use crate::capability::{
     CapabilityBackend, CapabilityDefinition, CapabilityExecutionContext, parse_capability,
+    validate_output,
 };
 use crate::identity_grants::GrantSubject;
 
@@ -97,6 +98,77 @@ async fn a_held_scan_operation_is_refused_with_its_reason() {
         "names the supported one: {text}"
     );
     assert!(text.contains("MIK-7788"), "says why it is held: {text}");
+}
+
+/// Fails if `value` breaks `schema` or lacks a field it describes.
+fn assert_as_described(value: &Value, schema: &Value) {
+    let verdict = validate_output(value, schema);
+    assert!(verdict.is_valid(), "{:?}", verdict.violations);
+    for field in schema["properties"].as_object().expect("fields").keys() {
+        assert!(value.get(field).is_some(), "the answer has no `{field}`");
+    }
+}
+
+/// What `skill-scanner` 2.3.4 answered to the command of the tool file for a
+/// harmless skill. The path, ids and times are replaced, and what was inside
+/// `metadata` and `scan_metadata` is left out.
+#[test]
+fn the_scanner_answers_as_its_tool_describes() {
+    let output = shipped("capabilities/security/cisco_scanner.yaml")
+        .schema
+        .output;
+    let answer = json!({
+        "skill_name": "greet",
+        "skill_path": "/projects/greet",
+        "is_safe": true,
+        "max_severity": "LOW",
+        "findings_count": 2,
+        "findings": [
+            {
+                "id": "SOCIAL_ENG_VAGUE_DESCRIPTION_1",
+                "rule_id": "SOCIAL_ENG_VAGUE_DESCRIPTION",
+                "category": "social_engineering",
+                "severity": "LOW",
+                "title": "Vague skill description",
+                "description": "Skill description is too short (11 chars). Provide detailed explanation.",
+                "file_path": "SKILL.md",
+                "line_number": null,
+                "snippet": null,
+                "remediation": "Provide a clear, detailed description of what the skill does and when to use it",
+                "analyzer": "static",
+                "metadata": {}
+            },
+            {
+                "id": "MANIFEST_MISSING_LICENSE_1",
+                "rule_id": "MANIFEST_MISSING_LICENSE",
+                "category": "policy_violation",
+                "severity": "INFO",
+                "title": "Skill does not specify a license",
+                "description": "Skill manifest does not include a 'license' field. Specifying a license helps users understand usage terms.",
+                "file_path": "SKILL.md",
+                "line_number": null,
+                "snippet": null,
+                "remediation": "Add 'license' field to SKILL.md frontmatter (e.g., MIT, Apache-2.0)",
+                "analyzer": "static",
+                "metadata": {}
+            }
+        ],
+        "scan_duration_seconds": 0.2,
+        "duration_ms": 200,
+        "analyzers_used": ["static_analyzer", "bytecode", "pipeline", "correlation"],
+        "timestamp": "2026-01-01T00:00:00+00:00",
+        "scan_metadata": {}
+    });
+    assert_as_described(&answer, &output);
+    // The gateway checks the list, not what is in it.
+    let finding = &output["properties"]["findings"]["items"];
+    for found in answer["findings"].as_array().expect("a list") {
+        assert_as_described(found, finding);
+    }
+    // Every level the scanner's `Severity` has, not only those of this answer.
+    let levels = json!(["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO", "SAFE"]);
+    assert_eq!(output["properties"]["max_severity"]["enum"], levels);
+    assert_eq!(finding["properties"]["severity"]["enum"], levels);
 }
 
 #[tokio::test]

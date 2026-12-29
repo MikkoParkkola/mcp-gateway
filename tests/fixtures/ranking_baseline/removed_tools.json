@@ -116,6 +116,16 @@
     ]
   },
   {
+    "name": "trawl_extract",
+    "description": "Structured web data extraction using LLM-derived CSS selectors. Extracts tables, lists, and repeating data from any webpage. Uses LLM once to derive strategy, then applies at speed. Self-healing when sites redesign. Not executable yet - held until trawl refuses private addresses at connect time.",
+    "tags": [
+      "search",
+      "extraction",
+      "scraping",
+      "structured-data"
+    ]
+  },
+  {
     "name": "youtube_history",
     "description": "Get your YouTube watch history (recently watched videos)",
     "tags": [

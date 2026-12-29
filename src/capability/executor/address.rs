@@ -8,9 +8,10 @@ use crate::{Error, Result};
 
 /// The first host label of each example address, and what a real one looks
 /// like. Matched whole: a real host may begin with the same word.
-const EXAMPLES: [(&str, &str); 2] = [
+const EXAMPLES: [(&str, &str); 3] = [
     ("your-domain", "https://acme.atlassian.net"),
     ("your-instance", "https://acme.my.salesforce.com"),
+    ("your-node", "https://node.example.com"),
 ];
 
 /// Refuse a tool whose file still holds an example address.
