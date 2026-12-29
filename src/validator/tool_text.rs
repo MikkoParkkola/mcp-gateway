@@ -94,12 +94,15 @@ fn below(place: &str, key: &str) -> String {
     bounded(format!("{place}.{key}"))
 }
 
+/// `full`, shortened when it is too long. The hash comes first: every other
+/// place starts with a word of ours, so no key can spell out a short form.
 fn bounded(full: String) -> String {
     if full.len() <= MAX_PLACE {
         return full;
     }
     let start: String = full.chars().take(MAX_PLACE / 8).collect();
-    format!("{start}...{}", crate::hashing::sha256_hex(full.as_bytes()))
+    let hash = crate::hashing::sha256_hex(full.as_bytes());
+    format!("#{hash} {start}...")
 }
 
 /// Append every key and string of `root`. A list of open nodes, not

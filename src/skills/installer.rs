@@ -225,7 +225,9 @@ pub(crate) async fn install_bundle_kept(
                     target = %link_path.display(),
                     "Linked skill bundle"
                 );
-                paths.push(link_path);
+                if link_path != bundle_dir {
+                    paths.push(link_path);
+                }
             }
             Err(e) => {
                 warn!(
@@ -255,6 +257,17 @@ pub fn default_agent_paths(base_dir: &Path) -> Vec<PathBuf> {
 
 /// A symlink on Unix, a recursive copy elsewhere.
 async fn link_or_copy(src: &Path, dst: &Path, keep: &InstallKeep) -> Result<()> {
+    // The output folder may be the agent's own, or linked there already:
+    // replacing `dst` would then remove the bundle itself.
+    let (from, to) = (src.to_path_buf(), dst.to_path_buf());
+    let in_place = kept_blocking(keep, move || {
+        let real = (std::fs::canonicalize(from), std::fs::canonicalize(to));
+        Ok(matches!(real, (Ok(from), Ok(to)) if from == to))
+    });
+    if in_place.await? {
+        return Ok(());
+    }
+
     // On Unix an earlier install left a link; anything else there is the
     // user's. Only ever unlinked, so a folder put there meanwhile stays.
     #[cfg(unix)]
