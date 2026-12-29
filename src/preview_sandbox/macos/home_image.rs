@@ -528,7 +528,8 @@ enum Plain {
 /// busy Mac can refuse for about 10 s. Each try is authorized by a fresh read
 /// that must show our one entry with this disk, at our mount point or attached
 /// with no mount. A read worth taking again ([`worth_another_read`]) is, after
-/// the pause; any other that does not show it ends the tries. Every read and detach ends by the one absolute deadline.
+/// the pause; any other that does not show it ends the tries. Every read and
+/// detach ends by the one absolute deadline.
 /// `hdiutil`'s last non-empty words over the tries, kept even when a later
 /// try succeeds: only the teardown's evidence confirms the image gone, and
 /// until then they are what the user is told.
