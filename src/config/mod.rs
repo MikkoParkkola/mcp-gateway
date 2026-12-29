@@ -851,6 +851,12 @@ mod keychain_load_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod keychain_macos_tests;
 #[cfg(tp3)]
+#[cfg(all(test, target_os = "macos"))]
+mod keychain_security_tests;
+#[cfg(tp3)]
+#[cfg(all(test, target_os = "macos"))]
+mod keychain_update_tests;
+#[cfg(tp3)]
 #[cfg(test)]
 mod keychain_ref_tests;
 #[cfg(tp3)]

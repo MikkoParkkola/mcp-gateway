@@ -43,6 +43,50 @@ async fn empty_capability_credential_refused_in_every_env_form() {
     }
 }
 
+/// `keychain:X` decodes an entry the gateway wrote, takes a hand-made one as
+/// it is, ends when `security` never answers, and its hint for a missing
+/// entry keeps the secret out of the shell's history.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_keychain_credential_decodes_ends_and_hints_safely() {
+    use base64::Engine as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    const VALUE: &str = "kc-sentinel-7f3a";
+    let dir = tempfile::tempdir().expect("tempdir");
+    let coded = base64::engine::general_purpose::STANDARD.encode(VALUE);
+    let auth = AuthConfig {
+        key: "keychain:mcp-gateway-test-absent".to_owned(),
+        ..AuthConfig::default()
+    };
+    let ask = |case: &str, script: &str| {
+        let program = dir.path().join(case);
+        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).expect("write the script");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+            .expect("make it runnable");
+        let started = std::time::Instant::now();
+        // Polled to its end on this thread, the one the stand-in is set for.
+        let got = crate::config::keychain::security_program::with(&program, || {
+            futures::executor::block_on(
+                CapabilityExecutor::new()
+                    .fetch_credential(&auth, &CapabilityExecutionContext::default()),
+            )
+        });
+        assert!(started.elapsed().as_secs() < 20, "{case}: it waited");
+        got
+    };
+    let ours = ask("ours", &format!("echo 'mcp-gateway:base64:{coded}'"));
+    assert_eq!(ours.expect("our entry"), VALUE);
+    let typed = ask("typed", "echo typed-by-hand");
+    assert_eq!(typed.expect("a hand-made entry"), "typed-by-hand");
+    ask("hangs", "exec /bin/sleep 600").expect_err("no answer is no value");
+    let hint = ask("missing", "exit 44").expect_err("missing").to_string();
+    assert!(!hint.contains("YOUR_SECRET"), "{hint}");
+    for part in ["-w", "127 bytes", "ASCII"] {
+        assert!(hint.contains(part), "{part} missing: {hint}");
+    }
+}
+
 /// An unresolved capability credential names a listed env file that was not
 /// found, in every env form, as the config loader's own error does.
 #[tokio::test]
