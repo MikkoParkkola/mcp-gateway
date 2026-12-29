@@ -6,6 +6,7 @@
 pub(crate) mod answer;
 pub(crate) mod check;
 pub(crate) mod manifest;
+mod request;
 
 #[cfg(tp3)]
 #[cfg(test)]

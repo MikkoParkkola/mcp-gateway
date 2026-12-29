@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The demo's one check, asked at four points of a tool's life.
 
-use super::manifest::Manifest;
+use super::manifest::{Entry, Manifest};
 use crate::capability::CapabilityDefinition;
 use crate::{Error, Result};
 
 /// The most a service may answer, in bytes after unpacking.
-pub(crate) const MAX_ANSWER_BYTES: usize = crate::transport::DEFAULT_MAX_FRAME_BYTES;
+pub(crate) const MAX_ANSWER_BYTES: usize = 1024 * 1024;
 
 /// When the check is asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,12 +44,116 @@ pub(crate) struct Refusal {
 
 /// Whether `tool` may go on at `stage`.
 pub(crate) fn check(
-    _manifest: &Manifest,
-    _stage: Stage,
-    _tool: &str,
-    _subject: &Subject<'_>,
+    manifest: &Manifest,
+    stage: Stage,
+    tool: &str,
+    subject: &Subject<'_>,
 ) -> std::result::Result<(), Refusal> {
-    Ok(())
+    let why = match (manifest.entries.get(tool), subject) {
+        (None, _) => Some("not on the reviewed list".to_owned()),
+        (Some(entry), Subject::File(text)) => file_fault(entry, tool, text),
+        (Some(entry), Subject::Definition(definition)) => definition_fault(entry, tool, definition),
+        (Some(entry), Subject::Request(request)) => {
+            super::request::difference(entry, request).map(str::to_owned)
+        }
+        (Some(_), Subject::Paced(paced)) => {
+            (!paced).then(|| "its host has no rate limit".to_owned())
+        }
+    };
+    why.map_or(Ok(()), |why| {
+        Err(Refusal {
+            stage,
+            tool: tool.to_owned(),
+            why,
+        })
+    })
+}
+
+/// The fields a tool file may hold, by the object that holds them. A field
+/// the parser would skip is refused here, not lost.
+const FIELDS: &[(&str, &[&str])] = &[
+    (
+        "",
+        &[
+            "fulcrum",
+            "name",
+            "description",
+            "attribution",
+            "schema",
+            "metadata",
+            "cache",
+            "providers",
+        ],
+    ),
+    ("/schema", &["input"]),
+    ("/metadata", &["read_only"]),
+    ("/cache", &["strategy", "ttl"]),
+    ("/providers", &["primary"]),
+    (
+        "/providers/primary",
+        &["service", "timeout", "rate_limit", "config"],
+    ),
+    ("/providers/primary/rate_limit", &["interval_ms"]),
+    (
+        "/providers/primary/config",
+        &["base_url", "path", "method", "headers", "params"],
+    ),
+];
+
+/// What is wrong with a tool's file.
+fn file_fault(entry: &Entry, tool: &str, text: &str) -> Option<String> {
+    let raw: serde_json::Value = match crate::yaml::from_str(text) {
+        Ok(raw) => raw,
+        Err(error) => return Some(error.to_string()),
+    };
+    for (place, allowed) in FIELDS {
+        let object = raw.pointer(place).and_then(serde_json::Value::as_object);
+        let extra = object.and_then(|o| o.keys().find(|key| !allowed.contains(&key.as_str())));
+        if let Some(key) = extra {
+            return Some(format!("the field {place}/{key} is not allowed"));
+        }
+    }
+    match crate::capability::parse_capability(text) {
+        Ok(definition) => definition_fault(entry, tool, &definition),
+        Err(error) => Some(error.to_string()),
+    }
+}
+
+/// What is wrong with a parsed tool. The hash alone holds it to its reviewed
+/// form; the rules before it hold the review itself to what a demo tool is.
+fn definition_fault(
+    entry: &Entry,
+    tool: &str,
+    definition: &CapabilityDefinition,
+) -> Option<String> {
+    let Some(primary) = definition.primary_provider() else {
+        return Some("it has no provider".to_owned());
+    };
+    let config = &primary.config;
+    let fixed = (entry.headers.iter().chain(&entry.fixed_query)).all(|(_, v)| !v.contains('{'));
+    let rules = [
+        (definition.name == tool, "it has another name"),
+        (definition.metadata.read_only, "it is not marked read-only"),
+        (primary.rate_limit.is_some(), "it has no rate limit"),
+        (
+            entry.origin.starts_with("https://") && !entry.origin.contains(['{', '@']),
+            "its reviewed address is not a plain https one",
+        ),
+        (
+            matches!(entry.method.as_str(), "GET" | "HEAD"),
+            "its reviewed method can write",
+        ),
+        (fixed, "a reviewed fixed value takes input"),
+        (config.base_url == entry.origin, "it has another address"),
+        (config.method == entry.method, "it has another method"),
+        (config.path == entry.path, "it has another path"),
+    ];
+    if let Some((_, why)) = rules.iter().find(|(holds, _)| !holds) {
+        return Some((*why).to_owned());
+    }
+    let same = serde_json::to_value(definition)
+        .is_ok_and(|value| crate::hashing::canonical_json_sha256(&value) == entry.definition);
+    (!same).then(|| "it is not the reviewed definition".to_owned())
 }
 
 /// A request as it was handed to the HTTP client.
