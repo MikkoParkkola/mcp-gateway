@@ -463,7 +463,7 @@ mod tests {
             let kept = std::fs::read_to_string(folder.join(page)).ok();
             assert_eq!(kept.as_deref(), Some(text), "{page}");
         }
-        assert_eq!(result.paths, [folder.clone()], "reported once");
+        assert_eq!(result.paths, std::slice::from_ref(&folder), "reported once");
         let linked = link_or_copy(&folder, &folder, &InstallKeep::default()).await;
         assert!(linked.is_ok(), "not a failed link: {linked:?}");
     }
