@@ -477,25 +477,17 @@ impl CapabilityExecutor {
     #[cfg(target_os = "macos")]
     #[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
     pub(super) async fn fetch_from_keychain(&self, key: &str) -> Result<String> {
-        use std::process::{Command, Stdio};
-        // Spawned alone (`spawn_alone`): a backend forked at the same instant
-        // could keep this pipe open, and the read below would never end.
-        // Stdio as `output()` sets it.
-        let mut command = Command::new("security");
-        command
-            .args(["find-generic-password", "-s", key, "-w"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let output = crate::transport::spawn_alone(|| command.spawn())
-            .and_then(std::process::Child::wait_with_output)
-            .map_err(|e| Error::Config(format!("Failed to access keychain: {e}")))?;
-        if output.status.success() {
-            Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-        } else {
-            Err(Error::Config(format!(
-                "Keychain entry '{key}' not found. Add it with: security add-generic-password -s '{key}' -a 'mcp-gateway' -w 'YOUR_SECRET'"
-            )))
+        use crate::config::keychain::{how_to_add, lookup_service};
+        match lookup_service(key) {
+            Ok(Some(secret)) => Ok(secret),
+            Ok(None) => Err(Error::Config(format!(
+                "Keychain entry '{key}' not found. {}",
+                how_to_add(key)
+            ))),
+            Err(why) => Err(Error::Config(format!(
+                "Keychain entry '{key}' could not be read: {}",
+                why.reason()
+            ))),
         }
     }
 

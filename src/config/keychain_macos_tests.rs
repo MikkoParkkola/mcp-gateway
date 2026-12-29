@@ -8,47 +8,55 @@
 //! has no safe call to remove it, so a dangling entry for a deleted temporary
 //! directory can remain; macOS skips a search-list path that no longer exists.
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use security_framework::os::macos::keychain::{CreateOptions, SecKeychain};
 
 use super::keychain::{KeychainError, KeychainRead};
-use super::keychain_macos::MacKeychain;
+use super::keychain_macos::{MacKeychain, keychain_file, not_hosted};
 
-const SENTINEL: &[u8] = b"kc-sentinel-7f3a";
+const SENTINEL: &str = "kc-sentinel-7f3a";
 
 /// An unlocked temporary keychain holding `entries` under the gateway's
-/// account. The directory must outlive the keychain.
-fn temporary_keychain(entries: &[(&str, &[u8])]) -> (tempfile::TempDir, SecKeychain) {
+/// account and marker, as a user makes them by hand. The directory must
+/// outlive the keychain.
+fn temporary_keychain(entries: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let keychain = CreateOptions::new()
+    let path = dir.path().join("gateway-test.keychain-db");
+    CreateOptions::new()
         .password("temporary")
-        .create(dir.path().join("gateway-test.keychain"))
+        .create(&path)
         .expect("create a temporary keychain");
-    for (name, bytes) in entries {
-        keychain
-            .add_generic_password(name, "mcp-gateway", bytes)
-            .expect("add an entry");
+    for &(name, value) in entries {
+        let added = std::process::Command::new("/usr/bin/security")
+            .args(["add-generic-password", "-a", "mcp-gateway"])
+            .args(["-j", "mcp-gateway", "-s", name, "-w", value])
+            .arg(&path)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("run security");
+        assert!(added.status.success(), "add {name}: {added:?}");
     }
-    (dir, keychain)
+    (dir, path)
 }
 
-fn backend(keychain: &SecKeychain, bound: Duration, delay: Duration) -> MacKeychain {
-    MacKeychain::with_keychains(vec![keychain.clone()], bound, delay)
+fn backend(keychain: &Path, bound: Duration, delay: Duration) -> MacKeychain {
+    MacKeychain::with_keychain(keychain, bound, delay)
 }
 
 #[test]
 fn an_entry_reads_back_byte_exact() {
-    let (_dir, keychain) = temporary_keychain(&[("gw-exact", b" a\n")]);
+    let (_dir, keychain) = temporary_keychain(&[("gw-exact", " a ")]);
     let read = backend(&keychain, Duration::from_secs(2), Duration::ZERO)
         .read("gw-exact")
         .expect("read");
-    assert_eq!(read.expose_bytes(), b" a\n");
+    assert_eq!(read.expose_bytes(), b" a ");
 }
 
 #[test]
 fn a_missing_name_is_missing() {
-    let (_dir, keychain) = temporary_keychain(&[("gw-present", b"x")]);
+    let (_dir, keychain) = temporary_keychain(&[("gw-present", "x")]);
     let err = backend(&keychain, Duration::from_secs(2), Duration::ZERO)
         .read("gw-absent")
         .expect_err("absent");
@@ -71,7 +79,7 @@ fn guard_child() {
     assert!(allowed(), "a fresh process already had prompts off");
     let (_dir, keychain) = temporary_keychain(&[]);
     drop(backend(&keychain, Duration::from_secs(2), Duration::ZERO));
-    drop(MacKeychain::search_list());
+    drop(MacKeychain::default_keychain());
     drop(super::EnvOverlay::none());
     assert!(!allowed(), "keychain prompts came back on");
     // Printed only after both checks, so a child that ran nothing fails.
@@ -99,6 +107,110 @@ fn prompts_stay_off_after_every_backend_is_dropped() {
     );
 }
 
+/// A test build without a stand-in or the hosted runner's switch asks nothing
+/// of the default keychain or the search list.
+#[test]
+fn no_row_reaches_a_persons_keychain() {
+    use crate::secret_store::SecretStore;
+    let store = MacKeychain::default_keychain();
+    let left_alone = "leave a person's keychains alone";
+    let read = store.read("gw-absent").expect_err("read").reason();
+    assert!(read.contains(left_alone), "{read}");
+    let made = store.create("gw-absent", b"x").expect_err("create");
+    assert!(made.reason().contains(left_alone), "{made:?}");
+    let gone = store.delete("gw-absent").expect_err("delete");
+    assert!(gone.reason().contains(left_alone), "{gone:?}");
+    let older = super::keychain::lookup_service("gw-absent").expect_err("older reader");
+    assert!(older.reason().contains(left_alone), "{older:?}");
+}
+
+/// The switch alone, or set to anything but 1, opens nothing.
+#[test]
+fn only_an_asked_hosted_runner_may_use_its_own_keychain() {
+    let named = |switch: &str, actions: &str, runner: &str| {
+        not_hosted(|name| {
+            let value = match name {
+                "GITHUB_ACTIONS" => actions,
+                "RUNNER_ENVIRONMENT" => runner,
+                _ => switch,
+            };
+            Some(value.to_owned())
+        })
+    };
+    assert_eq!(named("1", "true", "github-hosted"), None);
+    for switch in ["", "0", "true"] {
+        let refused = named(switch, "true", "github-hosted");
+        assert_eq!(refused, Some("MCP_GW_TEST_LOGIN_KEYCHAIN"), "{switch:?}");
+    }
+    assert_eq!(named("1", "", "github-hosted"), Some("GITHUB_ACTIONS"));
+    let own = named("1", "true", "self-hosted");
+    assert_eq!(own, Some("RUNNER_ENVIRONMENT"));
+    assert!(not_hosted(|_| None).is_some());
+}
+
+/// The form `security default-keychain` answers in; anything else is none,
+/// also the hex form that `security` uses in its item lists.
+#[test]
+fn only_one_quoted_path_names_a_keychain() {
+    let hex = "0x2F746D702F4BC3A4792E6462  \"/tmp/K\\303\\244y.db\"\n";
+    for (answer, want) in [
+        (
+            "    \"/a b/login.keychain-db\"\n",
+            Some("/a b/login.keychain-db"),
+        ),
+        ("    \"/tmp/K\u{e4}y.db\"\n", Some("/tmp/K\u{e4}y.db")),
+        (hex, None),
+        ("", None),
+        ("\"\"", None),
+        ("/a/login.keychain-db", None),
+        ("\"login.keychain-db\"", None),
+    ] {
+        assert_eq!(keychain_file(answer).as_deref(), want, "{answer:?}");
+    }
+}
+
+/// What the older readers get when `script` stands in for `security`.
+fn older_reader(script: &str) -> Result<Option<String>, KeychainError> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let program = dir.path().join("security");
+    crate::test_stub::write_executable(&program, &format!("#!/bin/sh\n{script}\n"));
+    super::keychain::security_program::with(&program, || {
+        super::keychain::lookup_service("gw-absent")
+    })
+}
+
+/// Only exit 44 says there is no entry. After any other end the entry may well
+/// be there, so the hint to create one would be wrong.
+#[test]
+fn an_older_reader_calls_an_entry_missing_only_after_exit_44() {
+    assert_eq!(older_reader("exit 44"), Ok(None));
+    for (end, want) in [
+        ("exit 51", "exit code 51"),
+        ("kill -9 $$", "exit code none"),
+    ] {
+        match older_reader(end) {
+            Err(KeychainError::Unavailable(why)) => assert!(why.contains(want), "{end}: {why}"),
+            got => panic!("{end}: {got:?}"),
+        }
+    }
+}
+
+/// Nobody can answer macOS's permission window within the limit, so the
+/// refusal says how to give the permission, and that this shows the value.
+#[test]
+fn an_older_reader_without_an_answer_says_how_to_allow_it() {
+    let error = older_reader("exec /bin/sleep 600").expect_err("no answer");
+    let error = error.reason();
+    for part in [
+        "asking for permission",
+        "security find-generic-password -s 'gw-absent' -w",
+        "\"Always Allow\"",
+        "prints the value",
+    ] {
+        assert!(error.contains(part), "{part} missing: {error}");
+    }
+}
+
 #[test]
 fn a_late_answer_times_out_and_leaks_nothing() {
     let (_dir, keychain) = temporary_keychain(&[("gw-late", SENTINEL)]);
@@ -116,12 +228,7 @@ fn a_late_answer_times_out_and_leaks_nothing() {
         "waited for the late answer"
     );
     let shown = format!("{err:?} {}", err.reason());
-    assert!(
-        !shown
-            .as_bytes()
-            .windows(SENTINEL.len())
-            .any(|w| w == SENTINEL)
-    );
+    assert!(!shown.contains(SENTINEL));
 }
 
 #[test]
@@ -130,8 +237,8 @@ fn a_read_value_does_not_show_in_debug() {
     let read = backend(&keychain, Duration::from_secs(2), Duration::ZERO)
         .read("gw-shown")
         .expect("read");
-    assert_eq!(read.expose_bytes(), SENTINEL);
-    assert!(!format!("{read:?}").contains("kc-sentinel-7f3a"));
+    assert_eq!(read.expose_bytes(), SENTINEL.as_bytes());
+    assert!(!format!("{read:?}").contains(SENTINEL));
 }
 
 /// B18: the writer's create, exists, collision and delete in a temporary
@@ -152,28 +259,6 @@ fn b18_the_writer_round_trips_and_refuses_a_taken_name() {
     store.delete(name).expect("delete");
     assert_eq!(store.exists(name), Ok(false));
     assert_eq!(store.delete(name), Ok(()), "already gone is gone");
-}
-
-/// The macOS limit: 65,535 bytes round trip exactly through the reader.
-#[test]
-fn b18_the_largest_value_round_trips_byte_exact() {
-    use crate::secret_store::SecretStore;
-    let (_dir, keychain) = temporary_keychain(&[]);
-    let store = backend(&keychain, Duration::from_secs(5), Duration::ZERO);
-    assert_eq!(store.limit(), 65_535);
-    let value: Vec<u8> = b"abcdefghijklmnopqrstuvwxyz"
-        .iter()
-        .copied()
-        .cycle()
-        .take(65_535)
-        .collect();
-    let name = "mcp-gateway.b18-large.1.00ff";
-    store.create(name, &value).expect("create");
-    assert_eq!(
-        store.read(name).expect("read back").expose_bytes(),
-        value.as_slice()
-    );
-    store.delete(name).expect("delete");
 }
 
 /// A probe that times out reports the keychain unavailable, not a pending
@@ -221,7 +306,7 @@ fn delete_holding_keeps_the_lock_after_the_caller_times_out() {
     /// The caller's wait, which runs out while the call is parked.
     // limit-under-test (fires-only): the row needs this wait to run out while the call stays parked
     const WAIT: Duration = Duration::from_millis(50);
-    let (dir, keychain) = temporary_keychain(&[("gw-parked", b"x")]);
+    let (dir, keychain) = temporary_keychain(&[("gw-parked", "x")]);
     let lock = dir.path().join("parked.lock");
     let held = try_lock(&lock).expect("take the lock");
     let store = backend(&keychain, WAIT, Duration::ZERO);

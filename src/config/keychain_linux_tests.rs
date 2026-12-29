@@ -152,6 +152,17 @@ fn a8_a_slow_tool_times_out_at_the_bound_and_is_reaped() {
     assert!(status.is_err(), "the child outlived the call: {status:?}");
 }
 
+/// A write or delete must not begin after its deadline.
+#[test]
+fn with_no_time_left_no_tool_is_started() {
+    // Starting this one fails, so the answer tells whether a start was tried.
+    let tool = Path::new("/absent/secret-tool");
+    let run = |bound| super::keychain_child::run(tool, &["clear"], None, bound).err();
+    assert_eq!(run(Duration::ZERO), Some(KeychainError::Timeout));
+    let tried = run(Duration::from_secs(2));
+    assert!(matches!(tried, Some(KeychainError::Unavailable(_))));
+}
+
 #[test]
 fn a7_no_refusal_or_spawn_carries_the_value() {
     let dir = tempfile::tempdir().expect("tempdir");
