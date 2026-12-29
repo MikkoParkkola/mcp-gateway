@@ -161,7 +161,7 @@ dotenvy = "0.15"
 
 # File watching (hot-reload)
 notify = "8.0"
-walkdir = "2.5"
+walkdir = "3.1"
 
 # Glob pattern matching for firewall rules (RFC-0071)
 glob = "0.3"
