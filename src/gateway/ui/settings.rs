@@ -2,18 +2,17 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Settings previews and audited saves through the guarded config writer.
 
-use crate::{
-    gateway::{router::AppState, ui::guard::Guard},
-    wiped_bytes::WipedBytes,
-};
+use crate::gateway::{router::AppState, ui::guard::Guard};
 use axum::{
     Extension, Json,
     extract::{State, rejection::JsonRejection},
     response::{IntoResponse, Response},
 };
-use serde::{Deserialize, Deserializer};
 use serde_json::json;
 use std::sync::Arc;
+
+mod request;
+use request::{DiffBody, SaveBody, SaveValueBody, ValueBody, identify, scalar};
 
 #[cfg(test)]
 #[derive(Clone)]
@@ -23,56 +22,13 @@ pub(super) enum SettingsStoreForTest {
     OpenRefused(super::secret_slots::Unopened),
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct DiffBody {
-    fields: Vec<FieldBody<ValueBody>>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct SaveBody {
-    base_revision: String,
-    fields: Vec<FieldBody<SaveValueBody>>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FieldBody<S> {
-    field: String,
-    backend: Option<String>,
-    index: Option<usize>,
-    value: S,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-enum ValueBody {
-    Set(serde_json::Value),
-    Remove(bool),
-    Secret(bool),
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-enum SaveValueBody {
-    Set(serde_json::Value),
-    Remove(bool),
-    Secret(#[serde(deserialize_with = "secret")] WipedBytes),
-}
-
-/// Move the parser's owned string allocation directly into the wiping owner.
-fn secret<'de, D: Deserializer<'de>>(deserializer: D) -> Result<WipedBytes, D::Error> {
-    String::deserialize(deserializer).map(|s| WipedBytes::new(s.into_bytes()))
-}
-
 use super::errors::{
     RESTART_BUSY, Retry, config_refusal, config_refusal_read, flat_error, gate_refusal,
     no_config_file, no_reload_read, no_reload_write, stale, structured_error,
 };
 use super::secret_slots::{self, Unopened};
-use crate::config_persistence::keyedit::{FiniteF64, GiveUp, Scalar};
-use crate::config_reload::ui_fields::{FieldId, Param, PreviewEdit, PreviewValue, ValueKind};
+use crate::config_persistence::keyedit::{GiveUp, Scalar};
+use crate::config_reload::ui_fields::{FieldId, PreviewEdit, PreviewValue, ValueKind};
 use crate::config_reload::{
     AuditPosture, BusyReason, FileRevision, GatewayAuth, NO_AUDIT_LOG, Patch, PatchStep,
     PreviewRefused, RELOAD_LOCK_WAIT, RefusalClass, ReloadOutcome, SaveEdit, SaveOutcome,
@@ -105,47 +61,6 @@ fn field_error(id: FieldId, code: &'static str, reason: &str) -> Response {
         Json(json!({"error": code, "field": id.spec().id, "reason": reason})),
     )
         .into_response()
-}
-
-fn identify<S>(body: FieldBody<S>, entry: usize) -> Result<(FieldId, Param, S), Box<Response>> {
-    let Some(id) = FieldId::of(&body.field) else {
-        return Err(Box::new(
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({"error": "unknown_field", "entry": entry})),
-            )
-                .into_response(),
-        ));
-    };
-    Ok((
-        id,
-        Param {
-            backend: body.backend,
-            index: body.index,
-        },
-        body.value,
-    ))
-}
-
-fn scalar(id: FieldId, value: &serde_json::Value, asked: Asked) -> Result<Scalar, Box<Response>> {
-    let Some(kind) = id.spec().kind else {
-        return Err(Box::new(answer(UiRefused::WrongKind(id), asked)));
-    };
-    let converted = match kind {
-        ValueKind::Bool => value.as_bool().map(Scalar::Bool),
-        ValueKind::Int { .. } => value.as_i64().map(Scalar::Int),
-        ValueKind::Num { .. } => value.as_f64().and_then(FiniteF64::new).map(Scalar::Num),
-        ValueKind::Str { .. } | ValueKind::Enum(_) => {
-            value.as_str().map(|v| Scalar::Str(v.to_owned()))
-        }
-    };
-    converted.ok_or_else(|| {
-        Box::new(field_error(
-            id,
-            "bad_value",
-            "value does not match the field's type",
-        ))
-    })
 }
 
 pub(super) async fn settings_diff(
