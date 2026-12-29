@@ -57,7 +57,6 @@ src/commands/doctor/start_stdio.rs:tests
 src/commands/doctor/ws_reach.rs:tests
 src/commands/init_backends.rs:tests
 src/commands/kubernetes.rs:tests
-src/commands/mod.rs:admin_credential_tests
 src/commands/mod.rs:serve_fixture
 src/commands/mod.rs:winacl_test_support
 src/commands/paths.rs:tests
