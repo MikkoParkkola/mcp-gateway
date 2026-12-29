@@ -96,7 +96,7 @@ pub(super) fn listed_tool(reason: Reason, destructive: bool) -> Value {
 pub(super) enum List {
     /// One complete page.
     Complete,
-    /// A fresh cursor on every page: the drain stops at the page cap.
+    /// The same cursor on every page: the drain stops at the repeat.
     Truncated,
     /// Every list fails on transport.
     Fails,
@@ -185,10 +185,7 @@ impl crate::transport::Transport for Scripted {
                 }
                 match self.list {
                     List::Complete => json!({ "tools": tools }),
-                    List::Truncated => {
-                        let page = self.lists.load(Ordering::SeqCst);
-                        json!({ "tools": tools, "nextCursor": format!("p{page}") })
-                    }
+                    List::Truncated => json!({ "tools": tools, "nextCursor": "p1" }),
                     List::Fails => {
                         return Err(crate::Error::Transport("scripted list failure".into()));
                     }
