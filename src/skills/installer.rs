@@ -429,6 +429,32 @@ mod tests {
         assert_eq!(result.paths.len(), 2);
     }
 
+    /// The output folder may itself be an agent's folder: the bundle is in
+    /// place already, and nothing in it is removed.
+    #[tokio::test]
+    async fn an_output_folder_that_is_the_agent_folder_keeps_its_pages() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join(".agents").join("skills");
+        let folder = root.join("mcp-gateway-finance");
+        std::fs::create_dir_all(folder.join("commands")).unwrap();
+        std::fs::write(folder.join("commands/notes.md"), "mine").unwrap();
+        let bundle = make_bundle("finance", &["get_quote"]);
+        let result = install_bundle(&bundle, &root, std::slice::from_ref(&root))
+            .await
+            .unwrap();
+        for (page, text) in [
+            ("SKILL.md", bundle.skill_index.as_str()),
+            ("commands/get_quote.md", "# get_quote\ndescription\n"),
+            ("commands/notes.md", "mine"),
+        ] {
+            let kept = std::fs::read_to_string(folder.join(page)).ok();
+            assert_eq!(kept.as_deref(), Some(text), "{page}");
+        }
+        assert_eq!(result.paths, [folder.clone()], "reported once");
+        let linked = link_or_copy(&folder, &folder, &InstallKeep::default()).await;
+        assert!(linked.is_ok(), "not a failed link: {linked:?}");
+    }
+
     /// On Unix an install makes links, so a real folder is the user's.
     #[cfg(unix)]
     #[tokio::test]

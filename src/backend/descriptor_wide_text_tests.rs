@@ -135,6 +135,26 @@ fn a_key_cannot_imitate_a_nested_place() {
     }
 }
 
+/// A long place is shortened to its start and a hash. Keys that spell out that
+/// short form cannot take its place: a text moved there breaks the pin.
+#[test]
+fn keys_cannot_spell_out_a_shortened_place() {
+    let long = "a".repeat(300);
+    let full = format!("inputSchema.{long}");
+    let hash = crate::hashing::sha256_hex(full.as_bytes());
+    // The short form keeps 32 characters, `inputSchema.` and 20 of the key.
+    let start = "a".repeat(20);
+    let digest = |at_long: Value, at_short: Value| {
+        let mut schema = json!({ "a": 1 });
+        schema[&long] = at_long;
+        schema[&start] = json!({ "": { "": {} } });
+        schema[&start][""][""][&hash] = at_short;
+        new_digest(&with_schema("Reads.", schema))
+    };
+    let h = || json!({ "description": HOSTILE });
+    assert_ne!(digest(h(), json!(1)), digest(json!(1), h()));
+}
+
 /// A server's tool name cannot start a log line of its own, and is offered as
 /// a ready setting only when it needs no quoting.
 #[tokio::test]
