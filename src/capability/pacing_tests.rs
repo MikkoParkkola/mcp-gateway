@@ -24,6 +24,7 @@ fn the_named_wait_is_exact() {
     left(60_000);
     clock.advance(Duration::from_millis(59_999));
     left(1);
+    // limit-under-test (injected-clock): the row moves the clock itself, nothing waits
     clock.advance(Duration::from_millis(1));
     assert!(matches!(limiter.acquire(), Acquire::Admitted));
 }

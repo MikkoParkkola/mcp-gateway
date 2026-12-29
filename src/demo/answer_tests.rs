@@ -1,0 +1,93 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Long answers: cut with their credit kept, or refused whole. The path
+//! through chains and caches is proved where the demo's command is.
+
+use serde_json::{Value, json};
+
+use super::answer::{MAX_MESSAGE_BYTES, Shorten, fit};
+
+const CREDITS: &[&str] = &["Source: Example Catalogue, CC BY 4.0", "Source: Other"];
+
+/// A finished answer that says `text`.
+fn message(text: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 7,
+        "result": {
+            "content": [{ "type": "text", "text": text }],
+            "structuredContent": { "copy": text },
+            "isError": false,
+        },
+    })
+}
+
+fn weight(message: &Value) -> usize {
+    message.to_string().len()
+}
+
+fn text_of(message: &Value) -> &str {
+    message["result"]["content"][0]["text"]
+        .as_str()
+        .expect("an answer with text")
+}
+
+/// A message of exactly `len` bytes; its text is there twice.
+fn message_of(len: usize) -> Value {
+    let rest = len - weight(&message(""));
+    let mut whole = message(&"a".repeat(rest / 2));
+    if rest % 2 == 1 {
+        whole["jsonrpc"] = json!("2.0 ");
+    }
+    assert_eq!(weight(&whole), len, "premise");
+    whole
+}
+
+/// Control, passes before the cut exists: what fits is not touched.
+#[test]
+fn an_answer_that_fits_is_unchanged() {
+    for shorten in [Shorten::Allowed, Shorten::Forbidden] {
+        for whole in [message("short"), message_of(64 * 1024)] {
+            assert_eq!(fit(whole.clone(), CREDITS, shorten), whole);
+        }
+    }
+}
+
+#[test]
+fn a_long_answer_is_cut_and_keeps_its_credit() {
+    assert_eq!(MAX_MESSAGE_BYTES, 64 * 1024);
+    let mut wrong = Vec::new();
+    // One byte over; characters of four bytes at each offset the cut can meet;
+    // and characters that take more room in JSON than in the text.
+    let mut longs = vec![("one byte over", message_of(64 * 1024 + 1))];
+    for lead in ["", "a", "aa", "aaa"] {
+        let text = format!("{lead}{}", "\u{1F600}".repeat(50_000));
+        longs.push(("four bytes each", message(&text)));
+    }
+    longs.push(("quotes", message(&"\"".repeat(200_000))));
+    longs.push(("control characters", message(&"\u{1}".repeat(200_000))));
+    for (case, long) in longs {
+        let cut = fit(long.clone(), CREDITS, Shorten::Allowed);
+        let text = text_of(&cut);
+        let start: String = text_of(&long).chars().take(100).collect();
+        let kept = weight(&cut) <= MAX_MESSAGE_BYTES
+            && cut["id"] == long["id"]
+            && text.starts_with("Answer cut: ")
+            && text.contains(&start)
+            && CREDITS.iter().all(|credit| text.contains(credit));
+        if !kept {
+            wrong.push(case);
+        }
+    }
+    assert_eq!(wrong, Vec::<&str>::new());
+}
+
+#[test]
+fn an_unalterable_answer_is_refused_not_cut() {
+    let long = message(&"storm warning ".repeat(10_000));
+    let refused = fit(long, CREDITS, Shorten::Forbidden);
+    assert!(weight(&refused) <= MAX_MESSAGE_BYTES);
+    assert_eq!(refused["id"], 7);
+    assert_eq!(refused["result"]["isError"], true);
+    assert!(!refused.to_string().contains("storm"), "{refused}");
+}

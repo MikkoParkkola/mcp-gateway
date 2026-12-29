@@ -14,11 +14,11 @@ use super::check::{Demo, Refusal};
 use super::manifest::{Entry, Manifest};
 use crate::capability::{CapabilityBackend, CapabilityDefinition, CapabilityExecutor};
 
-pub(super) const TOOL: &str = "demo_item";
+pub(crate) const TOOL: &str = "demo_item";
 
 /// The good tool on `host`: one path value, one free and one fixed query part,
 /// one fixed header, a credit.
-pub(super) fn tool(host: &str) -> String {
+pub(crate) fn tool(host: &str) -> String {
     r#"fulcrum: "1.0"
 name: demo_item
 description: Reads one item of the example catalogue.
@@ -59,13 +59,19 @@ pub(super) fn changed(host: &str, from: &str, to: &str) -> String {
     good.replacen(from, to, 1)
 }
 
-pub(super) fn parsed(text: &str) -> CapabilityDefinition {
+pub(crate) fn parsed(text: &str) -> CapabilityDefinition {
     crate::capability::parse_capability(text).expect("the tool parses")
 }
 
 /// The reviewed list that holds only [`tool`] on `host`.
 pub(super) fn manifest(host: &str) -> Manifest {
-    let definition = serde_json::to_value(parsed(&tool(host))).expect("a tool is JSON");
+    manifest_of(host, &tool(host))
+}
+
+/// [`manifest`] with `text`, a form of [`tool`] that sends the same, as the
+/// reviewed definition.
+pub(crate) fn manifest_of(host: &str, text: &str) -> Manifest {
+    let definition = serde_json::to_value(parsed(text)).expect("a tool is JSON");
     let entry = Entry {
         origin: format!("https://{host}"),
         method: "GET".to_owned(),
@@ -100,7 +106,7 @@ impl reqwest::dns::Resolve for AddressMap {
 /// `tools` under `manifest`, past the load check, on the production clients.
 /// `servers` names each reachable host with its port; `ca` is every server's
 /// CA in one PEM text.
-pub(super) fn running(
+pub(crate) fn running(
     manifest: Manifest,
     tools: &[&str],
     servers: &[(&str, u16)],

@@ -61,7 +61,7 @@ use super::{
 };
 use crate::cache::ResponseCache;
 use crate::capability::execution_context::{RefusalTest, record_refusal};
-use crate::demo::check::{Stage, Subject};
+use crate::demo::check::{Demo, Stage, Subject};
 use crate::gateway::gateway_writes::WriteRecord;
 use crate::oauth::{TokenInfo, TokenStorage};
 use crate::secrets::SecretResolver;
@@ -124,7 +124,7 @@ pub struct CapabilityExecutor {
     /// Mirrors the capability backend's multi-user flag.
     pub(super) multi_user: std::sync::atomic::AtomicBool,
     /// The demo's reviewed list; every call is held to it. `None` outside the demo.
-    pub(crate) demo: Option<Arc<crate::demo::check::Demo>>,
+    pub(crate) demo: Option<Arc<Demo>>,
 }
 
 impl CapabilityExecutor {
@@ -571,22 +571,16 @@ impl CapabilityExecutor {
         // Per-host pacing: one lookup decides admission, the client (no
         // redirects, no protocol retries) and the attempts together, taken
         // immediately before the send: nothing between can fail or wait.
-        // The demo's check comes before the permit, so a refused call spends none.
-        if let Some(demo) = &self.demo {
-            demo.admits(
-                Stage::BeforeSend,
-                &capability.name,
-                &Subject::Request(&request),
-            )?;
-        }
-        let paced = crate::capability::pacing::admit(&url)?;
-        let mut max_answer = save_file::answer_limit(config.save_file.as_ref());
-        if let Some(demo) = &self.demo {
-            demo.admits(Stage::BeforeSend, &capability.name, &Subject::Paced(paced))?;
-            max_answer = crate::demo::check::MAX_ANSWER_BYTES;
-            #[cfg(test)]
-            demo.note_handed(&request);
-        }
+        let (paced, max_answer) = match &self.demo {
+            Some(demo) => (
+                demo_permit(demo, &capability.name, &request, &url)?,
+                crate::demo::check::MAX_ANSWER_BYTES,
+            ),
+            None => (
+                super::pacing::admit(&url)?,
+                save_file::answer_limit(config.save_file.as_ref()),
+            ),
+        };
         let client = if paced {
             &self.client.paced
         } else {
@@ -630,6 +624,19 @@ impl Default for CapabilityExecutor {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The permit of a demo tool's `request`, which goes to `url`. The request is
+/// checked first, so a refused one spends no permit; a host without a rate
+/// limit is refused, because its call would leave on the client that follows
+/// redirects.
+fn demo_permit(demo: &Demo, tool: &str, request: &reqwest::Request, url: &str) -> Result<bool> {
+    demo.admits(Stage::BeforeSend, tool, &Subject::Request(request))?;
+    let paced = super::pacing::admit(url)?;
+    demo.admits(Stage::BeforeSend, tool, &Subject::Paced(paced))?;
+    #[cfg(test)]
+    demo.note_handed(request);
+    Ok(paced)
 }
 
 /// A paced call's 3xx answer as an error naming the host it pointed to. Only

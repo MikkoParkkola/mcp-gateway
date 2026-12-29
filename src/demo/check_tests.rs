@@ -46,7 +46,7 @@ const FAULTS: &[(&str, &str, &str)] = &[
     (
         "a saved file",
         "      method: GET",
-        "      save_file:\n        directory: /srv/demo\n      method: GET",
+        "      save_file:\n        data: image\n        encoding: base64\n        filename: item.png\n      method: GET",
     ),
     (
         "a second provider",
@@ -67,6 +67,10 @@ fn each_bad_tool_is_refused_at_build_and_at_load() {
     let mut wrong = Vec::new();
     for (fault, from, to) in FAULTS {
         let bad = changed(host, from, to);
+        // The parser takes it, so a refusal is the check's own.
+        if let Err(error) = crate::capability::parse_capability(&bad) {
+            wrong.push(format!("{fault}: premise, {error}"));
+        }
         let build = check(&reviewed, Stage::Build, TOOL, &Subject::File(&bad)).err();
         if build.is_none_or(|r| r.stage != Stage::Build || r.tool != TOOL) {
             wrong.push(format!("{fault}: build"));
