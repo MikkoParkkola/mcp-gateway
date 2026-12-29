@@ -3,6 +3,7 @@
 //! Capability directory loader
 
 use super::lock::Lock;
+use super::validator::HIDDEN_TEXT;
 use super::verify::{Admission, Finding, Verdict};
 use super::{
     CapabilityDefinition, Issue, IssueSeverity, validate_capability, validate_capability_definition,
@@ -429,11 +430,51 @@ pub(crate) fn refuse_unloadable(
         .filter(|i| i.severity == IssueSeverity::Error)
         .count();
     if errors > 0 {
+        let advice = if hidden_text_errors(&issues).is_empty() {
+            String::new()
+        } else {
+            format!(
+                ". Reword the text (or import the file again), then run \
+                 `mcp-gateway cap validate {path_str}`. If you generated skills from it, \
+                 run `mcp-gateway skills generate` to list the old pages"
+            )
+        };
         return Err(Error::Config(format!(
-            "Capability '{path_str}' has {errors} structural error(s); skipping"
+            "Capability '{path_str}' has {errors} structural error(s); skipping{advice}"
         )));
     }
     Ok(())
+}
+
+/// The findings of a hidden instruction that refuse a file, as printed.
+fn hidden_text_errors(issues: &[Issue]) -> Vec<String> {
+    issues
+        .iter()
+        .filter(|i| i.code == HIDDEN_TEXT && i.severity == IssueSeverity::Error)
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// Whether an import may write `yaml`: a tool that carries a hidden
+/// instruction is reported now, not at the next start. Every other problem
+/// stays the loader's to report, so a file an operator must finish by hand
+/// is still written.
+///
+/// # Errors
+///
+/// Every finding, joined.
+pub(super) fn check_import(yaml: &str) -> Result<()> {
+    let Ok(capability) = super::parse_capability(yaml) else {
+        return Ok(());
+    };
+    let found = hidden_text_errors(&validate_capability_definition(&capability, None));
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Config(format!(
+        "not written: {}. Reword the text in the specification, then import again",
+        found.join("; ")
+    )))
 }
 
 /// Count how many `capabilities` have no `sha256:` pin.

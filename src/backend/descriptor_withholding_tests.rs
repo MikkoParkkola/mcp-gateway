@@ -27,32 +27,30 @@ fn tool(name: &str, description: &str) -> Value {
     })
 }
 
-/// The digest as the design specifies it, written out independently of the
-/// implementation: SHA-256 over length-prefixed (u64 big-endian) UTF-8
-/// fields in order name, description, then each top-level parameter's name
-/// and description ("" when absent), parameters sorted by name.
+#[path = "descriptor_wide_text_tests.rs"]
+mod wide_text;
+
+/// The digest of a tool [`tool`] makes, spelled out by hand and apart from
+/// the implementation: SHA-256 over its sorted (place, role, text) entries,
+/// each part prefixed by its UTF-8 byte length as u64 big-endian. A key is
+/// entered at its parent's place.
 fn spec_digest(tool: &Value) -> String {
-    let mut fields = vec![
-        tool["name"].as_str().unwrap_or_default().to_string(),
-        tool["description"].as_str().unwrap_or_default().to_string(),
+    let text = |key: &str| tool[key].as_str().expect("a text").to_owned();
+    let (name, description) = (text("name"), text("description"));
+    let entries = [
+        ["description", "prose", &description],
+        ["inputSchema", "key", "properties"],
+        ["inputSchema", "key", "type"],
+        ["inputSchema.properties", "key", "q"],
+        ["inputSchema.properties.q", "key", "type"],
+        ["inputSchema.properties.q.type", "other", "string"],
+        ["inputSchema.type", "other", "object"],
+        ["name", "other", &name],
     ];
-    if let Some(props) = tool["inputSchema"]["properties"].as_object() {
-        let mut names: Vec<&String> = props.keys().collect();
-        names.sort();
-        for name in names {
-            fields.push(name.clone());
-            fields.push(
-                props[name]["description"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string(),
-            );
-        }
-    }
     let mut hasher = Sha256::new();
-    for field in fields {
-        hasher.update((field.len() as u64).to_be_bytes());
-        hasher.update(field.as_bytes());
+    for part in entries.as_flattened() {
+        hasher.update((part.len() as u64).to_be_bytes());
+        hasher.update(part.as_bytes());
     }
     hasher.finalize().iter().fold(String::new(), |mut hex, b| {
         use std::fmt::Write as _;
@@ -362,9 +360,9 @@ async fn a_withheld_name_is_held_at_a_fixed_size() {
 }
 
 /// MIK-8762 SHAFU.1 goldens, computed independently (Python hashlib): the
-/// descriptor digest is SHA-256 over name, description, then each property's
-/// name and description sorted by name, each field prefixed by its byte length
-/// as u64 big-endian; an unparseable entry's digest is SHA-256 of its JSON.
+/// descriptor digest is SHA-256 over the sorted (place, role, text) entries,
+/// each part prefixed by its byte length as u64 big-endian; an unparseable
+/// entry's digest is SHA-256 of its JSON.
 #[test]
 fn descriptor_digests_match_their_independent_goldens() {
     let plain: crate::protocol::Tool = serde_json::from_value(json!({
@@ -373,7 +371,7 @@ fn descriptor_digests_match_their_independent_goldens() {
     .expect("tool");
     assert_eq!(
         super::descriptor_gate::descriptor_digest(&plain),
-        "9289ee571cdff964202b8950d161c42853dd5b2d2ce4ba8ed75beb2a3addb111"
+        "b95bb1a525ec8309b9614d5a29633d19f57df10d94d7be3c4b15ccbc39e95c66"
     );
     let with_properties: crate::protocol::Tool = serde_json::from_value(json!({
         "name": "t", "description": "d", "inputSchema": {"type": "object", "properties": {
@@ -382,7 +380,7 @@ fn descriptor_digests_match_their_independent_goldens() {
     .expect("tool");
     assert_eq!(
         super::descriptor_gate::descriptor_digest(&with_properties),
-        "e88b713f0a0d36ffbae83f54cfb619f64624ef434e13b25740d83c4011c99f62"
+        "90776f4853ba5a0b6874b66be254867f39b40ed052c29fffed2696f57afa682a"
     );
     let (_, unparseable) = super::descriptor_gate::parse_listed(&[json!({"name": "n"})]);
     assert_eq!(

@@ -73,7 +73,8 @@ pub(crate) fn yaml_scalar(value: &str) -> String {
 /// Sanitise a tool description so it cannot smuggle prompt-injection payloads
 /// into the LLM at tool-selection time. This is a best-effort scrub applied
 /// at import time; the canonical detection lives in the validator
-/// (`validator/rules/tool_poisoning.rs`) and runs again at load time.
+/// (`validator/rules/tool_poisoning.rs`) and runs again at load time, as
+/// CAP-016 (`capability/validator/hidden_text.rs`).
 ///
 /// The scrub:
 /// - strips ASCII control characters (except space, tab, newline)
