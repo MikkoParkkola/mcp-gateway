@@ -74,7 +74,9 @@ fn jsonrpc_sample_capability_loads() {
     let proto = provider.protocol_config();
     assert_eq!(proto.protocol_name(), "jsonrpc");
     let jrpc = proto.as_jsonrpc().unwrap();
-    assert_eq!(jrpc.endpoint, "http://localhost:8545");
+    assert_eq!(jrpc.endpoint, "https://your-node.example");
     assert_eq!(jrpc.method, "eth_blockNumber");
-    assert_eq!(jrpc.default_params["tag"], "latest");
+    // The method takes no parameters, so the tool offers and sends none.
+    assert!(jrpc.default_params.is_null());
+    assert_eq!(cap.schema.input["properties"], serde_json::json!({}));
 }

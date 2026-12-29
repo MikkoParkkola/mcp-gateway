@@ -226,7 +226,7 @@ args: ["{\"calendarId\": \"{calendarId}\", \"q\": \"{q}\"}"]
 fn an_unknown_config_key_does_not_parse() {
     let parsed: Result<CliConfig, _> = crate::yaml::from_str(
         r#"
-command: trawl
+command: tool
 args_template: "{{ url }}"
 "#,
     );
