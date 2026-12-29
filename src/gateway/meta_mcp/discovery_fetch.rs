@@ -8,7 +8,7 @@
 
 use super::MetaMcp;
 use super::visible::memo::{DescriptorId, HeldView, judge_held};
-use crate::backend::Backend;
+use crate::backend::{Backend, Completeness};
 use crate::identity_propagation::{CallerProof, PropagationError};
 use crate::personal_accounts::ViewBinding;
 use crate::protocol::Tool;
@@ -352,13 +352,16 @@ impl MetaMcp {
     ///
     /// An earlier revision claimed the inline refresh while returning above it,
     /// so the read it named was never reached (MIK-7334.CATALOGUE.1 C4).
+    ///
+    /// The completeness beside the tools is that of the list they came from,
+    /// from the same read; `Unknown` means no list was there to look through.
     pub(super) async fn backend_tools_for_discovery(
         backend: &Arc<Backend>,
         allow_empty_cache_fetch: bool,
         binding: Option<&str>,
         headers: crate::transport::LentCredential,
-    ) -> Option<Arc<Vec<Tool>>> {
-        let tools = backend.get_cached_tools_snapshot_for(binding);
+    ) -> (Option<Arc<Vec<Tool>>>, Completeness) {
+        let (tools, completeness) = backend.tools_snapshot_for_discovery(binding);
         // An empty shared slot is filled behind this read, never by it: one
         // never populated (outside `meta_mcp.warm_start`, or warm-start gave
         // up) is otherwise skipped by every search forever (#3036), and one
@@ -374,32 +377,31 @@ impl MetaMcp {
             if binding.is_none() {
                 // Shared: serve now, refresh behind. Byte-for-byte as before.
                 Self::refresh_stale_backend_tools_in_background(backend);
-                return Some(tools);
+                return (Some(tools), completeness);
             }
             // Per-user: only a FRESH slot may be served from cache.
             if backend.has_cached_tools_for(binding) {
-                return Some(tools);
+                return (Some(tools), completeness);
             }
         }
 
         // A per-user slot fills on its owner's own credentialed read, never on a
         // background task's, so an empty one is always worth filling here.
         if allow_empty_cache_fetch || binding.is_some() {
-            return match backend.get_tools_for_binding_lent(binding, headers).await {
-                Ok(tools) if !tools.is_empty() => Some(tools),
-                Ok(_) => None,
+            return match backend.fetch_tools_for_discovery(binding, headers).await {
+                Ok((tools, read)) => (Some(tools).filter(|t| !t.is_empty()), read),
                 Err(e) => {
                     debug!(
                         backend = %backend.name,
                         error = %e,
                         "On-demand backend tool-cache fill failed"
                     );
-                    None
+                    (None, Completeness::Unknown)
                 }
             };
         }
 
-        None
+        (None, completeness)
     }
 
     pub(super) fn code_mode_backend_candidates(&self, query: &str) -> (Vec<Arc<Backend>>, bool) {
