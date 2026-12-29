@@ -23,6 +23,8 @@ definitions.[^lookup]
   receives, the longest one: 12,287 bytes at most. The token figure is that size at four
   bytes per token, rounded up. At each size a search finds one named tool and a call reaches it.
 
+The size test runs on macOS and Linux:
+
 ```bash
 cargo test --test context_space -- --nocapture
 ```

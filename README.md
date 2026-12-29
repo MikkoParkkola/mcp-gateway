@@ -25,7 +25,7 @@ Permitted noncommercial and nonprofit use is free, including running the full ga
 
 ## The problem this removes
 
-An AI client that loads every tool definition spends roughly 150 tokens (modelled)<sup>[1](#fn-per-tool)</sup> on each one, in every request, whether the tool gets used or not. Connect 20 servers with 100 tools between them and about 15,000 tokens are gone before the conversation starts. Context limits then force a second cost: you have to decide up front which tools to connect and leave the rest out, so the agent makes worse decisions because it cannot reach data you chose not to load.
+An AI client that loads every tool definition spends roughly 150 tokens (modelled)<sup>[1](#fn-per-tool)</sup> on each one, in every request, whether the tool gets used or not. Connect 20 servers with 100 tools between them and about 15,000 tokens (modelled) are gone before the conversation starts. Context limits then force a second cost: you have to decide up front which tools to connect and leave the rest out, so the agent makes worse decisions because it cannot reach data you chose not to load.
 
 MCP Gateway removes both costs. The agent loads a small fixed set of meta-tools, searches the full catalog with `gateway_search_tools`, and invokes any backend tool with `gateway_invoke` only when it needs it.
 
@@ -51,7 +51,7 @@ flowchart LR
     DISC --> Cn
 ```
 
-<a id="fn-per-tool"></a><sub>1. The source is [`benchmarks/public_claims.json`](benchmarks/public_claims.json); a client that loads definitions only when needed pays less. 11 is the default HTTP setup as an administrator sees it; an ordinary client sees fewer. The method is in [Benchmarks](docs/BENCHMARKS.md).</sub>
+<a id="fn-per-tool"></a><sub>1. The source is [`benchmarks/public_claims.json`](benchmarks/public_claims.json); a client that loads definitions only when needed pays less. The measured size is counted at four bytes per token. 11 is the default HTTP setup as an administrator sees it; an ordinary client sees fewer. The method is in [Benchmarks](docs/BENCHMARKS.md).</sub>
 
 ## Quick Start
 

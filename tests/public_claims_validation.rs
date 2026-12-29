@@ -50,7 +50,16 @@ struct ContextSpace {
     window_tokens: u64,
     measured: Vec<MeasuredList>,
     bytes_per_token: u64,
-    gateway_tokens_printed: String,
+    printed: PrintedFigures,
+}
+
+/// The figures as the pages print them, for the library test of the web page.
+/// Each follows from the other fields; this file's tests hold them to that.
+#[derive(Debug, Deserialize)]
+struct PrintedFigures {
+    gateway_tokens: String,
+    direct_tokens: Vec<String>,
+    web_page_bar: String,
 }
 
 /// The size of the gateway's own list with `connected_tools` behind it.
@@ -507,10 +516,6 @@ fn context_space_figures_follow_the_claims_file_and_name_their_kind() {
     let space = &claims.context_space;
     let served = space.served_tokens();
     let gateway = grouped(served);
-    assert_eq!(
-        space.gateway_tokens_printed, gateway,
-        "the printed figure in the claims file follows from the measured sizes"
-    );
     let readme = read_repo_file("README.md");
     let benchmarks = read_repo_file("docs/BENCHMARKS.md");
     let first_section = benchmarks
@@ -566,13 +571,79 @@ fn context_space_figures_follow_the_claims_file_and_name_their_kind() {
             "benchmark docs should say {told:?}"
         );
     }
-    // Every printed copy is counted, so one that is changed alone is found.
-    // The web page is not in the package: `boundary_pins::packaged` counts its.
-    for (page, copies) in [("README.md", 6), ("docs/BENCHMARKS.md", 1), ("llms.txt", 1)] {
+}
+
+/// Every figure in running text follows from the claims file and stands with
+/// its kind. The table rows are checked in the test above. The web page is not
+/// in the package: `boundary_pins::packaged` checks it.
+#[test]
+fn each_printed_figure_is_derived_and_stands_with_its_kind() {
+    let claims = load_claims();
+    let space = &claims.context_space;
+    let served = space.served_tokens();
+    let gateway = grouped(served);
+    let direct: Vec<String> = space
+        .measured
+        .iter()
+        .map(|list| grouped(claims.direct_tokens(list.connected_tools)))
+        .collect();
+    let stack = claims.direct_tokens(100);
+    let bar = (served * 2000 + stack) / (stack * 2);
+    assert_eq!(space.printed.gateway_tokens, gateway);
+    assert_eq!(space.printed.direct_tokens, direct);
+    assert_eq!(
+        space.printed.web_page_bar,
+        format!("{}.{}%", bar / 10, bar % 10)
+    );
+    let per_tool = claims.readme_token_savings.direct_tokens_per_tool;
+    let free = (space.window_tokens - served) * 100 / space.window_tokens;
+    let (hundred, thousand) = (&direct[0], &direct[1]);
+    for (page, phrase) in [
+        (
+            "README.md",
+            format!(
+                "~{gateway} tokens of tool definitions per request (measured size) instead of ~{hundred} for a client that loads every definition (modelled)"
+            ),
+        ),
+        ("README.md", format!("roughly {per_tool} tokens (modelled)")),
+        (
+            "README.md",
+            format!("about {hundred} tokens (modelled) are gone"),
+        ),
+        (
+            "README.md",
+            format!(
+                "~{gateway} tokens of tool definitions (measured size) instead of ~{thousand} for a client that loads every definition (modelled). With 10,000 it is still ~{gateway}."
+            ),
+        ),
+        (
+            "README.md",
+            "The measured size is counted at four bytes per token.".to_owned(),
+        ),
+        (
+            "llms.txt",
+            format!(
+                "~{gateway} tokens of tool definitions (measured size, {} bytes per token)",
+                space.bytes_per_token
+            ),
+        ),
+        (
+            "docs/BENCHMARKS.md",
+            format!("~{gateway} tokens (measured size)"),
+        ),
+        (
+            "docs/BENCHMARKS.md",
+            format!("**Modelled:** {per_tool} tokens for each tool"),
+        ),
+        (
+            "docs/BENCHMARKS.md",
+            format!("about {free}% of the window stays free"),
+        ),
+    ] {
         assert_eq!(
-            read_repo_file(page).matches(&format!("~{gateway}")).count(),
-            copies,
-            "{page} should print ~{gateway} {copies} time(s)"
+            read_repo_file(page).matches(&phrase).count(),
+            1,
+            "{page} should say once: {phrase}"
         );
     }
 }

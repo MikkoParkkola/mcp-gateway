@@ -312,14 +312,13 @@ fn shipped_json(rel: &str) -> serde_json::Value {
     serde_json::from_str(&text).expect(rel)
 }
 
-/// Whether the web page prints the gateway's tokens (`printed`) in both places
-/// and none of the old lookup result, which belongs in the benchmark page's
-/// footnote.
-fn web_page_follows_the_claims(page: &str, printed: &str) -> bool {
+/// Whether the web page says each phrase once and nothing of the old lookup
+/// result, which belongs in the benchmark page's footnote.
+fn web_page_follows_the_claims(page: &str, phrases: &[String]) -> bool {
     let lookup = shipped_json("benchmarks/results/mik-6977-live-agent-2026-09-04.json");
     let old_result = lookup["summary"].as_array().expect("summary rows");
     assert!(!old_result.is_empty(), "the old result has no rows");
-    page.matches(printed).count() == 2
+    phrases.iter().all(|said| page.matches(said).count() == 1)
         && !page.contains("more input tokens")
         && old_result.iter().all(|row| {
             let saved = row["measured_input_token_savings_percent"]
@@ -331,29 +330,45 @@ fn web_page_follows_the_claims(page: &str, printed: &str) -> bool {
 
 /// The web page is not in the published crate, so a packaged run skips it. The
 /// other public pages are checked in `tests/public_claims_validation.rs`,
-/// which also derives the printed figure from the measured sizes.
+/// which also derives the claims file's printed figures from the measured sizes.
 #[test]
 fn the_web_page_prints_the_claimed_figures() {
     let Some(page) = repo_file(PinnedFile::WebPage) else {
         return;
     };
     let claims = shipped_json("benchmarks/public_claims.json");
-    let figure = claims["context_space"]["gateway_tokens_printed"]
-        .as_str()
-        .expect("the printed figure");
-    let printed = format!("~{figure}");
+    let printed = &claims["context_space"]["printed"];
+    let text = |figure: &serde_json::Value| figure.as_str().expect("a printed figure").to_owned();
+    let gateway = text(&printed["gateway_tokens"]);
+    let hundred = text(&printed["direct_tokens"][0]);
+    let ten_thousand = text(&printed["direct_tokens"][2]);
+    let bar = text(&printed["web_page_bar"]);
+    let per_tool = &claims["readme_token_savings"]["direct_tokens_per_tool"];
+    let phrases = [
+        format!("style=\"width:{bar}\""),
+        format!(
+            "<strong>~{gateway} tokens</strong> of tool definitions per request through the gateway (measured size)"
+        ),
+        format!("<strong>~{hundred}</strong> for a client that loads every definition (modelled)"),
+        format!("{ten_thousand} tokens (modelled). The model counts {per_tool} tokens per tool"),
+        "The measured size is counted at four bytes per token.".to_owned(),
+        format!("~{hundred} tokens for a client that loads every definition (modelled)"),
+        format!("~{gateway} tokens (measured size)"),
+    ];
     assert!(
-        web_page_follows_the_claims(&page, &printed),
-        "the web page should print {printed} twice, and nothing of the old lookup result"
+        web_page_follows_the_claims(&page, &phrases),
+        "the web page should say each of these once, and nothing of the old lookup result: {phrases:#?}"
     );
-    // Falsifiers: one wrong copy, one missing copy, and the old result in either form.
-    for (change, changed) in [
-        ("a wrong figure", page.replacen(&printed, "~1", 1)),
-        ("a missing figure", page.replacen(&printed, "", 1)),
-        ("the old words", format!("{page}more input tokens")),
-        ("the old percentage", format!("{page}16.1%")),
-    ] {
-        assert!(!web_page_follows_the_claims(&changed, &printed), "{change}");
+    // Falsifiers: each figure wrong, each phrase missing, and the old result in either form.
+    let wrong =
+        [&gateway, &hundred, &ten_thousand, &bar].map(|figure| page.replacen(figure, "1", 1));
+    let missing = phrases.iter().map(|said| page.replacen(said, "", 1));
+    let old = ["more input tokens", "16.1%"].map(|said| format!("{page}{said}"));
+    for (at, changed) in wrong.into_iter().chain(missing).chain(old).enumerate() {
+        assert!(
+            !web_page_follows_the_claims(&changed, &phrases),
+            "change {at} passed"
+        );
     }
 }
 

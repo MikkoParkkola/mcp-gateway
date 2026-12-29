@@ -45,6 +45,10 @@
     ],
     "measured_basis": "Measured: the tool definitions in the built program's tools/list answer to an administrator over HTTP, one stand-in server behind it (tests/context_space.rs).",
     "bytes_per_token": 4,
-    "gateway_tokens_printed": "3,100"
+    "printed": {
+      "gateway_tokens": "3,100",
+      "direct_tokens": ["15,000", "150,000", "1,500,000"],
+      "web_page_bar": "20.7%"
+    }
   }
 }
