@@ -32,5 +32,7 @@ mod null_body;
 mod rate_limit_errors;
 #[path = "executor_tests/request_params.rs"]
 mod request_params;
+#[path = "executor_tests/request_shape.rs"]
+mod request_shape;
 #[path = "executor_tests/static_params.rs"]
 mod static_params;

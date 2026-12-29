@@ -20,6 +20,7 @@ use crate::capability::definition::ProtocolConfig;
 use crate::capability::execution_context::{RefusalTest, record_refusal};
 use crate::capability::validate_personal_capability_identity;
 use crate::security::validate_url_not_ssrf;
+use crate::validator::schema_helpers::input_property_names;
 use crate::{Error, Result};
 
 /// JSON-RPC 2.0 protocol executor.
@@ -164,7 +165,15 @@ impl ProtocolExecutor for JsonRpcExecutor<'_> {
         .inspect_err(|_| crate::gateway::delivery_facts::refused_while_vouched())?;
 
         // Build the JSON-RPC 2.0 request body
-        let body = Self::build_request(jsonrpc_config, &params)?;
+        let mut body = Self::build_request(jsonrpc_config, &params)?;
+        // Some servers refuse an empty `params` object for a method without
+        // parameters. A tool that declares inputs keeps sending it.
+        if input_property_names(&ctx.capability.schema.input).is_empty()
+            && let Some(request) = body.as_object_mut()
+            && matches!(request.get("params"), Some(p) if p.is_null() || p == &serde_json::json!({}))
+        {
+            request.remove("params");
+        }
 
         // Build headers with secret/env substitution
         let mut headers = reqwest::header::HeaderMap::new();

@@ -45,7 +45,8 @@ impl GraphqlExecutor<'_> {
     /// 2. `config.query` (default from capability definition)
     ///
     /// Variables are merged: `config.variables` as base, then
-    /// `params.variables` (or all remaining params) overlaid on top.
+    /// `params.variables` overlaid on top. Any other parameter only fills its
+    /// `{placeholder}` in the query.
     pub(crate) fn build_body(
         config: &crate::capability::GraphqlConfig,
         params: &Value,

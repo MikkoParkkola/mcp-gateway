@@ -123,9 +123,9 @@ impl ProcessCommand {
     pub fn shipped() -> Vec<Self> {
         vec![
             Self::new("gws", &[]),
-            // Not `trawl` and not `mcp-scanner remote`: both are held until
-            // they refuse private addresses at dial time (MIK-7788); an
-            // operator accepting that lists them.
+            // Not `mcp-scanner remote`: it is held until it refuses private
+            // addresses at dial time (MIK-7788); an operator accepting that
+            // lists it.
             Self::new("openpencil-mcp", &[]),
             Self::new("pact-mcp", &[]),
             Self::new("pyghidra-mcp", &[]),
