@@ -121,8 +121,9 @@ pub(super) fn settle(tool: &Hdiutil, dir: &PreviewDir, what: Settle) {
             match listed.ours_here_or_unmounted(&dir.mount_path()) {
                 Some(one) => {
                     let disk = ImageDisk::from_binding(one);
-                    let (_, refused) = plain_tries(tool, dir, &disk, Instant::now() + tool.detach);
-                    let evidence = gone(tool, dir, &disk, Instant::now() + tool.info);
+                    let until = Instant::now() + tool.detach;
+                    let (ended, refused) = plain_tries(tool, dir, &disk, None, until);
+                    let evidence = gone(tool, dir, &disk, ended, Instant::now() + tool.info);
                     if let Err(held) = &evidence {
                         // No disk number: one can be reused, and a user who
                         // detached by it could detach something else.

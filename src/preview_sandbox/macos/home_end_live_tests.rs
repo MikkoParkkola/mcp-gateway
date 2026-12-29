@@ -71,6 +71,37 @@ fn an_image_listed_a_moment_after_its_detach_ends_clean() {
     assert!(!path.exists(), "the folder goes with its image");
 }
 
+/// Kills "a detach that says it worked is believed": while a volume is mounted
+/// at our mount point, no listing makes the end clean.
+#[test]
+fn a_volume_still_mounted_after_a_claimed_detach_never_ends_clean() {
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    let (image, temp) = real_image(&Hdiutil::system(), dir, temp);
+    let said = temp.path().join("said").display().to_string();
+    let mut claims = behind(
+        temp.path(),
+        &format!(
+            "[ \"$1\" = detach ] && : > '{said}' && exit 0\n\
+             [ \"$1\" = info ] && [ -e '{said}' ] && echo '{EMPTY}' && exit 0"
+        ),
+    );
+    claims.info = Duration::from_secs(5);
+    let claimed = image.detach(&claims);
+    let ran = steps(temp.path());
+    let kept = path.join("home.sparseimage").is_file();
+    let freed = image.detach(&Hdiutil::system());
+    if freed == Detached::Failed {
+        keep(temp);
+    }
+    assert_eq!(claimed, Detached::Failed, "{ran:?}");
+    assert!(
+        ran.contains(&"detach".to_owned()),
+        "it claimed one: {ran:?}"
+    );
+    assert!(kept, "the image stays");
+}
+
 /// Kills "a listing without our image ends the plain tries": while our volume
 /// is still mounted the listing is read again. A read that shows the image is
 /// still what lets a detach run: with none, nothing is detached.
