@@ -47,8 +47,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ignored_rows  # noqa: E402
 import lib_union  # noqa: E402  the one parser of the part count N
 from lib_union import logfile_records, logfile_results, logfile_twice  # noqa: E402
 
@@ -1005,7 +1007,8 @@ def built_parts_rows() -> None:
             keep = {k: os.environ.get(k) for k in ("LOG", "MACOS_LIB_SOLO", *env)}
             os.environ.update({"LOG": log, **env})
             try:
-                with contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8")):
+                with (mock.patch.object(ignored_rows, "LOGIN_PART", 0),
+                      contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8"))):
                     rc = run_built_parts("macos", leg, out_dir, ("sh", fake))
             finally:
                 for k, v in keep.items():
@@ -1124,7 +1127,8 @@ def built_parts_root_rows() -> None:
             here = os.getcwd()
             os.chdir(root)
             try:
-                with contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8")):
+                with (mock.patch.object(ignored_rows, "LOGIN_PART", 0),
+                      contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8"))):
                     rc = run_built_parts("macos", "lib-b", tempfile.mkdtemp(dir=root), ("sh", build))
             finally:
                 os.chdir(here)
@@ -1855,29 +1859,11 @@ def run_prebuilt_parts(os_kind: str, shard: str, directory: str) -> int:
     return 1 if failed else 0
 
 
-# libtest's per-test result line; a #[should_panic] test reads `test <name> - should panic ... ok`. Anchored at the line
-# start, with any number of unfinished `test <name> ... ` before the result: a test that re-runs the binary as a child
-# shares stdout, and the child's unfinished line can precede the parent's result (E1, run 44460056220). Text that is
-# not a libtest prefix (`diagnostic: test x ... ok`) never counts.
-RESULT_LINE = re.compile(r"^(?:test \S+(?: - should panic)? \.\.\. )*test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)\b")
-
 # The writer's rows that need root: #[ignore]d, so the part run above reports them as ignored. The part step runs
 # them once more as root, from the same binary, before it is deleted. PRIVILEGE is the prefix for that run; the
 # self-test swaps in a logging stand-in.
 ROOT_ROWS = "config_persistence_access_tests::root::"
 PRIVILEGE: tuple[str, ...] = ("sudo", "-E")
-
-
-def _echo_results(p: subprocess.Popen) -> dict[str, list[str]]:
-    """Pass P's output through to the job log as it comes and gather every libtest result, by test name, in order."""
-    assert p.stdout is not None
-    seen: dict[str, list[str]] = {}
-    for chunk in p.stdout:
-        sys.stdout.buffer.write(chunk)
-        sys.stdout.buffer.flush()
-        if hit := RESULT_LINE.match(ANSI.sub("", chunk.decode("utf-8", "replace").rstrip("\r\n"))):
-            seen.setdefault(hit.group(1), []).append(hit.group(2))
-    return seen
 
 
 def _run_root_rows(binary: str, roots: list[str], env: dict[str, str]) -> list[str]:
@@ -1886,12 +1872,7 @@ def _run_root_rows(binary: str, roots: list[str], env: dict[str, str]) -> list[s
     exit, and every root row whose results are anything but a single `ok`."""
     p = subprocess.Popen([*PRIVILEGE, binary, ROOT_ROWS, "--ignored", "--test-threads=1"],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=ROOT)
-    results = _echo_results(p)
-    rc = p.wait()
-    out = [f"root rows exited {rc}"] * (rc != 0)
-    out += [f"root row {name}: {', '.join(results.get(name, [])) or 'not reported'}"
-            for name in roots if results.get(name) != ["ok"]]
-    return out
+    return ignored_rows.not_ok("root row", roots, p)
 
 
 def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, ...] = ()) -> int:
@@ -1945,6 +1926,8 @@ def run_built_parts(os_kind: str, leg: str, directory: str, script: tuple[str, .
             roots = sorted(n for n in listed_names if n.startswith(ROOT_ROWS))
             if roots:
                 failed += [f"part {k}: {x}" for x in _run_root_rows(binary, roots, env)]
+            if (os_kind, k) == ("macos", ignored_rows.LOGIN_PART):
+                failed += [f"part {k}: {x}" for x in ignored_rows.run_login_rows(binary, env)]
         finally:
             # The binary goes before the next part builds, also when an export or a run failed part way.
             if os.path.lexists(binary):

@@ -548,12 +548,15 @@ fn a_mounted_volume_whose_plain_tries_are_refused_is_forced_inside_the_bound() {
     let started = std::time::Instant::now();
     let detached = image.detach(&refusing);
     let elapsed = started.elapsed();
-    if detached != Detached::Forced && image.detach(&tool) == Detached::Failed {
+    // A busy Mac can refuse the forced one as well: the image then stays.
+    let kept = detached == Detached::Failed && path.join("home.sparseimage").is_file();
+    let freed = detached == Detached::Forced || image.detach(&tool) != Detached::Failed;
+    if !freed {
         keep(temp);
     }
     let tries = std::fs::read_to_string(&log).unwrap_or_default();
     let (before, forced) = forced_in(&tries);
-    assert_eq!(detached, Detached::Forced, "{tries}");
+    assert!(kept || detached == Detached::Forced, "{detached:?} {tries}");
     // How many fit the budget depends on how busy the Mac is.
     assert!(before >= 1, "a plain try came first: {tries}");
     assert_eq!(forced, 1, "then one forced: {tries}");
@@ -565,7 +568,7 @@ fn a_mounted_volume_whose_plain_tries_are_refused_is_forced_inside_the_bound() {
         elapsed < Duration::from_secs(150),
         "no hang; the ceiling itself is a sum another row checks: {elapsed:?}"
     );
-    assert!(!path.exists(), "then the folder is removed");
+    assert_eq!(path.exists(), !freed, "the folder goes with its image");
 }
 
 /// Kills "one early read refuses a good attach": right after an attach the

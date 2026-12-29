@@ -29,6 +29,8 @@ pub use display::secret_slot;
 mod flagged_tools;
 mod input_schema;
 pub(crate) mod keychain;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod keychain_child;
 #[cfg(target_os = "linux")]
 mod keychain_linux;
 #[cfg(target_os = "macos")]
@@ -854,8 +856,14 @@ mod keychain_macos_tests;
 #[cfg(test)]
 mod keychain_ref_tests;
 #[cfg(tp3)]
+#[cfg(all(test, target_os = "macos"))]
+mod keychain_security_tests;
+#[cfg(tp3)]
 #[cfg(test)]
 mod keychain_test_build_tests;
+#[cfg(tp3)]
+#[cfg(all(test, target_os = "macos"))]
+mod keychain_update_tests;
 #[cfg(tp3)]
 #[cfg(all(test, windows))]
 mod keychain_windows_tests;

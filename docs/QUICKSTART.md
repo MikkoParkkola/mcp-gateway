@@ -81,7 +81,13 @@ not this pattern. Run the matching recipe as the user who ran init:
 
 ```bash
 # macOS Keychain: service = NAME, account = mcp-gateway
-export MCP_GATEWAY_TOKEN="$(security find-generic-password -a mcp-gateway -s 'NAME' -w)"
+# The gateway stores the value as mcp-gateway:base64:<value in base64>;
+# an entry made by an older version holds the plain value.
+MCP_GATEWAY_TOKEN="$(security find-generic-password -a mcp-gateway -s 'NAME' -w)"
+case "$MCP_GATEWAY_TOKEN" in mcp-gateway:base64:*)
+  MCP_GATEWAY_TOKEN="$(printf %s "${MCP_GATEWAY_TOKEN#mcp-gateway:base64:}" | base64 -D)" ;;
+esac
+export MCP_GATEWAY_TOKEN
 
 # Linux Secret Service: service attribute = NAME (requires secret-tool)
 export MCP_GATEWAY_TOKEN="$(secret-tool lookup service 'NAME')"

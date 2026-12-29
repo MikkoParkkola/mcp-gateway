@@ -100,7 +100,8 @@ case "$admin_ref" in
   keychain:*) # init chose the OS keychain: the recipes in docs/QUICKSTART.md
     name="${admin_ref#keychain:}"
     if [[ "$(uname -s)" == Darwin ]]; then
-      admin_token="$(security find-generic-password -a mcp-gateway -s "$name" -w)"
+      admin_token="$(security find-generic-password -a mcp-gateway -s "$name" -w \
+        | sed 's/^mcp-gateway:base64://' | base64 -D)"
     else
       admin_token="$(secret-tool lookup service "$name")"
     fi ;;

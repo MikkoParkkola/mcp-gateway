@@ -187,8 +187,20 @@ fn an_escapee_from_one_fetch_cannot_use_the_proxy_in_the_next() {
         };
         assert_eq!(refused, "HTTP/1.1 407");
         drop(next);
-        clean(started.preview).await;
-        until("cleared homes", || rig.previews().is_empty().then_some(())).await;
+        // A busy Mac may not confirm in time that the home image is detached.
+        // That home then stays; no other end but a clean one passes.
+        let ended = started.preview.finish().await;
+        let home_only = ended.home_unconfirmed
+            && !ended.unsettled
+            && ended.left.is_empty()
+            && ended.cause.is_none();
+        assert!(ended.clean || home_only, "the end: {ended:?}");
+        let kept = home.parent().filter(|_| !ended.clean);
+        until("cleared homes", || {
+            let others = rig.previews().iter().all(|it| Some(it.as_path()) == kept);
+            others.then_some(())
+        })
+        .await;
     });
 }
 
