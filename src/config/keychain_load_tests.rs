@@ -108,6 +108,7 @@ fn an_unreadable_entry_fails_the_load_naming_field_entry_and_reason() {
     ] {
         for (failure, reason) in [
             (KeychainError::Unavailable(repair.to_owned()), repair),
+            (KeychainError::Refused(repair.to_owned()), repair),
             (KeychainError::Locked, "locked"),
             (KeychainError::Timeout, "timed out"),
         ] {
@@ -127,6 +128,7 @@ fn an_unreadable_entry_fails_the_load_naming_field_entry_and_reason() {
             for part in [field, entry, reason] {
                 assert!(error.contains(part), "{part} missing: {error}");
             }
+            assert!(!error.contains("does not exist"), "no entry: {error}");
             assert!(
                 !error.contains(BEARER) && !error.contains(TOOL),
                 "a value is shown for {entry} ({reason})"

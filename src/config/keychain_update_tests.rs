@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use security_framework::os::macos::keychain::SecKeychain;
 
 use super::keychain::KeychainRead;
-use super::keychain_macos::MacKeychain;
+use super::keychain_macos::{MacKeychain, keychain_file};
 use crate::secret_store::SecretStore;
 
 const SWITCH: &str = "MCP_GW_TEST_LOGIN_KEYCHAIN";
@@ -73,6 +73,18 @@ impl Drop for Cleanup {
     }
 }
 
+/// Makes this keychain the default one again, whatever happened to the row.
+struct DefaultAgain<'a>(&'a str);
+
+impl Drop for DefaultAgain<'_> {
+    fn drop(&mut self) {
+        let _ = Command::new(SECURITY)
+            .args(["default-keychain", "-s", self.0])
+            .stdin(Stdio::null())
+            .status();
+    }
+}
+
 /// What [`update_child`] does: `write`, `read` or `delete`.
 const ROLE: &str = "MCP_GW_TEST_KEYCHAIN_UPDATE_ROLE";
 const ENTRY: &str = "mcp-gateway.update.1.00ff";
@@ -85,7 +97,7 @@ const ANSWER: &str = "keychain update child: ";
 #[ignore = "run by an_updated_build_reads_and_deletes_the_old_builds_entry, in a child"]
 fn update_child() {
     only_on_a_hosted_runner();
-    let store = MacKeychain::search_list();
+    let store = MacKeychain::default_keychain();
     let answer = match std::env::var(ROLE).expect("a role").as_str() {
         "write" => store.create(ENTRY, VALUE).map(|_| "ok".to_owned()),
         "delete" => store.delete(ENTRY).map(|()| "ok".to_owned()),
@@ -211,4 +223,25 @@ fn security_names_the_default_keychain_and_deletes_from_it() {
     assert!(deleted.status.success(), "delete-keychain: {deleted:?}");
     assert_eq!(listed(), before, "the search list is not as it was");
     println!("create-keychain changes the list: {}", with_it != before);
+
+    // For a path beyond ASCII `security` answers in another form.
+    let odd = dir.path().join("K\u{e4}ychain.keychain-db");
+    let odd = odd.to_str().expect("a UTF-8 path");
+    let _back = DefaultAgain(path);
+    for args in [
+        &["create-keychain", "-p", "temporary", odd][..],
+        &["unlock-keychain", "-p", "temporary", odd],
+        &["default-keychain", "-s", odd],
+    ] {
+        let out = run(args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
+    let named = String::from_utf8(run(&["default-keychain"]).stdout).expect("text");
+    println!("default-keychain prints {named:?}");
+    let read = keychain_file(&named).expect("a path");
+    assert!(read.ends_with("/K\u{e4}ychain.keychain-db"), "{read}");
+    let store = MacKeychain::default_keychain();
+    let made = store.create(PINNED, VALUE);
+    assert_eq!(made, Ok(format!("keychain:{PINNED}")));
+    assert_eq!(store.read(PINNED).expect("read").expose_bytes(), VALUE);
 }

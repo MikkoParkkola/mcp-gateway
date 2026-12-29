@@ -94,8 +94,7 @@ impl Temporary {
 
     /// The product's keychain, pinned to this one.
     fn store(&self) -> MacKeychain {
-        let keychain = SecKeychain::open(&self.path).expect("open the keychain");
-        MacKeychain::with_keychains(vec![keychain], Duration::from_secs(2), Duration::ZERO)
+        MacKeychain::with_keychain(&self.path, Duration::from_secs(2), Duration::ZERO)
     }
 
     /// An entry as a user makes it by hand, with the marker.
@@ -463,7 +462,7 @@ fn a_security_that_never_answers_is_ended() {
 #[test]
 fn a_default_keychain_that_is_never_named_is_a_timeout() {
     let stand_in = StandIn::silent(&Temporary::new("plain"));
-    let store = stand_in.run(MacKeychain::search_list);
+    let store = stand_in.run(MacKeychain::default_keychain);
     let started = Instant::now();
     // The read comes first: a gateway that does not ask ends the row here,
     // before it could write to a real keychain.
@@ -647,7 +646,7 @@ fn the_gateways_own_keychain_is_the_one_security_names() {
     other.by_hand(NAME, "the-other-one");
     let stand_in = StandIn::new(&ours, REAL_WRITE, REAL);
     stand_in.run(|| {
-        let store = MacKeychain::search_list();
+        let store = MacKeychain::default_keychain();
         // The read comes first: a wrong choice ends the row before the delete.
         let read = store.read(NAME).expect("ours");
         assert_eq!(read.expose_bytes(), VALUE.as_bytes());

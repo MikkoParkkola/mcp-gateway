@@ -121,6 +121,11 @@ pub(crate) fn read_keychain_ref(field: &str, name: &str, overlay: &EnvOverlay) -
     };
     let bytes = match overlay.keychain().read(name) {
         Ok(bytes) => bytes,
+        Err(KeychainError::Missing) if cfg!(target_os = "macos") => {
+            return Err(refused(
+                "which does not exist in the default keychain, the only one the gateway uses.",
+            ));
+        }
         Err(KeychainError::Missing) => return Err(refused("which does not exist.")),
         Err(other) => {
             return Err(refused(&format!(

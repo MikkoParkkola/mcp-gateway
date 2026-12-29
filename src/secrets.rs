@@ -5,7 +5,7 @@
 //! Resolves credential patterns like `{keychain.SERVICE}` and `{env.VAR}`
 //! from secure system keychains and environment variables.
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
 use dashmap::DashMap;
@@ -190,36 +190,20 @@ impl SecretResolver {
     /// - **Other**: Returns error
     #[cfg(target_os = "macos")]
     fn fetch_from_keychain(service: &str) -> Result<String> {
-        use std::process::Stdio;
-        // Spawned alone (`spawn_alone`): a backend forked at the same instant
-        // could keep this pipe open, and the read below would never end.
-        // Stdio as `output()` sets it.
-        let mut command = Command::new("security");
-        command
-            .args(["find-generic-password", "-s", service, "-w"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let output = crate::transport::spawn_alone(|| command.spawn())
-            .and_then(std::process::Child::wait_with_output)
-            .map_err(|e| Error::Config(format!("Failed to access macOS Keychain: {e}")))?;
-
-        if output.status.success() {
-            let secret = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if secret.is_empty() {
-                Err(Error::Config(format!(
-                    "Keychain entry '{service}' is empty. Check with: security find-generic-password -s '{service}'"
-                )))
-            } else {
-                Ok(secret)
-            }
-        } else {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            tracing::warn!(service = service, error = %stderr, "Keychain lookup failed");
-            Err(Error::Config(format!(
-                "Keychain entry '{service}' not found. Add it with:\n  \
-                security add-generic-password -s '{service}' -a 'mcp-gateway' -w 'YOUR_SECRET'"
-            )))
+        use crate::config::keychain::{how_to_add, lookup_service};
+        match lookup_service(service) {
+            Ok(Some(secret)) if secret.is_empty() => Err(Error::Config(format!(
+                "Keychain entry '{service}' is empty. Check with: security find-generic-password -s '{service}'"
+            ))),
+            Ok(Some(secret)) => Ok(secret),
+            Ok(None) => Err(Error::Config(format!(
+                "Keychain entry '{service}' not found. {}",
+                how_to_add(service)
+            ))),
+            Err(why) => Err(Error::Config(format!(
+                "Keychain entry '{service}' could not be read: {}",
+                why.reason()
+            ))),
         }
     }
 

@@ -11,10 +11,9 @@ use super::keychain::{KeychainError, WipedBytes};
 
 /// What a finished child produced; stdout is wiped on drop.
 pub(super) struct Finished {
-    pub(super) success: bool,
-    /// Killed by a signal rather than exiting: whatever it had asked of the
-    /// service may still happen.
-    pub(super) signaled: bool,
+    /// The exit code. None when a signal ended it: whatever it had asked of
+    /// the service may still happen.
+    pub(super) code: Option<i32>,
     pub(super) stdout: WipedBytes,
 }
 
@@ -39,7 +38,7 @@ pub(super) fn run(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let spawned = command.spawn();
+    let spawned = crate::transport::spawn_alone(|| command.spawn());
     // Any spawn error is final: a missing or unusable tool is unavailable.
     let mut child = spawned
         .map_err(|_| KeychainError::Unavailable(format!("{} could not start", display(program))))?;
@@ -90,8 +89,7 @@ pub(super) fn run(
         let _ = pipe.read_to_end(&mut stdout);
     }
     Ok(Finished {
-        success: status.success(),
-        signaled: std::os::unix::process::ExitStatusExt::signal(&status).is_some(),
+        code: status.code(),
         stdout: WipedBytes::new(stdout),
     })
 }

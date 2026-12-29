@@ -92,7 +92,7 @@ impl LinuxKeychain {
             None,
             self.bound,
         )?;
-        if !output.success {
+        if output.code != Some(0) {
             return Err(KeychainError::Unavailable(
                 "the Secret Service did not answer on the session bus".into(),
             ));
@@ -136,7 +136,7 @@ impl LinuxKeychain {
             self.bound,
         )?;
         let reply = String::from_utf8_lossy(output.stdout.expose_bytes()).into_owned();
-        match (output.success, reply.trim()) {
+        match (output.code == Some(0), reply.trim()) {
             (true, "(<false>,)") => Ok(()),
             (true, "(<true>,)") => Err(KeychainError::Locked),
             _ => Err(KeychainError::Unavailable(
@@ -188,10 +188,10 @@ impl SecretStore for LinuxKeychain {
         )
         .map_err(store_error)?;
         // A store killed by a signal may have sent its request already: open.
-        if output.signaled {
+        if output.code.is_none() {
             return Err(StoreError::TimedOut);
         }
-        if !output.success {
+        if output.code != Some(0) {
             return Err(StoreError::Failed("secret-tool store failed".into()));
         }
         Ok(format!("keychain:{name}"))
@@ -250,7 +250,9 @@ fn store_error(error: KeychainError) -> StoreError {
     match error {
         KeychainError::Timeout => StoreError::TimedOut,
         KeychainError::Locked => StoreError::Unavailable("the keychain is locked".into()),
-        KeychainError::Unavailable(why) => StoreError::Unavailable(why),
+        KeychainError::Unavailable(why) | KeychainError::Refused(why) => {
+            StoreError::Unavailable(why)
+        }
         KeychainError::Missing => StoreError::Failed("the entry vanished mid-call".into()),
     }
 }
@@ -272,7 +274,7 @@ impl KeychainRead for LinuxKeychain {
         )?;
         // An exit status cannot tell "not found" from a bus failure, and the
         // search already said the item exists, so a failure here is the store's.
-        if !output.success {
+        if output.code != Some(0) {
             return Err(KeychainError::Unavailable(
                 "secret-tool lookup failed".into(),
             ));

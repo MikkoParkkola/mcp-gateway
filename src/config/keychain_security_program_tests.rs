@@ -22,7 +22,6 @@ pub(crate) fn with<T>(program: &Path, body: impl FnOnce() -> T) -> T {
 }
 /// The stand-in, if this thread has one. Read it before a call moves to
 /// another thread.
-#[expect(dead_code, reason = "the `security` runner reads it once it exists")]
 pub(crate) fn current() -> Option<PathBuf> {
     PROGRAM.with(|slot| slot.borrow().clone())
 }

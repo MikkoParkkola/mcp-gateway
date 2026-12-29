@@ -8,6 +8,8 @@
 
 use std::sync::Arc;
 
+#[cfg(target_os = "macos")]
+pub(crate) use super::keychain_macos::{how_to_add, lookup_service};
 pub(crate) use crate::wiped_bytes::WipedBytes;
 
 /// Why a keychain read did not return a value. Never holds the value.
@@ -23,6 +25,13 @@ pub(crate) enum KeychainError {
     Locked,
     /// The store cannot be reached: no tool, no session bus, or a refusal.
     Unavailable(String),
+    /// The entry is there, but its value may not or cannot be used: why, and
+    /// what to do about it.
+    #[cfg_attr(
+        all(not(test), not(target_os = "macos")),
+        expect(dead_code, reason = "only macOS has entries it may not read")
+    )]
+    Refused(String),
     /// No conclusive answer: the store did not answer within the bound
     /// (ADR-028 rule 7), or a removal ran but could not be confirmed.
     Timeout,
@@ -35,6 +44,7 @@ impl KeychainError {
             Self::Missing => "it does not exist".to_owned(),
             Self::Locked => "the keychain is locked".to_owned(),
             Self::Unavailable(why) => format!("the keychain is unavailable: {why}"),
+            Self::Refused(why) => why.clone(),
             Self::Timeout => "the keychain timed out".to_owned(),
         }
     }
@@ -255,7 +265,8 @@ fn os_keychain() -> Arc<dyn KeychainRead> {
         #[cfg(all(not(test), target_os = "linux"))]
         let os: Arc<dyn KeychainRead> = Arc::new(super::keychain_linux::LinuxKeychain::from_path());
         #[cfg(all(not(test), target_os = "macos"))]
-        let os: Arc<dyn KeychainRead> = Arc::new(super::keychain_macos::MacKeychain::search_list());
+        let os: Arc<dyn KeychainRead> =
+            Arc::new(super::keychain_macos::MacKeychain::default_keychain());
         #[cfg(all(not(test), windows))]
         let os: Arc<dyn KeychainRead> = Arc::new(super::keychain_windows::WindowsKeychain::new());
         #[cfg(all(not(test), not(any(target_os = "linux", target_os = "macos", windows))))]
@@ -276,8 +287,9 @@ pub(crate) fn os_secret_store() -> Option<Arc<dyn crate::secret_store::SecretSto
     let os: Option<Arc<dyn crate::secret_store::SecretStore + Send + Sync>> =
         Some(Arc::new(super::keychain_linux::LinuxKeychain::from_path()));
     #[cfg(all(not(test), target_os = "macos"))]
-    let os: Option<Arc<dyn crate::secret_store::SecretStore + Send + Sync>> =
-        Some(Arc::new(super::keychain_macos::MacKeychain::search_list()));
+    let os: Option<Arc<dyn crate::secret_store::SecretStore + Send + Sync>> = Some(Arc::new(
+        super::keychain_macos::MacKeychain::default_keychain(),
+    ));
     #[cfg(all(not(test), windows))]
     let os: Option<Arc<dyn crate::secret_store::SecretStore + Send + Sync>> =
         Some(Arc::new(super::keychain_windows::WindowsKeychain::new()));
