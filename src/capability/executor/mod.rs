@@ -571,16 +571,7 @@ impl CapabilityExecutor {
         // Per-host pacing: one lookup decides admission, the client (no
         // redirects, no protocol retries) and the attempts together, taken
         // immediately before the send: nothing between can fail or wait.
-        let (paced, max_answer) = match &self.demo {
-            Some(demo) => (
-                demo_permit(demo, &capability.name, &request, &url)?,
-                crate::demo::check::MAX_ANSWER_BYTES,
-            ),
-            None => (
-                super::pacing::admit(&url)?,
-                save_file::answer_limit(config.save_file.as_ref()),
-            ),
-        };
+        let (paced, max_answer) = self.permit(&capability.name, &request, &url, config)?;
         let client = if paced {
             &self.client.paced
         } else {
@@ -626,17 +617,31 @@ impl Default for CapabilityExecutor {
     }
 }
 
-/// The permit of a demo tool's `request`, which goes to `url`. The request is
-/// checked first, so a refused one spends no permit; a host without a rate
-/// limit is refused, because its call would leave on the client that follows
-/// redirects.
-fn demo_permit(demo: &Demo, tool: &str, request: &reqwest::Request, url: &str) -> Result<bool> {
-    demo.admits(Stage::BeforeSend, tool, &Subject::Request(request))?;
-    let paced = super::pacing::admit(url)?;
-    demo.admits(Stage::BeforeSend, tool, &Subject::Paced(paced))?;
-    #[cfg(test)]
-    demo.note_handed(request);
-    Ok(paced)
+impl CapabilityExecutor {
+    /// Whether a rate limit admitted `request`, which goes to `url`, and the
+    /// most its answer may weigh.
+    ///
+    /// A demo tool's request is checked first, so a refused one spends no
+    /// permit; its host needs a rate limit, because an unpaced call would
+    /// leave on the client that follows redirects.
+    fn permit(
+        &self,
+        tool: &str,
+        request: &reqwest::Request,
+        url: &str,
+        config: &RestConfig,
+    ) -> Result<(bool, usize)> {
+        let Some(demo) = &self.demo else {
+            let max_answer = save_file::answer_limit(config.save_file.as_ref());
+            return Ok((super::pacing::admit(url)?, max_answer));
+        };
+        demo.admits(Stage::BeforeSend, tool, &Subject::Request(request))?;
+        let paced = super::pacing::admit(url)?;
+        demo.admits(Stage::BeforeSend, tool, &Subject::Paced(paced))?;
+        #[cfg(test)]
+        demo.note_handed(request);
+        Ok((paced, crate::demo::check::MAX_ANSWER_BYTES))
+    }
 }
 
 /// A paced call's 3xx answer as an error naming the host it pointed to. Only
