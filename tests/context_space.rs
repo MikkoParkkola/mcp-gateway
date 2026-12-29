@@ -153,7 +153,10 @@ async fn served_bytes(count: usize, tools: &str) -> usize {
 
     let list = session.request("tools/list", json!({})).await;
     assert!(list["result"]["nextCursor"].is_null(), "one page: {list}");
-    let served = list["result"]["tools"].to_string();
+    let tools = &list["result"]["tools"];
+    let listed = tools.as_array().map(Vec::len);
+    assert_eq!(listed, Some(11), "the tools the pages count: {list}");
+    let served = tools.to_string();
     // The list says how many tools it stands for: all of them, no fewer.
     assert!(
         served.contains(&format!("Search {count} tools across")),
