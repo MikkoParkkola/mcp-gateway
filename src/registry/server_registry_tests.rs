@@ -448,6 +448,25 @@ fn semgrep_says_what_it_sends_and_which_folder_it_needs() {
     }
 }
 
+/// The name alone reads as the product's own server, or its current one.
+#[test]
+fn servers_that_are_not_the_vendors_current_one_say_so() {
+    for (name, says) in [
+        ("airtable", "(community server)"),
+        ("hubspot", "HubSpot's older local package"),
+        ("mysql", "(community server)"),
+        ("postgres", "community server, by Crystal DBA"),
+        ("slack", "(community server)"),
+    ] {
+        let entry = lookup(name).expect("the server is listed");
+        assert!(
+            entry.description.contains(says),
+            "{name}: {}",
+            entry.description
+        );
+    }
+}
+
 #[test]
 fn every_fixed_variable_belongs_to_a_stdio_server_and_is_not_also_asked_for() {
     for (name, var, _) in FIXED_ENV {
