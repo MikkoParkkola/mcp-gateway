@@ -44,4 +44,4 @@ src/gateway/server/stdio_refusal.rs	stdio_busy_batch_response	1	Formats per-elem
 src/gateway/server/stdio_refusal.rs	answer_parse_error	1	Queues the parse-error answer for a line that is not JSON, or logs that it was dropped; decides nothing.
 src/gateway/server/stdio_refusal.rs	refuse_busy	1	Queues the busy answer for one request, or logs that it was dropped; the refusal itself is decided by admit_stdio_request.
 src/gateway/server/stdio_refusal.rs	refuse_busy_batch	1	Queues the busy answer for a batch, or logs that it was dropped; the refusal itself is decided by admit_stdio_request.
-src/gateway/server/stdio_writer.rs	write_response	1Serialises one value and writes it with newline to the sink, reporting pipe loss; the withhold decision is made upstream by the judge and run_stdout_writer.
+src/gateway/server/stdio_writer.rs	write_response	1	Serialises one value and writes it with newline to the sink, reporting pipe loss; the withhold decision is made upstream by the judge and run_stdout_writer.
