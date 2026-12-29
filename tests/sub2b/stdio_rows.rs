@@ -243,6 +243,12 @@ async fn s03_progress_stdio_each_call_sees_only_its_own_token() {
         );
         seen.extend(notification);
     }
+    assert!(
+        !seen
+            .iter()
+            .any(|frame| has_id(frame, 2) || has_id(frame, 3)),
+        "a call was answered before the release, so two were not in flight: {seen:?}"
+    );
     session
         .send(&invoke(4, RELEASE_TOOL, &json!({}), &json!({})))
         .await;
@@ -254,9 +260,15 @@ async fn s03_progress_stdio_each_call_sees_only_its_own_token() {
         seen.extend(answer);
     }
     for id in [2, 3] {
+        let answer = seen
+            .iter()
+            .find(|frame| has_id(frame, id))
+            .unwrap_or_else(|| panic!("call {id} was not answered after the release: {seen:?}"));
         assert!(
-            seen.iter().any(|frame| has_id(frame, id)),
-            "call {id} was not answered after the release: {seen:?}"
+            answer
+                .get("result")
+                .is_some_and(|result| result.get("isError") != Some(&json!(true))),
+            "call {id} did not succeed: {answer}"
         );
     }
     // No duplicate notification after both answers.

@@ -64,8 +64,8 @@ const SLOW_TOOL: &str = "slow_notifier";
 /// Releases every [`SLOW_TOOL`] call blocked on the shared gate, and adds one
 /// permit for the calls that count their releases (`gates`). It is a second
 /// call in flight, which is what makes the liveness assertion in ADR-014 row 4
-/// mean something. It is not the only way in: `spawn_fixture_backend` also hands back the gate,
-/// for rows that keep a single call in flight.
+/// mean something. It is not the only way in: `spawn_fixture_backend` also
+/// hands back the gate, for rows that keep a single call in flight.
 const RELEASE_TOOL: &str = "release";
 
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
