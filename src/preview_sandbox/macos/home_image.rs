@@ -485,7 +485,11 @@ impl Image {
             }
             Mount::None | Mount::Unreadable => (Detached::NotMounted, None),
         };
-        let evidence = match gone(tool, &self.dir, image, Instant::now() + tool.info) {
+        let ended = match detached {
+            Detached::Plain | Detached::Forced => Plain::Detached,
+            Detached::NotMounted | Detached::Failed => Plain::NotTried,
+        };
+        let evidence = match gone(tool, &self.dir, image, ended, Instant::now() + tool.info) {
             Ok(evidence) => evidence,
             Err(held) => {
                 // No disk number: one can be reused.
@@ -523,9 +527,9 @@ enum Plain {
 /// take all of it, and a refused one is tried again after a pause, since a
 /// busy Mac can refuse for about 10 s. Each try is authorized by a fresh read
 /// that must show our one entry with this disk, at our mount point or attached
-/// with no mount. A read that cannot be trusted says nothing about ours, so it is
-/// taken again after the pause; one that can, and does not show it, ends the
-/// tries. Every read and detach ends by the one absolute deadline.
+/// with no mount. A read worth taking again ([`worth_another_read`]) is, after
+/// the pause; any other that does not show it ends the tries. Every read and
+/// detach ends by the one absolute deadline.
 /// `hdiutil`'s last non-empty words over the tries, kept even when a later
 /// try succeeds: only the teardown's evidence confirms the image gone, and
 /// until then they are what the user is told.
@@ -533,8 +537,10 @@ fn plain_tries(
     tool: &Hdiutil,
     dir: &PreviewDir,
     disk: &ImageDisk,
+    volume: Option<&std::path::Path>,
     until: Instant,
 ) -> (Plain, Option<String>) {
+    let mounted = || volume.is_some_and(|volume| dir.mounted_here(volume));
     let mount = dir.mount_path();
     // A caller with less time left (the leftover cleaner) cuts it to `until`.
     let end = until.min(Instant::now() + tool.detach);
@@ -545,7 +551,7 @@ fn plain_tries(
     let mut ended = Plain::NotTried;
     while !past() && dir.still_ours() {
         let listed = bound_within(tool, &dir.image_path(), end);
-        if listed == Binding::Unknown {
+        if worth_another_read(&listed, mounted) {
             pause();
             continue;
         }
@@ -571,6 +577,13 @@ fn plain_tries(
     (ended, said.filter(|words| !words.is_empty()))
 }
 
+/// Whether a listing says too little to end the plain tries: it cannot be
+/// trusted, or it is complete and lacks our image while our own volume is
+/// still `mounted` here, so it is a moment late. It authorizes no detach.
+fn worth_another_read(listed: &Binding, mounted: impl FnOnce() -> bool) -> bool {
+    *listed == Binding::Unknown || (listed.none() && mounted())
+}
+
 /// The evidence a teardown needs after a detach.
 #[path = "home_gone.rs"]
 mod gone_evidence;
@@ -592,7 +605,7 @@ fn detach_disk(
 ) -> (Detached, Option<String>) {
     let image = dir.image_path();
     // With no plain detach tried, the image is left for a later call.
-    let (ended, mut said) = plain_tries(tool, dir, disk, Instant::now() + tool.detach);
+    let (ended, mut said) = plain_tries(tool, dir, disk, volume, Instant::now() + tool.detach);
     match ended {
         Plain::Detached => return (Detached::Plain, said),
         Plain::NotTried => return (Detached::Failed, said),
@@ -630,7 +643,7 @@ fn detach_disk(
     // lasts; force is never used again. A read that authorized none ends
     // nothing either: the next one may.
     loop {
-        let (ended, words) = plain_tries(tool, dir, disk, end);
+        let (ended, words) = plain_tries(tool, dir, disk, Some(volume), end);
         said = words.or(said);
         let left = end.saturating_duration_since(Instant::now());
         if ended == Plain::Detached {
