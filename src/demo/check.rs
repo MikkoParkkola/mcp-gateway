@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use super::manifest::{Entry, Manifest};
+use crate::capability::definition::maps_rules::check_parsed;
 use crate::capability::{CapabilityDefinition, RestConfig};
 use crate::{Error, Result};
 
@@ -87,7 +88,7 @@ const FIELDS: &[(&str, &[&str])] = &[
             "providers",
         ],
     ),
-    ("/schema", &["input"]),
+    ("/schema", &["input", "output"]),
     ("/metadata", &["read_only"]),
     ("/cache", &["strategy", "ttl"]),
     ("/providers", &["primary"]),
@@ -115,10 +116,16 @@ fn file_fault(entry: &Entry, tool: &str, text: &str) -> Option<String> {
             return Some(format!("the field {place}/{key} is not allowed"));
         }
     }
-    match crate::capability::parse_capability(text) {
-        Ok(definition) => definition_fault(entry, tool, &definition),
-        Err(error) => Some(error.to_string()),
-    }
+    let definition = match crate::capability::parse_capability(text) {
+        Ok(definition) => definition,
+        Err(error) => return Some(error.to_string()),
+    };
+    // A tool the backend would not register is refused here, not at the start.
+    definition_fault(entry, tool, &definition).or_else(|| {
+        check_parsed(std::path::Path::new(tool), &definition)
+            .err()
+            .map(|error| error.to_string())
+    })
 }
 
 /// What is wrong with a parsed tool. The hash alone holds it to its reviewed

@@ -17,7 +17,7 @@ use crate::capability::{CapabilityBackend, CapabilityDefinition, CapabilityExecu
 pub(crate) const TOOL: &str = "demo_item";
 
 /// The good tool on `host`: one path value, one free and one fixed query part,
-/// one fixed header, a credit.
+/// one fixed header, a credit and the place in the answer it needs.
 pub(crate) fn tool(host: &str) -> String {
     r#"fulcrum: "1.0"
 name: demo_item
@@ -30,6 +30,11 @@ schema:
       id:
         type: string
       q:
+        type: string
+  output:
+    type: object
+    properties:
+      attribution:
         type: string
 metadata:
   read_only: true

@@ -3,10 +3,13 @@
 //! What the demo's check refuses, and that the ordinary call beside it goes
 //! through. Every call runs the normal executor against a local https server.
 
+use std::sync::Arc;
+
 use super::check::{Stage, Subject, check};
 use super::manifest::{Entry, Manifest};
-use super::small_pack::{TOOL, call, changed, load, manifest, manifest_of, running, tool};
+use super::small_pack::{TOOL, call, changed, load, manifest, manifest_of, parsed, running, tool};
 use crate::capability::maps_harness::{Reply, Stub};
+use crate::capability::{CapabilityBackend, CapabilityExecutor};
 
 /// One fault each: what the good tool says, what the bad one says, and the
 /// reason it is refused.
@@ -82,6 +85,12 @@ const FAULTS: &[(&str, &str, &str)] = &[
         "providers:",
         "providers:\n  fallback:\n    - service: rest\n      config:\n        base_url: https://b.test\n        path: /x",
         "the field /providers/fallback is not allowed",
+    ),
+    // Loads, but no backend registers it: its answer has no place for a credit.
+    (
+        "      attribution:\n",
+        "      credit:\n",
+        "Configuration error: demo_item: attribution is declared, so schema.output must declare an `attribution` string property",
     ),
 ];
 
@@ -182,6 +191,9 @@ fn each_bad_tool_is_refused_at_build_and_at_load() {
         Ok(())
     );
     assert_eq!(load(&reviewed, &good), Ok(1));
+    CapabilityBackend::new("demo", Arc::new(CapabilityExecutor::new()))
+        .register_capability(parsed(&good))
+        .expect("a tool that loads can be registered");
 }
 
 /// Control, passes without a rule in the check: the reviewed call leaves as
