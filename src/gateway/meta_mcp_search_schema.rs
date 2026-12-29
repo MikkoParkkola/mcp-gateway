@@ -32,6 +32,10 @@ pub(super) fn search_tools_output_schema() -> Value {
                         crate::events::EventsHub::search_row_schema()
                     ]
                 }
+            },
+            "incomplete": {
+                "type": "string",
+                "description": "Only when nothing matched and some tool lists were missing or cut short: why a tool may still exist"
             }
         },
         "required": ["matches"]
