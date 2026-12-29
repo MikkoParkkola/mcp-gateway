@@ -181,14 +181,10 @@ impl CapabilityExecutor {
             .static_params
             .iter()
             .filter(|(k, _)| !covered_keys.contains(k.as_str()))
-            .map(|(k, v)| {
-                let v_str = match v {
-                    Value::String(s) => s.clone(),
-                    Value::Number(n) => n.to_string(),
-                    Value::Bool(b) => b.to_string(),
-                    _ => serde_json::to_string(v).unwrap_or_default(),
-                };
-                (k.clone(), v_str)
+            .flat_map(|(k, v)| {
+                super::params::query_texts(v)
+                    .into_iter()
+                    .map(|text| (k.clone(), text))
             })
             .collect()
     }

@@ -1,4 +1,4 @@
-sha256: debd611e195290ba7b51d98bf0c48d28f7b3f5195404a568024218870a0908bc
+sha256: 2a155b32eb7c5799e5fb600c6853bd35ce6b0530b5b18e1622015dd34a9a6c61
 fulcrum: "1.0"
 name: video_agent_create
 description: >
@@ -28,7 +28,8 @@ schema:
           status:
             type: string
           video_id:
-            type: string
+            type: [string, "null"]
+            description: Null while HeyGen has not started the video
           created_at:
             type: integer
 
@@ -39,15 +40,16 @@ providers:
     timeout: 60
     config:
       base_url: https://api.heygen.com
-      path: /v1/video-agent/create
+      path: /v3/video-agents
       method: POST
       body:
         prompt: "{prompt}"
 
 auth:
   required: true
-  type: bearer
+  type: api_key
   key: "env:HEYGEN_API_KEY"
+  header: x-api-key
   description: >
     Requires a HeyGen API key. Create one in the HeyGen API dashboard and set
     HEYGEN_API_KEY before invoking this tool.
@@ -67,4 +69,4 @@ metadata:
   cost_category: paid
   execution_time: medium
   read_only: false
-  docs: https://developers.heygen.com/cli
+  docs: https://developers.heygen.com/docs/reference/create-video-agent-session

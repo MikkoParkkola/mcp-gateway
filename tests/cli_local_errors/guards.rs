@@ -378,12 +378,7 @@ fn local_errors_end_with_the_two_lines() {
 /// D1: the upgrade notes name each move from 1 to 2 and say the error text changed.
 #[test]
 fn upgrade_notes_name_each_move() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut docs =
-        vec![std::fs::read_to_string(root.join("docs/UPGRADING-4.0.md")).unwrap_or_default()];
-    for entry in std::fs::read_dir(root.join("upgrading.d")).expect("upgrading.d") {
-        docs.push(std::fs::read_to_string(entry.expect("entry").path()).unwrap_or_default());
-    }
+    let note = super::upgrading_entry::entry("The other local commands print errors in two lines");
     let moves: [&[&str]; 6] = [
         &["kubernetes controller", "--watch", "--interval-seconds"],
         &["accounts migrate-credentials", "--config"],
@@ -396,24 +391,18 @@ fn upgrade_notes_name_each_move() {
         ],
         &["tool invoke", "--args", "JSON"],
     ];
-    let names = |doc: &str, words: &[&str]| {
-        doc.lines()
+    let names = |words: &[&str]| {
+        note.lines()
             .any(|line| words.iter().all(|w| line.contains(w)) && line.contains("1 becomes 2"))
     };
-    let missing: Vec<&str> = moves
-        .iter()
-        .filter(|w| !docs.iter().any(|d| names(d, w)))
-        .map(|w| w[0])
-        .collect();
+    let missing: Vec<&str> = moves.iter().filter(|w| !names(w)).map(|w| w[0]).collect();
     assert!(
         missing.is_empty(),
         "upgrade notes name no 1-to-2 move for: {missing:?}"
     );
-    let says_shape = docs.iter().any(|d| {
-        moves.iter().all(|w| names(d, w))
-            && d.split(['.', '\n'])
-                .any(|s| s.contains("two") && s.contains("stderr"))
-    });
+    let says_shape = note
+        .split(['.', '\n'])
+        .any(|s| s.contains("two") && s.contains("stderr"));
     assert!(
         says_shape,
         "no note says the error text changed to two stderr lines"

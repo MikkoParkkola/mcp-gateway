@@ -405,7 +405,8 @@ impl Backend {
     /// this too. Judged when a call is admitted, like the other scopes.
     pub(crate) fn is_unselected(&self, tool: &str) -> bool {
         self.config.allowed_tools.as_ref().is_some_and(|patterns| {
-            !crate::config::tool_pattern_matches(patterns, tool, &format!("{}:{tool}", self.name))
+            let name = crate::config::QualifiedTool::new(&self.name, tool);
+            !crate::config::tool_pattern_matches(patterns, &name)
         })
     }
 

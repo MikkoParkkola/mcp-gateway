@@ -163,7 +163,7 @@ async fn x13_input_responses_on_an_own_live_task_are_refused_and_write_nothing()
 /// The wire's own proof that no record was written. If the refused attempt had
 /// committed one, this follow-up with the same key and a different body would be
 /// answered `Existing` (a handle to a task nothing dispatched) or `Mismatch`
-/// (`-32602`); with no record, admission has never seen the key and the call
+/// (409); with no record, admission has never seen the key and the call
 /// creates a fresh task.
 async fn key_is_still_free(state: &Arc<AppState>, auth: &str, key: &str, id: i64) -> Value {
     post(state, auth, task_invoke(id, key, json!({ "q": "after" }))).await

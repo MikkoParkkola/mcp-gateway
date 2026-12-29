@@ -45,17 +45,19 @@ fn is_wildcard_bind(host: &str) -> bool {
 ///
 /// stats talks only to this gateway's own /mcp, so no redirect is legitimate and none is followed; no environment proxy either.
 fn stats_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    let failed = |e: &dyn std::fmt::Display| {
+        failure(
+            format_args!("Failed to build HTTP client: {e}"),
+            "Rerun 'mcp-gateway stats'; if it fails again, run 'mcp-gateway doctor'.",
+        )
+    };
+    crate::outgoing_tls::client_builder(crate::outgoing_tls::OutgoingTls::system())
+        .map_err(|e| failed(&e))?
         .no_proxy()
         .timeout(std::time::Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|e| {
-            failure(
-                format_args!("Failed to build HTTP client: {e}"),
-                "Rerun 'mcp-gateway stats'; if it fails again, run 'mcp-gateway doctor'.",
-            )
-        })
+        .map_err(|e| failed(&e))
 }
 
 /// Doctor checks a gateway that answered badly.
@@ -136,7 +138,14 @@ async fn handle_stats_response(
             RUN_DOCTOR,
         ));
     }
-    match response.json::<serde_json::Value>().await {
+    let host = crate::security::http_diagnostics::answering_host(&response);
+    let whole = crate::transport::read_within(response, crate::transport::FILE_LIMIT)
+        .await
+        .map_err(|e| {
+            let why = e.message("Failed to read response", &host);
+            failure(format_args!("{why}"), RUN_DOCTOR)
+        })?;
+    match whole.json::<serde_json::Value>().await {
         Ok(body) => print_stats_body(&body, url, render),
         Err(e) => Err(failure(
             format_args!("Failed to parse response: {e}"),
@@ -342,6 +351,17 @@ mod tests {
         let addr = listener.local_addr().expect("addr");
         tokio::spawn(async move { axum::serve(listener, app).await });
         format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn a_stats_answer_over_16_mib_is_refused() {
+        let over = 16 * 1024 * 1024 + 1;
+        let base = crate::test_big_answer::serve(200, over, |_| "{}".to_string()).await;
+        let client = stats_client().expect("client");
+        let refused = stats_outcome(&client, &base, crate::cli::output::Render::Text)
+            .await
+            .expect_err("over the limit");
+        crate::test_big_answer::assert_refusal(&refused, "16 MiB");
     }
 
     /// The gateway stub: POST `/mcp` answers the stats payload.

@@ -1,6 +1,6 @@
 fulcrum: "1.0"
 name: yahoo_stock_quote
-description: Get real-time stock quotes from Yahoo Finance. Free API with no key required. Returns price, change, volume, and market cap.
+description: Get real-time stock quotes from Yahoo Finance. Free API with no key required. Returns price, percent change, and volume.
 
 schema:
   input:
@@ -24,18 +24,12 @@ schema:
       regularMarketPrice:
         type: number
         description: Current price
-      regularMarketChange:
-        type: number
-        description: Price change
       regularMarketChangePercent:
         type: number
         description: Percent change
       regularMarketVolume:
         type: integer
         description: Trading volume
-      marketCap:
-        type: integer
-        description: Market capitalization
 
 providers:
   primary:

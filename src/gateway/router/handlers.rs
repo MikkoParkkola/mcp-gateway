@@ -17,7 +17,9 @@ use super::AppState;
 use super::authorization::{
     CallerStanding, RouterAuthorizer, refusal_principal, require_admin_log_level,
 };
-use super::helpers::{build_error_response, parse_elicitation_params, parse_sampling_params};
+use super::helpers::{
+    answer_from_client, build_error_response, parse_elicitation_params, parse_sampling_params,
+};
 use crate::gateway::auth::AuthenticatedClient;
 use crate::gateway::meta_mcp::InvokeScope;
 use crate::gateway::meta_mcp::invoke::relay::{self, CatalogueCaller};
@@ -522,14 +524,11 @@ async fn meta_mcp_dispatch(
 
             // To the session that asked, and only that one.
             let timeout = std::time::Duration::from_secs(120);
-            match state
+            let reply = state
                 .proxy_manager
                 .forward_sampling_with_response(session_id, &sampling_params, timeout)
-                .await
-            {
-                Ok(result) => JsonRpcResponse::success(id, result),
-                Err(e) => JsonRpcResponse::error(Some(id), -32002, e.to_string()),
-            }
+                .await;
+            answer_from_client(id, reply)
         }
 
         "elicitation/create" => {
@@ -541,14 +540,11 @@ async fn meta_mcp_dispatch(
 
             // To the session that asked, and only that one.
             let timeout = std::time::Duration::from_secs(120);
-            match state
+            let reply = state
                 .proxy_manager
                 .forward_elicitation_with_response(session_id, &elicitation_params, timeout)
-                .await
-            {
-                Ok(result) => JsonRpcResponse::success(id, result),
-                Err(e) => JsonRpcResponse::error(Some(id), -32002, e.to_string()),
-            }
+                .await;
+            answer_from_client(id, reply)
         }
 
         // SEP-1862: resolve a single tool schema by name (spec-preview feature).

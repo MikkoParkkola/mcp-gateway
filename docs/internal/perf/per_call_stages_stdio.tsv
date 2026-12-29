@@ -113,6 +113,7 @@ src/gateway/server/identity_grants.rs	load_configured_identity_grants	-	startup 
 src/gateway/server/identity_grants.rs	snapshot_time	-	startup identity-grant audit, before serving
 src/gateway/server/identity_grants.rs	start_identity_grant_audit	-	startup identity-grant audit, before serving
 src/gateway/server/identity_grants.rs	stdio_identity_grants	-	startup identity-grant audit for stdio, before serving
+src/gateway/server/listener.rs	accept	-	once per accepted connection, not per call; the timed rows open no socket
 src/gateway/server/listener.rs	serve	-	the HTTP listener loop, started once per serve; the timed rows call the router in-process and over stdio pipes, with no socket
 src/gateway/server/mod.rs	answer_unprepared	-	on-path, untimed: a stdio request prepare_signing stopped only; the timed rows go on to dispatch
 src/gateway/server/mod.rs	attach_capability_revision	-	startup: hands the published config to the capability catalogue before the listener binds, not per call

@@ -24,6 +24,9 @@ mod key_path;
 pub(super) use key_path::{key_path_joins, key_path_run_indices, key_path_runs};
 #[path = "collusion_digest_facts.rs"]
 mod facts;
+#[path = "collusion_digest_held.rs"]
+mod held;
+pub(crate) use held::HeldReader;
 #[path = "collusion_digest_judged.rs"]
 mod judged;
 #[path = "collusion_view.rs"]
@@ -103,8 +106,12 @@ impl View<'_> {
     }
 }
 
-/// A delivery reduced to what recording it needs, so a staged receipt holds
-/// at most [`RECORD_CAP`] of text rather than the whole result.
+/// A delivery reduced to what recording it needs, at most [`RECORD_CAP`] of
+/// its text, or held whole until it is recorded (`held`).
+///
+/// A digest that still holds its answer has no fingerprints yet: it must be
+/// read (`Firewall::read_held`) before anything compares or keeps its text,
+/// and [`Self::expect_read`] fails a test build that forgets.
 #[derive(Default)]
 pub(crate) struct DeliveryDigest {
     segments: Vec<Segment>,
@@ -151,6 +158,10 @@ pub(crate) struct DeliveryDigest {
     /// A5: a view cut was refused its charge; its record marks the caller's
     /// excuse lost.
     pub(super) cut_lost: bool,
+    /// The whole answer, not reduced yet: only `source` and `inferred` are
+    /// set beside it. A route that records before the answer's first byte
+    /// leaves stages this.
+    held: Option<Box<held::Held>>,
 }
 
 /// A delivery's key-path joins, each fingerprinted alone after the segment
@@ -291,6 +302,7 @@ impl DeliveryDigest {
             leaf_hashes: None,
             cut_charge: None,
             cut_lost: false,
+            held: None,
         };
         (digest, cut)
     }
@@ -367,6 +379,7 @@ impl DeliveryDigest {
             leaf_hashes: None,
             cut_charge: None,
             cut_lost: false,
+            held: None,
         };
         (digest, false)
     }
@@ -406,6 +419,7 @@ impl DeliveryDigest {
             leaf_hashes: None,
             cut_charge: None,
             cut_lost: false,
+            held: None,
         };
         Some((digest, cut || joins_cut || kept < self.retained.len()))
     }
@@ -472,6 +486,7 @@ impl DeliveryDigest {
     /// The whole value leaves this digest keeps: delivered leaves a plan
     /// step produced unchanged (`MIK-8113` ownership).
     pub(crate) fn whole_values(&self) -> impl Iterator<Item = &str> {
+        self.expect_read();
         self.segments
             .iter()
             .filter(|s| s.whole && !s.key)
@@ -488,6 +503,7 @@ impl DeliveryDigest {
     /// The fingerprints to record: each run's forms (see [`run_forms`]), in
     /// walk order, then the retained ones; distinct.
     pub(super) fn fingerprints(&self, detector: &CollusionDetector) -> Vec<u64> {
+        self.expect_read();
         let mut seen = HashSet::new();
         self.leaf_fingerprints(detector)
             .into_iter()
@@ -645,6 +661,7 @@ impl DeliveryDigest {
             leaf_hashes: None,
             cut_charge: None,
             cut_lost: false,
+            held: None,
         };
         kept.with_original(detector, found, original, retained, &in_step)
     }

@@ -250,6 +250,9 @@ mod task_lifecycle_tests;
 mod activity_secret_tests;
 
 #[cfg(tp1)]
+#[cfg(all(test, feature = "a2a", feature = "firewall"))]
+mod a2a_shared_controls_tests;
+#[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 mod activity_counts_route_tests;
 #[cfg(tp1)]
@@ -1021,7 +1024,7 @@ pub(crate) fn create_router_with_accounts(
     let maybe_ks_routes: Option<Router> = state
         .key_server
         .as_ref()
-        .map(|ks| key_server_routes(Arc::clone(ks)));
+        .map(|ks| key_server_routes(Arc::clone(ks), Arc::clone(&state.live_config)));
 
     // JWKS endpoint — unauthenticated, no agent auth required.
     let jwks_route = Router::new()

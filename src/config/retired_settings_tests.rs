@@ -83,20 +83,7 @@ fn every_retired_setting_loads_and_warns_once() {
 /// `upgrading_fragments.py assemble` does) quotes each retired setting's warning.
 #[test]
 fn upgrading_quotes_every_retired_setting_warning() {
-    // The fragments until release assembly folds them into the guide and
-    // deletes them, then the guide: whichever exist, so the row survives assembly.
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = vec![root.join("docs/UPGRADING-4.0.md")];
-    files.extend(
-        std::fs::read_dir(root.join("upgrading.d"))
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| Some(entry.ok()?.path())),
-    );
-    let guide: String = files
-        .iter()
-        .filter_map(|path| std::fs::read_to_string(path).ok())
-        .collect();
+    let guide = crate::test_upgrading_entry::everything();
     for (key, _) in retired_settings() {
         let path: Vec<&str> = key.split('.').collect();
         let why = RETIRED_KEYS

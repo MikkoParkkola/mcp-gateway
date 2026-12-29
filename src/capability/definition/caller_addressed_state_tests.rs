@@ -74,9 +74,6 @@ fn the_shipped_capabilities_classify_as_expected() {
         "wayback_save",
         "linear_attach_url",
         "notion_create_page",
-        // Named for a subscription, but its body returns a timestamp and
-        // registers nothing. A name is a hint, never the evidence.
-        "bus_subscribe",
     ] {
         assert!(
             !flagged.contains(&ordinary.to_string()),

@@ -1,4 +1,4 @@
-sha256: feb1144125beebb9a48573c26736bcf866508c0f5144bf87fee6b5e5938c082c
+sha256: a6e1d1496ada9b1d93865be12a0aad1f832b73f48c0978ffc2a82279427457be
 fulcrum: "1.0"
 name: video_get
 description: >
@@ -23,23 +23,24 @@ schema:
           id:
             type: string
           title:
-            type: string
+            type: [string, "null"]
           status:
             type: string
+            enum: [pending, processing, completed, failed]
           video_url:
-            type: string
+            type: [string, "null"]
           thumbnail_url:
-            type: string
+            type: [string, "null"]
           duration:
-            type: number
+            type: [number, "null"]
           created_at:
-            type: integer
+            type: [integer, "null"]
           completed_at:
-            type: integer
+            type: [integer, "null"]
           failure_code:
-            type: string
+            type: [string, "null"]
           failure_message:
-            type: string
+            type: [string, "null"]
 
 providers:
   primary:
@@ -48,13 +49,14 @@ providers:
     timeout: 30
     config:
       base_url: https://api.heygen.com
-      path: /v1/video/{video_id}
+      path: /v3/videos/{video_id}
       method: GET
 
 auth:
   required: true
-  type: bearer
+  type: api_key
   key: "env:HEYGEN_API_KEY"
+  header: x-api-key
   description: >
     Requires a HeyGen API key. Create one in the HeyGen API dashboard and set
     HEYGEN_API_KEY before invoking this tool.
@@ -74,4 +76,4 @@ metadata:
   cost_category: paid
   execution_time: fast
   read_only: true
-  docs: https://developers.heygen.com/cli
+  docs: https://developers.heygen.com/docs/reference/get-video

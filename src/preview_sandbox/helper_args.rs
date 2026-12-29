@@ -10,8 +10,9 @@ use std::process::ExitCode;
 
 /// The helper subcommand, dispatched before the CLI parser and any runtime.
 pub(crate) const SANDBOX: &str = "__preview-sandbox";
-/// The helper's exit status when it refuses; its stderr names the step.
-pub(crate) const REFUSED: u8 = 97;
+/// The refusal's exit status and line prefix: one definition the preview
+/// route reads too.
+pub(crate) use super::{REFUSED, REFUSED_AT};
 
 /// The largest file a preview process may write: 512 MiB.
 pub(crate) const FILE_SIZE: u64 = 512 << 20;
@@ -26,7 +27,7 @@ pub(crate) const PROCESS_HEADROOM: u64 = 256;
 /// line the gateway can read and nothing in it can steer a terminal.
 pub(crate) fn refuse(step: &str) -> ExitCode {
     let step = escape_controls(step);
-    eprintln!("preview-sandbox: refused at {step}");
+    eprintln!("{REFUSED_AT}{step}");
     ExitCode::from(REFUSED)
 }
 
@@ -50,16 +51,20 @@ pub(crate) fn escape_controls(text: &str) -> String {
     out
 }
 
-/// The JSON plan argument `arg`, or the refusal text. A plan can carry
-/// secrets (an environment value, a path), so a decode error is reported by
-/// its kind and position alone: never serde's own words, which quote the
-/// offending value or field name.
+/// The JSON plan argument `arg`, or the refusal text ([`decode_text`]).
 pub(crate) fn decode<T: serde::de::DeserializeOwned>(arg: Option<&OsString>) -> Result<T, String> {
-    use serde_json::error::Category;
     let arg = arg
         .and_then(|a| a.to_str())
         .ok_or("a missing plan argument")?;
-    serde_json::from_str(arg).map_err(|e| {
+    decode_text(arg)
+}
+
+/// The JSON plan in `text`, or the refusal text. Paths and environment values
+/// in a plan can be secret, and serde's own messages quote what they reject,
+/// so an error says only what kind it is and where.
+pub(crate) fn decode_text<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
+    use serde_json::error::Category;
+    serde_json::from_str(text).map_err(|e| {
         let kind = match e.classify() {
             Category::Syntax => "malformed JSON",
             Category::Data => "a field missing, unknown or of the wrong type or value",
@@ -88,11 +93,12 @@ pub(crate) fn extra_descriptors(open: &[u32], exempt: Option<u32>) -> Vec<u32> {
 }
 
 /// Refuse if any descriptor other than 0 to 2 and `exempt` is open, as
-/// `listing` (`/proc/self/fd` or `/dev/fd`) shows them. Closing a raw one
-/// would need `unsafe`, so a descriptor inherited without close-on-exec fails
-/// the preview closed instead of leaking into it; on macOS that matters
-/// twice, since Seatbelt keeps access through descriptors opened before the
-/// profile applies.
+/// `listing` (`/proc/self/fd` or `/dev/fd`) shows them. The Linux helper
+/// closes inherited ones first, so there this is the second defence; on
+/// macOS a descriptor inherited without close-on-exec fails the preview
+/// closed instead of leaking into it, which matters twice there, since
+/// Seatbelt keeps access through descriptors opened before the profile
+/// applies.
 pub(crate) fn check_descriptors(listing: &str, exempt: Option<u32>) -> Result<(), String> {
     use rustix::fs::{Mode, OFlags};
     let listed = |e: rustix::io::Errno| format!("listing descriptors ({e})");

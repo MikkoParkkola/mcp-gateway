@@ -7,7 +7,29 @@ use super::{
     ARBITRARY_REACH_REASON, Auth, CatalogTransport, HttpFlavor, Reach, ServerCatalogEntry, Setup,
 };
 
-pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
+const GOOGLE_CLIENT: &[&str] = &["GOOGLE_MCP_CLIENT_ID", "GOOGLE_MCP_CLIENT_SECRET"];
+const GOOGLE_SETUP: &str = "https://developers.google.com/workspace/guides/configure-mcp-servers";
+
+/// Google registers no client by itself. One client serves every Google
+/// entry, and each entry signs in for its own scopes only.
+const fn google_sign_in(scopes: &'static [&'static str]) -> Auth {
+    Auth::OAuthClient {
+        client_id: GOOGLE_CLIENT[0],
+        client_secret: GOOGLE_CLIENT[1],
+        scopes,
+        note: "Logs in through your browser on first use, with an OAuth client you make once \
+               for all Google servers: in a Google Cloud project of type Personal (Internal \
+               for one organisation; publish an External one first), a client of type Desktop app \
+               with \"Use this client for an AI-powered agent\" on. Put its id and secret in GOOGLE_MCP_CLIENT_ID and \
+               GOOGLE_MCP_CLIENT_SECRET, in the environment of the gateway service or an \
+               env_files entry, not only in this shell. If Google answers 401 or 403 after you \
+               consent, check the AI-powered agent switch first. On a gateway with several users, \
+               give each their own account (`account:`) or knowingly share one \
+               (`oauth.shared_account: true`): see docs/REMOTE_BACKENDS.md.",
+    }
+}
+
+pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     // ── search ──────────────────────────────────────────────────────────────────────
     ServerCatalogEntry {
         name: "tavily",
@@ -25,7 +47,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "brave-search",
         description: "Web, news, image and local search using the Brave Search API",
-        command: "npx -y @brave/brave-search-mcp-server@2.1.4",
+        command: "npx -y @brave/brave-search-mcp-server@2.2.0",
         required_env: &["BRAVE_API_KEY"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -38,7 +60,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "exa",
         description: "Neural web search and content crawling via Exa AI",
-        command: "npx -y exa-mcp-server@3.4.1",
+        command: "npx -y exa-mcp-server@3.7.0",
         required_env: &["EXA_API_KEY"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -51,7 +73,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "perplexity",
         description: "AI-powered research search via Perplexity API",
-        command: "npx -y @perplexity-ai/mcp-server@1.3.0",
+        command: "npx -y @perplexity-ai/mcp-server@1.5.0",
         required_env: &["PERPLEXITY_API_KEY"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -65,7 +87,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "filesystem",
         description: "Read, write, and navigate the local file system (append the allowed directories) (Node 24+ recommended)",
-        command: "npx -y @modelcontextprotocol/server-filesystem@2.0.0",
+        command: "npx -y @modelcontextprotocol/server-filesystem@2.6.0",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -80,8 +102,8 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     // ── database ────────────────────────────────────────────────────────────────────
     ServerCatalogEntry {
         name: "postgres",
-        description: "Query, explain and tune PostgreSQL databases",
-        command: "uvx postgres-mcp@0.3.0",
+        description: "Query, explain and tune PostgreSQL databases (restricted mode; for read-only access you can rely on, give it a database account limited to reads)",
+        command: "uvx postgres-mcp@0.4.0 --access-mode=restricted",
         required_env: &["DATABASE_URI"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -110,7 +132,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "redis",
-        description: "Interact with Redis key-value stores",
+        description: "Read and write Redis key-value stores (can change and delete data; for read-only access, give it a Redis user limited to reads)",
         command: "uvx redis-mcp-server@0.5.1",
         required_env: &[],
         optional_env: &["REDIS_HOST", "REDIS_PORT", "REDIS_PWD", "REDIS_DB"],
@@ -210,8 +232,8 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     // ── cloud ───────────────────────────────────────────────────────────────────────
     ServerCatalogEntry {
         name: "aws",
-        description: "AWS resource management through the AWS CLI command surface",
-        command: "uvx awslabs.aws-api-mcp-server@1.5.6",
+        description: "AWS resource management through the AWS CLI command surface (the sign-in is your own AWS credentials in ~/.aws)",
+        command: "uvx awslabs.aws-api-mcp-server@1.6.2",
         required_env: &[],
         optional_env: &["AWS_PROFILE", "AWS_REGION"],
         transport: CatalogTransport::Stdio,
@@ -243,7 +265,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "memory",
         description: "Persistent knowledge-graph memory for agents (Node 24+ recommended)",
-        command: "npx -y @modelcontextprotocol/server-memory@2.0.0",
+        command: "npx -y @modelcontextprotocol/server-memory@2.2.4",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -286,8 +308,8 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "fetch",
-        description: "Fetch any HTTP URL and return its contents as markdown",
-        command: "uvx mcp-server-fetch@2026.8.18",
+        description: "Fetch a public web page and return its contents as markdown",
+        command: "uvx mcp-server-fetch@2026.12.25",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -303,7 +325,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "sequential-thinking",
         description: "Structured multi-step reasoning and problem decomposition (Node 24+ recommended)",
-        command: "npx -y @modelcontextprotocol/server-sequential-thinking@2.0.0",
+        command: "npx -y @modelcontextprotocol/server-sequential-thinking@2.2.2",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -331,7 +353,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "playwright",
         description: "Browser automation via Playwright: navigate, click, fill, and snapshot pages",
-        command: "npx -y @playwright/mcp@0.0.83 --headless --isolated",
+        command: "npx -y @playwright/mcp@0.0.88 --headless --isolated",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -363,7 +385,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "airtable",
         description: "Query and update Airtable bases and tables (community server)",
-        command: "npx -y airtable-mcp-server@1.14.0",
+        command: "npx -y airtable-mcp-server@2.0.0",
         required_env: &["AIRTABLE_API_KEY"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -376,7 +398,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     // ── finance ─────────────────────────────────────────────────────────────────────
     ServerCatalogEntry {
         name: "stripe",
-        description: "Stripe payments, customers, invoices, and subscriptions (Stripe-hosted, restricted API key)",
+        description: "Stripe payments, customers, invoices, and subscriptions (Stripe-hosted; needs an agent API key: https://docs.stripe.com/keys#agent-keys)",
         command: "",
         required_env: &["STRIPE_SECRET_KEY"],
         optional_env: &[],
@@ -397,7 +419,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "pinecone",
         description: "Pinecone vector database: indexes, search, and documentation",
-        command: "npx -y @pinecone-database/mcp@0.3.0",
+        command: "npx -y @pinecone-database/mcp@0.4.0",
         required_env: &["PINECONE_API_KEY"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -409,8 +431,8 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "qdrant",
-        description: "Qdrant vector search engine: store and find memories",
-        command: "uvx mcp-server-qdrant@0.8.1",
+        description: "Qdrant vector search engine: store and find memories (can write to the collection)",
+        command: "uvx mcp-server-qdrant@0.9.0",
         required_env: &["QDRANT_URL", "COLLECTION_NAME"],
         optional_env: &["QDRANT_API_KEY"],
         transport: CatalogTransport::Stdio,
@@ -424,7 +446,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "time",
         description: "Current time and time-zone conversion",
-        command: "uvx mcp-server-time@2026.8.18",
+        command: "uvx mcp-server-time@2026.12.25",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -437,7 +459,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "git",
         description: "Read and change a local git repository: status, diff, log, commit (append --repository <path>)",
-        command: "uvx mcp-server-git@2026.8.18",
+        command: "uvx mcp-server-git@2026.12.25",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -456,7 +478,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "chrome-devtools",
         description: "Drive and debug Chrome through DevTools: navigate, inspect, trace performance",
-        command: "npx -y chrome-devtools-mcp@1.10.1 --headless --isolated --no-usage-statistics --no-performance-crux",
+        command: "npx -y chrome-devtools-mcp@1.17.0 --headless --isolated --no-usage-statistics --no-performance-crux",
         required_env: &[],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -473,7 +495,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "grafana",
         description: "Grafana dashboards, Prometheus and Loki queries, alerts, and incidents (read-only)",
-        command: "uvx mcp-grafana@2.0.0 --disable-write",
+        command: "uvx mcp-grafana@2.10.0 --disable-write",
         required_env: &["GRAFANA_URL", "GRAFANA_SERVICE_ACCOUNT_TOKEN"],
         optional_env: &["GRAFANA_ORG_ID"],
         transport: CatalogTransport::Stdio,
@@ -486,7 +508,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "mongodb",
         description: "Query MongoDB databases and Atlas clusters (read-only; uses only the configured connection string)",
-        command: "npx -y mongodb-mcp-server@3.0.5 --readOnly --disabledTools connect",
+        command: "npx -y mongodb-mcp-server@3.6.0 --readOnly --disabledTools connect",
         required_env: &["MDB_MCP_CONNECTION_STRING"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -501,7 +523,7 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
     ServerCatalogEntry {
         name: "supabase",
         description: "Supabase projects, databases, and edge functions (read-only; personal access token)",
-        command: "npx -y @supabase/mcp-server-supabase@0.13.0 --read-only",
+        command: "npx -y @supabase/mcp-server-supabase@0.23.0 --read-only",
         required_env: &["SUPABASE_ACCESS_TOKEN"],
         optional_env: &[],
         transport: CatalogTransport::Stdio,
@@ -521,6 +543,201 @@ pub(super) static REGISTRY: &[ServerCatalogEntry] = &[
         category: "crm",
         homepage: "https://developers.hubspot.com/mcp",
         auth: Auth::EnvVars,
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    // ── Google Workspace, Google's own servers ──────────────────────────────────────
+    ServerCatalogEntry {
+        name: "google-gmail",
+        description: "Gmail messages, drafts, and labels, read and write (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://gmailmcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/gmail.readonly",
+            "https://www.googleapis.com/auth/gmail.compose",
+            "https://www.googleapis.com/auth/gmail.modify",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "google-drive",
+        description: "Google Drive files, read and write (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://drivemcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/drive.readonly",
+            "https://www.googleapis.com/auth/drive.file",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    // Docs, Sheets and Slides ask for no Drive scope. Google's setup page lists
+    // two, but its page for each tool does not need them, and one of them reads
+    // every file in the person's Drive.
+    ServerCatalogEntry {
+        name: "google-docs",
+        description: "Google Docs documents, read and write (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://docsmcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/documents.readonly",
+            "https://www.googleapis.com/auth/documents",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "google-sheets",
+        description: "Google Sheets spreadsheets, read and write (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://sheetsmcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/spreadsheets.readonly",
+            "https://www.googleapis.com/auth/spreadsheets",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "google-slides",
+        description: "Google Slides presentations, read and write (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://slidesmcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/presentations.readonly",
+            "https://www.googleapis.com/auth/presentations",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "google-calendar",
+        description: "Google Calendar events, read and write (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://calendarmcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events.freebusy",
+            "https://www.googleapis.com/auth/calendar.events.readonly",
+            "https://www.googleapis.com/auth/calendar.events",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "google-tasks",
+        description: "Google Tasks lists and tasks, read and write (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://tasksmcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/tasks.readonly",
+            "https://www.googleapis.com/auth/tasks",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "google-chat",
+        description: "Google Chat spaces and messages, read-only (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://chatmcp.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/chat.spaces.readonly",
+            "https://www.googleapis.com/auth/chat.memberships.readonly",
+            "https://www.googleapis.com/auth/chat.messages.readonly",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "google-people",
+        description: "Google contacts and your own profile, read-only (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://people.googleapis.com/mcp/v1",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "productivity",
+        homepage: GOOGLE_SETUP,
+        auth: google_sign_in(&[
+            "https://www.googleapis.com/auth/userinfo.profile",
+            "https://www.googleapis.com/auth/contacts.readonly",
+        ]),
+        reach: Reach::Bounded,
+        setup: Setup::Ready,
+    },
+    ServerCatalogEntry {
+        name: "bigquery",
+        description: "Query BigQuery; can change data, and queries cost money (Google-hosted, OAuth)",
+        command: "",
+        required_env: GOOGLE_CLIENT,
+        optional_env: &[],
+        transport: CatalogTransport::Http {
+            default_url: "https://bigquery.googleapis.com/mcp",
+            flavor: HttpFlavor::Streamable,
+        },
+        category: "database",
+        homepage: "https://docs.cloud.google.com/bigquery/docs/use-bigquery-mcp",
+        auth: google_sign_in(&["https://www.googleapis.com/auth/bigquery"]),
         reach: Reach::Bounded,
         setup: Setup::Ready,
     },

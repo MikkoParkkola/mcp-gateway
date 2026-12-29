@@ -22,7 +22,7 @@ use crate::config::Config;
 use crate::config_reload::Generation;
 use crate::gateway::router::AppState;
 use crate::gateway::routes;
-use crate::security::policy::{ToolPolicy, ToolPolicyConfig};
+use crate::security::policy::{PolicyAction, ToolPolicy, ToolPolicyConfig};
 use crate::security::rule_id::RuleId;
 
 /// The policies route.
@@ -402,19 +402,29 @@ enum Coverage {
 }
 
 /// Decided over concrete (server, tool) pairs, judged by the real matcher
-/// (`ToolPolicy`, one entry at a time), on witnesses built from both
-/// entries' literals. Both matchers compare only the tool name and
-/// `server:tool` against an exact string or a prefix, so a pair's membership
-/// depends only on which literals those two strings equal or start with,
-/// and every such class has a witness below.
+/// (`ToolPolicy`, one entry at a time, each in its own list), on witnesses
+/// built from both entries' literals. As written, both matchers compare only
+/// the tool name and `server:tool` against an exact string or a prefix, so a
+/// pair's membership depends only on which literals those two strings equal
+/// or start with, and every such class has a witness below. A deny also holds
+/// for other spellings, which an allow does not open, so every tool witness
+/// has respelled ones beside it.
 fn coverage(deny: &str, allow: &str) -> Coverage {
     let (servers, tools) = witnesses(&[deny, allow]);
     let (mut meet, mut uncovered) = (false, false);
-    let (deny_m, allow_m) = (single(deny), single(allow));
+    let deny_m = single(ToolPolicyConfig {
+        deny: vec![deny.to_owned()],
+        ..ToolPolicyConfig::default()
+    });
+    let allow_m = single(ToolPolicyConfig {
+        allow: vec![allow.to_owned()],
+        default_action: PolicyAction::Deny,
+        ..ToolPolicyConfig::default()
+    });
     for server in &servers {
         for tool in &tools {
             if deny_m.check(server, tool).is_err() {
-                if allow_m.check(server, tool).is_err() {
+                if allow_m.check(server, tool).is_ok() {
                     meet = true;
                 } else {
                     uncovered = true;
@@ -429,19 +439,40 @@ fn coverage(deny: &str, allow: &str) -> Coverage {
     }
 }
 
-/// A policy whose only rule denies `entry`.
-fn single(entry: &str) -> ToolPolicy {
+/// The policy of the entries in `lists` alone: no built-in deny, no log line.
+fn single(lists: ToolPolicyConfig) -> ToolPolicy {
     ToolPolicy::from_config(&ToolPolicyConfig {
-        deny: vec![entry.to_owned()],
         use_default_deny: false,
         log_denied: false,
-        ..ToolPolicyConfig::default()
+        ..lists
     })
+}
+
+/// Three other spellings of `tool`: its letters' case turned, as it is, once
+/// without its separators and once with one more in front.
+fn respellings(tool: &str) -> [String; 3] {
+    let turned: String = tool
+        .chars()
+        .map(|c| {
+            if c.is_ascii_lowercase() {
+                c.to_ascii_uppercase()
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect();
+    [
+        turned.replace(['.', '_', '-', '/'], ""),
+        format!("_{turned}"),
+        turned,
+    ]
 }
 
 /// Candidate servers and tools: each entry's literal, a fresh character
 /// after it, every split of it at `:` (left a server, right a tool, each
-/// also with the fresh character), and names sharing nothing with any.
+/// also with the fresh character), and names sharing nothing with any. A tool
+/// also comes with a separator after it, the word break a deny such as
+/// `list_s3_*` asks for; then the [`respellings`] of every tool.
 fn witnesses(entries: &[&str]) -> (Vec<String>, Vec<String>) {
     const FRESH: &str = "\u{1}";
     let mut servers = vec![format!("{FRESH}s")];
@@ -452,16 +483,21 @@ fn witnesses(entries: &[&str]) -> (Vec<String>, Vec<String>) {
             servers.push(name.clone());
             tools.push(name);
         }
+        tools.push(format!("{literal}_"));
         for (i, _) in literal.match_indices(':') {
             let (left, right) = (&literal[..i], &literal[i + 1..]);
             for name in [left.to_owned(), format!("{left}{FRESH}")] {
                 servers.push(name);
             }
-            for name in [right.to_owned(), format!("{right}{FRESH}")] {
-                tools.push(name);
-            }
+            tools.extend([
+                right.to_owned(),
+                format!("{right}{FRESH}"),
+                format!("{right}_"),
+            ]);
         }
     }
+    let respelled: Vec<String> = tools.iter().flat_map(|t| respellings(t)).collect();
+    tools.extend(respelled);
     servers.sort();
     servers.dedup();
     tools.sort();

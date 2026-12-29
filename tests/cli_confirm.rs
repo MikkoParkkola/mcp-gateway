@@ -9,6 +9,8 @@ mod gateway_bin;
 mod pty;
 #[path = "common/stream.rs"]
 mod stream;
+#[path = "common/upgrading_entry.rs"]
+mod upgrading_entry;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -251,6 +253,26 @@ fn t3e_force_is_consent() {
     assert!(!text(&out.stderr).contains("[y/N]"), "no question");
 }
 
+/// Removing a server that signs in with OAuth prints how its sign-in ended, on stdout. Nobody listens on port 9.
+#[test]
+fn remove_prints_how_the_sign_in_ended() {
+    let (dir, config, _) = home();
+    let entry = "backends:\n  a:\n    http_url: \"http://127.0.0.1:9/mcp\"\n    oauth:\n      enabled: true\n";
+    mcp_gateway::gateway::test_helpers::write_owner_only(&config, entry).expect("config");
+    let config = config.display().to_string();
+    let out = piped(gateway(
+        dir.path(),
+        &["--config", &config, "remove", "--yes", "a"],
+    ));
+    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
+    assert!(out.status.success(), "{stderr}");
+    assert!(stdout.contains("Removed 'a'."), "{stdout}");
+    assert!(
+        stdout.contains("saved sign-in could not be found"),
+        "{stdout}\n{stderr}"
+    );
+}
+
 /// T3g: a command whose own flag states consent asks nothing more (here `add --force`; the `validate --fix` and
 /// `import apply --force` legs are the next row).
 #[test]
@@ -275,7 +297,7 @@ fn t3g_add_force_asks_nothing() {
 /// A shipped capability the validator reports on; rows copy it so `--fix` never touches the tree.
 const CAPABILITY: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/capabilities/automation/agent_search.yaml"
+    "/capabilities/utility/uuid_generate.yaml"
 );
 
 /// A one-operation `OpenAPI` document `import apply` turns into drafts.
@@ -286,7 +308,7 @@ const OPENAPI: &str = r#"{"openapi":"3.0.0","info":{"title":"t","version":"1"},"
 #[test]
 fn t3g_fix_and_force_legs_ask_nothing() {
     let dir = tempfile::tempdir().expect("home");
-    let capability = dir.path().join("agent_search.yaml");
+    let capability = dir.path().join("uuid_generate.yaml");
     std::fs::copy(CAPABILITY, &capability).expect("copy capability");
     let fixed = piped(gateway(
         dir.path(),
@@ -323,8 +345,8 @@ fn t3g_fix_and_force_legs_ask_nothing() {
 /// is checked by `scripts/release/upgrading_fragments.py check`.)
 #[test]
 fn t5_upgrade_note_names_the_commands_and_yes() {
-    let note = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/upgrading.d/5509.md"))
-        .expect("upgrading.d/5509.md");
+    let note =
+        upgrading_entry::entry("Commands that delete ask first, and need --yes without a terminal");
     for word in ["`remove", "skills remove", "setup wizard", "--yes"] {
         assert!(note.contains(word), "the upgrade note names {word}");
     }

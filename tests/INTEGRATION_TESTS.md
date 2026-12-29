@@ -180,7 +180,7 @@ line and passes. With `TESTS_REQUIRE_ALL=1`, as in CI, the same row fails instea
 **What it tests**:
 - Executes `mcp-gateway cap registry-list`
 - Verifies output contains all capabilities from `registry/index.json`
-- Expected capabilities: `stripe_list_charges`, `yahoo_stock_quote`, `ecb_exchange_rates`, `gmail_send_email`, `slack_post_message`, `weather_current`, `wikipedia_search`, `github_create_issue`
+- Expected capabilities: `stripe_list_charges`, `yahoo_stock_quote`, `ecb_exchange_rates`, `slack_post_message`, `weather_current`, `wikipedia_search`, `github_create_issue`
 
 **Expected output** (example):
 ```
@@ -192,7 +192,6 @@ Finance:
   - ecb_exchange_rates: Get ECB foreign exchange rates
 
 Communication:
-  - gmail_send_email: Send email via Gmail API
   - slack_post_message: Post message to Slack channel
 
 Productivity:

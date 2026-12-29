@@ -303,19 +303,21 @@ fn gateway_key(key: &str, known: &mut BTreeMap<String, bool>) -> bool {
         })
 }
 
+/// Whether a block is a gateway.yaml example.
+fn is_example(block: &Block, known: &mut BTreeMap<String, bool>) -> bool {
+    !block.text.lines().any(|line| line.trim() == NOT_GATEWAY)
+        && top_keys(&block.text)
+            .into_iter()
+            .any(|key| gateway_key(&key, known))
+}
+
 /// The gateway.yaml examples among `blocks`, by `at`, and each one that does
 /// not do what it shows: an example the loader refuses, with the start of the
 /// error, or a marked one that loads.
 fn misbehaving(blocks: &[Block], known: &mut BTreeMap<String, bool>) -> (Vec<String>, Vec<String>) {
     let (mut checked, mut wrong) = (Vec::new(), Vec::new());
     for block in blocks {
-        if block.text.lines().any(|line| line.trim() == NOT_GATEWAY) {
-            continue;
-        }
-        if !top_keys(&block.text)
-            .into_iter()
-            .any(|key| gateway_key(&key, known))
-        {
+        if !is_example(block, known) {
             continue;
         }
         checked.push(block.at.clone());
@@ -349,11 +351,21 @@ fn files(dir: &Path, ext: &str, deep: bool) -> Vec<PathBuf> {
     found
 }
 
+/// The pending upgrade fragments. The published crate has no `upgrading.d`
+/// folder once release preparation has folded them into the guide.
+fn pending_fragments(root: &Path) -> Vec<PathBuf> {
+    let dir = root.join("upgrading.d");
+    match std::fs::metadata(&dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        _ => files(&dir, "md", false),
+    }
+}
+
 /// Every fenced yaml block the docs ship, CRLF normalised.
 fn shipped_blocks(root: &Path) -> Vec<Block> {
     let mut markdown = vec![root.join("README.md")];
     markdown.extend(files(&root.join("docs"), "md", false));
-    markdown.extend(files(&root.join("upgrading.d"), "md", false));
+    markdown.extend(pending_fragments(root));
     let rustdoc = files(&root.join("src/config"), "rs", true);
     let mut blocks = Vec::new();
     for (path, is_rust) in markdown
@@ -384,8 +396,10 @@ fn shipped_blocks(root: &Path) -> Vec<Block> {
 #[cfg(unix)]
 #[test]
 fn every_documented_gateway_yaml_example_loads() {
-    let blocks = shipped_blocks(Path::new(env!("CARGO_MANIFEST_DIR")));
-    let (checked, wrong) = misbehaving(&blocks, &mut BTreeMap::new());
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let blocks = shipped_blocks(root);
+    let mut known = BTreeMap::new();
+    let (checked, wrong) = misbehaving(&blocks, &mut known);
     // Not vacuous: the guide's A2A backend example is found and checked.
     let a2a = blocks
         .iter()
@@ -394,11 +408,27 @@ fn every_documented_gateway_yaml_example_loads() {
     assert!(checked.contains(&a2a.at), "{} was not checked", a2a.at);
     // Each source the guard promises gives at least one checked example, so a
     // source that stopped being read cannot pass unnoticed.
-    for source in ["README.md:", "docs/", "upgrading.d/", "src/config/"] {
+    for source in ["README.md:", "docs/", "src/config/"] {
         assert!(
             checked.iter().any(|at| at.starts_with(source)),
             "no example from {source} was checked"
         );
+    }
+    // The fragments come from disk here, not from `blocks`: none is pending
+    // after the fold, but one that is must have been checked.
+    for path in pending_fragments(root) {
+        let name = path.file_name().expect("a file").to_string_lossy();
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+            .replace("\r\n", "\n");
+        let lines: Vec<Option<&str>> = text.lines().map(Some).collect();
+        for block in fenced(&format!("upgrading.d/{name}"), &lines) {
+            assert!(
+                !is_example(&block, &mut known) || checked.contains(&block.at),
+                "{} was not checked",
+                block.at
+            );
+        }
     }
     assert!(
         wrong.is_empty(),

@@ -83,7 +83,10 @@ impl Harness {
         let jwks = Router::new()
             .route("/.well-known/jwks.json", get(jwks_handler))
             .with_state(Arc::clone(&key));
-        let app = key_server_routes(Arc::clone(&ks)).merge(jwks);
+        let live = Arc::new(crate::config_reload::LiveConfig::new(
+            crate::config::Config::default(),
+        ));
+        let app = key_server_routes(Arc::clone(&ks), live).merge(jwks);
         tokio::spawn(async move {
             axum::serve(listener, app).await.expect("serve");
         });

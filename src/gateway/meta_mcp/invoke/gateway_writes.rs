@@ -92,6 +92,13 @@ impl WriteRecord {
         self.0.is_empty()
     }
 
+    /// About how many bytes the notes hold, for the cache that keeps them.
+    pub(crate) fn weight(&self) -> usize {
+        let path = |names: &[String]| names.iter().map(|name| 24 + name.len()).sum::<usize>();
+        let paths = |written: &Written| path(&written.dest) + path(&written.within);
+        self.0.len() * size_of::<Written>() + self.0.iter().map(paths).sum::<usize>()
+    }
+
     /// Whether this record notes the whole member at `path` from the stored
     /// value's root as the gateway's write. A `Value` note claims any member;
     /// an `Answer` note only an envelope member, the layer it is made on. A
@@ -393,6 +400,14 @@ impl WriteRecord {
 /// into a copy that is never delivered is noted in a record thrown away.
 pub(super) fn suspended<T>(f: impl FnOnce() -> T) -> T {
     GATEWAY_WRITES.sync_scope(RefCell::new(Writes::default()), f)
+}
+
+/// Run `f` as if inside the call that left `record`: an answer read at its
+/// delivery is read after that call's own scope has ended.
+#[cfg(feature = "firewall")]
+pub(super) fn under<T>(record: &WriteRecord, f: impl FnOnce() -> T) -> T {
+    let list = record.0.clone();
+    GATEWAY_WRITES.sync_scope(RefCell::new(Writes { next: 0, list }), f)
 }
 
 /// Run `delivery` with a write record, beside its receipt collector.

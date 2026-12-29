@@ -384,8 +384,9 @@ fn the_answer_reports_the_audit_and_reload_status_and_a_retry_replays_it() {
         let status = ApprovalStatus {
             audit_recorded,
             reloaded,
+            off: Vec::new(),
         };
-        let first = answer("op-committed", status, false);
+        let first = answer("op-committed", &status, false);
         assert_eq!(
             first,
             json!({
@@ -394,9 +395,10 @@ fn the_answer_reports_the_audit_and_reload_status_and_a_retry_replays_it() {
                 "event_id": "op-committed",
                 "audit_recorded": audit_recorded,
                 "reloaded": reloaded,
+                "off": [],
             })
         );
-        let again = answer("op-committed", status, true);
+        let again = answer("op-committed", &status, true);
         assert_eq!(again["already_recorded"], json!(true));
         assert_eq!(again["audit_recorded"], first["audit_recorded"]);
         assert_eq!(again["reloaded"], first["reloaded"]);

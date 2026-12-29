@@ -174,7 +174,8 @@ fn linear_capability_payload_shapes_match_declared_output_schemas() {
                 "identifier": "MIK-1",
                 "title": "Validation",
                 "url": "https://linear.app/example/issue/MIK-1/test"
-            }]
+            }],
+            "pageInfo": { "hasNextPage": false, "endCursor": "cursor-1" }
         }),
     );
 

@@ -1,4 +1,4 @@
-sha256: ff558cc995efb9825829db94f3487dafc25b9fe1d98f1a9db93d4fb8b082221f
+sha256: 508b68087030cc58eced011a01a2e393b4101c28bc02ad307c30e0c8609c5b0d
 fulcrum: "1.0"
 name: stripe_list_charges
 description: List Stripe charges with pagination and filtering. Returns up to 100 charges per request.
@@ -19,16 +19,12 @@ schema:
       starting_after:
         type: string
         description: Cursor for pagination (charge ID)
-      created:
-        type: object
-        description: Filter by creation date range
-        properties:
-          gte:
-            type: integer
-            description: Unix timestamp - greater than or equal
-          lte:
-            type: integer
-            description: Unix timestamp - less than or equal
+      created_gte:
+        type: integer
+        description: Only charges created at this Unix timestamp or later
+      created_lte:
+        type: integer
+        description: Only charges created at this Unix timestamp or earlier
   output:
     type: object
     properties:
@@ -58,6 +54,8 @@ providers:
         limit: "{limit}"
         customer: "{customer}"
         starting_after: "{starting_after}"
+        "created[gte]": "{created_gte}"
+        "created[lte]": "{created_lte}"
 
 cache:
   strategy: none

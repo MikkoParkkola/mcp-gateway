@@ -3,6 +3,7 @@
 //! MIK-7642 PR.D: the one durable claim on a cancelled row's upstream cancel.
 
 use super::*;
+use crate::gateway::task_service::execution::CancelDelivery;
 use crate::gateway::task_service::record::UpstreamRecord;
 use crate::gateway::task_service::store::targets::CancelClaim;
 
@@ -124,6 +125,63 @@ async fn one_sender_claims_a_cancelled_rows_upstream_cancel() {
             .unwrap(),
         CancelClaim::AlreadyClaimed
     );
+    store.close().await.unwrap();
+}
+
+/// Mutants: the owner check removed from the claim, or from the attempt.
+#[tokio::test]
+async fn only_the_owner_claims_or_records_an_upstream_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks");
+    let store = open(&path).await;
+    let admission = services();
+    let (row, binding) = admitted_with(
+        &store,
+        &admission,
+        "cancel-owner",
+        vec![Target {
+            server: "orders".into(),
+            tool: "create".into(),
+        }],
+    )
+    .await;
+    let owner = binding.principal_digest().to_owned();
+    let id = row.id().to_owned();
+    let offer = Some(descriptor(&binding, "job-a"));
+    store
+        .transition(&owner, &id, 1, TaskTransition::Cancel, at(1))
+        .await
+        .unwrap();
+
+    let before = files(&path);
+    let foreign_claim = store.claim_upstream_cancel(OTHER, &id, offer.clone()).await;
+    let claim_wrote = files(&path) != before;
+    let own_claim = store.claim_upstream_cancel(&owner, &id, offer).await;
+    let claimed = files(&path);
+    // A confirmed delivery would settle the pending cancel, were it the owner's.
+    let foreign_attempt = store
+        .record_cancel_attempt(OTHER, &id, Some(CancelDelivery::Confirmed))
+        .await;
+    let attempt_wrote = files(&path) != claimed;
+    // Judged together, so one failure shows both checks.
+    assert_eq!(
+        (foreign_claim, claim_wrote, foreign_attempt, attempt_wrote),
+        (
+            Err(StoreError::NotFound),
+            false,
+            Err(StoreError::NotFound),
+            false
+        )
+    );
+    assert_eq!(
+        own_claim,
+        Ok(CancelClaim::Claimed(descriptor(&binding, "job-a")))
+    );
+    store
+        .record_cancel_attempt(&owner, &id, Some(CancelDelivery::Confirmed))
+        .await
+        .unwrap();
+    assert_ne!(files(&path), claimed, "the owner's attempt is recorded");
     store.close().await.unwrap();
 }
 

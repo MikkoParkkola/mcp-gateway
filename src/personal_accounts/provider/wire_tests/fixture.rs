@@ -407,18 +407,19 @@ fn certificates() -> (
 /// roots, [`HOST`] mapped to the fixture. The closure COULD remove a setting
 /// (last-call-wins, seam S1) and deliberately does not.
 pub(super) fn trusting_client(fixture: &Fixture) -> GatewayProviderHttp {
-    let ca =
-        reqwest::Certificate::from_pem(fixture.ca_pem.as_bytes()).expect("the fixture CA is PEM");
-    GatewayProviderHttp::for_test(|builder| {
-        builder.add_root_certificate(ca).resolve(HOST, fixture.addr)
-    })
+    GatewayProviderHttp::for_test(
+        crate::outgoing_tls::OutgoingTls::system_plus_pem(&fixture.ca_pem),
+        |builder| builder.resolve(HOST, fixture.addr),
+    )
     .expect("the strict production builder accepts an extra root and a name override")
 }
 
 /// The same client WITHOUT the fixture CA: an untrusted signing authority.
 pub(super) fn untrusting_client(fixture: &Fixture) -> GatewayProviderHttp {
-    GatewayProviderHttp::for_test(|builder| builder.resolve(HOST, fixture.addr))
-        .expect("the strict production builder accepts a name override")
+    GatewayProviderHttp::for_test(crate::outgoing_tls::OutgoingTls::system(), |builder| {
+        builder.resolve(HOST, fixture.addr)
+    })
+    .expect("the strict production builder accepts a name override")
 }
 
 pub(super) fn responder(

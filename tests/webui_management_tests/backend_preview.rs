@@ -382,8 +382,8 @@ async fn an_env_secret_is_withheld_and_named() {
     }
 }
 
-/// T12, R37: on a host the preview sandbox refuses (any OS but Linux, and a
-/// Linux test harness, whose binary cannot act as the sandbox helper), a
+/// T12, R37: on a host the preview sandbox refuses (an OS without one, and a
+/// test harness, whose binary cannot act as the sandbox helper), a
 /// command preview is refused at describe with its reason: no confirmation,
 /// nothing run. The texts' literals are pinned beside `Refusal`.
 #[tokio::test]
@@ -401,12 +401,12 @@ async fn a_command_preview_is_refused_on_a_host_without_the_sandbox() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert!(body.get("confirm").is_none(), "no confirmation: {body}");
     let said = body["error"].as_str().unwrap_or_default();
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     assert_eq!(
         said,
         mcp_gateway::preview_sandbox::Refusal::Unsupported.to_string()
     );
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use mcp_gateway::preview_sandbox::Refusal;
         // A host refusal with its own reason, or a sandbox step that names

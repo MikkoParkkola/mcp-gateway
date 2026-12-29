@@ -46,7 +46,7 @@ pub(super) fn read_located(
     #[cfg(test)] _hook: Option<&dyn Fn(usize)>,
 ) -> Result<Located, Why> {
     let mut ctx = Ctx::new(bounds);
-    let mut dir = open_root(root).map_err(|e| failed(&e))?;
+    let mut dir = open_root(root).map_err(|e| Why::Root(e.kind()))?;
     let parts: Vec<_> = relative.components().collect();
     let Some((last, dirs)) = parts.split_last() else {
         return Err(Why::NotRegular);
@@ -90,6 +90,13 @@ fn open_root(root: &Path) -> std::io::Result<File> {
         return Err(std::io::Error::other("not a directory"));
     }
     Ok(held)
+}
+
+/// The folder at `path`, links followed, named as a walk names the folder it
+/// reads a file from.
+#[cfg(feature = "webui")]
+pub(super) fn folder_id(path: &Path) -> Option<(u64, u128)> {
+    crate::win_acl::file_identity(&open_root(path).ok()?).ok()
 }
 
 /// The size of an open handle if it is a regular file, not a reparse point.
@@ -343,10 +350,16 @@ impl Ctx<'_> {
             self.skipped(Bound::Staging, 1);
             return Err(Stop);
         }
+        // The folder handle this read went through, which names the place.
+        let folder = crate::win_acl::file_identity(dir).ok();
         match read_held(file, self.bounds.file_bytes.min(left)) {
             Ok(bytes) => {
                 self.staged += bytes.len() as u64;
-                self.out.files.push(ReadFile { path, bytes });
+                self.out.files.push(ReadFile {
+                    path,
+                    bytes,
+                    folder,
+                });
             }
             Err(why) => self.unread(path, why),
         }

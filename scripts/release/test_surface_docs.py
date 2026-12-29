@@ -471,6 +471,20 @@ def test_h4_helm_mode_needs_helm() -> None:
     assert len(errs) == 1 and "helm" in errs[0], errs
 
 
+# ── The Rust scan these checks share ─────────────────────────────────────────
+
+
+def test_i1_the_scan_stops_at_an_escape_that_ends_the_file() -> None:
+    message = "nothing was refused"
+    try:
+        sd.inv.scan('\n\nlet x = "' + "\\")
+    except ValueError as refusal:
+        message = str(refusal)
+    assert message.startswith("line 3: "), message
+    # An open string without that escape stays inside the file: it is blanked, not refused.
+    assert sd.inv.scan('let x = "ab')[1] == 'let x = "  '
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

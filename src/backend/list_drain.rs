@@ -3,12 +3,11 @@
 //! The paged `*/list` drain shared by every cached metadata family.
 
 use crate::error::rpc_codes::INTERNAL_ERROR;
-use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
+use super::ListBounds;
 use super::metadata::ListFamily;
-use super::{CACHE_LIST_DRAIN_BUDGET, LIST_MAX_PAGES};
 use crate::Error;
 use crate::Result;
 
@@ -19,8 +18,9 @@ use crate::Result;
 /// result (`None` if page 1 had none) and whether the drain stopped early.
 ///
 /// A page error fails the whole fill, keeping the last complete catalogue
-/// (design E). A structural stop (page cap, repeated `nextCursor`, the drain
-/// budget) keeps the fresh pages: retrying cannot complete them (D, F, G).
+/// (design E). A structural stop ([`ListBounds`]: size, a repeated
+/// `nextCursor`, time) keeps the fresh pages: retrying cannot complete them
+/// (D, F, G).
 pub(super) async fn drain_list_pages(
     transport: &dyn crate::transport::Transport,
     backend: &str,
@@ -44,10 +44,9 @@ async fn drain_pages(
     (headers, identity_key): (&[(String, String)], Option<&str>),
     seen: Option<&parking_lot::Mutex<Vec<Value>>>,
 ) -> Result<(Option<Value>, bool)> {
-    let started = tokio::time::Instant::now();
+    let mut bounds = ListBounds::start();
     let mut merged: Option<Value> = None;
-    let mut cursor: Option<String> = None;
-    let mut sent: HashSet<String> = HashSet::new();
+    let mut cursor: Option<Value> = None;
     let mut stop: Option<&'static str> = None;
     // A page whose list key is missing or not an array says nothing about
     // which entries exist (mirrors the direct route, `direct_list.rs`): the
@@ -55,16 +54,8 @@ async fn drain_pages(
     // listing, or an earlier page's withheld name reads as removed (#1441).
     let mut unreadable = false;
     let mut kept = 0usize;
-    for page in 0.. {
-        if page == LIST_MAX_PAGES {
-            stop = Some("page_cap");
-            break;
-        }
-        if page > 0 && started.elapsed() >= CACHE_LIST_DRAIN_BUDGET {
-            stop = Some("fill_budget");
-            break;
-        }
-        let params = cursor.clone().map(|c| json!({ "cursor": c }));
+    loop {
+        let params = cursor.take().map(|c| json!({ "cursor": c }));
         // A `*/list` is in the side-effect-free allowlist
         // (`transport::SIDE_EFFECT_FREE_METHODS`), so a retried fetch
         // cannot duplicate an upstream effect.
@@ -103,13 +94,17 @@ async fn drain_pages(
             // last complete catalogue (design E).
             return Err(Error::json_rpc(
                 INTERNAL_ERROR,
-                format!("{} page {} is not a readable list", family.method, page + 1),
+                format!("{} page {} is not a readable list", family.method, kept + 1),
             ));
         };
-        let next = result
-            .as_object_mut()
-            .and_then(|m| m.remove("nextCursor"))
-            .and_then(|v| v.as_str().map(str::to_owned));
+        // Measured whole, before the merge takes the entries out.
+        let next = result.get("nextCursor").filter(|c| !c.is_null()).cloned();
+        if let Some(next) = &next {
+            stop = bounds.stop_after(&result, next);
+        }
+        if let Some(page) = result.as_object_mut() {
+            page.remove("nextCursor");
+        }
         if let Some(acc) = merged.as_mut() {
             let items = if let Some(items) = result
                 .get_mut(family.list_key)
@@ -137,12 +132,10 @@ async fn drain_pages(
             merged = Some(result);
         }
         kept += 1;
-        let Some(next) = next else { break };
-        if !sent.insert(next.clone()) {
-            stop = Some("cursor_repeat");
+        if next.is_none() || stop.is_some() {
             break;
         }
-        cursor = Some(next);
+        cursor = next;
     }
     if let Some(reason) = stop.or(unreadable.then_some("unreadable_page")) {
         telemetry_metrics::counter!(

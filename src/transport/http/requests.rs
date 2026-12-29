@@ -640,7 +640,7 @@ impl HttpTransport {
 
     /// The budget one answer is read under: the preview's where it is set
     /// (it is kept across reads), else a fresh one at this backend's limit.
-    fn answer_budget(&self) -> std::sync::Arc<super::budget::ByteBudget> {
+    pub(super) fn answer_budget(&self) -> std::sync::Arc<super::budget::ByteBudget> {
         self.body_budget.get().cloned().unwrap_or_else(|| {
             std::sync::Arc::new(super::budget::ByteBudget::for_answer(
                 self.max_response_bytes(),

@@ -24,7 +24,7 @@
 //! spans. The excerpt never reaches the audit log at all: audit rows hold a
 //! finding's kind, severity and location only (MIK-8236).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use regex::{Regex, RegexSet};
 use serde_json::{Map, Value};
@@ -60,11 +60,19 @@ pub struct Redactor {
 /// value only, so [`Redactor::spans_of`] answers for it.
 const AWSSK: usize = CREDENTIAL_PATTERNS.len();
 
-/// The connection-string rule's prefix. The barrier [`Spliced`] writes
-/// tracks the same schemes byte by byte; a test pins the lists.
+/// The index of [`quoted::NAME_PATTERN`]. Its span is the value only, and the
+/// walks over raw JSON text run neither it nor the rule after it.
+const QUOTED_NAME: usize = AWSSK + 1;
+
+/// The index of [`quoted::XML_PATTERN`], the last rule, its span the value too.
+const XML_NAME: usize = QUOTED_NAME + 1;
+
+/// The connection-string rule's prefix, its slashes escaped or not: some JSON
+/// encoders write `\/`. The barrier [`Spliced`] writes tracks the same schemes
+/// byte by byte; a test pins the lists.
 macro_rules! connection_prefix {
     () => {
-        "(?i)(?:postgres|mysql|mongodb|redis)://"
+        r"(?i)(?:postgres|mysql|mongodb|redis):\\*/\\*/"
     };
 }
 
@@ -105,6 +113,10 @@ const API_KEY_DESCRIPTION: &str = "Generic API Key in key=value";
 /// presigned link's credential parameter is exempt from at value sites
 /// ([`crate::security::aws_key_id`]). A test pins the description.
 const AWS_ACCESS_KEY_RULE: usize = 0;
+
+/// The index of the generic API-key rule in [`CREDENTIAL_PATTERNS`]. A test
+/// pins the description.
+const API_KEY_RULE: usize = 6;
 
 /// Whether a match starting at `at` starts inside a VALUE literal: a key never
 /// takes the presigned-link exemption.
@@ -156,8 +168,11 @@ const CREDENTIAL_PATTERNS: &[(&str, &str)] = &[
         r"-----BEGIN (?:RSA |EC |DSA )?PRIVATE KEY-----",
         "Private Key",
     ),
-    // Bearer token in response body text
-    (r"(?i)bearer\s+[A-Za-z0-9._~+/=-]{20,}", "Bearer Token"),
+    // Bearer token in response body text, a `/` in it escaped or not
+    (
+        r"(?i)bearer\s+(?:[A-Za-z0-9._~+/=-]|\\+/){20,}",
+        "Bearer Token",
+    ),
     // Database connection strings (postgres, mysql, mongodb, redis)
     (
         concat!(connection_prefix!(), r"[^\s]{10,}"),
@@ -181,7 +196,11 @@ impl Redactor {
         let descriptions: Vec<&'static str> = CREDENTIAL_PATTERNS
             .iter()
             .map(|(_, d)| *d)
-            .chain([awssk::DESCRIPTION])
+            .chain([
+                awssk::DESCRIPTION,
+                quoted::NAME_DESCRIPTION,
+                quoted::XML_DESCRIPTION,
+            ])
             .collect();
         let regexes: Vec<Regex> = patterns
             .iter()
@@ -202,12 +221,16 @@ impl Redactor {
     }
 
     /// Every pattern the redactor compiles, in index order: the constant
-    /// table, then the AWS secret-key rule built from its alias list. The
-    /// reviewed-pattern pin reads this, so no pattern reaches the matcher
-    /// unreviewed.
+    /// table, then the AWS secret-key rule built from its alias list, then the
+    /// quoted-name and XML rules. The reviewed-pattern pin reads this, so no
+    /// pattern reaches the matcher unreviewed.
     pub(crate) fn pattern_texts() -> Vec<String> {
         (CREDENTIAL_PATTERNS.iter().map(|(p, _)| (*p).to_owned()))
-            .chain([awssk::pattern()])
+            .chain([
+                awssk::pattern(),
+                quoted::NAME_PATTERN.to_owned(),
+                quoted::XML_PATTERN.to_owned(),
+            ])
             .collect()
     }
 
@@ -229,8 +252,17 @@ impl Redactor {
         value: &mut Value,
         exempt: &dyn Fn(&str) -> bool,
     ) -> Vec<Finding> {
+        #[cfg(test)]
+        let before = write_check::digest(value);
         let mut findings = Vec::new();
         self.scan_recursive(value, exempt, &mut findings);
+        // `MetaMcp::firewall_result` relies on this to tell whether the scan rewrote the answer.
+        #[cfg(test)]
+        assert_eq!(
+            findings.is_empty(),
+            before == write_check::digest(value),
+            "a credential finding means a write, and a write means a finding"
+        );
         findings
     }
 
@@ -252,7 +284,7 @@ impl Redactor {
                     JsonText::Redacted(redacted) => *s = redacted,
                     JsonText::Kept => {}
                     JsonText::NotJson => {
-                        if self.set.is_match(s)
+                        if self.may_match(s)
                             && let Some(redacted) = self.redact_text(s, Site::Value, findings)
                         {
                             *s = redacted;
@@ -286,7 +318,7 @@ impl Redactor {
                     }
                 }
                 // Keys are backend-controlled text the client sees too (#2114).
-                if map.keys().any(|key| self.set.is_match(key)) {
+                if map.keys().any(|key| self.may_match(key)) {
                     self.redact_keys(map, findings);
                 }
             }
@@ -300,8 +332,8 @@ impl Redactor {
     /// masked here), so a text that is not a delivered value (logs, stderr) is
     /// masked at least as widely as [`Self::scan_and_redact`] redacts it.
     pub(crate) fn credential_spans(&self, text: &str) -> Vec<(usize, usize)> {
-        let mut spans: Vec<(usize, usize)> = (self.set.matches(text).into_iter())
-            .flat_map(|idx| self.spans_of(idx, text, &|_| false))
+        let mut spans: Vec<(usize, usize)> = (self.plain_matches(text, &|_| false).into_iter())
+            .flat_map(|(_, spans)| spans)
             .collect();
         spans.sort_unstable();
         merge_spans(spans)
@@ -316,10 +348,7 @@ impl Redactor {
         // is exempt, or that the rule's own checks refuse, counts as no match
         // (values only; a key is never exempt).
         let value = matches!(site, Site::Value);
-        let found: Vec<(usize, Vec<(usize, usize)>)> = (self.set.matches(text).into_iter())
-            .map(|idx| (idx, self.spans_of(idx, text, &|_| value)))
-            .filter(|(_, spans)| !spans.is_empty())
-            .collect();
+        let found = self.plain_matches(text, &|_| value);
         if found.is_empty() {
             return None;
         }
@@ -347,6 +376,12 @@ impl Redactor {
         if idx == AWSSK {
             return awssk::spans(&self.regexes[idx], text);
         }
+        if idx == QUOTED_NAME {
+            return self.quoted_name_spans(text);
+        }
+        if idx == XML_NAME {
+            return self.xml_name_spans(text);
+        }
         let mut spans = overlapping_spans(&self.regexes[idx], text);
         if idx == AWS_ACCESS_KEY_RULE {
             spans.retain(|&(start, end)| {
@@ -366,7 +401,7 @@ impl Redactor {
     /// does, so no entry is lost (MIK-8772). `None` leaves the leaf to
     /// [`Self::redact_text`]: not a document, over the size cap, or a span
     /// that starts outside every literal.
-    fn redact_json_text(
+    fn walk_json_text(
         &self,
         text: &str,
         exempt: &dyn Fn(&str) -> bool,
@@ -395,6 +430,7 @@ impl Redactor {
     ) -> JsonText {
         let literals = json_literal::string_literals(text);
         let found_by: Vec<(usize, Vec<(usize, usize)>)> = (self.set.matches(text).iter())
+            .filter(|&idx| idx < QUOTED_NAME)
             .map(|idx| {
                 (
                     idx,
@@ -561,12 +597,17 @@ impl Redactor {
                 .set
                 .matches_at(near, lit.start())
                 .into_iter()
-                .filter(|&idx| idx != AWSSK)
+                .filter(|&idx| idx < AWSSK)
                 .any(|idx| {
                     self.regexes[idx]
                         .find_at(near, lit.start())
                         .is_some_and(|found| found.start() < lit.end())
                 })
+    }
+
+    /// How a finding of pattern `idx` in a value reads.
+    fn finding_description(&self, idx: usize) -> String {
+        format!("Credential detected: {}", self.descriptions[idx])
     }
 
     /// One finding per matched pattern, showing `redacted`.
@@ -587,7 +628,7 @@ impl Redactor {
             findings.push(Finding {
                 scan_type: ScanType::Credentials,
                 severity: Severity::High,
-                description: format!("Credential detected: {}{suffix}", self.descriptions[idx]),
+                description: format!("{}{suffix}", self.finding_description(idx)),
                 // Truncate so the actual secret is not propagated.
                 matched: truncate(redacted, Budget::Bytes(40), "...", Suffix::After),
                 location: FindingLocation::ResponseContent,
@@ -663,46 +704,6 @@ impl Redactor {
     }
 }
 
-/// The names one object's keys hold, for giving a redacted key a free name.
-/// A per-name counter keeps n colliding keys linear rather than re-probing
-/// from `#2`.
-#[derive(Default)]
-struct KeyNames {
-    taken: HashSet<String>,
-    /// Per candidate and spacing: the two spellings of a suffix never
-    /// collide, so each keeps its own first free `n`.
-    next: HashMap<(String, bool), usize>,
-}
-
-impl KeyNames {
-    /// The clean keys' names, reserved before any redacted key is named.
-    fn reserving(clean: impl Iterator<Item = String>) -> Self {
-        Self {
-            taken: clean.collect(),
-            next: HashMap::new(),
-        }
-    }
-
-    /// Claim `candidate`, or else the first free `<candidate><suffix>`, the
-    /// suffix [`collision_suffix`] writes for `spaced`: `None` when
-    /// `candidate` itself was free, else the `n`.
-    fn claim(&mut self, candidate: &str, spaced: bool) -> Option<usize> {
-        if self.taken.insert(candidate.to_owned()) {
-            return None;
-        }
-        let n = self.next.entry((candidate.to_owned(), spaced)).or_insert(1);
-        loop {
-            *n += 1;
-            if self
-                .taken
-                .insert(format!("{candidate}{}", collision_suffix(*n, spaced)))
-            {
-                return Some(*n);
-            }
-        }
-    }
-}
-
 /// Where a scanned string sits in the JSON tree.
 #[derive(Clone, Copy)]
 enum Site {
@@ -731,7 +732,8 @@ const OVERLAP_WINDOW: usize = 256;
 /// characters, 40 bytes in UTF-8. Every other pattern's classes exclude `"`,
 /// so its match ends inside the key. The AWS secret-key rule also names a quote,
 /// but its span is a value that must start inside the key, read from the key's
-/// own start by `match_starts_in`. The b2 tests pin which patterns can
+/// own start by `match_starts_in`. The quoted-name rule names one too, and never
+/// runs on raw JSON text. The b2 tests pin which patterns can
 /// match a quote, and the reviewed pattern text this bound was argued for.
 const KEY_MATCH_TAIL: usize = 64;
 
@@ -769,7 +771,7 @@ fn overlapping_by(text: &str, mut next: impl FnMut(usize) -> Option<(usize, usiz
 
 #[path = "redactor_rewrite.rs"]
 mod rewrite;
-use rewrite::{project, rename_keys, replace_spans};
+use rewrite::{KeyNames, project, rename_keys, replace_spans};
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
@@ -782,6 +784,13 @@ mod large;
 
 #[path = "redactor_awssk.rs"]
 mod awssk;
+
+#[path = "redactor_quoted.rs"]
+mod quoted;
+
+#[cfg(test)]
+#[path = "redactor_write_check_tests.rs"]
+mod write_check;
 
 #[cfg(tp4)]
 #[cfg(test)]
@@ -855,3 +864,8 @@ mod awssk_list_tests;
 #[cfg(test)]
 #[path = "redactor_exempt_span_tests.rs"]
 mod exempt_span_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "redactor_quoted_tests.rs"]
+mod quoted_tests;

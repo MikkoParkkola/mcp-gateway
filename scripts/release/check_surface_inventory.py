@@ -43,6 +43,7 @@ import importlib.util
 import re
 import sys
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -86,6 +87,7 @@ def src_files() -> list[Path]:
     return sorted(p for p in SRC.rglob("*.rs") if not is_test_path(p))
 
 
+@cache  # by text, so a changed file is scanned again; each surface asks for the same files
 def scan(text: str) -> tuple[str, str]:
     """Return (code, mask), both the length of `text`.
 
@@ -93,15 +95,12 @@ def scan(text: str) -> tuple[str, str]:
     contents, so brace matching and splitting never see a `{` or `,` inside
     a literal. Newlines survive in both, keeping line numbers.
     """
-    code, mask = list(text), list(text)
-    i, n = 0, len(text)
-
+    code, mask, i, n = list(text), list(text), 0, len(text)
     def blank(a: int, b: int, both: bool) -> None:
-        for k in range(a, b):
-            if text[k] != "\n":
-                mask[k] = " "
-                if both:
-                    code[k] = " "
+        if b > n:  # a slice would accept it, and a misread file could hide public items
+            raise ValueError(f"line {text.count(chr(10), 0, a) + 1}: a string literal runs past the end of the text")
+        mask[a:b] = spaces = re.sub(r"[^\n]", " ", text[a:b])
+        code[a:b] = spaces if both else code[a:b]
 
     while i < n:
         c = text[i]
@@ -154,6 +153,7 @@ def prod_scan(path: Path) -> tuple[str, str]:
     return prod_scan_text(path.read_text(encoding="utf-8"))
 
 
+@cache
 def prod_scan_text(text: str) -> tuple[str, str]:
     """`prod_scan` of source text already in hand."""
     code, mask = scan(text)

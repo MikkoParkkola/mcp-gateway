@@ -9,7 +9,7 @@ use super::{
     AnswerPolicies, Finding, FindingLocation, Firewall, FirewallAction, FirewallPolicy,
     FirewallVerdict, ScanType,
 };
-use crate::protocol::continuation::Keyring;
+use crate::protocol::continuation::opens_now;
 use crate::security::Severity;
 use crate::security::response_policy::{
     InvalidResponseTargets, ResponseArtifactKind, ResponseCorrelation, ResponseMutationPolicy,
@@ -146,10 +146,12 @@ impl Firewall {
             self.response_observer
                 .redactions
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // A continuation this gateway minted and can still open is not a
+            // credential; any other value is redacted as usual.
             let own = |value: &str| {
                 self.continuations
                     .as_ref()
-                    .is_some_and(|state| is_own_continuation(state.keyring(), value))
+                    .is_some_and(|state| opens_now(state.keyring(), value))
             };
             credential = self.redactor.scan_and_redact_unless(response, &own);
         }
@@ -210,13 +212,6 @@ impl Firewall {
             })
             .collect()
     }
-}
-
-/// Whether `value` is a continuation this gateway minted and can still open.
-/// Expired, tampered and foreign values are not, so they are redacted as usual.
-/// `open` only reads: it consumes no budget, ledger entry or hold.
-fn is_own_continuation(keyring: &Keyring, value: &str) -> bool {
-    keyring.open_now(value).is_ok()
 }
 
 /// Audit text for an injection finding while credential redaction is off.

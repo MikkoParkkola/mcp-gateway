@@ -97,6 +97,36 @@ disallowed-methods = [
     { path = "rcgen::KeyPair::generate", reason = "key generation: a reviewed allow naming class key" },
     { path = "rcgen::KeyPair::generate_for", reason = "key generation: a reviewed allow naming class key" },
     { path = "rcgen::generate_simple_self_signed", reason = "key generation: a reviewed allow naming class key" },
+    # Outgoing TLS is settled in src/outgoing_tls.rs, which hands reqwest a finished configuration. After that
+    # reqwest ignores these setters without a word, or lets them replace that configuration. The two for native TLS
+    # and the HTTP/2 one are not compiled here, so scripts/dev/check-outbound-clients.py refuses them.
+    { path = "reqwest::ClientBuilder::add_root_certificate", reason = "ignored on a gateway client: set OutgoingTls::roots" },
+    { path = "reqwest::ClientBuilder::tls_certs_merge", reason = "ignored on a gateway client: set OutgoingTls::roots" },
+    { path = "reqwest::ClientBuilder::tls_certs_only", reason = "ignored on a gateway client: set OutgoingTls::roots" },
+    { path = "reqwest::ClientBuilder::tls_crls_only", reason = "ignored on a gateway client: change src/outgoing_tls.rs" },
+    { path = "reqwest::ClientBuilder::add_crl", reason = "ignored on a gateway client: change src/outgoing_tls.rs" },
+    { path = "reqwest::ClientBuilder::add_crls", reason = "ignored on a gateway client: change src/outgoing_tls.rs" },
+    { path = "reqwest::ClientBuilder::identity", reason = "ignored on a gateway client: set OutgoingTls::client_identity" },
+    { path = "reqwest::ClientBuilder::tls_version_min", reason = "ignored on a gateway client: change src/outgoing_tls.rs" },
+    { path = "reqwest::ClientBuilder::tls_version_max", reason = "ignored on a gateway client: change src/outgoing_tls.rs" },
+    { path = "reqwest::ClientBuilder::min_tls_version", reason = "ignored on a gateway client: change src/outgoing_tls.rs" },
+    { path = "reqwest::ClientBuilder::max_tls_version", reason = "ignored on a gateway client: change src/outgoing_tls.rs" },
+    { path = "reqwest::ClientBuilder::tls_danger_accept_invalid_certs", reason = "never: a server's certificate is always checked" },
+    { path = "reqwest::ClientBuilder::tls_danger_accept_invalid_hostnames", reason = "never: a server's name is always checked" },
+    { path = "reqwest::ClientBuilder::danger_accept_invalid_certs", reason = "never: a server's certificate is always checked" },
+    { path = "reqwest::ClientBuilder::danger_accept_invalid_hostnames", reason = "never: a server's name is always checked" },
+    { path = "reqwest::ClientBuilder::tls_sni", reason = "ignored on a gateway client: change src/outgoing_tls.rs" },
+    { path = "reqwest::ClientBuilder::tls_sslkeylogfile", reason = "ignored on a gateway client: change src/outgoing_tls.rs" },
+    { path = "reqwest::ClientBuilder::http1_only", reason = "a gateway client speaks nothing else: src/outgoing_tls.rs" },
+    { path = "reqwest::ClientBuilder::tls_backend_preconfigured", reason = "replaces the shared configuration: use crate::outgoing_tls::client_builder" },
+    { path = "reqwest::ClientBuilder::use_preconfigured_tls", reason = "replaces the shared configuration: use crate::outgoing_tls::client_builder" },
+    { path = "reqwest::ClientBuilder::tls_backend_rustls", reason = "replaces the shared configuration: use crate::outgoing_tls::client_builder" },
+    { path = "reqwest::ClientBuilder::use_rustls_tls", reason = "replaces the shared configuration: use crate::outgoing_tls::client_builder" },
+    # An old server is reached by repeating the request (src/strict_first.rs), so the repeat rule stays and every
+    # body can be sent again.
+    { path = "reqwest::ClientBuilder::retry", reason = "replaces the repeat an old TLS server needs: src/strict_first.rs" },
+    { path = "reqwest::ClientBuilder::connector_layer", reason = "the shared client's own layer watches each handshake: src/strict_first.rs" },
+    { path = "reqwest::Body::wrap_stream", reason = "a streamed body cannot be sent again: use bytes" },
 ]
 
 # Randomness, as above: rand's thread generator type. getrandom's SysRng cannot be listed: getrandom is not a

@@ -52,7 +52,7 @@ pub(super) fn read_located(
     bounds: &Bounds,
     #[cfg(test)] hook: Option<&dyn Fn(usize)>,
 ) -> Result<Located, Why> {
-    let mut ctx = Ctx::open(root, bounds).map_err(failed)?;
+    let mut ctx = Ctx::open(root, bounds).map_err(|e| Why::Root(e.kind()))?;
     #[cfg(test)]
     {
         ctx.hook = hook;
@@ -160,6 +160,15 @@ pub(super) fn walk_with_fault(root: &Path, bounds: &Bounds, fault: Fault) -> std
 fn id_of(fd: impl AsFd) -> Result<(u64, u64), rustix::io::Errno> {
     let stat = rustix::fs::fstat(fd)?;
     Ok((stat.st_dev as u64, stat.st_ino as u64))
+}
+
+/// The folder at `path`, links followed, named as a walk names the folder it
+/// reads a file from.
+#[cfg(feature = "webui")]
+pub(super) fn folder_id(path: &Path) -> Option<(u64, u128)> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let held = rustix::fs::open(path, flags, Mode::empty()).ok()?;
+    id_of(&held).ok().map(|(dev, ino)| (dev, u128::from(ino)))
 }
 
 pub(super) fn walk(root: &Path, bounds: &Bounds) -> std::io::Result<Walk> {
@@ -415,7 +424,7 @@ impl Ctx<'_> {
                     Ok((Resolved::Dir { fd, real: below }, hops)) => {
                         self.enter(&fd, &path, &below, depth, hops, ancestry)
                     }
-                    Ok((Resolved::File(fd), _)) if wanted => self.read_file(fd, path),
+                    Ok((Resolved::File(fd), _)) if wanted => self.read_file(dir, fd, path),
                     Ok((Resolved::Other, _)) if wanted => {
                         self.unread(path, Why::NotRegular);
                         Ok(())
@@ -438,7 +447,7 @@ impl Ctx<'_> {
                 }
             }
             FileType::RegularFile if wanted => match open_regular(dir, os, Last::NoFollow) {
-                Ok(fd) => self.read_file(fd, path),
+                Ok(fd) => self.read_file(dir, fd, path),
                 Err(why) => {
                     self.unread(path, why);
                     Ok(())
@@ -513,7 +522,7 @@ impl Ctx<'_> {
     /// Read one capability file from its held handle, within the file count,
     /// the size bound and what is left of the staging bound: no read ever
     /// allocates past the walk's staging cap.
-    fn read_file(&mut self, fd: OwnedFd, path: PathBuf) -> Result<(), Stop> {
+    fn read_file(&mut self, dir: &OwnedFd, fd: OwnedFd, path: PathBuf) -> Result<(), Stop> {
         if self.files >= self.bounds.files {
             self.skipped(Bound::Files, 1);
             return Err(Stop);
@@ -535,10 +544,17 @@ impl Ctx<'_> {
             self.skipped(Bound::Staging, 1);
             return Err(Stop);
         }
+        // The folder held open for this read, not the file: a save that
+        // replaces the file by rename keeps it, a link pointed elsewhere not.
+        let folder = id_of(dir).ok().map(|(dev, ino)| (dev, u128::from(ino)));
         match read_held(fd, self.bounds.file_bytes.min(left)) {
             Ok(bytes) => {
                 self.staged += bytes.len() as u64;
-                self.out.files.push(ReadFile { path, bytes });
+                self.out.files.push(ReadFile {
+                    path,
+                    bytes,
+                    folder,
+                });
                 Ok(())
             }
             Err(why) => {

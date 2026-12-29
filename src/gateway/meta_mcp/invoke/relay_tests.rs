@@ -807,6 +807,9 @@ mod withhold;
 #[path = "relay_live_tests.rs"]
 mod live;
 
+#[path = "relay_held_tests.rs"]
+mod held;
+
 #[path = "relay_live_funnel_tests.rs"]
 mod live_funnel;
 

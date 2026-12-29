@@ -7,6 +7,7 @@ single-constructor rule fails the check; the real tree's shapes pass."""
 import sys
 import tempfile
 import unittest
+from functools import cache
 from unittest import mock
 from pathlib import Path
 
@@ -14,6 +15,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import check_identity_sources as cis  # noqa: E402
+
+
+@cache
+def repository() -> tuple[list[str], set[tuple[str, str]]]:
+    """The one scan of the real tree under the real allow-list, for the two rows that read it."""
+    return cis.scan(HERE.parents[1])
+
 
 ORACLE = """impl VerifiedIdentity {
     pub(crate) fn checked(issuer: String, subject: String) -> Option<Self> {
@@ -207,7 +215,7 @@ class TestDetection(unittest.TestCase):
 
 class RealTree(unittest.TestCase):
     def test_the_repository_passes(self):
-        self.assertEqual(cis.violations(HERE.parents[1]), [])
+        self.assertEqual(repository()[0], [])
 
     def test_the_repository_fails_without_its_allow_list(self):
         saved = dict(cis.ALLOWED)
@@ -320,7 +328,7 @@ class SameNames(unittest.TestCase):
             self.assertEqual(cis.main(["x", str(root)]), 1)
 
     def test_the_repository_has_no_stale_read_back(self):
-        self.assertEqual(cis.stale_read_backs(cis.scan(HERE.parents[1])[1]), [])
+        self.assertEqual(cis.stale_read_backs(repository()[1]), [])
 
     def test_an_imported_carrier_still_fails(self):
         b = "use crate::a::Decision;\n#[derive(Deserialize)]\nstruct Body { d: Decision }\n"

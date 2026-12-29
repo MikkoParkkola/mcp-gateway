@@ -481,8 +481,9 @@ pub(crate) fn validate_descriptors(
 pub(crate) const GOOGLE_ISSUER: &str = "https://accounts.google.com";
 
 /// Whether a descriptor's grants are Google's: its issuer is Google's. The
-/// one predicate for "a revoke here ends the user's whole grant"; startup, the
-/// account gate and the entry mark all ask it. The provider label does not
+/// one predicate for "a revoke here ends the user's whole grant" and "Google
+/// says who consented"; startup, the account gate, the entry mark and the
+/// consent checks all ask it. The provider label does not
 /// decide it: the label is free text and a `google` label on another issuer
 /// selects nothing (the descriptor tests pin that). The Google scope rule keys
 /// on the label for a different question, how scopes are named, and stays as it

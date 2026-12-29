@@ -1,21 +1,22 @@
 file	sites	purpose
-src/capability/executor/client.rs	Client::builder=1	calls a capability file makes, to the URL written in that file
+src/capability/executor/client.rs	client_builder=1	calls a capability file makes, to the URL written in that file
 src/commands/config_export/mod.rs	TcpStream::connect=1	`config export`: a TCP connect to the local gateway's health address
-src/commands/dashboard_link_admin.rs	Client::builder=1	`dashboard`: reads the local gateway
-src/commands/doctor.rs	Client::builder=1	`doctor`: probes configured HTTP backends
-src/commands/doctor/health.rs	Client::builder=1	`doctor`: probes the local gateway runtime
-src/commands/doctor/npm_pin.rs	Client::builder=1	`doctor`: asks registry.npmjs.org about npx packages enabled stdio backends pin; off with --no-registry-check, MCP_GATEWAY_DOCTOR_NO_REGISTRY_CHECK or security.posture: hardened
+src/commands/dashboard_link_admin.rs	client_builder=1	`dashboard`: reads the local gateway
+src/commands/doctor.rs	client_builder=1	`doctor`: probes configured HTTP backends
+src/commands/doctor/health.rs	client_builder=1	`doctor`: probes the local gateway runtime
+src/commands/doctor/npm_pin.rs	client_builder=1	`doctor`: asks registry.npmjs.org about npx packages enabled stdio backends pin; off with --no-registry-check, MCP_GATEWAY_DOCTOR_NO_REGISTRY_CHECK or security.posture: hardened
 src/commands/doctor/ws_reach.rs	TcpStream::connect=1	`doctor`: reachability of configured WebSocket backends
-src/commands/skills.rs	Client::builder=1	`skills` given an http(s) URL: fetches that URL
-src/commands/stats.rs	Client::builder=1	`stats`: reads the local gateway
-src/events/client.rs	Client::builder=1	event deliveries, when events are on (off by default), to callback URLs authenticated clients registered
-src/gateway/router/accounts/bridge.rs	Client::builder=1	personal-account bridge to the provider the operator configured
-src/gateway/ui/import.rs	Client::builder=1	web UI import: fetches the URL the operator enters
-src/heartbeat.rs	Client::builder=1	the daily heartbeat: a released server, at most one POST a UTC day to telemetry.revaluator.ai; off with DO_NOT_TRACK=1, skipped in dev builds, CI, hardened posture and under a proxy variable
-src/identity_propagation/token_exchange.rs	Client::builder=1	token exchange with the identity provider the operator configured
-src/key_server/oidc_jwks_cache.rs	Client::builder=2	signing keys (JWKS) of the token issuers the operator configured
-src/oauth/client/destination.rs	Client::builder=4	OAuth discovery and token endpoints of the servers the operator configured
+src/commands/skills.rs	client_builder=1	`skills` given an http(s) URL: fetches that URL
+src/commands/stats.rs	client_builder=1	`stats`: reads the local gateway
+src/events/client.rs	client_builder=1	event deliveries, when events are on (off by default), to callback URLs authenticated clients registered
+src/gateway/router/accounts/bridge.rs	client_builder=1	personal-account bridge to the provider the operator configured
+src/gateway/ui/import.rs	client_builder=1	web UI import: fetches the URL the operator enters
+src/heartbeat.rs	client_builder=1	the daily heartbeat: a released server, at most one POST a UTC day to telemetry.revaluator.ai; off with DO_NOT_TRACK=1, skipped in dev builds, CI, hardened posture and under a proxy variable
+src/identity_propagation/token_exchange.rs	client_builder=1	token exchange with the identity provider the operator configured
+src/key_server/oidc_jwks_cache.rs	client_builder=2	signing keys (JWKS) of the token issuers the operator configured
+src/oauth/client/destination.rs	client_builder=3	OAuth discovery and token endpoints of the servers the operator configured
+src/outgoing_tls.rs	Client::builder=1	starts every HTTP client on this list and sets its TLS; sends nothing itself
 src/preview_sandbox/proxy.rs	TcpStream::connect=1	the command preview's allowlist proxy: one tunnel per CONNECT to registry.npmjs.org, pypi.org or files.pythonhosted.org on 443, for a preview's package fetch (not reachable from a route yet)
-src/security/ssrf/mod.rs	Client::builder=1	shared client for untrusted destinations (DNS pinned, no environment proxy): used by `cap install --from-github`, `import-url`, the UI import, personal-account providers, capability calls
-src/transport/http/client.rs	Client::builder=2	HTTP connections to the backends the operator configured (A2A included)
-src/transport/websocket_pinned.rs	TcpStream::connect=1 client_async_tls=1 connect_async=2	WebSocket connections to the backends the operator configured
+src/security/ssrf/mod.rs	client_builder=1	shared client for untrusted destinations (DNS pinned, no environment proxy): used by `cap install --from-github`, `import-url`, the UI import, personal-account providers, capability calls
+src/strict_first.rs	TcpStream::connect=1	opens each WebSocket connection to a configured backend, called from src/transport/websocket_pinned.rs
+src/transport/http/client.rs	client_builder=1	HTTP connections to the backends the operator configured (A2A included)

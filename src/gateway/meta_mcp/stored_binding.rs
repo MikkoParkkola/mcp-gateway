@@ -39,7 +39,8 @@ impl Refusal {
             ),
             Self::Legacy => format!(
                 "the stored result for backend '{server}' predates credential binding and is \
-                 not served; re-run the call with a new idempotency key"
+                 not served. The call may already have run: check its effect first, and use a \
+                 new idempotency key only to run it again on purpose"
             ),
         };
         crate::Error::json_rpc(INTERNAL_ERROR, text)

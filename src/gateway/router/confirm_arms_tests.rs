@@ -8,6 +8,7 @@
 //! gateway's kill switch, so `killed_servers()` counts its executions. Each
 //! test also runs the rightful call on the same state and sees the kill land,
 //! so an empty kill switch means "refused", not "this fixture never runs it".
+//! The last rows ask a 2025 client instead, on its session's event stream.
 //!
 //! Two arms have no test here:
 //! - no principal (`confirmation.rs:271-272`) is unreachable over HTTP: the
@@ -319,4 +320,128 @@ async fn a_full_exchange_table_is_refused_and_not_run() {
         "the earlier envelope must still run the kill: {body}"
     );
     assert_ran(&body);
+}
+
+// ── the 2025 path: asked on the session's event stream, answered by a POST ──
+
+/// One request from admin-a as a 2025 client sends it, on `session` if any.
+async fn as_2025_client(
+    state: &Arc<AppState>,
+    method: &str,
+    session: Option<&str>,
+    body: Option<&Value>,
+) -> axum::response::Response {
+    let mut request = Request::builder()
+        .method(method)
+        .uri("/mcp")
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2025-11-25")
+        .header("authorization", "Bearer admin-a");
+    if let Some(session) = session {
+        request = request.header("mcp-session-id", session);
+    }
+    let body = body.map_or_else(Body::empty, |body| Body::from(body.to_string()));
+    create_router(Arc::clone(state))
+        .oneshot(request.body(body).expect("request"))
+        .await
+        .expect("router must answer")
+}
+
+/// The first message `wanted` picks among the event-stream lines in `text`.
+/// Keep-alives and other events are passed over.
+fn message_in(text: &str, wanted: impl Fn(&Value) -> bool) -> Option<Value> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("data:"))
+        .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
+        .find(wanted)
+}
+
+/// The id of the first `elicitation/create` request on an event stream.
+async fn question_id(events: &mut axum::body::BodyDataStream) -> String {
+    use futures::StreamExt as _;
+    let mut seen = String::new();
+    loop {
+        let chunk = events.next().await.expect("the stream stays open");
+        seen.push_str(&String::from_utf8_lossy(&chunk.expect("a readable chunk")));
+        // Whole lines only: the last one may still be on its way.
+        let whole = seen.rfind('\n').map_or("", |end| &seen[..end]);
+        let asked = message_in(whole, |message| message["method"] == "elicitation/create");
+        if let Some(question) = asked {
+            return question["id"].as_str().expect("a question id").to_owned();
+        }
+    }
+}
+
+/// Call `gateway_kill_server` as a 2025 client, answer the question that comes
+/// on the session's event stream with `reply` (its `id` filled in), and return
+/// what the call was answered. Everything goes over HTTP, as a client sends it.
+async fn kill_answered_with(state: &Arc<AppState>, server: &str, mut reply: Value) -> Value {
+    let stream = as_2025_client(state, "GET", None, None).await;
+    assert_eq!(stream.status(), StatusCode::OK, "the event stream opens");
+    let session = stream.headers()["mcp-session-id"]
+        .to_str()
+        .expect("a session id")
+        .to_owned();
+    let mut events = stream.into_body().into_data_stream();
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "gateway_kill_server", "arguments": { "server": server }
+    }});
+    let calling = as_2025_client(state, "POST", Some(&session), Some(&call));
+    let answering = async {
+        reply["jsonrpc"] = json!("2.0");
+        reply["id"] = json!(question_id(&mut events).await);
+        let taken = as_2025_client(state, "POST", Some(&session), Some(&reply)).await;
+        assert_eq!(taken.status(), StatusCode::ACCEPTED, "the reply is taken");
+    };
+    let both = async { tokio::join!(calling, answering) };
+    let (called, ()) = tokio::time::timeout(crate::test_wait::HANG_BOUND, both)
+        .await
+        .expect("the question is asked, and its answer ends the call");
+    let bytes = axum::body::to_bytes(called.into_body(), usize::MAX)
+        .await
+        .expect("body must read");
+    // The client accepts an event stream, so the answer comes as one.
+    let text = String::from_utf8_lossy(&bytes);
+    message_in(&text, |message| message["id"] == call["id"])
+        .unwrap_or_else(|| panic!("no answer to the call in: {text}"))
+}
+
+/// The operator says yes, in the reply a client really sends: the tool runs.
+/// Fails if the answer is looked for anywhere but under the reply's `result`.
+#[tokio::test]
+async fn a_yes_on_a_2025_session_runs_the_tool() {
+    let (state, _store_dir) = state().await;
+    let yes = json!({ "result": { "action": "accept", "content": {} } });
+    let body = kill_answered_with(&state, "said-yes", yes).await;
+    assert_eq!(
+        killed(&state),
+        ["said-yes"],
+        "the yes was not heard: {body}"
+    );
+    assert_ran(&body);
+}
+
+/// Any other reply leaves the tool unrun, and the call says the operator
+/// declined: a no, a cancel, an error, a result without the word, a word the
+/// protocol does not have, and a yes outside `result` or beside an error.
+#[tokio::test]
+async fn any_other_reply_on_a_2025_session_does_not_run_the_tool() {
+    let refused = json!({ "code": -32603, "message": "cannot ask" });
+    for reply in [
+        json!({ "result": { "action": "decline" } }),
+        json!({ "result": { "action": "cancel" } }),
+        json!({ "error": refused }),
+        json!({ "result": {} }),
+        json!({ "result": { "action": "snooze" } }),
+        json!({ "result": {}, "action": "accept" }),
+        json!({ "error": refused, "result": { "action": "accept" } }),
+    ] {
+        let (state, _store_dir) = state().await;
+        let body = kill_answered_with(&state, "not-a-yes", reply.clone()).await;
+        assert!(killed(&state).is_empty(), "{reply} ran the tool: {body}");
+        assert_eq!(body["error"]["code"], -32001, "{reply}: {body}");
+        let said = body["error"]["message"].as_str().unwrap_or_default();
+        assert!(said.contains("Operator declined"), "{reply}: {body}");
+    }
 }

@@ -142,7 +142,7 @@ enum Verdict {
 /// only the verifier's trusted address, compared through the one normaliser.
 fn judge(criteria: &PolicyMatchConfig, identity: &VerifiedIdentity) -> Verdict {
     // The issuer always applies; every other present criterion must match.
-    if identity.issuer() != criteria.issuer {
+    if !super::email_trust::issuer_matches(&criteria.issuer, identity.issuer()) {
         return Verdict::Miss;
     }
     if let Some(ref group) = criteria.group

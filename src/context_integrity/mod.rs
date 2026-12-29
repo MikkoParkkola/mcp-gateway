@@ -192,13 +192,14 @@ impl ContextProvenance {
     }
 }
 
-/// Input passed into the context-integrity kernel.
+/// Input passed into the context-integrity kernel. The content is owned, or a `Cow` where the
+/// caller still holds the result.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ContextIntegrityInput {
+pub struct ContextIntegrityInput<C = Value> {
     /// Provenance for this content.
     pub provenance: ContextProvenance,
     /// Raw tool result or descriptor-derived content.
-    pub content: Value,
+    pub content: C,
     /// Risk of the downstream action that may consume this content.
     pub action_risk: ContextActionRisk,
     /// Whether the originating tool declares read-only behavior.
@@ -207,10 +208,10 @@ pub struct ContextIntegrityInput {
     pub destructive: bool,
 }
 
-impl ContextIntegrityInput {
+impl<C> ContextIntegrityInput<C> {
     /// Construct a read-only tool-result input.
     #[must_use]
-    pub fn read_only_tool_result(provenance: ContextProvenance, content: Value) -> Self {
+    pub fn read_only_tool_result(provenance: ContextProvenance, content: C) -> Self {
         Self {
             provenance,
             content,

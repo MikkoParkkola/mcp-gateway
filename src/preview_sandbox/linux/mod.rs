@@ -4,7 +4,7 @@
 //! the gateway itself makes no namespace syscall, and the gateway's own binary
 //! runs inside them as `__preview-sandbox` and `__preview-drop`.
 
-mod ca_bundle;
+use super::ca_bundle;
 use super::control_client;
 mod drop;
 mod fetch_step;
@@ -34,7 +34,7 @@ use super::launch::start_with;
 use super::{Refusal, Started, Target};
 use crate::capability::resolve_command;
 
-pub(crate) use super::helper_args::{REFUSED, SANDBOX, decode, refuse};
+pub(crate) use super::helper_args::{REFUSED, REFUSED_AT, SANDBOX, decode, refuse};
 /// The drop stage's subcommand, dispatched like [`SANDBOX`].
 pub(crate) const DROP: &str = "__preview-drop";
 
@@ -141,8 +141,8 @@ async fn start_phased(
 /// Here alone the sandbox's stderr is read, from the handle the launch hands
 /// back, when `unshare` ended before any status or the target failed after
 /// one: `/bin/true` runs no package, so the text is `unshare`'s and the
-/// helper's.
-pub(super) async fn probe(helper: &Path) -> Result<(), Refusal> {
+/// helper's. The route's own folders are the macOS probe's to check.
+pub(super) async fn probe(helper: &Path, _: &[PathBuf]) -> Result<(), Refusal> {
     let spawn = |unshare: &Path, plan: &plan::Plan| launch(unshare, helper, plan);
     let deadline = tokio::time::Instant::now() + super::PROBE_DEADLINE;
     probe_with(probe_prepare, spawn, &HostFacts::read(), deadline).await
@@ -188,16 +188,28 @@ async fn probe_with(
             launcher::launch_with(&mut prepared, spawn, deadline, bounds, launcher::reap_exit)
                 .await;
         let refusal = match (launched, ending) {
-            (Ok(Started { mut child, .. }), _) => {
-                drop(child.stdin.take());
-                let stderr = child.stderr.take();
-                match tokio::time::timeout_at(deadline, child.wait()).await {
+            (
+                Ok(Started {
+                    stdin,
+                    stdout: _held,
+                    stderr,
+                    mut preview,
+                    ..
+                }),
+                _,
+            ) => {
+                // stdin closed at once; stdout held open until the wait ends.
+                drop(stdin);
+                match tokio::time::timeout_at(deadline, preview.wait()).await {
                     Ok(Ok(status)) if status.success() => return Ok(()),
-                    Ok(Ok(_)) => classify_with(&super::probe_stderr(stderr).await, host),
+                    Ok(Ok(_)) => classify_with(&super::probe_stderr(Some(stderr)).await, host),
                     Ok(Err(e)) => Refusal::Step(format!("waiting for the probe ({e})")),
                     Err(_) => {
-                        // Killing `unshare` ends the namespace; `kill` reaps it.
-                        let _ = child.kill().await;
+                        // Killing `unshare` ends the namespace; the reap
+                        // follows only a kill that went out.
+                        if preview.kill().is_ok() {
+                            let _ = preview.end().await;
+                        }
                         super::probe_unanswered()
                     }
                 }
@@ -206,8 +218,8 @@ async fn probe_with(
                 // ponytail: an unbounded reap of a killed `unshare`; one stuck
                 // in the kernel would hold the probe lock, while callers are
                 // still answered within the deadline by `Availability`.
-                if let Some(mut child) = failed.unreaped {
-                    let _ = child.wait().await;
+                if let Some(mut preview) = failed.unreaped {
+                    let _ = preview.wait().await;
                 }
                 match ending {
                     Some(launcher::Ending {
@@ -380,15 +392,7 @@ fn build_plan(
         ProgramBind::Runtime(prefix) => read_only.push(utf8(&prefix)?),
         ProgramBind::File(file) => read_only.push(utf8(&file)?),
     }
-    let gateway_paths = [
-        Some(crate::config_persistence::gateway_data_dir()),
-        crate::home_dir::config_dir().map(|c| c.join("mcp-gateway")),
-    ];
-    for path in gateway_paths
-        .into_iter()
-        .flatten()
-        .chain(protected.iter().cloned())
-    {
+    for path in super::own_paths::gateway_own_paths(protected) {
         // Hidden where it is named and where it really is: a state directory
         // that is a symlink into a bound prefix (`/usr/...`) would otherwise
         // stay readable at its real path. Hidden paths never bind anything
@@ -744,9 +748,7 @@ mod elf_fixture;
 #[cfg(test)]
 mod fd_scan;
 #[cfg(test)]
-mod fetch_pypi;
-#[cfg(test)]
-mod fetch_registry;
+use super::{fetch_pypi, fetch_registry};
 #[cfg(test)]
 mod fetch_rows;
 #[cfg(test)]

@@ -3,9 +3,11 @@
 """M2 (MIK-9681.CLIUX.20): check_man_page.py PAGE BINARY passes only a page whose subcommands are the binary's own
 `--help` command list and whose .TH version is the binary's package version. The fixture binary prints the base
 build's real `--help` (fixtures/man_page/help.txt) and a `--version` line with the UI API suffix; the fixture page is
-in clap_mangen 0.2.33's format. One fault per case."""
+in the form src/cli/man_page_render.rs writes. One fault per case. The real page is checked by
+`the_release_check_accepts_the_rendered_man_page` in tests/mik_8783_cli_help.rs."""
 
 import pathlib
+import re
 import stat
 import subprocess
 import sys
@@ -32,7 +34,7 @@ def commands_in(help_text):
 
 
 def page(names, version=VERSION, program="mcp-gateway", after=""):
-    entries = "".join(f".TP\nmcp\\-gateway\\-{n.replace('-', chr(92) + '-')}(1)\nAbout {n}\n" for n in names)
+    entries = "".join(f".TP\nmcp\\-gateway {n.replace('-', chr(92) + '-')}\nAbout {n}\n" for n in names)
     return (f'.TH {program} 1  "{program} {version}"\n.SH NAME\nmcp\\-gateway \\- gateway\n.SH SYNOPSIS\n'
             f"\\fBmcp\\-gateway\\fR\n.SH SUBCOMMANDS\n{entries}{after}")
 
@@ -86,6 +88,17 @@ class ManPageCheck(unittest.TestCase):
     def test_no_commands_in_the_page(self):
         self.assert_refused(self.run_check(page([])), "no commands found in the page")
 
+    def test_the_form_of_a_page_per_command_is_not_an_entry(self):
+        old = re.sub(r"(?m)^mcp\\-gateway (\S+)$", r"mcp\\-gateway\\-\1(1)", page(self.names))
+        done = self.run_check(old)
+        self.assert_refused(done, f"the page lacks {self.names[0]}\n")
+        self.assert_refused(done, f"the page lists mcp\\-gateway\\-{self.names[0]}(1)\n")
+
+    def test_one_entry_in_another_form_is_refused(self):
+        stray = ".TP\nmcp\\-gateway\\-phantom(1)\nAbout phantom\n"
+        done = self.run_check(page(self.names, after=stray))
+        self.assertEqual((done.returncode, done.stdout), (1, "the page lists mcp\\-gateway\\-phantom(1)\n"), done.stderr)
+
     def test_no_commands_in_the_help(self):
         self.assert_refused(self.run_check(page(self.names), self.binary(help_text="Usage: mcp-gateway\n")),
                             "no commands found in the binary's help")
@@ -110,7 +123,7 @@ class ManPageCheck(unittest.TestCase):
 
     def test_an_entry_outside_subcommands_does_not_count(self):
         def see_also(name):
-            return f".SH SEE ALSO\n.TP\nmcp\\-gateway\\-{name}(1)\nAbout {name}\n"
+            return f".SH SEE ALSO\n.TP\nmcp\\-gateway {name}\nAbout {name}\n"
         self.assertEqual(self.run_check(page(self.names, after=see_also("phantom"))).returncode, 0)
         self.assert_refused(self.run_check(page(self.names[1:], after=see_also(self.names[0]))),
                             f"the page lacks {self.names[0]}")

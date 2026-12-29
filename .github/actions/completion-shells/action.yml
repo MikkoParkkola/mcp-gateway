@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 Mikko Parkkola
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# The shells tests/completion_shells.rs loads the generated completions in: fish from Ubuntu's packages, and the pwsh
+# the hosted Ubuntu image already carries (its version is printed, so a runner without it fails here, by name).
+# Every job that runs the integration tests in required mode, where a missing shell fails those rows, uses this
+# action; scripts/ci/check_completion_shell_jobs.py checks that, and no job copies the steps.
+name: Install the completion-row shells
+description: Installs fish and checks that fish and pwsh run.
+runs:
+  using: composite
+  steps:
+    - name: Install fish (completion rows)
+      shell: bash
+      run: |
+        set -euo pipefail
+        bash scripts/ci/apt-drop-microsoft.sh
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends fish
+        fish --version
+        pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'

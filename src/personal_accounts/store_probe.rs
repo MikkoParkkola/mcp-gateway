@@ -26,7 +26,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 
 /// Bounds a failure only. Progress is always made by a real event.
-const DEADLOCK: Duration = Duration::from_secs(5);
+const DEADLOCK: Duration = crate::test_wait::HANG_BOUND;
 
 /// The real operations, named where they actually happen.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

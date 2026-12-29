@@ -381,8 +381,8 @@ fn p2_the_patterns_are_the_reviewed_ones() {
         r#"(?i)(?:api[_-]?key|apikey|secret[_-]?key)\s*[:=]\s*['"][A-Za-z0-9+/=]{20,}['"]"#,
         r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]{10,})+",
         r"-----BEGIN (?:RSA |EC |DSA )?PRIVATE KEY-----",
-        r"(?i)bearer\s+[A-Za-z0-9._~+/=-]{20,}",
-        r"(?i)(?:postgres|mysql|mongodb|redis)://[^\s]{10,}",
+        r"(?i)bearer\s+(?:[A-Za-z0-9._~+/=-]|\\+/){20,}",
+        r"(?i)(?:postgres|mysql|mongodb|redis):\\*/\\*/[^\s]{10,}",
         r"sk-proj-[A-Za-z0-9_-]{40,}",
         r"0x[a-fA-F0-9]{64}",
     ];
@@ -401,6 +401,16 @@ fn p2_the_patterns_are_the_reviewed_ones() {
         .into_iter()
         .map(str::to_owned)
         .chain([aws])
+        // The walks over raw JSON text skip this one, so no key bound applies.
+        .chain([
+            r#"(?i)(?:api[_-]?key|apikey|secret[_-]?key)['"]\s*[:=]\s*['"]([A-Za-z0-9+/=]{20,})['"]"#
+                .to_owned(),
+        ])
+        // Nor do they run this one. Its spans are values, the names compared.
+        .chain([
+            r"(?i)<(?P<open>[^\s<>/]*(?:api[_-]?key|apikey|secret[_-]?key))(?:\s[^<>]*)?>\s*(?:(?P<bare>[A-Za-z0-9+/=]{20,})|<!\[CDATA\[\s*(?P<cdata>[A-Za-z0-9+/=]{20,})\s*\]\]>)\s*</(?P<close>[^\s<>/]*(?:api[_-]?key|apikey|secret[_-]?key))\s*>"
+                .to_owned(),
+        ])
         .collect();
     let live = Redactor::pattern_texts();
     assert_eq!(
@@ -411,7 +421,11 @@ fn p2_the_patterns_are_the_reviewed_ones() {
     let names: Vec<&str> = CREDENTIAL_PATTERNS
         .iter()
         .map(|(_, name)| *name)
-        .chain(["AWS Secret Access Key"])
+        .chain([
+            "AWS Secret Access Key",
+            "Generic API Key with a quoted name",
+            "Generic API Key in an XML tag",
+        ])
         .collect();
     assert_eq!(names.len(), live.len(), "every compiled pattern has a name");
     let mut crossers = Vec::new();
@@ -444,10 +458,13 @@ fn p2_the_patterns_are_the_reviewed_ones() {
         [
             "Generic API Key in key=value",
             "Database Connection String",
-            "AWS Secret Access Key"
+            "AWS Secret Access Key",
+            "Generic API Key with a quoted name",
+            "Generic API Key in an XML tag"
         ],
         "a pattern that can match a quote needs its bound: the first two in `KEY_MATCH_TAIL`, \
-         the AWS rule in its own key window (its span is a value, read from the key's start)"
+         the AWS rule in its own key window (its span is a value, read from the key's start); \
+         the last two are never run on raw JSON text"
     );
 }
 

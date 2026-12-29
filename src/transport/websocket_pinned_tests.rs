@@ -14,13 +14,17 @@ use std::time::Duration;
 
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio_tungstenite::MaybeTlsStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::handshake::client::Request;
 
-use super::connect_pinned;
+use super::{Upgraded, connect, connect_pinned};
 use crate::Result;
 use crate::security::ssrf::{DestinationPolicy, HostResolver};
 
 const WAIT: Duration = Duration::from_secs(5);
+/// Only ends a hung row; a busy machine stays far below it.
+const HANG_GUARD: Duration = Duration::from_secs(60);
 
 /// Answers every name with loopback and counts lookups.
 #[derive(Default)]
@@ -125,6 +129,52 @@ async fn pinned_websocket_keeps_host() {
         "Host is the configured name"
     );
     assert_eq!(resolver.lookups.load(Ordering::SeqCst), 1, "resolved once");
+}
+
+/// The request for a backend that upgrades one connection and keeps it open.
+async fn one_backend() -> Request {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let _open = tokio_tungstenite::accept_async(stream).await;
+        std::future::pending::<()>().await;
+    });
+    format!("ws://127.0.0.1:{port}/")
+        .into_client_request()
+        .unwrap()
+}
+
+/// Reads the option back from the socket under an upgraded connection.
+fn assert_sends_at_once((socket, _): &Upgraded) {
+    let MaybeTlsStream::Plain(tcp) = socket.get_ref() else {
+        panic!("a ws:// connection is plain TCP");
+    };
+    assert!(tcp.nodelay().unwrap(), "small packets are held back");
+}
+
+#[tokio::test]
+async fn configured_backend_sends_small_packets_at_once() {
+    let request = one_backend().await;
+    let resolver = Loopback::default();
+    let connecting = Box::pin(connect(request, DestinationPolicy::Configured, &resolver));
+    let upgraded = tokio::time::timeout(HANG_GUARD, connecting)
+        .await
+        .expect("upgrade must not hang")
+        .expect("the backend completes the upgrade");
+    assert_sends_at_once(&upgraded);
+}
+
+#[tokio::test]
+async fn pinned_backend_sends_small_packets_at_once() {
+    let request = one_backend().await;
+    let resolver = Loopback::default();
+    let connecting = connect_pinned(request, DestinationPolicy::Configured, &resolver);
+    let upgraded = tokio::time::timeout(HANG_GUARD, connecting)
+        .await
+        .expect("upgrade must not hang")
+        .expect("the backend completes the upgrade");
+    assert_sends_at_once(&upgraded);
 }
 
 #[tokio::test]

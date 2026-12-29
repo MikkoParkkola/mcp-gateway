@@ -39,10 +39,19 @@ impl super::Shared {
 }
 
 impl super::DecisionSet {
-    /// Build the shown items again at once, so what a change under this lock
-    /// did is in the answer that follows it.
+    /// Build the shown items again at once, so what an accept did is in the
+    /// answer that follows it, and make every tick that began before it stale.
     pub(crate) fn republish(&mut self) {
+        self.accepts_published += 1;
         self.refresh();
+    }
+
+    /// How many accepts were published. A tick reads it before it collects and
+    /// publishes its capability findings only while it is the same, so what it
+    /// saw before an accept never comes back after it; the next tick reads
+    /// again.
+    pub(crate) fn accepts_published(&self) -> u64 {
+        self.accepts_published
     }
 }
 
@@ -100,7 +109,7 @@ pub(crate) struct CapabilityFinding {
     /// Digest of the lock those bytes were judged against: the lock state an
     /// approval of this file is shown and checked against.
     pub(crate) lock_digest: String,
-    /// The name its bytes parse to, or the lock's.
+    /// The name its bytes parse to, or the lock's; empty when there is neither.
     pub(crate) name: String,
     pub(crate) kind: FindingKind,
 }

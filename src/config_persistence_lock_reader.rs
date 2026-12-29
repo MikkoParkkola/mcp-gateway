@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use super::{
-    Locked, NotLocked, Recovery, lock_config_deferred, lock_path, off_runtime, recover_held,
+    Locked, NoWriter, NotLocked, Recovery, SharedLock, lock_config_deferred, lock_path, no_writer,
+    off_runtime, recover_held, while_awaited,
 };
 use crate::config_persistence::journal::v2::{abandoned_path, retired_path};
 use crate::identity_grants::journal::resolved;
@@ -48,6 +49,8 @@ pub(crate) enum ReaderLock {
     /// config without it.
     /// Like `Held`, only once no abandoned file or retired manifest is there.
     Unlocked(PathBuf),
+    /// As `Unlocked`, but the lock file could be read: load under this shared lock.
+    Shared(PathBuf, SharedLock),
     /// Do not load this time; the next event retries. The reason, for a log.
     Skip(String),
 }
@@ -57,9 +60,10 @@ pub(crate) enum ReaderLock {
 /// unlocked reader sees whole old or whole new bytes; the lock keeps it from
 /// loading bytes a refused reload is about to roll back.
 ///
-/// Read without the lock only when the sidecar cannot even be created
-/// because no writer can exist here, and no journal is pending (a stat finds
-/// none). Every other failure skips this reload: never an unlocked read.
+/// Read without that lock only where this account cannot write the folder
+/// ([`no_writer`]), under a shared lock if a lock file can be read, and no
+/// journal is pending (a stat finds none). Every other failure skips this
+/// reload: never an unlocked read.
 pub(crate) async fn reader_lock(config: &Path, deadline: Instant) -> ReaderLock {
     reader_lock_with(config, deadline, Recovery::OnAcquire).await
 }
@@ -102,17 +106,16 @@ async fn reader_lock_with(config: &Path, deadline: Instant, recovery: Recovery) 
                 )),
             }
         }
-        Err(NotLocked::Busy) => ReaderLock::Skip(format!(
-            "another writer holds the lock beside {} past the wait",
-            config.display()
-        )),
+        Err(NotLocked::Busy) => skip_busy(config),
         Err(NotLocked::Failed(message) | NotLocked::Refused(message)) => {
             let probed = config.to_path_buf();
+            let (_cancel, waiting) = while_awaited();
             let probe = off_runtime(Some(config), move || {
                 let target = resolved(&probed);
                 let journal = crate::config_persistence::journal::journal_path(&target);
                 Probe {
-                    no_writer: no_writer_possible(&target),
+                    // First: what follows is read under the shared lock, where there is one.
+                    no_writer: no_writer(&target, deadline, &waiting),
                     pending: journal_pending(&target),
                     blocked: artifact_blocks(&target),
                     target,
@@ -126,10 +129,18 @@ async fn reader_lock_with(config: &Path, deadline: Instant, recovery: Recovery) 
     }
 }
 
+fn skip_busy(config: &Path) -> ReaderLock {
+    ReaderLock::Skip(format!(
+        "another writer holds the lock beside {} past the wait",
+        config.display()
+    ))
+}
+
 /// What a reader does when its lock cannot be taken at all, given the probe
 /// (why no writer can exist, whether a journal is pending, the resolved
 /// config and its journal path); a probe that did not run skips.
 fn classify_unlockable(config: &Path, message: String, probe: Option<Probe>) -> ReaderLock {
+    static ONCE: std::sync::Once = std::sync::Once::new();
     let Some(Probe {
         no_writer,
         pending,
@@ -140,27 +151,28 @@ fn classify_unlockable(config: &Path, message: String, probe: Option<Probe>) -> 
     else {
         return ReaderLock::Skip(message);
     };
-    // No lock and no journal: the artifacts decide before any unlocked load.
-    if no_writer.is_some()
-        && !pending
-        && let Some(why) = blocked
-    {
-        return ReaderLock::Skip(why.to_owned());
-    }
-    match no_writer {
-        None => ReaderLock::Skip(message),
-        Some(_) if pending => ReaderLock::Skip(format!(
+    let (why, shared) = match no_writer {
+        NoWriter::Unproven => return ReaderLock::Skip(message),
+        NoWriter::Busy => return skip_busy(config),
+        NoWriter::Proven { why, shared } => (why, shared),
+    };
+    if pending {
+        return ReaderLock::Skip(format!(
             "a pending write's journal {} sits beside a file this gateway cannot lock; resolve the pending write from the writable side",
             journal.display()
-        )),
-        Some(why) => {
-            static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| {
-                    tracing::warn!(path = %config.display(), reason = why, "reading gateway.yaml without the config lock: no writer can exist here");
-                });
-            ReaderLock::Unlocked(target)
-        }
+        ));
     }
+    // No config lock and no journal: the artifacts decide before any load.
+    if let Some(why) = blocked {
+        return ReaderLock::Skip(why.to_owned());
+    }
+    if let Some(shared) = shared {
+        return ReaderLock::Shared(target, shared);
+    }
+    ONCE.call_once(|| {
+        tracing::warn!(path = %config.display(), reason = why, "reading gateway.yaml without the config lock: no writer can exist here");
+    });
+    ReaderLock::Unlocked(target)
 }
 
 /// Why no writer can exist beside `config`: creating its lock sidecar fails
@@ -204,8 +216,8 @@ pub(crate) fn absent(path: &Path) -> bool {
 
 /// What a reader found beside a config whose lock it could not take.
 struct Probe {
-    /// Why no writer can exist here, if none can.
-    no_writer: Option<&'static str>,
+    /// Whether the config may be read without its lock.
+    no_writer: NoWriter,
     /// A journal, or one whose absence could not be established.
     pending: bool,
     /// Why an abandoned file or a retired manifest forbids the load, if one does.

@@ -2,18 +2,18 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.MikkoParkkola/mcp-gateway",
   "title": "MCP Gateway",
-  "description": "Self-hosted MCP gateway: many MCP servers and APIs behind one endpoint, fixed context cost",
+  "description": "Self-hosted gateway: all your MCP servers and APIs behind one endpoint, with a short tool list",
   "repository": {
     "url": "https://github.com/MikkoParkkola/mcp-gateway",
     "source": "github",
     "id": "1141522724"
   },
   "websiteUrl": "https://github.com/MikkoParkkola/mcp-gateway#readme",
-  "version": "4.0.0-beta.4",
+  "version": "4.0.0-beta.5",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/mikkoparkkola/mcp-gateway:4.0.0-beta.4",
+      "identifier": "ghcr.io/mikkoparkkola/mcp-gateway:4.0.0-beta.5",
       "runtimeHint": "docker",
       "packageArguments": [
         {
@@ -83,7 +83,7 @@
       "registryType": "cargo",
       "registryBaseUrl": "https://crates.io",
       "identifier": "mcp-gateway",
-      "version": "4.0.0-beta.4",
+      "version": "4.0.0-beta.5",
       "packageArguments": [
         {
           "type": "positional",
@@ -152,7 +152,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@mikkoparkkola/mcp-gateway",
-      "version": "4.0.0-beta.4",
+      "version": "4.0.0-beta.5",
       "runtimeHint": "npx",
       "packageArguments": [
         {

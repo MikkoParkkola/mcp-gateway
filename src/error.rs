@@ -181,7 +181,9 @@ pub enum Error {
     /// ran the call; asking again gets the same answer, so it is not retried.
     #[error("The backend's response is over the gateway's limit of {limit} bytes")]
     ResponseTooLarge {
-        /// The limit in bytes (`backends.<name>.max_frame_bytes`, else 16 MiB).
+        /// The limit in bytes. A backend's is `backends.<name>.max_frame_bytes`,
+        /// else 16 MiB. A capability's is fixed: 16 MiB, plus the size of the
+        /// file a `save_file` call may save, as base64 text.
         limit: usize,
     },
 

@@ -74,6 +74,9 @@ pub(crate) struct ReadFile {
     /// its target, so keys stay what an operator wrote.
     pub(crate) path: PathBuf,
     pub(crate) bytes: Vec<u8>,
+    /// The folder that was held open when the file was read, as
+    /// `folder_id` names one; `None` where the filesystem reports none.
+    pub(crate) folder: Option<(u64, u128)>,
 }
 
 /// A capability-named path that was not read, and why.
@@ -98,6 +101,9 @@ pub(crate) enum Why {
     /// The open or the read failed, of this kind. Not a judgement on the
     /// file.
     Failed(std::io::ErrorKind),
+    /// The root itself did not open, of this kind: nothing under it was
+    /// looked at, so this says nothing about the entry asked for.
+    Root(std::io::ErrorKind),
 }
 
 impl Why {
@@ -106,7 +112,7 @@ impl Why {
     /// walker reports an unfollowed link by it; Windows follows no link.
     #[cfg(any(unix, test))]
     pub(crate) const fn unjudged(self) -> bool {
-        matches!(self, Self::Failed(_) | Self::Bounded(_))
+        matches!(self, Self::Failed(_) | Self::Root(_) | Self::Bounded(_))
     }
 }
 
@@ -227,6 +233,13 @@ pub(crate) fn walk_with_fault(
 /// [`walk`] or [`read_in`], which also confine.
 pub(crate) fn read_one(path: &Path, bounds: &Bounds) -> Result<Vec<u8>, Why> {
     sys::read_one(path, bounds)
+}
+
+/// The identity of the folder at `path`, links followed: the one a walk
+/// stores for each file it reads from that folder.
+#[cfg(feature = "webui")]
+pub(crate) fn folder_id(path: &Path) -> Option<(u64, u128)> {
+    sys::folder_id(path)
 }
 
 /// One file read by [`read_located`]: its bytes, which file it was, and every

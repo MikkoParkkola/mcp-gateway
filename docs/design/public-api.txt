@@ -1052,6 +1052,7 @@ mcp_gateway::mtls::build_tls_config use
 mcp_gateway::mtls::cert_manager mod
 mcp_gateway::mtls::cert_manager::CaParams struct
 mcp_gateway::mtls::cert_manager::CertGenerator struct
+mcp_gateway::mtls::cert_manager::CertUse enum
 mcp_gateway::mtls::cert_manager::GeneratedCert struct
 mcp_gateway::mtls::cert_manager::LeafCertParams struct
 mcp_gateway::mtls::cert_manager::build_tls_config fn
@@ -1092,13 +1093,19 @@ mcp_gateway::playbook::ToolInvoker trait
 mcp_gateway::playbook::engine mod
 mcp_gateway::playbook::engine::PlaybookEngine struct
 mcp_gateway::preview_sandbox mod
+mcp_gateway::preview_sandbox::CanaryPlace use
+mcp_gateway::preview_sandbox::HELPER_START use
 mcp_gateway::preview_sandbox::Isolation struct
+mcp_gateway::preview_sandbox::Launcher use
 mcp_gateway::preview_sandbox::Network struct
+mcp_gateway::preview_sandbox::Preview use
 mcp_gateway::preview_sandbox::Refusal enum
 mcp_gateway::preview_sandbox::Started struct
 mcp_gateway::preview_sandbox::Target struct
 mcp_gateway::preview_sandbox::dispatch_helper fn
+mcp_gateway::preview_sandbox::probe_macos_with_helper fn
 mcp_gateway::preview_sandbox::probe_with_helper fn
+mcp_gateway::preview_sandbox::start_macos_with_helper fn
 mcp_gateway::preview_sandbox::start_preview_with_helper fn
 mcp_gateway::protocol mod
 mcp_gateway::protocol::Annotations struct

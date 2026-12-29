@@ -404,6 +404,35 @@ async fn redact_url_strips_a_credential_bearing_backend_url() {
     );
 }
 
+/// An answer that is not JSON is reported without the address it came from.
+#[tokio::test]
+async fn an_unparseable_answer_leaves_out_the_address_key() {
+    const ADDRESS_KEY: &str = "answer-key-c40b96";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = Router::new().route("/data", get(|| async { "plainly not json" }));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let executor = CapabilityExecutor::new();
+    let response = executor
+        .client
+        .get(format!("http://{addr}/data?key={ADDRESS_KEY}"))
+        .send()
+        .await
+        .unwrap();
+    let message = executor
+        .handle_response(response, &RestConfig::default())
+        .await
+        .expect_err("the body is not JSON")
+        .to_string();
+
+    assert!(
+        message.contains("Failed to parse response"),
+        "premise: {message}"
+    );
+    assert!(!message.contains(ADDRESS_KEY), "{message}");
+}
+
 /// GH475.RL.10 — the linkage between a capability backend's *real* HTTP 429
 /// and the shared predicate that must exclude it from failure accounting.
 ///

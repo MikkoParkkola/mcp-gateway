@@ -211,6 +211,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "src/discovery/config_scanner_codex.rs",
         "Codex's config.toml, another MCP client's config; not the gateway's files",
     ),
+    (
+        "src/discovery/config_scanner_continue.rs",
+        "Continue's config.yaml and JSON drop-ins, another MCP client's config; not the gateway's files",
+    ),
     ("src/fs_lock.rs", "lock files; empty"),
     ("src/fs_lock_windows.rs", "lock files; empty"),
     (
@@ -379,7 +383,11 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "the owner-only reader the personal-account and CLI credential stores share: O_NOFOLLOW, fstat, no group or world bits, bounded",
     ),
     (
-        "src/preview_sandbox/linux/ca_bundle.rs",
+        "src/preview_sandbox/macos/home_leftovers.rs",
+        "the macOS preview root's per-run lock files: an empty one made 0600 with no link followed, and existing ones opened read-only with no link followed, only to be locked; no content is read or written, no secret",
+    ),
+    (
+        "src/preview_sandbox/ca_bundle.rs",
         "the preview fetch's CA bundle: public CA certificates read from one descriptor, and their snapshot written 0444; no secret",
     ),
     (
@@ -393,10 +401,6 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     (
         "src/preview_sandbox/linux/mounts.rs",
         "inside the sandbox's own mount namespace: empty mountpoint files and /proc/self/mountinfo; no secret",
-    ),
-    (
-        "src/preview_sandbox/linux/fetch_step.rs",
-        "the npm fetch inside the sandbox: the package-lock.json npm wrote (capped at 4 MiB) and /proc's pid list for the sweep; no secret",
     ),
     (
         "src/preview_sandbox/linux/fetch_uv.rs",
@@ -425,6 +429,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     (
         "src/preview_sandbox/linux/helper.rs",
         "debug builds only, at a row's request: /dev/null opened and kept as a stray descriptor the helper's own checks must catch; reads nothing, no secret",
+    ),
+    (
+        "src/preview_sandbox/macos/probe_run.rs",
+        "the macOS probe's own canary: a fixed line written into a fresh owner-only folder the probe made, then read back once outside the sandbox as the control; no user file, no secret",
     ),
     (
         "src/preview_sandbox/linux/status_rows.rs",

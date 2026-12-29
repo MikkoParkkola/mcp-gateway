@@ -20,7 +20,97 @@ fn profile_from(
     RoutingProfile::from_config("test", &cfg)
 }
 
+// ── shared lookups ───────────────────────────────────────────────────
+
+/// Every lookup of the shared form answers as the copying one does, whether
+/// or not the name is configured.
+#[test]
+fn a_shared_lookup_answers_as_a_copied_one() {
+    let restricted = RoutingProfileConfig {
+        description: "Reads only".to_string(),
+        allow_tools: Some(vec!["read*".to_string()]),
+        ..RoutingProfileConfig::default()
+    };
+    let configs = HashMap::from([("reader".to_string(), restricted)]);
+    for registry in [
+        ProfileRegistry::default(),
+        ProfileRegistry::from_config(&HashMap::new(), "open"),
+        ProfileRegistry::from_config(&configs, "reader"),
+        ProfileRegistry::from_config(&configs, "missing"),
+    ] {
+        for name in ["default", "open", "reader", "missing", ""] {
+            let (shared, copied) = (registry.get_shared(name), registry.get(name));
+            assert_eq!(shared.describe(), copied.describe(), "{name}");
+            for tool in ["read_file", "write_file"] {
+                assert_eq!(
+                    shared.check("fs", tool),
+                    copied.check("fs", tool),
+                    "{name} {tool}"
+                );
+            }
+        }
+    }
+}
+
 // ── allow_all profile ────────────────────────────────────────────────
+
+#[test]
+fn a_profile_deny_holds_for_other_spellings() {
+    let deny = [
+        "list_s3_buckets",
+        "db_*",
+        "*_admin",
+        "*_secret_*",
+        "get_*_file",
+    ];
+    let profile = profile_from(None, Some(&deny), None, None);
+    let allowed: Vec<&str> = [
+        "ListS3Buckets",
+        "listS3buckets",
+        "dbRun",
+        "userAdmin",
+        "readSecretValue",
+        "getLogFile",
+        "get_log_file",
+    ]
+    .into_iter()
+    .filter(|tool| profile.check("s", tool).is_ok())
+    .collect();
+    assert!(allowed.is_empty(), "allowed: {allowed:?}");
+}
+
+#[test]
+fn a_profiles_tool_lists_reach_no_further_than_their_names() {
+    let deny = ["db_*", "*_admin", "*_secret_*"];
+    let denied = profile_from(None, Some(&deny), None, None);
+    for tool in ["data_run", "dbt_run", "admins", "sysadmin", "section_list"] {
+        assert!(denied.check("s", tool).is_ok(), "{tool} is denied");
+    }
+    // A pattern of separators alone is matched as written only.
+    let marks = profile_from(None, Some(&["_*", "-"]), None, None);
+    assert!(marks.check("s", "search").is_ok());
+    let allowed = profile_from(Some(&["write_file"]), None, None, None);
+    assert!(allowed.check("s", "write_file").is_ok());
+    assert!(allowed.check("s", "writeFile").is_err());
+}
+
+/// Each pattern form still holds for a name it matches as written.
+#[test]
+fn a_profile_deny_holds_for_the_name_as_written() {
+    for (pattern, tool) in [
+        ("write_file", "write_file"),
+        ("db_*", "db_"),
+        ("db_*", "db_run"),
+        ("*_admin", "_admin"),
+        ("*_secret_*", "_secret_"),
+        ("_*", "_private"),
+        ("-", "-"),
+        ("*", "anything"),
+    ] {
+        let profile = profile_from(None, Some(&[pattern]), None, None);
+        assert!(profile.check("s", tool).is_err(), "{pattern}: {tool}");
+    }
+}
 
 #[test]
 fn allow_all_profile_permits_any_tool() {

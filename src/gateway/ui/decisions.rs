@@ -414,6 +414,7 @@ fn tick(
         return;
     };
     let grants = meta.grant_rows();
+    let accepts = shared.update(|set| set.accepts_published());
     let backend = meta.capabilities.read().clone();
     let changes = backend.map(|backend| {
         let name = backend.name.clone();
@@ -430,9 +431,13 @@ fn tick(
                 .and_then(|log| retention_edge(&log.path()))
         })
         .flatten();
+    #[cfg(test)]
+    crate::capability::op_gate::reach(crate::capability::op_gate::Step::TickPublish);
     shared.update(|set| {
         set.set_grants(grants, now);
         match changes {
+            // An accept was published since: collected before it, so stale.
+            Some(_) if set.accepts_published() != accepts => {}
             // A recorded file that could not be read or parsed is its own
             // item: never a list missing it, and never a list taken down.
             Some((backend, (changes, unjudged), held)) => {

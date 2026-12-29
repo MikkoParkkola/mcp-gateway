@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::home::{ImageDisk, Left, Mount, PreviewDir, PreviewHome, Unheld};
+use super::home::{ImageDisk, Mount, PreviewDir, PreviewHome, Unheld};
+use super::home_info::{Binding, binding};
 use crate::preview_sandbox::Refusal;
 
 /// How often a running step is checked for its exit.
@@ -28,68 +29,143 @@ pub(crate) struct Hdiutil {
     pub(crate) attach: Duration,
     pub(crate) detach: Duration,
     pub(crate) forced: Duration,
+    /// The deadline of each listing step: `hdiutil info`, and the root's
+    /// `chmod` and `ls`.
+    pub(crate) info: Duration,
+    /// The pause before a step that was refused is tried again.
+    pub(crate) pause: Duration,
+    /// The root's ACL steps, by absolute path (`/bin/chmod`, `/bin/ls`);
+    /// `lead` comes before their arguments too.
+    pub(crate) chmod: PathBuf,
+    pub(crate) ls: PathBuf,
+    /// Room that must stay free beside a new image ([`RESERVE_BYTES`]; a
+    /// row raises it to make the free-space check refuse).
+    pub(crate) reserve: u64,
+    /// The gateway's locked lock file: every tool step gets a copy as its
+    /// stdin, so a step orphaned by a gateway crash keeps the lock held
+    /// until it ends, and no cleaner touches what it may still attach.
+    /// None until the gateway's folder exists.
+    pub(crate) hold: Option<std::sync::Arc<std::fs::File>>,
 }
 
 impl Hdiutil {
-    /// The system's tool with the design's deadlines: create and attach 30 s
-    /// each (about 1.3 s together when measured), a plain detach 10 s, then a
-    /// forced one 5 s.
+    /// The system's tools with the design's deadlines: create and attach 30 s
+    /// each (about 1.3 s together when measured), 20 s for all the plain
+    /// detaches together (one took up to 16.2 s on a busy Mac), then a forced
+    /// one 5 s, and 10 s for each listing.
     pub(crate) fn system() -> Self {
         Self {
             program: PathBuf::from("/usr/bin/hdiutil"),
             lead: Vec::new(),
             create: Duration::from_secs(30),
             attach: Duration::from_secs(30),
-            detach: Duration::from_secs(10),
+            detach: Duration::from_secs(20),
             forced: Duration::from_secs(5),
+            info: Duration::from_secs(10),
+            pause: Duration::from_secs(1),
+            chmod: PathBuf::from("/bin/chmod"),
+            ls: PathBuf::from("/bin/ls"),
+            reserve: RESERVE_BYTES,
+            hold: None,
         }
     }
 
     /// Run the tool with `args` until it exits or `deadline` passes (counted
     /// from before the spawn); [`Ran::Ok`] only for a zero exit observed by
     /// the deadline. Past it the tool is killed and reaped on a thread of its
-    /// own, so the caller never waits past the deadline. Errors go nowhere:
-    /// what failed is named by the step, never by the tool's text.
-    fn run(&self, args: &[&std::ffi::OsStr], deadline: Duration) -> Ran {
-        self.run_output(args, deadline).0
+    /// own, so the caller never waits past the deadline. Also what the tool
+    /// printed.
+    fn run_output(&self, args: &[&std::ffi::OsStr], deadline: Duration) -> (Ran, Printed) {
+        self.run_program(&self.program, args, Instant::now() + deadline, Output::Exit)
     }
 
-    /// [`Hdiutil::run`], keeping up to [`OUTPUT_MAX`] bytes of what the tool
-    /// printed, read once it has exited (more than a pipe holds would stall
-    /// the tool, which its deadline then ends).
-    fn run_output(&self, args: &[&std::ffi::OsStr], deadline: Duration) -> (Ran, Vec<u8>) {
-        use std::io::Read as _;
-        let end = Instant::now() + deadline;
-        let Ok(mut child) = Command::new(&self.program)
+    /// Run `program` (after `lead`) as [`Hdiutil::run_output`] does, until the
+    /// absolute instant `end`, so callers sharing one deadline never lose
+    /// time between computing a duration and starting the tool. The stream
+    /// `output` names is drained without blocking at every poll while it
+    /// runs and again when it exits, so a full pipe never stalls it; how
+    /// long the last drain waits is `output`'s too. Up to [`tool_output::OUTPUT_MAX`]
+    /// bytes are kept; more marks the output incomplete.
+    fn run_program(
+        &self,
+        program: &std::path::Path,
+        args: &[&std::ffi::OsStr],
+        end: Instant,
+        output: Output,
+    ) -> (Ran, Printed) {
+        let errors = output == Output::Errors;
+        let pipe = |wanted: bool| {
+            if wanted {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            }
+        };
+        // A copy of the gateway's lock that cannot be made is a step not run:
+        // an orphaned step must never run without the lock.
+        let stdin = match &self.hold {
+            None => Stdio::null(),
+            Some(lock) => match lock.try_clone() {
+                Ok(copy) => Stdio::from(copy),
+                Err(_) => return (Ran::NotStarted, Printed::default()),
+            },
+        };
+        // A step whose deadline has passed is never started.
+        if Instant::now() >= end {
+            return (Ran::NotStarted, Printed::default());
+        }
+        let Ok(mut child) = Command::new(program)
             .args(&self.lead)
             .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stdin(stdin)
+            .stdout(pipe(!errors))
+            .stderr(pipe(errors))
             .spawn()
         else {
-            return (Ran::Failed, Vec::new());
+            return (Ran::NotStarted, Printed::default());
+        };
+        let stdout = child.stdout.take().map(std::os::fd::OwnedFd::from);
+        let stderr = child.stderr.take().map(std::os::fd::OwnedFd::from);
+        let mut out = stdout
+            .or(stderr)
+            .filter(|out| rustix::fs::fcntl_setfl(out, rustix::fs::OFlags::NONBLOCK).is_ok())
+            .map(std::fs::File::from);
+        let readable = out.is_some();
+        let mut printed = Printed {
+            complete: readable,
+            ..Printed::default()
         };
         loop {
+            if let Some(out) = out.as_mut() {
+                printed.drain(out, end);
+            }
             let polled = child.try_wait();
             let left = end.saturating_duration_since(Instant::now());
             match polled {
                 Ok(Some(status)) if !left.is_zero() => {
-                    // The tool has exited, so what it printed is already in
-                    // the pipe: read it without blocking, in case anything it
-                    // started still holds the pipe open.
-                    let mut printed = Vec::new();
-                    if let Some(out) = child.stdout.take() {
-                        let nonblocking =
-                            rustix::fs::fcntl_setfl(&out, rustix::fs::OFlags::NONBLOCK);
-                        if nonblocking.is_ok() {
-                            let _ = out.take(OUTPUT_MAX).read_to_end(&mut printed);
+                    // The tool has exited: what it printed is in the pipe.
+                    // Read it, within the deadline; output used as evidence
+                    // waits for the pipe's end, since another process may
+                    // still hold its write side.
+                    if let Some(out) = out.as_mut() {
+                        let mut drained = false;
+                        while Instant::now() < end {
+                            drained = printed.drain(out, end);
+                            if printed.closed || (drained && output != Output::End) {
+                                break;
+                            }
+                            if drained {
+                                std::thread::sleep(
+                                    POLL.min(end.saturating_duration_since(Instant::now())),
+                                );
+                            }
                         }
+                        printed.complete &= drained;
                     }
                     let ran = if status.success() {
                         Ran::Ok
                     } else {
-                        Ran::Failed
+                        Ran::Failed(status)
                     };
                     return (ran, printed);
                 }
@@ -97,25 +173,119 @@ impl Hdiutil {
                 _ => {
                     let _ = child.kill();
                     std::thread::spawn(move || child.wait());
-                    return (Ran::TimedOut, Vec::new());
+                    // What was read before the deadline is kept (a tool may
+                    // have said why it hangs), but it is never complete.
+                    printed.complete = false;
+                    return (Ran::TimedOut, printed);
                 }
             }
         }
     }
 }
 
-/// The most of a tool's output kept: the attach step prints a few lines.
-const OUTPUT_MAX: u64 = 16 * 1024;
+#[path = "home_tool_output.rs"]
+mod tool_output;
+use tool_output::{Output, Printed, without_disk_names};
+
+/// What the system lists for `image` now; `Unknown` unless the listing ran,
+/// ended in time and printed a complete, well-formed plist.
+fn bound(tool: &Hdiutil, image: &std::path::Path) -> Binding {
+    bound_within(tool, image, Instant::now() + tool.info)
+}
+
+/// [`bound`] just after our attach of `image` succeeded: the listing can lack
+/// it for a moment (measured on macOS 26.7.3), so a read that shows no entry
+/// of ours, or cannot be trusted, is taken again until the listing's own
+/// deadline. The first read with an entry of ours is the answer, right or not.
+fn bound_after_attach(tool: &Hdiutil, image: &std::path::Path) -> Binding {
+    let end = Instant::now() + tool.info;
+    loop {
+        let listed = bound_within(tool, image, end);
+        let ours = !listed.none() && listed != Binding::Unknown;
+        let left = end.saturating_duration_since(Instant::now());
+        if ours || left.is_zero() {
+            return listed;
+        }
+        std::thread::sleep(POLL.min(left));
+    }
+}
+
+/// [`bound`], with the listing ending by the absolute instant `until` as
+/// well as by its own deadline, for a caller with less time left.
+fn bound_within(tool: &Hdiutil, image: &std::path::Path, until: Instant) -> Binding {
+    listing(tool, until).map_or(Binding::Unknown, |printed| binding(&printed, image))
+}
+
+/// The whole output of one `hdiutil info -plist` by `until` (and never past
+/// the listing's own deadline), or None. Evidence: the pipe must reach its
+/// end within that time, not merely run empty.
+fn listing(tool: &Hdiutil, until: Instant) -> Option<Vec<u8>> {
+    let (ran, printed) = tool.run_program(
+        &tool.program,
+        &["info".as_ref(), "-plist".as_ref()],
+        until.min(Instant::now() + tool.info),
+        Output::End,
+    );
+    (ran == Ran::Ok && printed.complete && printed.closed).then_some(printed.bytes)
+}
+
+/// One plain detach of `disk`, ending by the absolute instant `until`: how
+/// it ran, and `hdiutil`'s own words on its error stream (kept on a timeout
+/// too) with every disk name taken out, since a disk number can be reused
+/// and the words reach the user. Each caller authorizes the detach first.
+fn plain_detach(tool: &Hdiutil, disk: &ImageDisk, until: Instant) -> (Ran, String) {
+    said(tool, &["detach".as_ref(), disk.path().as_os_str()], until)
+}
+
+/// One detach with `args` by `until`: how it ran, and `hdiutil`'s own words.
+/// Never with `-quiet`, which keeps them back.
+fn said(tool: &Hdiutil, args: &[&std::ffi::OsStr], until: Instant) -> (Ran, String) {
+    let began = Instant::now();
+    let (ran, errors) = tool.run_program(&tool.program, args, until, Output::Errors);
+    let words = without_disk_names(&String::from_utf8_lossy(&errors.bytes));
+    if ran != Ran::Ok {
+        let seconds = began.elapsed().as_secs_f32();
+        tracing::info!(?ran, seconds, hdiutil = %words, "a preview image's detach did not succeed");
+    }
+    (ran, words)
+}
+
+#[path = "home_root_acl.rs"]
+pub(crate) mod root_acl;
+
+/// Each gateway run's own folder, and clearing what dead runs left.
+#[path = "home_leftovers.rs"]
+pub(crate) mod leftovers;
+use root_acl::listed_without_acl;
+#[cfg(test)]
+use root_acl::no_acl_listed;
 
 /// How a tool step ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ran {
     /// A zero exit, observed by the deadline.
     Ok,
-    /// A nonzero exit, or the tool did not start.
-    Failed,
-    /// The deadline passed first: what the tool did is unknown.
+    /// The tool never ran: it could not be started, its copy of the lock
+    /// could not be made, or the deadline had already passed.
+    NotStarted,
+    /// A nonzero exit, or an end by a signal.
+    Failed(std::process::ExitStatus),
+    /// The deadline passed while it ran: what the tool did is unknown.
     TimedOut,
+}
+
+impl Ran {
+    /// How a step that began at `began` and has just ended went, for a
+    /// refusal or the log: its exit and its seconds.
+    fn outcome_text(self, began: Instant) -> String {
+        let seconds = began.elapsed().as_secs_f32();
+        match self {
+            Self::Ok => format!("done after {seconds:.1} s"),
+            Self::NotStarted => "it did not start".to_owned(),
+            Self::Failed(status) => format!("{status} after {seconds:.1} s"),
+            Self::TimedOut => format!("not finished after {seconds:.1} s"),
+        }
+    }
 }
 
 /// How a detach ended.
@@ -123,7 +293,8 @@ enum Ran {
 pub(crate) enum Detached {
     /// The plain detach succeeded.
     Plain,
-    /// The plain one failed or ran out of time; the forced one succeeded.
+    /// The plain one failed or ran out of time; the forced one succeeded, or
+    /// a plain one after it finished what it left.
     Forced,
     /// Neither did; the image may still be attached.
     Failed,
@@ -159,15 +330,11 @@ struct Attachment {
 const IMAGE_BYTES: u64 = 1 << 30;
 
 impl Image {
-    /// Create and attach a fresh image in `dir`. Any failure settles what was
-    /// made. Only a volume this make itself confirmed mounted here, with the
-    /// image's own disk named by our attach, is detached when refused; the
-    /// directory is torn down only with evidence that no device holds the
-    /// image (no attach was tried, or the image's own disk was seen gone with
-    /// the mount point bare). Without it (an attach that failed, timed out,
-    /// mounted nothing here, or did not name the image's disk) the image and
-    /// directory stay, named at WARN, for the sweep. Blocking: run it off the
-    /// async workers.
+    /// Create and attach a fresh image in `dir`, after the free-space check.
+    /// Any failure settles what was made (see [`settle`]): the directory is
+    /// torn down only with evidence that nothing holds the image, and
+    /// otherwise stays, named at WARN. Blocking: run it off the async
+    /// workers.
     pub(crate) fn make(tool: &Hdiutil, dir: PreviewDir) -> Result<Self, Refusal> {
         match Self::attach_in(tool, &dir) {
             Ok((home, attached)) => Ok(Self {
@@ -175,20 +342,19 @@ impl Image {
                 home,
                 attached,
             }),
-            Err((refusal, refused)) => {
-                settle(tool, &dir, refused);
+            Err((refusal, what)) => {
+                settle(tool, &dir, what);
                 Err(refusal)
             }
         }
     }
 
-    /// Create and attach; on failure, the refusal and, only when this make
-    /// itself saw a volume mounted here and refused it, what it saw.
+    /// Create and attach; on failure, the refusal and what settling needs.
     fn attach_in(
         tool: &Hdiutil,
         dir: &PreviewDir,
-    ) -> Result<(PreviewHome, Attachment), (Refusal, Option<Refused>)> {
-        let plain = |refusal| (refusal, None);
+    ) -> Result<(PreviewHome, Attachment), (Refusal, Settle)> {
+        let plain = |refusal| (refusal, Settle::Unattached);
         // The tool acts on paths: each step runs only while the directory is
         // still the one made; a replaced one is never touched.
         let ours = || {
@@ -205,34 +371,26 @@ impl Image {
         }
         let image = dir.image_path();
         let mount = dir.mount_path();
+        free_space(tool, dir).map_err(plain)?;
         ours()?;
-        let created = tool.run(
-            &[
-                "create".as_ref(),
-                "-quiet".as_ref(),
-                "-size".as_ref(),
-                "1g".as_ref(),
-                "-type".as_ref(),
-                "SPARSE".as_ref(),
-                "-fs".as_ref(),
-                "APFS".as_ref(),
-                "-volname".as_ref(),
-                "mcp-preview".as_ref(),
-                image.as_os_str(),
-            ],
-            tool.create,
-        );
-        if created != Ran::Ok {
-            return Err(plain(Refusal::Step(
-                "creating the preview home image".to_owned(),
-            )));
+        if let Err(why) = create(tool, &image) {
+            return Err((Refusal::Step(why), Settle::Created));
         }
         dir.restrict_image().map_err(plain)?;
         dir.make_mount_point().map_err(plain)?;
+        // Mode 0000 holds only without an ACL entry: refuse one that got
+        // there, inherited or not, before anything is mounted on it.
+        if !listed_without_acl(tool, &mount) {
+            return Err(plain(Refusal::Step(
+                "the preview home's mount point carries an access control list".to_owned(),
+            )));
+        }
         ours()?;
-        // From here on only the image's disk seen gone is evidence for
-        // teardown; a failure without a volume confirmed here touches nothing.
         dir.attaching();
+        // From here on a failure may leave something mounted: settling reads
+        // the binding again before it touches anything.
+        let tried = |refusal| (refusal, Settle::Attached);
+        let began = Instant::now();
         let (attached, printed) = tool.run_output(
             &[
                 "attach".as_ref(),
@@ -247,58 +405,65 @@ impl Image {
             tool.attach,
         );
         if attached != Ran::Ok {
-            return Err(plain(Refusal::Step(
-                "attaching the preview home image".to_owned(),
-            )));
+            let ended = attached.outcome_text(began);
+            return Err(tried(Refusal::Step(format!(
+                "attaching the preview home image ({ended})"
+            ))));
         }
-        let home = PreviewHome::mounted(dir).map_err(plain)?;
+        // One read of what is mounted here serves every check below.
+        let mounted = dir.mount();
+        let home = PreviewHome::from_snapshot(dir, &mounted).map_err(tried)?;
         let Mount::Volume {
             disk: volume,
             bytes,
             apfs,
             ..
-        } = dir.mount()
+        } = mounted
         else {
-            return Err(plain(Refusal::Step(
+            return Err(tried(Refusal::Step(
                 "the preview home image is not mounted where it was attached".to_owned(),
             )));
         };
-        // Without the image's own disk from our attach, nothing is detached
-        // or removed: there is no disk this make could name with certainty.
-        let Some(image) = ImageDisk::from_attach_output(&printed) else {
-            return Err(plain(Refusal::Step(
+        let Some(disk) = ImageDisk::from_attach_output(&printed.bytes) else {
+            return Err(tried(Refusal::Step(
                 "the attach did not name the preview home image's disk".to_owned(),
             )));
         };
+        // The system must list our image exactly once, mounted here, with the
+        // disk our attach printed and the volume just sampled both on that
+        // one entry.
+        let bound_here = bound_after_attach(tool, &image)
+            .only_at(&mount)
+            .is_some_and(|one| one.holds(disk.path(), Some(&volume)));
+        if !bound_here {
+            return Err(tried(Refusal::Step(
+                "the system does not bind the mounted disk to the preview home image".to_owned(),
+            )));
+        }
         // Whatever is mounted there must be no larger than the image, so the
         // bound holds whoever mounted it.
         if apfs && bytes <= IMAGE_BYTES {
-            Ok((home, Attachment { image, volume }))
-        } else {
-            Err((
-                Refusal::Step("the mounted preview home is not the 1 GiB image".to_owned()),
-                Some(Refused { image, volume }),
+            Ok((
+                home,
+                Attachment {
+                    image: disk,
+                    volume,
+                },
             ))
+        } else {
+            Err(tried(Refusal::Step(
+                "the mounted preview home is not the 1 GiB image".to_owned(),
+            )))
         }
     }
 
     /// The preview's home: the image's mount point.
-    #[cfg_attr(
-        all(test, not(target_os = "macos")),
-        expect(
-            dead_code,
-            reason = "only a real image reaches it: macOS rows, and the shared teardown later"
-        )
-    )]
     pub(crate) fn home(&self) -> &PreviewHome {
         &self.home
     }
 
     /// The image's own whole disk, as our attach reported it.
-    #[cfg_attr(
-        all(test, not(target_os = "macos")),
-        expect(dead_code, reason = "only a real image reaches it: macOS rows")
-    )]
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn device(&self) -> &std::path::Path {
         self.attached.image.path()
     }
@@ -311,30 +476,22 @@ impl Image {
     /// [`Detached::Plain`], [`Detached::Forced`] or [`Detached::NotMounted`]
     /// only when the image is verified detached; [`Detached::Failed`]
     /// otherwise, and the call can be repeated. Blocking.
-    #[cfg_attr(
-        all(test, not(target_os = "macos")),
-        expect(
-            dead_code,
-            reason = "only a real image reaches it: macOS rows, and the shared teardown later"
-        )
-    )]
     pub(crate) fn detach(&self, tool: &Hdiutil) -> Detached {
         let Attachment { image, volume } = &self.attached;
-        let detached = match self.dir.mount() {
-            Mount::Volume { .. } => detach_disk(tool, &self.dir, image.path(), volume),
+        let (detached, said) = match self.dir.mount() {
+            Mount::Volume { .. } => detach_disk(tool, &self.dir, image, Some(volume)),
             Mount::None if image.path().exists() => {
-                detach_disk(tool, &self.dir, image.path(), volume)
+                detach_disk(tool, &self.dir, image, Some(volume))
             }
-            Mount::None | Mount::Unreadable => Detached::NotMounted,
+            Mount::None | Mount::Unreadable => (Detached::NotMounted, None),
         };
-        let evidence = if self.dir.mount() == Mount::None {
-            Unheld::device_gone(&self.dir, image)
-        } else {
-            None
-        };
-        let Some(evidence) = evidence else {
-            tracing::warn!(dir = %self.dir.path().display(), disk = %image.path().display(), "a preview image may still be attached; left for the sweep");
-            return Detached::Failed;
+        let evidence = match gone(tool, &self.dir, image, Instant::now() + tool.info) {
+            Ok(evidence) => evidence,
+            Err(held) => {
+                // No disk number: one can be reused.
+                tracing::warn!(dir = %self.dir.path().display(), image = %self.dir.image_path().display(), held, hdiutil = %said.as_deref().unwrap_or(""), "a preview image may still be attached; find its current disk with hdiutil info before removing its folder");
+                return Detached::Failed;
+            }
         };
         finish(&self.dir, Some(evidence));
         if detached == Detached::Failed {
@@ -345,89 +502,212 @@ impl Image {
     }
 }
 
-/// What a failed make itself saw mounted at the home and refused: the
-/// image's own disk as our attach named it, and the volume's disk.
-struct Refused {
-    image: ImageDisk,
-    volume: PathBuf,
+/// Making the image, and settling a failed make.
+#[path = "home_make.rs"]
+pub(super) mod make;
+use make::{Settle, create, settle};
+
+/// How the plain tries ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Plain {
+    /// No plain detach ran: no fresh read authorized one in time, or none
+    /// could be started.
+    NotTried,
+    /// At least one ran, and none succeeded.
+    Refused,
+    /// One succeeded.
+    Detached,
 }
 
-/// After a failed make. Only a volume this make confirmed mounted here, with
-/// the image's disk named by our attach, and refused is detached (by that
-/// disk); teardown follows only with evidence that no device holds the
-/// image: no attach was ever tried, or the image's disk was seen gone with
-/// nothing mounted. Any other failure after the attach began (it failed,
-/// timed out, mounted nothing here or did not name the disk) touches
-/// nothing: everything stays, named at WARN, for the sweep.
-fn settle(tool: &Hdiutil, dir: &PreviewDir, refused: Option<Refused>) {
-    let evidence = match refused {
-        None => Unheld::never_attached(dir),
-        Some(Refused { image, volume }) => {
-            detach_disk(tool, dir, image.path(), &volume);
-            if dir.mount() == Mount::None {
-                Unheld::device_gone(dir, &image)
-            } else {
-                None
-            }
+/// Plain detaches of `disk` for as long as their one budget lasts: one can
+/// take all of it, and a refused one is tried again after a pause, since a
+/// busy Mac can refuse for about 10 s. Each try is authorized by a fresh read
+/// that must show our one entry with this disk, at our mount point or attached
+/// with no mount. A read that cannot be trusted says nothing about ours, so it is
+/// taken again after the pause; one that can, and does not show it, ends the
+/// tries. Every read and detach ends by the one absolute deadline.
+/// `hdiutil`'s last non-empty words over the tries, kept even when a later
+/// try succeeds: only the teardown's evidence confirms the image gone, and
+/// until then they are what the user is told.
+fn plain_tries(
+    tool: &Hdiutil,
+    dir: &PreviewDir,
+    disk: &ImageDisk,
+    until: Instant,
+) -> (Plain, Option<String>) {
+    let mount = dir.mount_path();
+    // A caller with less time left (the leftover cleaner) cuts it to `until`.
+    let end = until.min(Instant::now() + tool.detach);
+    let past = || Instant::now() >= end;
+    let left = || end.saturating_duration_since(Instant::now());
+    let pause = || std::thread::sleep(tool.pause.min(left()));
+    let mut said: Option<String> = None;
+    let mut ended = Plain::NotTried;
+    while !past() && dir.still_ours() {
+        let listed = bound_within(tool, &dir.image_path(), end);
+        if listed == Binding::Unknown {
+            pause();
+            continue;
         }
-    };
-    finish(dir, evidence);
+        let authorized = listed
+            .ours_here_or_unmounted(&mount)
+            .is_some_and(|entry| entry.holds(disk.path(), None));
+        if !authorized || past() {
+            break;
+        }
+        let (ran, words) = plain_detach(tool, disk, end);
+        if !words.is_empty() || said.is_none() {
+            said = Some(words);
+        }
+        if ran == Ran::Ok {
+            ended = Plain::Detached;
+            break;
+        }
+        if ran != Ran::NotStarted {
+            ended = Plain::Refused;
+        }
+        pause();
+    }
+    (ended, said.filter(|words| !words.is_empty()))
 }
 
-/// Detach `disk`, plain under its deadline, each run only while `dir` is
-/// still the directory made. The forced detach follows only while `volume`
-/// (this attach's volume disk) is mounted at this preview's own mount point:
-/// a disk number reused by another image can at worst be cleanly detached
-/// when idle, never torn down while busy.
+/// The evidence a teardown needs after a detach.
+#[path = "home_gone.rs"]
+mod gone_evidence;
+use gone_evidence::{gone, listed_by};
+
+/// Detach `disk`: plain detaches inside the one plain budget
+/// ([`plain_tries`]), so the forced one keeps its own time. Before
+/// each, the directory must still be the one made and a fresh binding must
+/// still tie `disk` to our image path (the gap between that read and the
+/// detach is the stated limit). The forced detach follows only after at least
+/// one plain detach was tried and refused, and only with `volume`, while that
+/// volume disk is mounted at this preview's own mount point; without `volume`
+/// there is none. Also `hdiutil`'s last words over all the plain tries.
 fn detach_disk(
     tool: &Hdiutil,
     dir: &PreviewDir,
-    disk: &std::path::Path,
-    volume: &std::path::Path,
-) -> Detached {
-    if !dir.still_ours() {
-        return Detached::Failed;
+    disk: &ImageDisk,
+    volume: Option<&std::path::Path>,
+) -> (Detached, Option<String>) {
+    let image = dir.image_path();
+    // With no plain detach tried, the image is left for a later call.
+    let (ended, mut said) = plain_tries(tool, dir, disk, Instant::now() + tool.detach);
+    match ended {
+        Plain::Detached => return (Detached::Plain, said),
+        Plain::NotTried => return (Detached::Failed, said),
+        Plain::Refused => {}
     }
-    let plain = tool.run(
-        &["detach".as_ref(), "-quiet".as_ref(), disk.as_os_str()],
-        tool.detach,
-    );
-    if plain == Ran::Ok {
-        return Detached::Plain;
+    let Some(volume) = volume else {
+        return (Detached::Failed, said);
+    };
+    // Forced, as strict as the attach's check: that one entry is mounted at
+    // our mount point and holds both this disk and our volume, which the
+    // folder also still shows mounted there.
+    let here = dir.mount_path();
+    let still_here = dir.still_ours()
+        && dir.mounted_here(volume)
+        && bound(tool, &image)
+            .only_at(&here)
+            .is_some_and(|one| one.holds(disk.path(), Some(volume)));
+    if !still_here {
+        return (Detached::Failed, said);
     }
-    if !dir.still_ours() || !dir.mounted_here(volume) {
-        return Detached::Failed;
-    }
-    let forced = tool.run(
-        &[
-            "detach".as_ref(),
-            "-quiet".as_ref(),
-            "-force".as_ref(),
-            disk.as_os_str(),
-        ],
-        tool.forced,
-    );
+    let end = Instant::now() + tool.forced;
+    let force: [&std::ffi::OsStr; 3] = [
+        "detach".as_ref(),
+        "-force".as_ref(),
+        disk.path().as_os_str(),
+    ];
+    let (forced, words) = self::said(tool, &force, end);
     if forced == Ran::Ok {
-        Detached::Forced
+        return (Detached::Forced, said);
+    }
+    said = Some(words).filter(|words| !words.is_empty()).or(said);
+    // A refused forced detach can have unmounted the volume and left its
+    // disk busy for a few seconds (measured on macOS 26.7.3 under load). The
+    // plain tries then finish it, for as long as the forced detach's own time
+    // lasts; force is never used again. A read that authorized none ends
+    // nothing either: the next one may.
+    loop {
+        let (ended, words) = plain_tries(tool, dir, disk, end);
+        said = words.or(said);
+        let left = end.saturating_duration_since(Instant::now());
+        if ended == Plain::Detached {
+            return (Detached::Forced, said);
+        }
+        if left.is_zero() {
+            return (Detached::Failed, said);
+        }
+        std::thread::sleep(tool.pause.min(left));
+    }
+}
+
+/// Room kept free beside a new image, so one preview never fills the disk.
+const RESERVE_BYTES: u64 = 2 << 30;
+
+/// Refuse before anything is made when the volume holding the preview
+/// folder has less room for this user than the image plus `tool.reserve`.
+/// A best-effort check: nothing is reserved, so several previews started
+/// at once can still fill the disk between them; each then ends in a
+/// refusal or an image that fills early, never in damage.
+fn free_space(tool: &Hdiutil, dir: &PreviewDir) -> Result<(), Refusal> {
+    let stat = rustix::fs::statvfs(dir.path()).map_err(|e| {
+        Refusal::Step(format!(
+            "reading the free space for the preview home ({})",
+            std::io::Error::from(e)
+        ))
+    })?;
+    enough(stat.f_bavail.saturating_mul(stat.f_frsize), tool.reserve)
+}
+
+/// The free-space rule alone: `free` bytes must cover the image and
+/// `reserve`.
+fn enough(free: u64, reserve: u64) -> Result<(), Refusal> {
+    let needed = IMAGE_BYTES.saturating_add(reserve);
+    if free >= needed {
+        Ok(())
     } else {
-        Detached::Failed
+        Err(Refusal::Step(format!(
+            "not enough free space for the preview home: {needed} bytes needed, {free} free"
+        )))
     }
 }
 
 /// Tear `dir` down (one file, two empty directories) when there is evidence
-/// that no device holds its image; without evidence, or for what cannot go,
-/// everything stays in place, named at WARN with its path, until the sweep.
+/// that no device holds its image. Otherwise, or when a step cannot finish,
+/// nothing more is removed and the folder is logged at WARN; the next
+/// gateway run reports it again.
 fn finish(dir: &PreviewDir, evidence: Option<Unheld>) {
-    let Some(evidence) = evidence else {
-        tracing::warn!(left = ?Left::Image, dir = %dir.path().display(), "a preview image may still be attached; left in place for the sweep");
-        return;
-    };
-    if let Err(left) = dir.teardown(&evidence) {
-        tracing::warn!(?left, dir = %dir.path().display(), "a preview directory is left in place until the sweep");
+    let shown = dir.path().display();
+    match evidence.map(|proof| dir.teardown(&proof)) {
+        None => {
+            tracing::warn!(dir = %shown, "no proof the image is free; the preview folder stays");
+        }
+        Some(Err(left)) => {
+            tracing::warn!(?left, dir = %shown, "teardown stopped; the preview folder stays");
+        }
+        Some(Ok(())) => {}
     }
+}
+
+/// The real-`hdiutil` rows run one at a time, in every file that has them:
+/// parallel attaches and detaches contend in the disk-image system, and a
+/// busy plain detach would make a row's outcome depend on its neighbours.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn real_tool_rows() -> std::sync::MutexGuard<'static, ()> {
+    static REAL_TOOL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    REAL_TOOL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(tp1)]
 #[cfg(test)]
 #[path = "home_image_tests.rs"]
 mod tests;
+
+#[cfg(tp1)]
+#[cfg(test)]
+#[path = "home_binding_tests.rs"]
+mod binding_tests;

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -94,11 +95,14 @@ class Repo:
         lines = [f"{l.rsplit(chr(9), 1)[0]}\t{cell}" if l.startswith("1\t") else l for l in lines]
         self.files[GAP_TABLE] = "\n".join(lines) + "\n"
 
-    def run(self) -> tuple[int, str]:
+    def run(self, *args: str, declared: int | None = None) -> tuple[int, str]:
+        """The resolver on this tree, declaring as many obligations as the fixture samples unless told otherwise."""
         self.commit()
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = c6.main(["--root", str(self.root), "--tree", "HEAD"])
+        if declared is None:
+            declared = self.files[c6.RANKING].count("\tSAMPLE\t")
+        with contextlib.redirect_stdout(out), unittest.mock.patch.object(c6, "OBLIGATIONS", declared):
+            code = c6.main(["--root", str(self.root), "--tree", "HEAD", *args])
         return code, out.getvalue()
 
     def close(self) -> None:

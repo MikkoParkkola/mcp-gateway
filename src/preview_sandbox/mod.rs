@@ -8,26 +8,30 @@
 //! and, where one exists, the one-time step that fixes it. There is no
 //! unsandboxed fallback and no setting that turns the sandbox off.
 
-#[cfg(unix)]
+// The control socket is the Linux sandbox's; its rows run on every unix.
+#[cfg(any(target_os = "linux", all(test, unix)))]
 mod control;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod control_client;
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
 mod control_msg;
 mod fetch;
 // Its users' conditions together: the Linux helper, and the macOS module,
 // which every unix test build compiles too.
 #[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
 mod helper_args;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod launch;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
+mod own_paths;
 // Compiled in every unix test build too, so its pure rows (test part 1)
 // run on Linux CI as well as on macOS.
 #[cfg(any(target_os = "macos", all(test, unix)))]
 mod macos;
-#[cfg(unix)]
+pub(crate) mod preview;
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
 mod proxy;
 #[cfg(target_os = "linux")]
 use linux as os;
@@ -35,20 +39,22 @@ use linux as os;
 /// no release item).
 #[cfg(all(test, target_os = "linux", feature = "webui"))]
 pub(crate) use linux::route_seam_tests as cold_npx;
+#[cfg(target_os = "macos")]
+use macos as os;
+/// Those rows' real macOS start, by the same name.
+#[cfg(all(test, target_os = "macos", feature = "webui"))]
+pub(crate) use macos::fetch::rows::route_seam as cold_npx;
+/// The web UI route rows' macOS preview whose watchdog reports `Survived`
+/// (test builds with the web UI only; no release item).
+#[cfg(all(test, target_os = "macos", feature = "webui"))]
+pub(crate) use macos::launch::fixture as macos_launch;
 
 /// Every other OS: no sandbox in this release, so every command preview is
-/// refused. macOS has the helper subcommand already, dark: nothing starts it
-/// until the macOS flip.
-#[cfg(not(target_os = "linux"))]
+/// refused.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod os {
     use super::{Refusal, StartFailed, Started, Target};
 
-    #[cfg(target_os = "macos")]
-    pub(super) fn dispatch(args: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {
-        super::macos::dispatch(args)
-    }
-
-    #[cfg(not(target_os = "macos"))]
     pub(super) fn dispatch(_: &[std::ffi::OsString]) -> Option<std::process::ExitCode> {
         None
     }
@@ -66,21 +72,29 @@ mod os {
         }))
     }
 
-    pub(super) async fn probe(_: &std::path::Path) -> Result<(), Refusal> {
+    pub(super) async fn probe(
+        _: &std::path::Path,
+        _: &[std::path::PathBuf],
+    ) -> Result<(), Refusal> {
         Err(Refusal::Unsupported)
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod ca_bundle;
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 mod install;
+// Descriptor-relative reads; previews run on Linux and macOS only.
+#[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
+mod npm;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+pub use preview::Preview;
 use serde::Serialize;
-#[cfg(target_os = "linux")]
-use tokio::io::AsyncReadExt as _;
 
 /// The command to preview: a program and its arguments, as typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,15 +103,42 @@ pub struct Target {
     pub args: Vec<OsString>,
 }
 
-/// A sandboxed preview process. Its stdio is piped: the caller speaks MCP on
-/// stdin and stdout. Its stderr belongs to the previewed package as much as
-/// to the sandbox, so nothing on it is a refusal: the sandbox's own refusals
-/// arrive authenticated before `Started` exists. Dropping `child` ends the
-/// sandbox and everything in it.
+/// A sandboxed preview. Its stdio is piped: the caller speaks MCP on `stdin`
+/// and `stdout`. Its `stderr` belongs to the previewed package as much as to
+/// the sandbox, so nothing on it is a refusal: the sandbox's own refusals
+/// arrive authenticated before `Started` exists. `preview` is the sandbox
+/// itself: [`Preview::end`] tears it down, and dropping it does too.
 #[derive(Debug)]
 pub struct Started {
-    pub child: tokio::process::Child,
+    pub stdin: tokio::process::ChildStdin,
+    pub stdout: tokio::process::ChildStdout,
+    pub stderr: tokio::process::ChildStderr,
     pub isolation: Isolation,
+    pub preview: Preview,
+}
+
+impl Started {
+    /// A started preview from its process, whose stdin, stdout and stderr
+    /// were piped; the process back, boxed, when one of them is missing.
+    #[cfg(any(target_os = "linux", all(test, unix)))]
+    pub(crate) fn new(
+        mut child: tokio::process::Child,
+        isolation: Isolation,
+    ) -> Result<Self, Box<tokio::process::Child>> {
+        match (child.stdin.take(), child.stdout.take(), child.stderr.take()) {
+            (Some(stdin), Some(stdout), Some(stderr)) => Ok(Self {
+                stdin,
+                stdout,
+                stderr,
+                isolation,
+                preview: Preview::new(child),
+            }),
+            (stdin, stdout, stderr) => {
+                (child.stdin, child.stdout, child.stderr) = (stdin, stdout, stderr);
+                Err(Box::new(child))
+            }
+        }
+    }
 }
 
 /// What the sandbox enforced, built from the same table that drove the binds,
@@ -108,6 +149,14 @@ pub struct Isolation {
     /// Read-only paths. Anything under `hidden` is empty inside even where
     /// it lies below one of these.
     pub readable: Vec<String>,
+    /// Folders whose entries' names can be listed, which opens nothing in
+    /// them (macOS: the root). Empty on Linux, and then left out of the answer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) listed_only: Vec<String>,
+    /// Folders of which only the metadata can be read, no listing and no
+    /// contents (macOS). Empty on Linux, and then left out of the answer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) stat_only: Vec<String>,
     /// Paths covered by an empty read-only mount: system secrets and the
     /// gateway's own state, config and data.
     pub hidden: Vec<String>,
@@ -141,6 +190,8 @@ impl Isolation {
                 .chain(&plan.bound_back)
                 .cloned()
                 .collect(),
+            listed_only: Vec::new(),
+            stat_only: Vec::new(),
             hidden: plan.masked.iter().chain(&plan.hidden).cloned().collect(),
             // The fresh home and /tmp, the two writable devices and the PID
             // namespace's own /proc: the mounts the helper leaves writable.
@@ -212,7 +263,9 @@ pub fn dispatch_helper(args: &[OsString]) -> Option<ExitCode> {
     os::dispatch(args)
 }
 
-/// The refusal every uvx command answers until the uv fetch is enabled.
+/// The refusal every uvx command answers until the uv fetch is enabled. To
+/// enable it on macOS, also run the ignored rows in
+/// `macos/fetch_tests/uvx_rows.rs` and take their `#[ignore]` away.
 pub(crate) const UV_NOT_ENABLED: &str = "uvx previews are not enabled in this build";
 
 /// Whether the route may offer `target` a preview at all, before any token
@@ -229,44 +282,30 @@ pub(crate) fn check(target: &Target) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// The sandbox helper's refusal status, on every system.
+pub(crate) const REFUSED: u8 = 97;
+
+/// The prefix of the helper's refusal line on stderr, when one is written;
+/// the step follows, then the newline.
+pub(crate) const REFUSED_AT: &str = "preview-sandbox: refused at ";
+
 /// How long a refused start waits for its killed `unshare` to be reaped
 /// before it hands the process back unreaped.
-#[cfg(unix)]
-#[cfg_attr(
-    not(target_os = "linux"),
-    expect(dead_code, reason = "the macOS flip uses it")
-)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) const TEARDOWN_CAP: Duration = Duration::from_secs(5);
+
+/// How long a macOS preview's end may take, each of its steps at its own
+/// limit; a row adds them up, on every Unix.
+#[cfg(any(all(test, unix), all(target_os = "macos", feature = "webui")))]
+pub(crate) const MACOS_END_CAP: Duration = Duration::from_secs(53);
 
 /// A start refused once `unshare` existed: the refusal, and the killed
 /// process when it was not reaped within `TEARDOWN_CAP` (Linux).
 #[derive(Debug)]
 pub(crate) struct StartFailed {
-    // Read by the Linux start and probe, and by the helper-taking start that
-    // only tests and fixtures build; off Linux nothing else reads it.
-    #[cfg_attr(
-        not(any(
-            target_os = "linux",
-            test,
-            feature = "sandbox-fixtures",
-            feature = "webui"
-        )),
-        expect(
-            dead_code,
-            reason = "only the Linux sandbox, the fixtures and the preview route read it"
-        )
-    )]
     pub(crate) refusal: Refusal,
-    // Read by the Linux probe and the preview route, which reap it; off Linux
-    // without the web UI nothing reads it.
-    #[cfg_attr(
-        not(any(target_os = "linux", feature = "webui")),
-        expect(
-            dead_code,
-            reason = "only the Linux sandbox and the preview route read it"
-        )
-    )]
-    pub(crate) unreaped: Option<tokio::process::Child>,
+    // Read by the Linux probe and the preview route, which reap it.
+    pub(crate) unreaped: Option<Preview>,
 }
 
 /// The gateway's own binary, which the sandbox runs as its helper: the one
@@ -286,10 +325,6 @@ fn gateway() -> Result<PathBuf, Refusal> {
 /// `unshare` existed carries the killed process when it was not reaped.
 // The web UI's preview route calls it; its one other caller is the Linux
 // tp4 uv row.
-#[cfg_attr(
-    not(any(feature = "webui", all(test, target_os = "linux"))),
-    expect(dead_code, reason = "only the web UI's preview route calls it")
-)]
 pub(crate) async fn start_preview(
     target: &Target,
     protected: &[PathBuf],
@@ -380,7 +415,7 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(10);
 #[cfg(any(test, feature = "sandbox-fixtures"))]
 #[doc(hidden)]
 pub async fn probe_with_helper(gateway: &std::path::Path) -> Result<(), Refusal> {
-    os::probe(gateway).await
+    os::probe(gateway, &[]).await
 }
 
 /// What the probe's sandbox printed, from its untouched stderr: at most
@@ -388,13 +423,83 @@ pub async fn probe_with_helper(gateway: &std::path::Path) -> Result<(), Refusal>
 #[cfg(target_os = "linux")]
 async fn probe_stderr(stderr: Option<tokio::process::ChildStderr>) -> String {
     let mut text = String::new();
-    if let Some(stderr) = stderr {
-        let mut capped = stderr.take(64 * 1024);
-        let read = capped.read_to_string(&mut text);
-        let _ = tokio::time::timeout(Duration::from_secs(1), read).await;
-    }
+    let read = read_capped_into(stderr, &mut text);
+    let _ = tokio::time::timeout(Duration::from_secs(1), read).await;
     text
 }
+
+/// Up to 64 KiB of `reader` into `text`; what was read stays there if the
+/// caller gives up first. The one cap every probe reads its sandbox with.
+/// True when the reader held more than the cap, so a caller that judges the
+/// text can refuse a capture that was cut instead of judging part of it.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+async fn read_capped_into<R: tokio::io::AsyncRead + Unpin>(
+    reader: Option<R>,
+    text: &mut String,
+) -> bool {
+    use tokio::io::AsyncReadExt as _;
+    const CAP: u64 = 64 * 1024;
+    let Some(reader) = reader else {
+        return false;
+    };
+    // One byte past the cap tells a full capture from one that was cut: the
+    // read used the whole limit only if the reader held more than the cap.
+    let mut capped = reader.take(CAP + 1);
+    let _ = capped.read_to_string(text).await;
+    capped.limit() == 0
+}
+
+/// The macOS probe with the gateway binary, the launcher seam, the canary's
+/// place and the route's extra protected paths named, for the macOS
+/// integration rows. Test builds only.
+///
+/// # Errors
+///
+/// The [`Refusal`] the probe answers.
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[doc(hidden)]
+pub async fn probe_macos_with_helper(
+    gateway: &std::path::Path,
+    launcher: Launcher,
+    place: CanaryPlace,
+    extra: &[PathBuf],
+) -> Result<(), Refusal> {
+    macos::probe_run::probe_with(gateway, launcher, place, extra).await
+}
+
+/// The macOS launch with the gateway binary named, for the macOS
+/// integration rows: the command check, then the launch. Test builds only.
+///
+/// # Errors
+///
+/// The [`Refusal`] the launch answers.
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[doc(hidden)]
+pub async fn start_macos_with_helper(
+    gateway: &std::path::Path,
+    target: &Target,
+    extra: &[PathBuf],
+    deadline: tokio::time::Instant,
+    ca_bundle: Option<OsString>,
+) -> Result<Started, Refusal> {
+    check(target)?;
+    let order = macos::fetch::Order::new(deadline, ca_bundle);
+    macos::launch::start(gateway.to_owned(), target.clone(), extra.to_vec(), order)
+        .await
+        .map_err(|failed| failed.refusal)
+}
+
+/// The macOS probe's seams: where its canary lies, and whether it finds the
+/// launcher.
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[doc(hidden)]
+pub use macos::probe_run::{CanaryPlace, Launcher};
+
+/// The shell step that starts the macOS helper with descriptors 0 to 2
+/// alone, for the macOS rows, which start the helper the same way.
+#[cfg(all(target_os = "macos", any(test, feature = "sandbox-fixtures")))]
+#[doc(hidden)]
+pub use macos::probe_run::HELPER_START;
 
 /// The probe that got no answer by its deadline.
 fn probe_unanswered() -> Refusal {
@@ -472,25 +577,26 @@ impl Availability {
 static AVAILABILITY: Availability = Availability::new();
 
 /// The host's answer: see [`Availability`]. The web UI's preview route asks
-/// it before each describe; its rows ask [`ask`] on their own instances.
-#[cfg_attr(
-    not(feature = "webui"),
-    expect(dead_code, reason = "only the web UI's preview route calls it")
-)]
-pub(crate) async fn availability() -> Result<(), Refusal> {
-    ask(&AVAILABILITY, gateway).await
+/// it before each describe, naming the config paths a start would protect;
+/// its rows ask [`ask`] on their own instances.
+pub(crate) async fn availability(protected: Vec<PathBuf>) -> Result<(), Refusal> {
+    ask(&AVAILABILITY, gateway, protected).await
 }
 
 /// `on`'s answer, probing (the real setup once, with `/bin/true` as the
 /// target) with the gateway binary `gateway` names. Any failure is the
-/// refusal every command preview answers.
+/// refusal every command preview answers. On a Mac the paths are looked at
+/// first, each time: a kept success says nothing about them.
 async fn ask(
     on: &'static Availability,
     gateway: impl FnOnce() -> Result<PathBuf, Refusal> + Send + 'static,
+    protected: Vec<PathBuf>,
 ) -> Result<(), Refusal> {
+    #[cfg(target_os = "macos")]
+    macos::home_has_place(&protected)?;
     on.check_with(|answer| async move {
         let probed = match gateway() {
-            Ok(gateway) => os::probe(&gateway).await,
+            Ok(gateway) => os::probe(&gateway, &protected).await,
             Err(refusal) => Err(refusal),
         };
         let _ = answer.send(probed);
@@ -503,7 +609,20 @@ mod availability_rows;
 #[cfg(tp1)]
 #[cfg(test)]
 mod check_tests;
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 mod fetch_output;
+// The fake `PyPI` and npm registry of both systems' fetch rows.
+#[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(dead_code, reason = "the Linux rows use more of it")
+)]
+#[path = "fetch_pypi_tests.rs"]
+mod fetch_pypi;
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[path = "fetch_registry_tests.rs"]
+mod fetch_registry;
 #[cfg(tp1)]
 #[cfg(test)]
 mod seam_tests;
@@ -557,12 +676,12 @@ fn every_refusal_reads_its_pinned_text() {
     }
 }
 
-/// Off Linux every preview is refused as unsupported, fetching or not (the
-/// non-Linux `os` stub).
+/// Where there is no sandbox every preview is refused as unsupported,
+/// fetching or not (the `os` stub).
 #[cfg(tp1)]
-#[cfg(all(test, not(target_os = "linux")))]
+#[cfg(all(test, not(any(target_os = "linux", target_os = "macos"))))]
 #[tokio::test]
-async fn a_preview_is_unsupported_off_linux() {
+async fn a_preview_is_unsupported_without_a_sandbox() {
     let target = Target {
         program: PathBuf::from("/bin/true"),
         args: Vec::new(),

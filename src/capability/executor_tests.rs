@@ -18,10 +18,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+#[path = "executor_tests/address.rs"]
+mod address;
 #[path = "executor_tests/body_content_type.rs"]
 mod body_content_type;
 #[path = "executor_tests/cache_partitioning.rs"]
 mod cache_partitioning;
+#[path = "executor_tests/form_body.rs"]
+mod form_body;
 #[path = "executor_tests/null_body.rs"]
 mod null_body;
 #[path = "executor_tests/rate_limit_errors.rs"]

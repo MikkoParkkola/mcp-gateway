@@ -237,3 +237,25 @@ fn a_credential_starting_at_the_excerpt_cut_stays_for_the_firewall() {
     let text = e.to_string();
     assert!(text.contains(KEY), "{text}");
 }
+
+/// The same cut inside a value whose label is in quotes: the rest of the value
+/// goes, and the object's closing quote and brace stay.
+#[test]
+fn a_quoted_name_value_split_by_the_excerpt_cut_leaves_no_fragment() {
+    let value: String = ('a'..='x').collect();
+    // The excerpt starts after the value's first ten letters.
+    let filler = "0".repeat(2048 - (value.len() - 10) - 2);
+    let stderr = format!(r#"{}{{"api_key":"{value}"}}{filler}"#, "0".repeat(100));
+    let Err(e) = interpret(
+        &invocation(),
+        CliOutput::Json,
+        &outcome(false, "", &stderr),
+        &[],
+        &json!({}),
+    ) else {
+        panic!("a failed child is an error");
+    };
+    let text = e.to_string();
+    assert!(!text.contains(&value[10..]), "{text}");
+    assert!(text.contains(r#""}0"#), "{text}");
+}

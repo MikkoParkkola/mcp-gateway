@@ -777,3 +777,6 @@ async fn every_redaction_point_strips_every_seal_site() {
 
 #[path = "provenance_firewall_order_tests.rs"]
 mod order_tests;
+
+#[path = "provenance_firewall_rewrite_tests.rs"]
+mod rewrite_tests;

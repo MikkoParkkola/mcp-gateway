@@ -34,6 +34,8 @@ python3 scripts/ci/check_shared_lib.py	0	closed
 python3 scripts/ci/check_shared_lib.py --self-test	0	closed
 python3 scripts/ci/check_swap_jobs.py	0	closed
 python3 scripts/ci/check_swap_jobs.py --self-test	0	closed
+python3 scripts/ci/check_completion_shell_jobs.py	0	closed
+python3 scripts/ci/check_completion_shell_jobs.py --self-test	0	closed
 python3 scripts/ci/check_teardown_order.py	0	closed
 python3 scripts/ci/check_teardown_order.py --self-test	0	closed
 python3 scripts/ci/check_toolchain_pin.py	0	closed
@@ -48,6 +50,7 @@ python3 scripts/ci/test_affected_select_depth.py	0	closed
 python3 scripts/ci/coverage_shards.py --self-test	0	closed
 python3 scripts/ci/job_time_watch.py --self-test	0	closed
 python3 scripts/ci/mutants/run_mutants.py --self-test	37	closed
+python3 scripts/ci/mutants/test_gate_batch.py	30	closed
 python3 scripts/ci/shard_tests.py --self-test	0	closed
 python3 scripts/ci/test_lib_union.py	0	closed
 python3 scripts/ci/test_lib_parts.py	1	closed
@@ -85,6 +88,7 @@ python3 scripts/dev/check_cfg_reader_copies.py	1	closed
 python3 scripts/dev/check_cfg_reader_copies.py --base <BASE_TIP> --compare merge-base	1	closed
 python3 scripts/dev/check-registry-packages.py --offline	1	closed
 "$GATE_PY" scripts/dev/check-timing-asserts.py --base <BASE_TIP> --compare merge-base	23	closed
+python3 scripts/dev/check-tool-services.py --self-check	0	closed
 python3 scripts/dev/check_test_wallclock.py --self-test	0	closed
 python3 scripts/dev/check_test_wallclock.py	3	closed
 python3 scripts/dev/check_test_wallclock.py --base <MERGE_BASE>	3	closed
@@ -100,12 +104,14 @@ python3 scripts/dev/test_check_cfg_reader_copies.py	3	closed
 python3 scripts/dev/test_check_owasp_citations.py	38	closed
 python3 scripts/dev/test_check_registry_packages.py	0	closed
 python3 scripts/dev/test_check_registry_content.py	0	closed
+python3 scripts/dev/test_registry_currency.py	0	closed
 "$GATE_PY" scripts/dev/test_check_timing_asserts.py	10	closed
 python3 scripts/dev/test_cwe532_leak_lint.py	1	closed
 python3 scripts/dev/test_events8_run.py	8	closed
 python3 scripts/dev/test_mcp_events_failfast.py	1	closed
 python3 scripts/dev/test_mcp_events_oauth_shim.py	1	closed
 python3 scripts/dev/test_pipefail_quiet_grep.py	2	closed
+python3 scripts/dev/test_prepush_quick_checks.py	5	closed
 python3 scripts/perf/test_per_call_gate.py	1	closed
 python3 scripts/release/changelog_fragments.py assemble --dry-run > /dev/null	1	closed
 python3 scripts/release/changelog_fragments.py check --base <BASE_TIP> --head <HEAD>	1	closed
@@ -117,7 +123,9 @@ python3 scripts/release/check_known_issues.py --check	1	closed
 python3 scripts/release/check_macos_exclusions.py	4	closed
 python3 scripts/release/check_nfr_demo_1_recordings.py	1	closed
 python3 scripts/release/check_security_fragments.py changelog.d	1	closed
+python3 scripts/release/check_version_sites.py	1	closed
 python3 scripts/release/count-release-criteria.py --check	0	closed
+python3 scripts/release/notes_refusals.py check	0	closed
 python3 scripts/release/test_advisory_lines.py	0	closed
 python3 scripts/release/test_build1_block.py	1	closed
 python3 scripts/release/test_build1_pass_check.py	0	closed
@@ -149,6 +157,7 @@ python3 scripts/release/test_entrypoint_full.py	4	closed
 python3 scripts/release/test_fix_surface_citations.py	0	closed
 python3 scripts/release/test_grep_no_test_hook.py	2	closed
 python3 scripts/release/test_inventory_ledger.py	11	closed
+python3 scripts/release/test_notes_refusals.py	0	closed
 python3 scripts/release/test_prune_coverage_grades.py	1	closed
 python3 scripts/release/test_publish_pinned_chart.py	11	closed
 python3 scripts/release/test_refuse_published_release.py	2	closed

@@ -172,7 +172,7 @@ pub(crate) async fn current_caller(
         // A recognised credential that names no one is dead, never the
         // anonymous client (MIK-8286).
         KsCredential::Refused => return None,
-        KsCredential::NotOurs => {}
+        KsCredential::Stale | KsCredential::NotOurs => {}
     }
     // A configured key past its date is dead here too, even when it is also a
     // valid agent token: the middleware refuses it on a public path, so the
@@ -249,7 +249,19 @@ pub(crate) async fn delivery(
 ///
 /// The `via` label exists only so each caller keeps its own log line; it is a
 /// fixed string, never anything the caller sent.
-pub(super) async fn key_server_credential(
+async fn key_server_credential(
+    state: &AuthState,
+    generation: &crate::config_reload::Generation,
+    token: &str,
+) -> KsCredential {
+    match temporary_credential(state, generation, token).await {
+        KsCredential::NotOurs => company_credential(state, generation, token).await,
+        found => found,
+    }
+}
+
+/// The temporary-token half of [`key_server_credential`]: one map read.
+pub(super) async fn temporary_credential(
     state: &AuthState,
     generation: &crate::config_reload::Generation,
     token: &str,
@@ -258,40 +270,68 @@ pub(super) async fn key_server_credential(
     let Some(ks) = state.key_server.as_ref() else {
         return KsCredential::NotOurs;
     };
-    let (mut client, identity, exp, jti, issued_at, via, issuance_row) = match ks
-        .lookup(token)
-        .await
-    {
+    match ks.lookup(token).await {
         KeyServerLookup::Valid((client, temporary)) => {
-            let (exp, jti) = (Some(temporary.exp), Some(temporary.jti.clone()));
+            let facts = CredentialFacts {
+                issuance_row: temporary.issuance_row.clone(),
+                expires_at: deadline(Some(temporary.exp)),
+                jti: Some(temporary.jti.clone()),
+                issued_at: None,
+                provider_sha256: provider_fingerprint(ks, temporary.identity.issuer()),
+            };
             let identity = temporary.identity.clone();
-            let row = temporary.issuance_row.clone();
-            (client, identity, exp, jti, None, "temporary token", row)
+            bind(generation, client, identity, facts, "temporary token")
         }
-        KeyServerLookup::Nameless => return KsCredential::Refused,
-        // Gated on config and a cheap JWT-shape check so JWKS verification
-        // never runs on an opaque or static token.
-        KeyServerLookup::Absent if ks.config.delegated_bearer && super::looks_like_jwt(token) => {
-            match ks.verify_bearer(token).await {
-                KeyServerLookup::Valid((client, identity)) => {
-                    let exp = bearer_deadline(token, ks.config.max_oidc_token_age_secs);
-                    let iat = jwt_claim(token, "iat");
-                    (
-                        client,
-                        identity,
-                        exp,
-                        None,
-                        iat,
-                        "delegated OIDC bearer",
-                        None,
-                    )
-                }
-                KeyServerLookup::Nameless => return KsCredential::Refused,
-                KeyServerLookup::Absent => return KsCredential::NotOurs,
-            }
-        }
-        KeyServerLookup::Absent => return KsCredential::NotOurs,
+        KeyServerLookup::Nameless => KsCredential::Refused,
+        KeyServerLookup::Stale | KeyServerLookup::Absent => KsCredential::NotOurs,
+    }
+}
+
+/// The company-token half of [`key_server_credential`]: it may fetch the
+/// issuer's keys. Gated on config and a cheap JWT-shape check so that never
+/// happens for an opaque or static token.
+pub(super) async fn company_credential(
+    state: &AuthState,
+    generation: &crate::config_reload::Generation,
+    token: &str,
+) -> KsCredential {
+    use crate::key_server::KeyServerLookup;
+    let Some(ks) = state.key_server.as_ref() else {
+        return KsCredential::NotOurs;
     };
+    if !ks.config.delegated_bearer || !super::looks_like_jwt(token) {
+        return KsCredential::NotOurs;
+    }
+    match ks.verify_bearer(token).await {
+        KeyServerLookup::Valid((client, identity)) => {
+            let exp = bearer_deadline(token, ks.config.max_oidc_token_age_secs);
+            let facts = CredentialFacts {
+                issuance_row: None,
+                expires_at: deadline(exp),
+                jti: None,
+                issued_at: jwt_claim(token, "iat"),
+                provider_sha256: provider_fingerprint(ks, identity.issuer()),
+            };
+            bind(generation, client, identity, facts, "delegated OIDC bearer")
+        }
+        KeyServerLookup::Nameless => KsCredential::Refused,
+        KeyServerLookup::Stale => KsCredential::Stale,
+        KeyServerLookup::Absent => KsCredential::NotOurs,
+    }
+}
+
+fn deadline(exp: Option<u64>) -> Option<chrono::DateTime<chrono::Utc>> {
+    exp.and_then(|s| i64::try_from(s).ok())
+        .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
+}
+
+fn bind(
+    generation: &crate::config_reload::Generation,
+    mut client: AuthenticatedClient,
+    identity: crate::key_server::oidc::VerifiedIdentity,
+    facts: CredentialFacts,
+    via: &'static str,
+) -> KsCredential {
     // Admin comes from the role mapping of `generation`: the one pinned on the
     // request, or for a held credential the one current at this delivery. No
     // mint site stores it, so a reload that removes the rule revokes it from
@@ -301,21 +341,9 @@ pub(super) async fn key_server_credential(
         .control_plane
         .role_mapping
         .grants_admin(&identity);
-    let expires_at = exp
-        .and_then(|s| i64::try_from(s).ok())
-        .and_then(|s| chrono::DateTime::from_timestamp(s, 0));
     KsCredential::Credential(Box::new((
         client,
-        KeyServerSubject {
-            facts: CredentialFacts {
-                issuance_row,
-                expires_at,
-                jti,
-                issued_at,
-                provider_sha256: provider_fingerprint(ks, identity.issuer()),
-            },
-            identity,
-        },
+        KeyServerSubject { identity, facts },
         via,
     )))
 }
@@ -327,6 +355,8 @@ pub(super) enum KsCredential {
     /// A credential the gateway recognises whose identity names no one:
     /// refused on every path, public ones included.
     Refused,
+    /// Signed by a trusted issuer and too old: refused, but not a guess.
+    Stale,
     /// Not a key-server credential; the caller's other paths decide.
     NotOurs,
 }
@@ -368,6 +398,7 @@ pub(crate) fn provider_fingerprint(
     ks: &crate::key_server::KeyServer,
     issuer: &str,
 ) -> Option<String> {
+    let issuer = crate::key_server::email_trust::provider_issuer(issuer);
     let provider = ks.config.oidc.iter().find(|p| p.issuer == issuer)?;
     let bytes = serde_json::to_vec(provider).ok()?;
     Some(crate::hashing::sha256_hex(&bytes))

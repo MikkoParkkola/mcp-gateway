@@ -4,6 +4,9 @@
 //! agree with the code about the seven retired settings. The inventory and
 //! fragment checkers enforce structure only, so the meaning is pinned here.
 
+#[path = "common/upgrading_entry.rs"]
+mod upgrading_entry;
+
 use std::path::Path;
 
 const RETIRED: [&str; 8] = [
@@ -58,58 +61,45 @@ fn the_surface_inventory_retires_the_seven_settings() {
 /// and one fragment names all seven and the window's new switch.
 #[test]
 fn the_upgrade_notes_stop_advertising_the_retired_settings() {
-    for (file, stale) in [
-        ("upgrading.d/8651.md", "stale_check_secs"),
-        // changelog.d is not shipped in the crate (PACKED.2), so its fragment
-        // is checked by hand, not here.
+    // changelog.d is not shipped in the crate (PACKED.2), so its fragment is
+    // checked by hand, not here.
+    for (title, stale) in [
         (
-            "upgrading.d/3920.md",
+            "Capability hot-reload heals a silent file watcher",
+            "stale_check_secs",
+        ),
+        (
+            "The protocol-revision window is per transport, and `record` seals it on shutdown",
             "New setting `server.protocol_revision_window`",
         ),
-        (
-            "docs/UPGRADING-4.0.md",
-            "`capabilities.stale_check_secs` (default 60, `0` turns it off)",
-        ),
     ] {
-        // A fragment is folded into the guide and deleted at release; the
-        // guide row above covers it from then on.
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
-        if file.starts_with("upgrading.d/") && !path.exists() {
-            continue;
-        }
         assert!(
-            !read(file).contains(stale),
-            "{file} still advertises: {stale}"
+            !upgrading_entry::entry(title).contains(stale),
+            "{title:?} still advertises: {stale}"
         );
     }
-    // The fragment until release assembly folds it into the guide and deletes
-    // it, then the guide.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let fragment: String = [
-        "docs/UPGRADING-4.0.md",
-        "upgrading.d/8783.md",
-        "upgrading.d/8784.md",
-    ]
-    .iter()
-    .filter_map(|rel| std::fs::read_to_string(root.join(rel)).ok())
-    .collect();
-    for key in RETIRED {
-        assert!(
-            fragment.contains(key),
-            "the UPGRADING entry must name {key}"
-        );
-    }
+    let stale = "`capabilities.stale_check_secs` (default 60, `0` turns it off)";
     assert!(
-        fragment.contains("--protocol-revision-window"),
-        "the fragment names the flag"
+        !upgrading_entry::everything().contains(stale),
+        "still advertises: {stale}"
     );
     // `upgrade`'s report names this heading; a retitle must update both.
+    let seven = upgrading_entry::entry("Seven settings are now the gateway's own choice");
+    let rate = upgrading_entry::entry("Rate limiting applies only where a limit is set");
+    for key in RETIRED {
+        let entry = if key == "failsafe.rate_limit.enabled" {
+            &rate
+        } else {
+            &seven
+        };
+        assert!(entry.contains(key), "its UPGRADING entry must name {key}");
+    }
     assert!(
-        fragment.contains("Seven settings are now the gateway's own choice"),
-        "the UPGRADING entry keeps the heading the upgrade report names"
+        seven.contains("--protocol-revision-window"),
+        "the entry names the flag"
     );
     assert!(
-        fragment.contains("client_circuit_breaker: {}"),
-        "the fragment gives the keep-on edit"
+        seven.contains("client_circuit_breaker: {}"),
+        "the entry gives the keep-on edit"
     );
 }

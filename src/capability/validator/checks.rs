@@ -130,19 +130,26 @@ const fn json_kind(value: &serde_json::Value) -> &'static str {
 
 // ── CAP-004 ───────────────────────────────────────────────────────────────────
 
-/// CAP-004: schema.output, if present, must be a valid JSON Schema object.
+/// The types JSON Schema has.
+const JSON_TYPES: [&str; 7] = [
+    "array", "boolean", "integer", "null", "number", "object", "string",
+];
+
+/// CAP-004: schema.output, if present, must be a valid JSON Schema. Its root
+/// may be any type: one that is not an object reaches the client under `items`
+/// (`schema_validator::output_root`).
 pub(super) fn check_schema_output(output: &serde_json::Value, issues: &mut Vec<Issue>) {
     if output.is_null() {
         return;
     }
 
     if let Some(t) = output.get("type").and_then(|v| v.as_str())
-        && t != "object"
+        && !JSON_TYPES.contains(&t)
     {
         issues.push(
             Issue::warning(
                 "CAP-004",
-                format!("schema.output.type should be 'object', got '{t}'"),
+                format!("schema.output.type '{t}' is not a JSON Schema type"),
             )
             .with_field("schema.output.type"),
         );
@@ -277,10 +284,9 @@ fn check_rest_config(
     {
         issues.push(Issue::error(
             "CAP-008",
-            format!(
-                "{context}: base_url '{}' is not a valid URL",
-                config.base_url
-            ),
+            // Never the value: it may hold a key, and text that does not parse
+            // cannot be redacted.
+            format!("{context}: base_url is not a valid URL"),
         ));
     }
 
@@ -290,10 +296,7 @@ fn check_rest_config(
     {
         issues.push(Issue::error(
             "CAP-008",
-            format!(
-                "{context}: endpoint '{}' is not a valid URL",
-                config.endpoint
-            ),
+            format!("{context}: endpoint is not a valid URL"),
         ));
     }
 

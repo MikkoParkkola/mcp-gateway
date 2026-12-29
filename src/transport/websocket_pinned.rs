@@ -12,11 +12,10 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::net::TcpStream;
-use tokio_tungstenite::tungstenite::handshake::client::{Request, Response};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, client_async_tls, connect_async};
+use tokio_tungstenite::tungstenite::handshake::client::Request;
 
 use crate::security::ssrf::{DestinationPolicy, HostResolver, SSRF_BLOCKED};
+use crate::strict_first::{Upgraded, WebSocketTarget, dial};
 use crate::{Error, Result};
 
 impl super::WebSocketTransport {
@@ -90,17 +89,26 @@ impl super::WebSocketTransport {
     }
 }
 
-/// An upgraded connection, as `connect_async` returns it.
-pub(super) type Upgraded = (WebSocketStream<MaybeTlsStream<TcpStream>>, Response);
+fn target(request: &Request) -> Result<WebSocketTarget> {
+    WebSocketTarget::of(request)
+        .ok_or_else(|| Error::Transport("WebSocket URL has no host".to_string()))
+}
 
-/// Open the upgrade for `request` under `destination`.
+/// Open the upgrade for `request` under `destination`. Either way asks for a
+/// socket that sends small packets at once, not after an acknowledgement.
 pub(super) async fn connect(
     request: Request,
     destination: DestinationPolicy,
     resolver: &impl HostResolver,
 ) -> Result<Upgraded> {
     match destination {
-        DestinationPolicy::Configured => connect_async(request).await.map_err(|e| failed(&e)),
+        DestinationPolicy::Configured => {
+            let target = target(&request)?;
+            let address = (target.host.as_str(), target.port);
+            let tcp = dial(address).await.map_err(|e| failed(&e.into()))?;
+            let upgrading = target.upgrade(tcp, address, request);
+            upgrading.await.map_err(|e| failed(&e))
+        }
         DestinationPolicy::Public | DestinationPolicy::Private => {
             connect_pinned(request, destination, resolver).await
         }
@@ -114,20 +122,8 @@ pub(super) async fn connect_pinned(
     check: DestinationPolicy,
     resolver: &impl HostResolver,
 ) -> Result<Upgraded> {
-    let uri = request.uri();
-    let host = uri
-        .host()
-        .ok_or_else(|| Error::Transport("WebSocket URL has no host".to_string()))?
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .to_owned();
-    let port = uri
-        .port_u16()
-        .unwrap_or(if uri.scheme_str() == Some("wss") {
-            443
-        } else {
-            80
-        });
+    let target = target(&request)?;
+    let (host, port) = (target.host.clone(), target.port);
     let addresses = match host.parse::<IpAddr>() {
         Ok(literal) => vec![literal],
         Err(_) => resolver
@@ -144,12 +140,12 @@ pub(super) async fn connect_pinned(
     }
     let mut last_error = None;
     for address in addresses {
-        match TcpStream::connect((address, port)).await {
-            // The original request: SNI and `Host` stay the configured name.
-            Ok(stream) => {
-                return client_async_tls(request, stream)
-                    .await
-                    .map_err(|e| failed(&e));
+        let address = (address, port);
+        match dial(address).await {
+            // A second TLS attempt goes to this checked address too.
+            Ok(tcp) => {
+                let upgrading = target.upgrade(tcp, address, request);
+                return upgrading.await.map_err(|e| failed(&e));
             }
             Err(error) => last_error = Some(error),
         }

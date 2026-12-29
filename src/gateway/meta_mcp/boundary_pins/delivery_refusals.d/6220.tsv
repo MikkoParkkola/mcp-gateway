@@ -1,0 +1,3 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/config_reload/ui_diff.rs	ui_diff	refuse_ssrf_off	1	no-record	admin UI settings preview: the hardened posture holds SSRF protection on, so nothing is shown to save
+src/config_reload/ui_save.rs	ui_save	refuse_ssrf_off	1	no-record	admin UI settings save: refused for the same reason before the file is written

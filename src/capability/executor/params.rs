@@ -4,12 +4,15 @@
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::Response;
+use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::Value;
 
 use crate::{Error, Result};
 
+use super::client::redact_url;
 use super::xml::xml_to_json;
 use super::{super::RestConfig, CapabilityExecutor};
+use super::{form, json_text};
 
 fn graphql_error_message(body: &Value) -> Option<String> {
     let errors = body.get("errors").and_then(Value::as_array)?;
@@ -80,6 +83,8 @@ impl CapabilityExecutor {
     /// is present the template is substituted and the resulting string is sent
     /// verbatim (no JSON encoding).  This is required for databases such as
     /// `SurrealDB` whose `/sql` endpoint only accepts raw SQL as `text/plain`.
+    ///
+    /// `"application/x-www-form-urlencoded"` sends a form (see [`form`]).
     pub(super) fn attach_request_body(
         &self,
         mut request: reqwest::RequestBuilder,
@@ -88,6 +93,22 @@ impl CapabilityExecutor {
         body_nulls: &[String],
     ) -> Result<reqwest::RequestBuilder> {
         let use_plain_text = config.body_content_type.eq_ignore_ascii_case("text/plain");
+
+        if config.body_content_type.eq_ignore_ascii_case(form::FORM) {
+            let body = match &config.body {
+                Some(template) => {
+                    let filled = self.substitute_value(template, params, KeptNulls::None)?;
+                    form::encode(&filled, template)?
+                }
+                None => form::encode(params, &Value::Null)?,
+            };
+            // `headers` replaces: a tool file may name the type there too.
+            let content_type = HeaderMap::from_iter([(
+                reqwest::header::CONTENT_TYPE,
+                HeaderValue::from_static(form::FORM),
+            )]);
+            return Ok(request.headers(content_type).body(body));
+        }
 
         if let Some(ref body_template) = config.body {
             if use_plain_text {
@@ -133,6 +154,11 @@ impl CapabilityExecutor {
             return Err(status_error(response, "API").await);
         }
 
+        // The address may hold the capability's key, and this text goes back to
+        // the caller: the reason stays, the address does not.
+        let unusable =
+            |what: &str, e| Error::Protocol(format!("Failed to {what}: {}", redact_url(e)));
+
         let response_format = config.response_format.to_ascii_lowercase();
         if response_format == "text" {
             // Plain-text responses (e.g. Wolfram|Alpha LLM API) aren't JSON.
@@ -140,7 +166,7 @@ impl CapabilityExecutor {
             let text = response
                 .text()
                 .await
-                .map_err(|e| Error::Protocol(format!("Failed to read text response: {e}")))?;
+                .map_err(|e| unusable("read text response", e))?;
             return Ok(serde_json::json!({ "answer": text, "confidence": "high" }));
         }
         if response_format == "binary" {
@@ -153,7 +179,7 @@ impl CapabilityExecutor {
             let bytes = response
                 .bytes()
                 .await
-                .map_err(|e| Error::Protocol(format!("Failed to read binary response: {e}")))?;
+                .map_err(|e| unusable("read binary response", e))?;
             return Ok(serde_json::json!({
                 "data": STANDARD.encode(&bytes),
                 "mime_type": mime_type,
@@ -167,13 +193,21 @@ impl CapabilityExecutor {
             let text = response
                 .text()
                 .await
-                .map_err(|e| Error::Protocol(format!("Failed to read XML response: {e}")))?;
+                .map_err(|e| unusable("read XML response", e))?;
+            if text.trim().is_empty() {
+                return Ok(no_content());
+            }
             xml_to_json(&text)
                 .map_err(|e| Error::Protocol(format!("Failed to parse XML response: {e}")))?
         } else {
-            response
-                .json()
+            let bytes = response
+                .bytes()
                 .await
+                .map_err(|e| unusable("parse response", e))?;
+            if bytes.trim_ascii().is_empty() {
+                return Ok(no_content());
+            }
+            serde_json::from_slice(&bytes)
                 .map_err(|e| Error::Protocol(format!("Failed to parse response: {e}")))?
         };
 
@@ -238,6 +272,7 @@ impl CapabilityExecutor {
         // a secret holding `{q}` or a caller value holding `{other}` arrives
         // as written (MIK-7888).
         let unfilled = std::cell::Cell::new(false);
+        let in_json = json_text::is_json(template);
         let caller = |key: &str| {
             let found = params
                 .as_object()
@@ -252,7 +287,11 @@ impl CapabilityExecutor {
             if found.is_none() && is_parameter_name(key) {
                 unfilled.set(true);
             }
-            found
+            if in_json {
+                found.map(|text| json_text::escaped(&text))
+            } else {
+                found
+            }
         };
         let value = self.secret_resolver.resolve_with(template, &caller)?;
         Ok((value, unfilled.get()))
@@ -264,7 +303,8 @@ impl CapabilityExecutor {
     /// starts with a `{placeholder}` the template named and nothing filled, to
     /// avoid sending empty parameters to APIs. A value is never filtered for
     /// what it looks like: a caller's JSON text or `{env.NAME}`, or a secret
-    /// that begins with a brace, is sent as written (MIK-7857).
+    /// that begins with a brace, is sent as written (MIK-7857). A field that is
+    /// only a list's placeholder is repeated (see [`query_texts`]).
     pub(super) fn substitute_params(
         &self,
         template: &std::collections::HashMap<String, String>,
@@ -273,6 +313,16 @@ impl CapabilityExecutor {
         let mut result = Vec::new();
 
         for (key, value_template) in template {
+            let trimmed = value_template.trim();
+            if is_pure_placeholder(trimmed)
+                && let Some(list @ Value::Array(_)) = params.get(&trimmed[1..trimmed.len() - 1])
+            {
+                let items = query_texts(list)
+                    .into_iter()
+                    .filter(|item| !item.is_empty());
+                result.extend(items.map(|item| (key.clone(), item)));
+                continue;
+            }
             let (value, unfilled) = self.substitute_string_tracked(value_template, params)?;
             if !value.is_empty() && value != "null" && !(unfilled && value.starts_with('{')) {
                 result.push((key.clone(), value));
@@ -297,16 +347,8 @@ impl CapabilityExecutor {
         if let Value::Object(map) = params {
             for (input_name, api_name) in param_map {
                 if let Some(value) = map.get(input_name) {
-                    let value_str = match value {
-                        Value::String(s) => s.clone(),
-                        Value::Number(n) => n.to_string(),
-                        Value::Bool(b) => b.to_string(),
-                        Value::Null => continue, // Skip null values
-                        _ => serde_json::to_string(value).unwrap_or_default(),
-                    };
-                    if !value_str.is_empty() {
-                        result.push((api_name.clone(), value_str));
-                    }
+                    let texts = query_texts(value).into_iter().filter(|t| !t.is_empty());
+                    result.extend(texts.map(|text| (api_name.clone(), text)));
                 }
             }
         }
@@ -527,10 +569,14 @@ impl CapabilityExecutor {
             if substituted.is_null() && !v.as_str().is_some_and(|s| kept.keeps(s)) {
                 continue;
             }
-            if unfilled
-                && let Value::String(ref s) = substituted
-                && is_unresolved_placeholder(s)
-            {
+            // A field written as JSON text parses with the placeholder still
+            // inside, so an object or a list is left out whole.
+            let left_out = match &substituted {
+                Value::String(s) => is_unresolved_placeholder(s),
+                Value::Object(_) | Value::Array(_) => true,
+                _ => false,
+            };
+            if unfilled && left_out {
                 continue;
             }
             result.insert(k.clone(), substituted);
@@ -540,6 +586,30 @@ impl CapabilityExecutor {
 }
 
 // ── Free helpers ─────────────────────────────────────────────────────────────
+
+/// The answer to a call that succeeded without one: many services confirm a
+/// change with the status alone.
+fn no_content() -> Value {
+    serde_json::json!({ "success": true, "message": "The service sent no content." })
+}
+
+/// What one query field carries: a list goes out as the field repeated once
+/// per item, and a null as nothing.
+pub(super) fn query_texts(value: &Value) -> Vec<String> {
+    match value {
+        Value::Null => Vec::new(),
+        Value::String(text) => vec![text.clone()],
+        Value::Array(items) => items
+            .iter()
+            .filter(|item| !item.is_null())
+            .map(|item| {
+                item.as_str()
+                    .map_or_else(|| item.to_string(), str::to_string)
+            })
+            .collect(),
+        other => vec![other.to_string()],
+    }
+}
 
 /// Classified revision the inner cache may key on: exactly the set the outer
 /// classifier can produce, which is `SUPPORTED_VERSIONS` **plus**
@@ -585,24 +655,25 @@ fn is_unresolved_placeholder(s: &str) -> bool {
 fn detect_xml_format(headers: &reqwest::header::HeaderMap, response_format: &str) -> bool {
     if response_format.eq_ignore_ascii_case("xml") {
         true
-    } else if response_format.is_empty() {
-        headers
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|ct| ct.contains("xml"))
     } else {
-        false
+        response_format.is_empty()
+            && headers
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|ct| ct.contains("xml"))
     }
 }
 
 /// The call's parameters plus the schema `default` of every parameter the REST
-/// URL names and the caller left out.
+/// URL, or the query of a GET, names and the caller left out.
 ///
 /// A `{placeholder}` left in a URL is always wrong, and a parameter that
 /// has a default can be left out by design (`ruleset_phase` of a Cloudflare
-/// ruleset call). Only URL parameters get this: a default for a query or body
-/// field stays the upstream's own to apply.
-pub(super) fn with_path_defaults<'a>(
+/// ruleset call), so there a null counts as left out. In a GET query the
+/// default is what the tool promises the caller, and a null declines it. A
+/// call that may write gets no default outside its path: it would overwrite
+/// what the service holds for a field the caller never named.
+pub(super) fn with_url_defaults<'a>(
     config: &crate::capability::definition::RestConfig,
     input_schema: &Value,
     params: &'a Value,
@@ -616,9 +687,19 @@ pub(super) fn with_path_defaults<'a>(
         let Some(default) = property.get("default") else {
             continue;
         };
-        let given = params.get(name).is_some_and(|value| !value.is_null());
         let placeholder = format!("{{{name}}}");
-        if given || !templates.iter().any(|t| t.contains(&placeholder)) {
+        let in_path = || templates.iter().any(|t| t.contains(&placeholder));
+        let in_query = || {
+            config.method.eq_ignore_ascii_case("GET")
+                && (config.param_map.contains_key(name)
+                    || config.params.values().any(|t| t.contains(&placeholder)))
+        };
+        let wanted = match params.get(name) {
+            None => in_path() || in_query(),
+            Some(Value::Null) => in_path(),
+            Some(_) => false,
+        };
+        if !wanted {
             continue;
         }
         merged
@@ -674,7 +755,7 @@ pub(super) fn admitted_nulls(input_schema: &Value, caller: &Value) -> Vec<String
 }
 
 /// `params` with each admitted null restored, over a URL default that
-/// [`with_path_defaults`] put in its place.
+/// [`with_url_defaults`] put in its place.
 pub(super) fn with_nulls<'a>(params: &'a Value, names: &[String]) -> std::borrow::Cow<'a, Value> {
     if names.is_empty() {
         return std::borrow::Cow::Borrowed(params);

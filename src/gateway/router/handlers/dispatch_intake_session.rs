@@ -8,6 +8,7 @@ use super::{AppState, IntoResponse, SessionId};
 use crate::gateway::router::hardened_elicitation;
 use crate::gateway::session_id::SessionOwner;
 use crate::gateway::streaming::{InFlightHold, MintKind, SessionCapacity};
+use crate::protocol::meta::{Declared, Era, RequestShape};
 
 /// Open or resume the request's session, held while the request runs. A
 /// 2026-era request by header opens none. `initialize` mints an ordinary
@@ -46,6 +47,7 @@ pub(super) fn open_request_session(
             None => Err(Box::new(hardened_elicitation::refuse(
                 request,
                 declared_version,
+                existing,
             ))),
         };
     }
@@ -53,7 +55,9 @@ pub(super) fn open_request_session(
         && !hardened_elicitation::declares_elicitation(request)
     {
         // Hardened (row 10): refused before anything is minted.
-        return Err(Box::new(hardened_elicitation::refusal().into_response()));
+        return Err(Box::new(
+            hardened_elicitation::refusal(None).into_response(),
+        ));
     }
     let kind = if initialize {
         MintKind::Ordinary
@@ -67,12 +71,31 @@ pub(super) fn open_request_session(
         Ok((id, request_hold)) => {
             if initialize {
                 record_client_name(state, request, &id, caller_owner);
+                state.multiplexer.record_declared(
+                    id.expose_secret(),
+                    caller_owner,
+                    Declared::from_handshake(request.pointer("/params/capabilities")),
+                );
             }
             Ok((Some(id), Some(request_hold), false))
         }
         // Memory stays bounded by the cap; the caller is still answered, and
         // gets no id to adopt until slots free (MIK-7215.STATELESS.3a).
         Err(SessionCapacity) => Ok((None, None, true)),
+    }
+}
+
+/// What this request's client can be asked for. A 2026 client says so on the
+/// request itself and only there; an older one said so in its handshake.
+pub(super) fn declared_by(
+    state: &AppState,
+    shape: &RequestShape,
+    session_id: &str,
+    owner: &SessionOwner,
+) -> Declared {
+    match shape.era() {
+        Era::Modern => shape.declared_capabilities(),
+        Era::Legacy => state.multiplexer.declared_while_open(session_id, owner),
     }
 }
 

@@ -44,7 +44,7 @@ pub(crate) use collusion_gate::SENSITIVE_CLASSES;
 pub(crate) use refused_rules::first_refusal;
 /// The rule shapes the load refuses, which compile fail-closed.
 #[cfg(feature = "webui")]
-pub(crate) use verdict::refused_shape;
+pub(crate) use verdict::{glob_respells, refused_shape};
 mod refused_rules;
 pub(crate) use refused_rules::{
     RuleKeys, key_problem, refuse_authored, refuse_while_running, warn_refused_at_load,
@@ -72,6 +72,7 @@ mod collusion_live_tests;
 /// store indexes by it (MIK-8662; the crate-wide path is decision
 /// `mik-8662-vis`).
 pub(crate) use collusion::replay::{ReplayHandle, StoredKey};
+pub(crate) use collusion_digest::HeldReader;
 #[cfg(test)]
 pub(crate) use collusion_digest::{note_walk_for_test, walks_built};
 #[cfg(test)]
@@ -613,25 +614,26 @@ impl Firewall {
     }
 
     /// [`Self::resolve_action`] with the rule that decided it: the first
-    /// rule-decided pair, in key then finding order, at the strongest action.
+    /// rule-decided pair, in spelling, key, then finding order, at the
+    /// strongest action.
     /// `None` when the severity fallback alone decided that action.
     fn resolve_attributed<'p>(
         policy: &'p FirewallPolicy,
         target: RuleTarget<'_>,
         findings: &[Finding],
     ) -> (FirewallAction, Option<&'p crate::security::rule_id::RuleId>) {
-        verdict::candidate_keys(&policy.rules, target)
-            .into_iter()
-            .flat_map(|key| {
-                findings.iter().map(move |finding| {
-                    let rule =
-                        verdict::first_matching_rule(&policy.rules, target, key, finding.scan_type);
-                    let action =
-                        decide_firewall_action(rule.map(|r| r.action), Some(finding.severity));
-                    (action, rule.and_then(|r| r.id.as_ref()))
-                })
-            })
-            .fold((FirewallAction::Allow, None), merge_attributed)
+        let keys = verdict::candidate_keys(&policy.rules, target);
+        let mut held = (FirewallAction::Allow, None);
+        for spelling in verdict::SPELLINGS {
+            for key in &keys {
+                for finding in findings {
+                    let (action, rule) =
+                        verdict::decide(&policy.rules, target, *key, finding, spelling);
+                    held = merge_attributed(held, (action, rule.and_then(|r| r.id.as_ref())));
+                }
+            }
+        }
+        held
     }
 
     /// Resolve each finding on its own, then take the most restrictive result.

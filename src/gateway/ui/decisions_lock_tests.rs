@@ -59,11 +59,12 @@ pub(super) struct Bench {
     pub(super) backend: Arc<CapabilityBackend>,
     pub(super) cfg: tempfile::TempDir,
     pub(super) root: tempfile::TempDir,
+    ticker: tokio::task::JoinHandle<()>,
+    stop: tokio::sync::broadcast::Sender<()>,
     _held: (
         crate::gateway::router::tests::FixtureDir,
         Arc<TransparencyLogger>,
         Arc<tempfile::TempDir>,
-        tokio::sync::broadcast::Sender<()>,
     ),
 }
 
@@ -181,7 +182,7 @@ impl Bench {
         let (state, fixture) = state_admin_with_store(&log, &wrap(store)).await;
         *state.meta_mcp.capabilities.write() = Some(Arc::clone(&backend));
         let (stop, shutdown) = tokio::sync::broadcast::channel(1);
-        let _tick = start(
+        let ticker = start(
             &state.meta_mcp,
             None,
             shutdown,
@@ -192,8 +193,17 @@ impl Bench {
             backend,
             cfg,
             root,
-            _held: (fixture, governance, folder, stop),
+            ticker,
+            stop,
+            _held: (fixture, governance, folder),
         }
+    }
+
+    /// Stop the live tick, once a pass under way has published: from here on
+    /// only a tick the row runs itself changes the list.
+    pub(super) async fn stop_ticking(&mut self) {
+        self.stop.send(()).expect("the live tick runs");
+        (&mut self.ticker).await.expect("the live tick ends");
     }
 
     pub(super) fn file(&self, rel: &str) -> PathBuf {

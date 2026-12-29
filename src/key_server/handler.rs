@@ -46,6 +46,7 @@ use tracing::warn;
 
 use super::{
     KeyServer,
+    admin_auth::{AdminAuth, RouteState},
     audit::{self, AuditEvent},
     oidc::VerifiedIdentity,
     policy::{RequestedScopes, ScopeRefusal},
@@ -55,6 +56,7 @@ use super::{
     },
 };
 use crate::config::KeyServerOidcConfig;
+use crate::config_reload::LiveConfig;
 
 // ── Request / Response types ───────────────────────────────────────────────
 
@@ -131,13 +133,13 @@ pub struct RevokeBySubjectQuery {
 /// These routes are added to the main router **without** the standard auth
 /// middleware — the token exchange endpoint must be unauthenticated (it IS
 /// the authentication step). The revocation endpoints have their own admin
-/// auth check.
-pub fn key_server_routes(key_server: Arc<KeyServer>) -> Router {
+/// auth check, under the failed-login limit `live` holds.
+pub fn key_server_routes(key_server: Arc<KeyServer>, live: Arc<LiveConfig>) -> Router {
     Router::new()
         .route(routes::AUTH_TOKEN, post(exchange_token))
         .route(routes::AUTH_TOKEN_JTI, delete(revoke_token))
         .route(routes::AUTH_TOKENS, delete(revoke_tokens_by_subject))
-        .with_state(key_server)
+        .with_state(RouteState { key_server, live })
 }
 
 // ── Handlers ──────────────────────────────────────────────────────────────
@@ -423,14 +425,10 @@ pub(super) async fn issue(
 ///
 /// Requires admin authorization.
 async fn revoke_token(
+    _admin: AdminAuth,
     State(ks): State<Arc<KeyServer>>,
-    headers: HeaderMap,
     Path(jti): Path<String>,
 ) -> impl IntoResponse {
-    if let Err(response) = check_admin_auth(&ks, &headers) {
-        return response;
-    }
-
     let removed = ks.store.revoke_by_jti(&jti).await;
     if removed {
         ks.credentials_changed();
@@ -451,14 +449,10 @@ async fn revoke_token(
 ///
 /// Requires admin authorization.
 async fn revoke_tokens_by_subject(
+    _admin: AdminAuth,
     State(ks): State<Arc<KeyServer>>,
-    headers: HeaderMap,
     Query(params): Query<RevokeBySubjectQuery>,
 ) -> impl IntoResponse {
-    if let Err(response) = check_admin_auth(&ks, &headers) {
-        return response;
-    }
-
     let Some(issuer) = params.issuer.filter(|i| !i.trim().is_empty()) else {
         return error_response(
             StatusCode::BAD_REQUEST,
@@ -519,55 +513,6 @@ fn token_cap_refusal(
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
-/// Check the `Authorization: Bearer <token>` header against the configured
-/// admin token. Returns `Err(response)` if auth fails.
-///
-/// The `Err` variant carries an `axum::response::Response` which is large
-/// by design — it wraps the full HTTP response to be returned immediately.
-#[allow(clippy::result_large_err)]
-fn check_admin_auth(ks: &KeyServer, headers: &HeaderMap) -> Result<(), axum::response::Response> {
-    use subtle::ConstantTimeEq;
-
-    let Some(ref admin_token) = ks.config.admin_token else {
-        return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({
-                "error": "admin_not_configured",
-                "message": "Admin token not configured — revocation endpoints disabled"
-            })),
-        )
-            .into_response());
-    };
-
-    let provided = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| {
-            v.strip_prefix("Bearer ")
-                .or_else(|| v.strip_prefix("bearer "))
-        });
-
-    // Constant-time comparison to prevent timing side-channels
-    // An empty admin token is refused at load (C4); refusing it here too means
-    // a KeyServer built in code never accepts `Authorization: Bearer `.
-    let matches = !admin_token.is_empty()
-        && provided.is_some_and(|p| p.as_bytes().ct_eq(admin_token.as_bytes()).into());
-
-    if matches {
-        Ok(())
-    } else {
-        Err((
-            StatusCode::UNAUTHORIZED,
-            [("WWW-Authenticate", "Bearer")],
-            Json(json!({
-                "error": "unauthorized",
-                "message": "Invalid admin token"
-            })),
-        )
-            .into_response())
-    }
-}
-
 /// Parse a space-separated scope string into [`RequestedScopes`].
 ///
 /// Format: `backends:a,b tools:x,y` or simply empty for "grant all policy allows".
@@ -625,6 +570,7 @@ mod tests {
         reason = "test code reads the host clock (MIK-8202 AC.14)"
     )]
     use super::*;
+    use crate::key_server::admin_auth::check_admin_auth;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -638,9 +584,13 @@ mod tests {
             },
             crate::key_server::email_hash::EmailHashKey::for_test(),
         );
-        let mut headers = HeaderMap::new();
-        headers.insert("authorization", "Bearer ".parse().expect("header"));
-        assert!(check_admin_auth(&ks, &headers).is_err());
+        let live = LiveConfig::new(crate::config::Config::default());
+        let (parts, ()) = axum::http::Request::builder()
+            .header("authorization", "Bearer ")
+            .body(())
+            .expect("request")
+            .into_parts();
+        assert!(check_admin_auth(&ks, &live, &parts).is_err());
     }
 
     #[test]

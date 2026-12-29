@@ -133,7 +133,8 @@ impl SecretSource for FixedSecret {
     }
 }
 
-/// Whether the managed descriptor configures a `revocation_endpoint`.
+/// Whether the provider has a revocation endpoint: the metadata names it and
+/// the managed descriptor configures it, or neither does.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RevocationEndpoint {
     Configured,
@@ -210,12 +211,16 @@ pub(crate) struct RevokeFixture {
 /// Which provider the fixture's descriptors and metadata describe.
 enum Flavour {
     Fixture,
-    /// Provider `google`, an `https://` scope, and metadata naming the JWKS
-    /// the fake transport serves for the signing key. `issuer` is what the
-    /// descriptors, the metadata and the ID tokens call the provider.
+    /// [`Self::Fixture`] whose metadata does not announce S256.
+    WithoutS256,
+    /// An `https://` scope, and metadata naming the JWKS the fake transport
+    /// serves for the signing key. `issuer` is what the descriptors, the
+    /// metadata and the ID tokens call the provider; `label` is the
+    /// descriptors' free-text `provider`.
     Google {
         key: Arc<crate::gateway::oauth::GatewayKeyPair>,
         issuer: &'static str,
+        label: &'static str,
     },
 }
 
@@ -224,8 +229,28 @@ impl Flavour {
     fn issuer(&self) -> &str {
         match self {
             Self::Google { issuer, .. } => issuer,
-            Self::Fixture => ISSUER,
+            Self::Fixture | Self::WithoutS256 => ISSUER,
         }
+    }
+
+    /// The one PKCE method the metadata announces.
+    fn pkce_method(&self) -> &'static str {
+        match self {
+            Self::WithoutS256 => "plain",
+            Self::Fixture | Self::Google { .. } => "S256",
+        }
+    }
+}
+
+fn store_config(base: &std::path::Path) -> StoreConfig {
+    StoreConfig {
+        instance_id: "revoke-fixture".into(),
+        store_dir: base.join("records"),
+        authority_dir: base.join("authority"),
+        current_key_id: "current".into(),
+        keys: BTreeMap::from([("current".into(), vec![7_u8; 32])]),
+        max_entries: 64,
+        max_authority_bytes: 1 << 20,
     }
 }
 
@@ -301,6 +326,19 @@ impl RevokeFixture {
         .await
     }
 
+    /// Unseeded custody whose sign-in server does not announce S256.
+    pub(crate) async fn start_without_s256(account_ids: &[&str], resource: &str) -> Self {
+        Self::build(
+            account_ids,
+            resource,
+            &[],
+            RevocationEndpoint::Configured,
+            None,
+            Flavour::WithoutS256,
+        )
+        .await
+    }
+
     /// Unseeded custody whose descriptors ask for `access_type=offline`, so a
     /// grant without a refresh token is refused (consent callback rows).
     pub(crate) async fn start_journeys(
@@ -329,8 +367,8 @@ impl RevokeFixture {
     ) -> Self {
         let shape = |mut descriptor: AccountDescriptor| {
             descriptor.authorize_extra = extra;
-            if let Flavour::Google { issuer, .. } = flavour {
-                descriptor.provider = "google".to_string();
+            if let Flavour::Google { issuer, label, .. } = flavour {
+                descriptor.provider = label.to_string();
                 descriptor.issuer = Some(issuer.to_string());
                 descriptor.client_id = Some(GOOGLE_CLIENT.to_string());
                 descriptor.scopes = Some(vec![GOOGLE_SCOPE.to_string()]);
@@ -340,15 +378,7 @@ impl RevokeFixture {
         let clock = FixtureClock::default();
         let root = tempfile::tempdir().unwrap();
         let base = root.path().canonicalize().unwrap();
-        let config = StoreConfig {
-            instance_id: "revoke-fixture".into(),
-            store_dir: base.join("records"),
-            authority_dir: base.join("authority"),
-            current_key_id: "current".into(),
-            keys: BTreeMap::from([("current".into(), vec![7_u8; 32])]),
-            max_entries: 64,
-            max_authority_bytes: 1 << 20,
-        };
+        let config = store_config(&base);
         let store = PersonalAccountStore::initialize(config.clone()).unwrap();
         for (key, record, how) in seeds {
             seed(&store, key, record, *how);
@@ -380,12 +410,18 @@ impl RevokeFixture {
                 format!(r#","jwks_uri":"{}""#, google::JWKS_URL),
                 Some(serde_json::to_string(&key.jwks()).unwrap()),
             ),
-            Flavour::Fixture => (String::new(), None),
+            Flavour::Fixture | Flavour::WithoutS256 => (String::new(), None),
         };
+        let method = flavour.pkce_method();
         let named = flavour.issuer();
+        let advertised = match endpoint {
+            RevocationEndpoint::Configured => format!(r#""revocation_endpoint":"{REVOKE_URL}","#),
+            RevocationEndpoint::Absent => String::new(),
+        };
         let metadata = format!(
             r#"{{"issuer":"{named}","authorization_endpoint":"{ISSUER}/authorize",
-                "token_endpoint":"{ISSUER}/token","revocation_endpoint":"{REVOKE_URL}"{jwks_field}}}"#
+                "token_endpoint":"{ISSUER}/token",{advertised}
+                "code_challenge_methods_supported":["{method}"]{jwks_field}}}"#
         );
         let descriptors: BTreeMap<String, AccountDescriptor> = account_ids
             .iter()
@@ -417,7 +453,7 @@ impl RevokeFixture {
             id_issuer: flavour.issuer().to_owned(),
             id_key: match flavour {
                 Flavour::Google { key, .. } => Some(key),
-                Flavour::Fixture => None,
+                Flavour::Fixture | Flavour::WithoutS256 => None,
             },
             _root: root,
         }
@@ -461,6 +497,12 @@ impl RevokeFixture {
     /// account to finish.
     pub(crate) fn callback_queued(&self) -> Arc<tokio::sync::Notify> {
         self.custody.callback_queued()
+    }
+
+    /// Close custody as a gateway stop does: refuse new work, let the work
+    /// under way finish, release the store.
+    pub(crate) async fn close(&self) {
+        self.custody.shutdown().await.expect("custody closes");
     }
 
     /// Script the `/revoke` answer for one `token_type_hint`, body included.

@@ -1,7 +1,7 @@
-sha256: 6b8b341c5f7bbadc4cd2802ee96d245c5a0286409898151155046b22afd38f1b
+sha256: 7414ab3367c518eb1d15265532ad429e8139d030e35e5d97d817b771c9440b93
 fulcrum: '1.0'
 name: cloudflare_list_workers
-description: List Worker scripts in a Cloudflare account.
+description: List the Workers in a Cloudflare account.
 schema:
   input:
     type: object
@@ -10,6 +10,16 @@ schema:
         type: string
         pattern: '^[A-Za-z0-9_-]+$'
         description: Cloudflare account ID
+      page:
+        type: integer
+        minimum: 1
+        description: Page number
+      per_page:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 100
+        description: Workers per page
     required:
     - account_id
   output:
@@ -25,11 +35,14 @@ providers:
     timeout: 30
     config:
       base_url: https://api.cloudflare.com/client/v4
-      path: /accounts/{account_id}/workers/scripts
+      path: /accounts/{account_id}/workers/workers
       method: GET
       headers:
         Authorization: Bearer {env.CLOUDFLARE_API_TOKEN}
         Content-Type: application/json
+      params:
+        page: '{page}'
+        per_page: '{per_page}'
 cache:
   strategy: none
   ttl: 0
