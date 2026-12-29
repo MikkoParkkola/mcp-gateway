@@ -72,7 +72,7 @@ impl Temporary {
     fn new(folder: &str) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let parent = dir.path().join(folder);
-        std::fs::create_dir(&parent).expect("keychain folder");
+        std::fs::create_dir_all(&parent).expect("keychain folder");
         let path = parent.join("row.keychain-db");
         let made = Self { dir, path };
         done(&["create-keychain", "-p", "temporary", made.text()]);
@@ -186,11 +186,10 @@ impl StandIn {
         std::fs::read_to_string(self.dir.path().join(what)).unwrap_or_default()
     }
 
-    /// Whether it was asked for an entry or given one to write.
+    /// Whether it was asked anything but the default keychain's path.
     fn asked(&self) -> bool {
         let args = self.recorded("args");
-        args.lines()
-            .any(|line| line.starts_with("find-generic") || line == "-i")
+        args.lines().any(|line| line != "default-keychain")
     }
 
     /// Whether its last process has ended.
@@ -328,6 +327,10 @@ fn a_hand_typed_value_is_taken_as_it_is_up_to_126_bytes() {
         let read = store.read(name).expect(name);
         assert_eq!(read.expose_bytes(), value.as_bytes(), "{name}");
     }
+    // `security` ends its answer with one newline; any other is the value's.
+    let stand_in = StandIn::new(&keychain, HANGS, r"printf 'typed\n\n'; exit 0");
+    let read = stand_in.run(|| store.read("row.typed")).expect("typed");
+    assert_eq!(read.expose_bytes(), b"typed\n");
     let cut = "t".repeat(127);
     keychain.by_hand("row.127", &cut);
     let why = store.read("row.127").expect_err("maybe cut").reason();
@@ -359,7 +362,9 @@ fn a_beta_entry_stops_the_start_with_the_repair_and_security_is_not_started() {
         for part in [
             slot.to_owned(),
             format!("security find-generic-password -a mcp-gateway -s '{NAME}' -w '{path}'"),
-            format!("security add-generic-password -a mcp-gateway -j mcp-gateway -s '{NAME}-2' -w"),
+            format!(
+                "security add-generic-password -a mcp-gateway -j mcp-gateway -s '{NAME}-2' -w\n"
+            ),
             format!("keychain:{NAME}-2"),
             "non-ASCII".to_owned(),
             "127 bytes".to_owned(),
@@ -430,8 +435,17 @@ fn an_exit_code_the_search_contradicts_is_a_failure() {
 fn a_taken_name_is_refused_and_the_first_value_stays() {
     let keychain = Temporary::new("plain");
     let store = keychain.store();
-    store.create(NAME, VALUE.as_bytes()).expect("first");
-    assert_eq!(store.create(NAME, b"other"), Err(StoreError::Exists));
+    let stand_in = StandIn::new(&keychain, REAL_WRITE, REAL);
+    // `-U` would replace an entry that appears after a check.
+    let replaces = || stand_in.recorded("input").contains(" -U");
+    stand_in.run(|| {
+        store.create(NAME, VALUE.as_bytes()).expect("first");
+        let line = stand_in.recorded("input");
+        assert!(line.contains("add-generic-password"), "no line written");
+        assert!(!replaces(), "the first write may replace an entry");
+        assert_eq!(store.create(NAME, b"other"), Err(StoreError::Exists));
+        assert!(!replaces(), "the second write may replace an entry");
+    });
     let read = store.read(NAME).expect("kept");
     assert_eq!(read.expose_bytes(), VALUE.as_bytes());
     assert!(keychain.held(NAME).starts_with(PREFIX));
@@ -463,11 +477,45 @@ fn a_read_back_mismatch_fails_the_save_and_deletes_nothing() {
         !stand_in.recorded("args").contains("delete-generic"),
         "a delete was asked for"
     );
+    let args = stand_in.recorded("args");
+    assert!(
+        args.lines()
+            .any(|line| line.starts_with("find-generic-password") && line.contains(" -w")),
+        "the value was never read back: {args}"
+    );
     // Listed only while both the index record and the entry are there.
     let kept = unused_entries(&vault, &[&store], &BTreeSet::new()).expect("listed");
     assert_eq!(kept.len(), 1, "{kept:?}");
     let entry = keychain.held(&kept[0].name);
     assert_eq!(entry, format!("{PREFIX}{}", base64(VALUE.as_bytes())));
+}
+
+/// The entry is written, but `security` never ends: the save fails, and
+/// neither the entry nor its index record goes.
+#[test]
+fn a_write_that_times_out_fails_the_save_and_deletes_nothing() {
+    let keychain = Temporary::new("plain");
+    let store = keychain.store();
+    let config = tempfile::tempdir().expect("tempdir");
+    let vault = Vault::with_lock(config.path(), config.path().join("vault.lock"));
+    let secret = [NewSecret {
+        field: "f",
+        value: VALUE.as_bytes(),
+    }];
+    let lands = format!("/usr/bin/security -i < \"$here/input\"\n{HANGS}");
+    let stand_in = StandIn::new(&keychain, &lands, REAL);
+    let got = stand_in.run(|| save_secrets(&vault, &store, &secret, |_| Ok::<_, ()>(())));
+    assert!(
+        matches!(got, Err(SaveError::Store(StoreError::TimedOut))),
+        "{got:?}"
+    );
+    assert!(
+        !stand_in.recorded("args").contains("delete-generic"),
+        "a delete was asked for"
+    );
+    let kept = unused_entries(&vault, &[&store], &BTreeSet::new()).expect("listed");
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(keychain.held(&kept[0].name).starts_with(PREFIX));
 }
 
 /// `security` repeats part of its input when a line is wrong. Neither that
@@ -527,6 +575,26 @@ fn only_the_default_keychain_is_used() {
     assert!(error.contains("default keychain"), "{error}");
 }
 
+/// The keychain as the gateway makes it: `security` names the default one,
+/// and an entry of the same name in another keychain is left alone.
+#[test]
+fn the_gateways_own_keychain_is_the_one_security_names() {
+    let (ours, other) = (Temporary::new("ours"), Temporary::new("other"));
+    ours.by_hand(NAME, VALUE);
+    other.by_hand(NAME, "the-other-one");
+    let stand_in = StandIn::new(&ours, REAL_WRITE, REAL);
+    stand_in.run(|| {
+        let store = MacKeychain::search_list();
+        // The read comes first: a wrong choice ends the row before the delete.
+        let read = store.read(NAME).expect("ours");
+        assert_eq!(read.expose_bytes(), VALUE.as_bytes());
+        store.delete(NAME).expect("delete ours");
+        assert_eq!(store.read(NAME).expect_err("gone"), KeychainError::Missing);
+    });
+    assert!(ours.attributes(NAME).is_none(), "ours is still there");
+    assert_eq!(other.held(NAME), "the-other-one");
+}
+
 #[test]
 fn a_keychain_path_with_spaces_and_non_ascii_works() {
     let keychain = Temporary::new("My K\u{e4}ychains 'x'");
@@ -539,18 +607,32 @@ fn a_keychain_path_with_spaces_and_non_ascii_works() {
     assert!(keychain.attributes(NAME).is_none());
 }
 
-/// These characters could end the quoted path on `security`'s input line.
+/// These characters could end the quoted path on `security`'s input line, and
+/// a line past 4,097 bytes would be cut.
 #[test]
 fn a_keychain_path_that_could_break_the_line_is_refused_before_a_write() {
-    for folder in ["a\"b", "a\\b", "a\nb", "a\u{7}b"] {
+    // Over 600 bytes: too long beside the longest name and value, which
+    // leave 473.
+    let long = ["d".repeat(200), "e".repeat(200), "f".repeat(200)].join("/");
+    let longest = ("n".repeat(128), "x".repeat(2_560));
+    let short = (NAME.to_owned(), VALUE.to_owned());
+    for (folder, (name, value)) in [
+        ("a\"b", &short),
+        ("a\\b", &short),
+        ("a\nb", &short),
+        ("a\u{7}b", &short),
+        (long.as_str(), &longest),
+    ] {
         let keychain = Temporary::new(folder);
         let store = keychain.store();
-        let made = store.create(NAME, VALUE.as_bytes());
+        let stand_in = StandIn::new(&keychain, REAL_WRITE, REAL);
+        let made = stand_in.run(|| store.create(name, value.as_bytes()));
         assert!(
             matches!(made, Err(StoreError::Unavailable(_))),
             "{folder:?}: {made:?}"
         );
-        assert!(keychain.attributes(NAME).is_none(), "{folder:?}: written");
+        assert!(!stand_in.asked(), "{folder:?}: security was started");
+        assert!(keychain.attributes(name).is_none(), "{folder:?}: written");
     }
 }
 
@@ -586,7 +668,14 @@ fn the_older_readers_hint_puts_no_secret_on_the_command_line() {
         .expect_err("missing")
         .to_string();
     assert!(!error.contains("YOUR_SECRET"), "{error}");
-    for part in ["-w", "127 bytes", "ASCII"] {
+    // A bare `-w` at the very end: anything after it would be the value.
+    assert!(
+        error.lines().map(str::trim).any(|line| {
+            line.starts_with("security add-generic-password") && line.ends_with(" -w")
+        }),
+        "no command that ends with -w: {error}"
+    );
+    for part in ["127 bytes", "ASCII"] {
         assert!(error.contains(part), "{part} missing: {error}");
     }
 }

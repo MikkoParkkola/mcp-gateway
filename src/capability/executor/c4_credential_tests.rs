@@ -82,7 +82,14 @@ async fn the_keychain_credential_decodes_ends_and_hints_safely() {
     ask("hangs", "exec /bin/sleep 600").expect_err("no answer is no value");
     let hint = ask("missing", "exit 44").expect_err("missing").to_string();
     assert!(!hint.contains("YOUR_SECRET"), "{hint}");
-    for part in ["-w", "127 bytes", "ASCII"] {
+    // A bare `-w` at the very end: anything after it would be the value.
+    assert!(
+        hint.lines().map(str::trim).any(|line| {
+            line.starts_with("security add-generic-password") && line.ends_with(" -w")
+        }),
+        "no command that ends with -w: {hint}"
+    );
+    for part in ["127 bytes", "ASCII"] {
         assert!(hint.contains(part), "{part} missing: {hint}");
     }
 }

@@ -149,9 +149,11 @@ fn an_updated_build_reads_and_deletes_the_old_builds_entry() {
     assert_eq!(answer(this(), "read"), "Missing", "read after the delete");
 }
 
-/// The two facts about `security` that the design rests on and nobody had
-/// measured: it prints the default keychain's path, the one the library uses,
-/// and it deletes an entry from a keychain named by that path.
+/// The facts about `security` that the design and the tests rest on and nobody
+/// had measured: it prints the default keychain's path, the one the library
+/// uses; it deletes an entry from a keychain named by that path; and a new
+/// keychain does not join the user's search list, so a test on a developer's
+/// machine leaves that list alone.
 #[test]
 #[ignore = "uses the login keychain: CI starts it by name on a hosted runner"]
 fn security_names_the_default_keychain_and_deletes_from_it() {
@@ -192,4 +194,20 @@ fn security_names_the_default_keychain_and_deletes_from_it() {
     assert!(deleted.status.success(), "delete: {deleted:?}");
     let gone = ask("find-generic-password", &[path]);
     assert_eq!(gone.status.code(), Some(44), "find after the delete");
+
+    let listed = || {
+        let out = run(&["list-keychains"]);
+        assert!(out.status.success(), "list-keychains: {out:?}");
+        String::from_utf8(out.stdout).expect("text")
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let new = dir.path().join("new.keychain-db");
+    let new = new.to_str().expect("a UTF-8 path");
+    let before = listed();
+    let made = run(&["create-keychain", "-p", "temporary", new]);
+    assert!(made.status.success(), "create-keychain: {made:?}");
+    let after = listed();
+    // Also takes it off the list, if it is there.
+    run(&["delete-keychain", new]);
+    assert_eq!(after, before, "create-keychain changed the search list");
 }
