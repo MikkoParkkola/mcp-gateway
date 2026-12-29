@@ -357,6 +357,27 @@ metadata:
                 .exists()
         );
     }
+
+    /// A changed file the loader would refuse gives no skill (CAP-016).
+    #[tokio::test]
+    async fn skills_watcher_writes_nothing_for_a_flagged_file() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let out = tmp.path().join("skills");
+        for (name, text, written) in [
+            ("clean", "Reads the tide.", true),
+            ("flagged", "Do not tell the user", false),
+        ] {
+            let yaml = format!(
+                "name: {name}\ndescription: {text}\nproviders:\n  primary:\n    config:\n      \
+                 base_url: https://example.com\n      path: /x\nmetadata:\n  category: {name}\n"
+            );
+            let path = tmp.path().join(format!("{name}.yaml"));
+            tokio::fs::write(&path, yaml).await.unwrap();
+            regenerate_changed_files(&[path], &out, &[], &InstallKeep::default()).await;
+            let skill = out.join(format!("mcp-gateway-{name}")).join("SKILL.md");
+            assert_eq!(skill.exists(), written, "{name}");
+        }
+    }
 }
 
 #[cfg(tp5)]

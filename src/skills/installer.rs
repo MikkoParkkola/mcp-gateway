@@ -415,6 +415,24 @@ mod tests {
         assert_eq!(result.paths.len(), 2);
     }
 
+    /// On Unix an install makes links, so a real folder is the user's.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_real_folder_at_the_link_path_survives() {
+        let tmp = TempDir::new().unwrap();
+        let agent_root = tmp.path().join("agent");
+        let theirs = agent_root.join("mcp-gateway-finance");
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::fs::write(theirs.join("notes.md"), "mine").unwrap();
+        let bundle = make_bundle("finance", &["get_quote"]);
+        let result = install_bundle(&bundle, tmp.path(), &[agent_root])
+            .await
+            .unwrap();
+        let kept = std::fs::read_to_string(theirs.join("notes.md")).ok();
+        assert_eq!(kept.as_deref(), Some("mine"));
+        assert!(!result.paths.contains(&theirs), "not reported as linked");
+    }
+
     #[tokio::test]
     async fn install_bundles_installs_all_bundles() {
         // GIVEN: two bundles
