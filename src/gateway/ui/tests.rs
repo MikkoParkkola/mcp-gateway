@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+use super::dashboard::{compute_error_rate, esc, format_uptime};
 use super::*;
 
 // ── DashboardState helpers ──────────────────────────────────────────
