@@ -62,12 +62,39 @@ const NAMES: &[&str] = &[
     "definitions",
     "dependentSchemas",
 ];
+/// Longest tool name shown in a finding or a log line.
+const MAX_NAME: usize = 128;
+
+/// A server's tool name for a finding or a log line: one line, of bounded
+/// length.
+pub(crate) fn shown_name(name: &str) -> String {
+    let mut shown = name
+        .chars()
+        .take(MAX_NAME)
+        .collect::<String>()
+        .escape_debug()
+        .to_string();
+    if name.chars().nth(MAX_NAME).is_some() {
+        shown.push_str("...");
+    }
+    shown
+}
+
 /// Longest place kept as written. A longer one keeps its start and gets a
 /// hash, so a long key above many children cannot multiply in memory.
 const MAX_PLACE: usize = 256;
 
-fn below(place: &str, name: &str) -> String {
-    let full = format!("{place}.{name}");
+/// The place of `key` in the object at `place`. The marks a place is built
+/// with are escaped in the key, so no key can imitate another place.
+fn below(place: &str, key: &str) -> String {
+    let key = key
+        .replace('\\', "\\\\")
+        .replace('.', "\\.")
+        .replace('[', "\\[");
+    bounded(format!("{place}.{key}"))
+}
+
+fn bounded(full: String) -> String {
     if full.len() <= MAX_PLACE {
         return full;
     }
@@ -91,7 +118,7 @@ fn walk(root: &Value, place: &str, mode: Mode, out: &mut Vec<Entry>) {
             }
             Value::Array(items) => {
                 for (i, item) in items.iter().enumerate() {
-                    open.push((item, below(&place, &i.to_string()), "", mode));
+                    open.push((item, bounded(format!("{place}[{i}]")), "", mode));
                 }
             }
             Value::Object(map) => {
@@ -159,7 +186,7 @@ pub(crate) fn of_definition(cap: &CapabilityDefinition) -> serde_json::Result<Ve
     prose("auth.description", text, &mut out);
     for (route, hook) in whole["webhooks"].as_object_mut().into_iter().flatten() {
         let text = hook.pointer_mut("/event/description").map(Value::take);
-        let place = below(&below("webhooks", route), "event.description");
+        let place = bounded(format!("{}.event.description", below("webhooks", route)));
         prose(&place, text.as_ref().and_then(Value::as_str), &mut out);
     }
     for side in ["input", "output"] {

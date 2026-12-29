@@ -187,18 +187,15 @@ impl Rule for ToolPoisoningRule {
 
     fn check(&self, tool: &Tool) -> Result<ValidationResult> {
         let mut result = ValidationResult::new(self.code(), self.name(), &tool.name);
-        let mut findings: Vec<Finding> = Vec::new();
-
-        for entry in tool_text::of_tool(tool) {
-            let place = match entry.place.strip_prefix("inputSchema.properties.") {
-                Some(parameter) => format!("parameters.{parameter}"),
-                None => entry.place.clone(),
+        let (mut findings, unlisted) = scan(&tool_text::of_tool(tool));
+        let shown = tool_text::shown_name(&tool.name);
+        for finding in &mut findings {
+            let place = &finding.field_path;
+            finding.field_path = match place.strip_prefix("inputSchema.properties.") {
+                Some(parameter) => format!("tools[{shown}].parameters.{parameter}"),
+                None => format!("tools[{shown}].{place}"),
             };
-            let field = format!("tools[{}].{place}", tool.name);
-            scan_entry(&entry, &field, &mut findings);
         }
-
-        let unlisted = keep_listed(&mut findings);
 
         // Aggregate findings into the validation result.
         let mut has_high = false;
@@ -255,27 +252,33 @@ impl Rule for ToolPoisoningRule {
 /// Findings listed one by one; the rest are only counted.
 const MAX_LISTED: usize = 20;
 
-/// Keep the findings to list, blocking ones first so the verdict never hides
-/// behind warnings, with their places escaped. Returns how many were left out.
-fn keep_listed(findings: &mut Vec<Finding>) -> usize {
+/// Scan every entry. Returns the findings to list, blocking ones first so the
+/// verdict never hides behind warnings, with their places escaped, and how
+/// many were left out. No more than one entry's findings are held beyond
+/// [`MAX_LISTED`], however large the tool.
+fn scan(entries: &[Entry]) -> (Vec<Finding>, usize) {
+    let mut findings = Vec::new();
+    let mut unlisted = 0;
+    for entry in entries {
+        scan_entry(entry, &entry.place, &mut findings);
+        if findings.len() > MAX_LISTED {
+            findings.sort_by_key(|f| f.severity != Severity::Fail);
+            unlisted += findings.len() - MAX_LISTED;
+            findings.truncate(MAX_LISTED);
+        }
+    }
     findings.sort_by_key(|f| f.severity != Severity::Fail);
-    let unlisted = findings.len().saturating_sub(MAX_LISTED);
-    findings.truncate(MAX_LISTED);
-    for finding in findings {
+    for finding in &mut findings {
         finding.field_path = finding.field_path.escape_debug().to_string();
     }
-    unlisted
+    (findings, unlisted)
 }
 
 /// What the rule finds in a tool file's texts: each listed finding's
 /// severity, place and pattern, never the text itself, and how many more
 /// there are.
 pub(crate) fn findings_in(entries: &[Entry]) -> (Vec<(Severity, String, String)>, usize) {
-    let mut findings = Vec::new();
-    for entry in entries {
-        scan_entry(entry, &entry.place, &mut findings);
-    }
-    let unlisted = keep_listed(&mut findings);
+    let (findings, unlisted) = scan(entries);
     let listed = findings
         .into_iter()
         .map(|f| (f.severity, f.field_path, f.pattern))

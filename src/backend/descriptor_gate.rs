@@ -496,13 +496,25 @@ impl PendingLogs {
                 } => {
                     // Joined here, after every gate lock is released.
                     let issues = issues.join("; ");
+                    let shown = tool_text::shown_name(&name);
+                    // Only a plain name is offered as a line to paste.
+                    let plain = shown == name
+                        && name.chars().all(|c| {
+                            c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/')
+                        });
+                    let allow = if plain {
+                        format!("allow_flagged_tools: {{ {name}: {digest} }}")
+                    } else {
+                        "add the digest to allow_flagged_tools by hand, with the name in quotes"
+                            .to_owned()
+                    };
                     warn!(
                         backend = %backend,
-                        tool = %name,
+                        tool = %shown,
                         rule = "AX-010",
                         digest = %digest,
                         issues = %issues,
-                        allow = %format!("allow_flagged_tools: {{ {name}: {digest} }}"),
+                        allow = %allow,
                         "Tool withheld: its description failed the tool-poisoning check"
                     );
                 }
@@ -514,7 +526,7 @@ impl PendingLogs {
                 ),
                 Line::Allowed { name, digest } => info!(
                     backend = %backend,
-                    tool = %name,
+                    tool = %tool_text::shown_name(&name),
                     rule = "AX-010",
                     digest = %digest,
                     "Tool served by allow_flagged_tools despite a failed tool-poisoning check"

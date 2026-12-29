@@ -255,15 +255,20 @@ pub fn default_agent_paths(base_dir: &Path) -> Vec<PathBuf> {
 
 /// A symlink on Unix, a recursive copy elsewhere.
 async fn link_or_copy(src: &Path, dst: &Path, keep: &InstallKeep) -> Result<()> {
-    // On Unix an earlier install left a link; anything else there is the user's.
+    // On Unix an earlier install left a link; anything else there is the
+    // user's. Only ever unlinked, so a folder put there meanwhile stays.
     #[cfg(unix)]
-    if dst.exists() && !dst.is_symlink() {
+    if dst.is_symlink() {
+        let stale = dst.to_path_buf();
+        kept_blocking(keep, move || std::fs::remove_file(stale)).await?;
+    } else if dst.exists() {
         return Err(crate::Error::Io(std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
             "not a link an earlier install made; left as it was",
         )));
     }
-    // Remove stale target if present
+    // Elsewhere an earlier install left a copy.
+    #[cfg(not(unix))]
     if dst.exists() || dst.is_symlink() {
         let stale = dst.to_path_buf();
         if dst.is_dir() && !dst.is_symlink() {
@@ -279,7 +284,9 @@ async fn link_or_copy(src: &Path, dst: &Path, keep: &InstallKeep) -> Result<()> 
         kept_blocking(keep, move || std::fs::create_dir_all(parent)).await?;
     }
 
-    let (src, dst) = (src.to_path_buf(), dst.to_path_buf());
+    // Absolute: a relative link would be read from the agent's folder.
+    let src = std::path::absolute(src).map_err(crate::Error::Io)?;
+    let dst = dst.to_path_buf();
     #[cfg(unix)]
     {
         #[cfg(test)]

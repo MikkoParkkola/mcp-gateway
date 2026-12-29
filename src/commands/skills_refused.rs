@@ -1,19 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Skill pages an earlier `skills generate` made from a tool file the gateway
-//! refuses now. They are listed for the user, never deleted: a page may have
-//! been edited since.
+//! Skill pages with the name of a tool file the gateway refuses, which an
+//! earlier `skills generate` may have made. They are listed for the user,
+//! never deleted: the name alone does not prove who wrote a page.
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use mcp_gateway::capability::{
-    CapabilityDefinition, IssueSeverity, parse_capability_file, validate_capability,
-    validate_capability_definition,
-};
+use mcp_gateway::capability::{CapabilityDefinition, parse_capability_file};
 use mcp_gateway::cli::invoke::ToolCatalogue;
 
 use crate::cli::stdout::println;
+use crate::commands::cap::{loader_checks, refuses};
 use crate::commands::capability_dirs::CapabilityDirs;
 
 /// The capability files below `dir`. Hidden names are skipped, as the loader
@@ -29,14 +27,10 @@ fn capability_files(dir: &Path) -> impl Iterator<Item = PathBuf> {
         .filter(|path| path.extension().is_some_and(|x| x == "yaml" || x == "yml"))
 }
 
-/// Whether the loader refuses `cap`, by the two checks `cap validate` runs.
-/// Asked here too, so a file the loader merely did not reach is not called
-/// refused.
+/// Whether the loader refuses `cap`. Asked here too, so a file the loader
+/// merely did not reach is not called refused.
 fn is_refused(cap: &CapabilityDefinition, path: &Path) -> bool {
-    validate_capability(cap).is_err()
-        || validate_capability_definition(cap, Some(&path.to_string_lossy()))
-            .iter()
-            .any(|issue| issue.severity == IssueSeverity::Error)
+    !loader_checks(cap, path).is_ok_and(|issues| !refuses(&issues))
 }
 
 /// Names of the tools the loader refuses in `dirs`, within `wanted`. A name
@@ -119,6 +113,6 @@ pub(super) fn print_old_pages(names: &HashSet<String>, out_dir: &Path, written: 
     roots.extend(mcp_gateway::skills::default_agent_paths(&cwd));
     for page in old_pages(names, &roots, written) {
         let shown = page.display().to_string().replace(char::is_control, "?");
-        println!("{shown}: made earlier from a refused file; delete it if you do not need it");
+        println!("{shown}: may come from a refused file; check it before you delete it");
     }
 }
