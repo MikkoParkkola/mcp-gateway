@@ -44,6 +44,7 @@
       { "connected_tools": 10000, "bytes": 12287 }
     ],
     "measured_basis": "Measured: the tool definitions in the built program's tools/list answer to an administrator over HTTP, one stand-in server behind it (tests/context_space.rs).",
-    "bytes_per_token": 4
+    "bytes_per_token": 4,
+    "gateway_tokens_printed": "3,100"
   }
 }

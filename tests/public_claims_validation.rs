@@ -50,6 +50,7 @@ struct ContextSpace {
     window_tokens: u64,
     measured: Vec<MeasuredList>,
     bytes_per_token: u64,
+    gateway_tokens_printed: String,
 }
 
 /// The size of the gateway's own list with `connected_tools` behind it.
@@ -506,6 +507,10 @@ fn context_space_figures_follow_the_claims_file_and_name_their_kind() {
     let space = &claims.context_space;
     let served = space.served_tokens();
     let gateway = grouped(served);
+    assert_eq!(
+        space.gateway_tokens_printed, gateway,
+        "the printed figure in the claims file follows from the measured sizes"
+    );
     let readme = read_repo_file("README.md");
     let benchmarks = read_repo_file("docs/BENCHMARKS.md");
     let first_section = benchmarks
@@ -562,12 +567,8 @@ fn context_space_figures_follow_the_claims_file_and_name_their_kind() {
         );
     }
     // Every printed copy is counted, so one that is changed alone is found.
-    for (page, copies) in [
-        ("README.md", 6),
-        ("docs/BENCHMARKS.md", 1),
-        ("docs/index.html", 2),
-        ("llms.txt", 1),
-    ] {
+    // The web page is not in the package: `boundary_pins::packaged` counts its.
+    for (page, copies) in [("README.md", 6), ("docs/BENCHMARKS.md", 1), ("llms.txt", 1)] {
         assert_eq!(
             read_repo_file(page).matches(&format!("~{gateway}")).count(),
             copies,

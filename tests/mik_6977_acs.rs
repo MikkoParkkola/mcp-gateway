@@ -136,12 +136,12 @@ fn mik6977_claim_4_the_extra_turn_is_disclosed_in_one_closing_footnote() {
     ] {
         assert!(footnote.contains(fact), "the footnote must say: {fact}");
     }
-    let (readme, llms, site) = (readme(), read("llms.txt"), read("docs/index.html"));
+    // The web page is not in the package: `boundary_pins::packaged` checks it.
+    let (readme, llms) = (readme(), read("llms.txt"));
     for (page, text) in [
         ("the rest of the benchmark page", body),
         ("README.md", readme.as_str()),
         ("llms.txt", llms.as_str()),
-        ("docs/index.html", site.as_str()),
     ] {
         assert!(
             !text.contains("more input tokens") && !text.contains(&format!("{most:.1}%")),
