@@ -73,7 +73,7 @@ class UnionRows(unittest.TestCase):
 
     def fixture(self, root):
         copy_scripts(root, ["scripts/ci/coverage_shards.py", "scripts/ci/shard_tests.py",
-                            "scripts/ci/lib_union.py", "scripts/dev/test_parts.py",
+                            "scripts/ci/lib_union.py", "scripts/ci/ignored_rows.py", "scripts/dev/test_parts.py",
                             "scripts/dev/test_parts_expect.py",
                             "scripts/dev/check-orphan-test-modules.py"])
         write(root, "scripts/dev/test-parts-build.rs", "const N: u32 = 5;\n")
@@ -147,14 +147,14 @@ class MergeRow(unittest.TestCase):
     def merge_fixture(self, root, rename, stamp_ns=10**9, parts=PARTS):
         copy_scripts(root, ["scripts/ci/coverage_shard_merge.sh",
                             "scripts/ci/coverage_shards.py", "scripts/ci/shard_tests.py",
-                            "scripts/ci/lib_union.py"])
+                            "scripts/ci/lib_union.py", "scripts/ci/ignored_rows.py"])
         env = fixture_env(root)
         contents = {}
         for k, part in enumerate(parts, 1):
             leg = root / part
             copy_scripts(leg, ["scripts/ci/lib-parts.sh", "scripts/ci/coverage_shard_bundle.sh",
                                "scripts/ci/coverage_shards.py", "scripts/ci/shard_tests.py",
-                               "scripts/ci/lib_union.py"])
+                               "scripts/ci/lib_union.py", "scripts/ci/ignored_rows.py"])
             write(leg, "scripts/dev/test-parts-build.rs", "const N: u32 = 5;\n")
             write(leg, "scripts/ci/compile-cgroup.sh", '#!/bin/sh\nexec "$@"\n', True)
             # The fake run "builds" the lib test executable by stamping its mtime stamp_ns after the helper's
