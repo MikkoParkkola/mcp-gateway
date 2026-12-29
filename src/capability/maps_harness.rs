@@ -73,8 +73,26 @@ pub(crate) struct Stub {
 impl Stub {
     pub(crate) async fn start(reply: Reply) -> Self {
         let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
-        let record = Arc::clone(&seen);
-        let app = axum::Router::new().fallback(move |request: Request<Body>| {
+        let app = Self::app(reply, Arc::clone(&seen));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+        Self { port, seen }
+    }
+
+    /// [`Self::start`] over https under `names`, with its CA's PEM.
+    pub(crate) async fn start_tls(reply: Reply, names: &[&str]) -> (Self, String) {
+        let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
+        let app = Self::app(reply, Arc::clone(&seen));
+        let (port, ca) = crate::test_tls::https_server_for(app, names).await;
+        (Self { port, seen }, ca)
+    }
+
+    /// Records each request in `record` and answers `reply`.
+    fn app(reply: Reply, record: Arc<Mutex<Vec<Seen>>>) -> axum::Router {
+        axum::Router::new().fallback(move |request: Request<Body>| {
             let record = Arc::clone(&record);
             let reply = reply.clone();
             async move {
@@ -120,13 +138,7 @@ impl Stub {
                     Reply::Stall => std::future::pending::<Response>().await,
                 }
             }
-        });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind");
-        let port = listener.local_addr().expect("addr").port();
-        tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
-        Self { port, seen }
+        })
     }
 
     /// `http://<host>:<port><path>` for this stub.

@@ -61,6 +61,7 @@ use super::{
 };
 use crate::cache::ResponseCache;
 use crate::capability::execution_context::{RefusalTest, record_refusal};
+use crate::demo::check::{Stage, Subject};
 use crate::gateway::gateway_writes::WriteRecord;
 use crate::oauth::{TokenInfo, TokenStorage};
 use crate::secrets::SecretResolver;
@@ -122,6 +123,8 @@ pub struct CapabilityExecutor {
     pub(super) mcp_children: Arc<mcp::McpChildren>,
     /// Mirrors the capability backend's multi-user flag.
     pub(super) multi_user: std::sync::atomic::AtomicBool,
+    /// The demo's reviewed list; every call is held to it. `None` outside the demo.
+    pub(crate) demo: Option<Arc<crate::demo::check::Demo>>,
 }
 
 impl CapabilityExecutor {
@@ -568,7 +571,22 @@ impl CapabilityExecutor {
         // Per-host pacing: one lookup decides admission, the client (no
         // redirects, no protocol retries) and the attempts together, taken
         // immediately before the send: nothing between can fail or wait.
+        // The demo's check comes before the permit, so a refused call spends none.
+        if let Some(demo) = &self.demo {
+            demo.admits(
+                Stage::BeforeSend,
+                &capability.name,
+                &Subject::Request(&request),
+            )?;
+        }
         let paced = crate::capability::pacing::admit(&url)?;
+        let mut max_answer = save_file::answer_limit(config.save_file.as_ref());
+        if let Some(demo) = &self.demo {
+            demo.admits(Stage::BeforeSend, &capability.name, &Subject::Paced(paced))?;
+            max_answer = crate::demo::check::MAX_ANSWER_BYTES;
+            #[cfg(test)]
+            demo.note_handed(&request);
+        }
         let client = if paced {
             &self.client.paced
         } else {
@@ -584,7 +602,7 @@ impl CapabilityExecutor {
             idempotent,
             &self.health,
             if paced { 1 } else { MAX_SEND_ATTEMPTS },
-            save_file::answer_limit(config.save_file.as_ref()),
+            max_answer,
         )
         .await?;
         // The paced client follows no redirect: its 3xx is the call's answer.

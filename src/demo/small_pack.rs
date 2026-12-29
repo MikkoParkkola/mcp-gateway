@@ -1,0 +1,154 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! A hand-made tool, its reviewed entry, and a backend that runs it against a
+//! local https server. Each row brings its own host: the rate limits are one
+//! map for the whole process.
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use serde_json::json;
+
+use super::check::{Demo, Refusal};
+use super::manifest::{Entry, Manifest};
+use crate::capability::{CapabilityBackend, CapabilityDefinition, CapabilityExecutor};
+
+pub(super) const TOOL: &str = "demo_item";
+
+/// The good tool on `host`: one path value, one free and one fixed query part,
+/// one fixed header, a credit.
+pub(super) fn tool(host: &str) -> String {
+    r#"fulcrum: "1.0"
+name: demo_item
+description: Reads one item of the example catalogue.
+attribution: "Source: Example Catalogue, CC BY 4.0"
+schema:
+  input:
+    type: object
+    properties:
+      id:
+        type: string
+      q:
+        type: string
+metadata:
+  read_only: true
+providers:
+  primary:
+    service: rest
+    timeout: 15
+    rate_limit:
+      interval_ms: 60000
+    config:
+      base_url: https://HOST
+      path: /items/{id}
+      method: GET
+      headers:
+        Digitraffic-User: mcp-gateway-demo
+      params:
+        q: "{q}"
+        format: json
+"#
+    .replace("HOST", host)
+}
+
+/// [`tool`] with `from` replaced by `to`, which must be there.
+pub(super) fn changed(host: &str, from: &str, to: &str) -> String {
+    let good = tool(host);
+    assert!(good.contains(from), "the good tool holds {from:?}");
+    good.replacen(from, to, 1)
+}
+
+pub(super) fn parsed(text: &str) -> CapabilityDefinition {
+    crate::capability::parse_capability(text).expect("the tool parses")
+}
+
+/// The reviewed list that holds only [`tool`] on `host`.
+pub(super) fn manifest(host: &str) -> Manifest {
+    let definition = serde_json::to_value(parsed(&tool(host))).expect("a tool is JSON");
+    let entry = Entry {
+        origin: format!("https://{host}"),
+        method: "GET".to_owned(),
+        path: "/items/{id}".to_owned(),
+        query: vec!["q".to_owned()],
+        fixed_query: vec![("format".to_owned(), "json".to_owned())],
+        headers: vec![("digitraffic-user".to_owned(), "mcp-gateway-demo".to_owned())],
+        definition: crate::hashing::canonical_json_sha256(&definition),
+    };
+    Manifest {
+        entries: HashMap::from([(TOOL.to_owned(), entry)]),
+    }
+}
+
+/// Sends each known name to its local server, port included; the address in
+/// the request, which is what the check reads, stays the public one.
+#[derive(Clone)]
+struct AddressMap(HashMap<String, SocketAddr>);
+
+impl reqwest::dns::Resolve for AddressMap {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let found = self.0.get(name.as_str()).copied();
+        let name = name.as_str().to_owned();
+        Box::pin(async move {
+            let addr = found.ok_or_else(|| std::io::Error::other(format!("no address: {name}")))?;
+            let addrs: reqwest::dns::Addrs = Box::new(std::iter::once(addr));
+            Ok(addrs)
+        })
+    }
+}
+
+/// `tools` under `manifest`, past the load check, on the production clients.
+/// `servers` names each reachable host with its port; `ca` is every server's
+/// CA in one PEM text.
+pub(super) fn running(
+    manifest: Manifest,
+    tools: &[&str],
+    servers: &[(&str, u16)],
+    ca: &str,
+) -> (CapabilityBackend, Arc<Demo>) {
+    let map = AddressMap(
+        servers
+            .iter()
+            .map(|(name, port)| {
+                (
+                    (*name).to_owned(),
+                    SocketAddr::from(([127, 0, 0, 1], *port)),
+                )
+            })
+            .collect(),
+    );
+    let ca = ca.to_owned();
+    let mut executor = CapabilityExecutor::with_test_route(move || {
+        crate::outgoing_tls::client_builder(crate::outgoing_tls::OutgoingTls::system_plus_pem(&ca))
+            .expect("TLS")
+            .no_proxy()
+            .dns_resolver(Arc::new(map.clone()))
+    });
+    let (demo, _) = Demo::open(manifest, &[]).expect("an empty pack loads");
+    let demo = Arc::new(demo);
+    executor.demo = Some(Arc::clone(&demo));
+    let backend = CapabilityBackend::new("demo", Arc::new(executor));
+    for text in tools {
+        backend
+            .register_capability(parsed(text))
+            .expect("registered");
+    }
+    (backend, demo)
+}
+
+/// One call of `name` with `id`.
+pub(super) async fn call(
+    backend: &CapabilityBackend,
+    name: &str,
+    id: &str,
+) -> crate::Result<serde_json::Value> {
+    let answer = backend
+        .call_tool(name, json!({ "id": id, "q": "x" }))
+        .await?;
+    Ok(serde_json::to_value(answer).expect("an answer is JSON"))
+}
+
+/// Load `text` as the only tool of `host`'s pack.
+pub(super) fn load(host: &str, text: &str) -> Result<usize, Refusal> {
+    Demo::open(manifest(host), &[(TOOL.to_owned(), text.to_owned())]).map(|(_, tools)| tools.len())
+}

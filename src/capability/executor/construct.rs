@@ -38,9 +38,19 @@ impl CapabilityExecutor {
             process_slots: DashMap::new(),
             mcp_children: Arc::default(),
             multi_user: std::sync::atomic::AtomicBool::new(false),
+            demo: None,
             #[cfg(test)]
             test_loopback_egress: false,
         }
+    }
+
+    /// A new executor in normal mode whose clients are the production ones
+    /// over `route`: for rows that reach a local https server.
+    #[cfg(test)]
+    pub(crate) fn with_test_route(route: impl Fn() -> reqwest::ClientBuilder) -> Self {
+        let mut executor = Self::new();
+        executor.client = client::build_over(route);
+        executor
     }
 
     /// A new executor in normal mode whose clients resolve names through
@@ -106,6 +116,7 @@ impl CapabilityExecutor {
             process_slots: DashMap::new(),
             mcp_children: Arc::default(),
             multi_user: std::sync::atomic::AtomicBool::new(false),
+            demo: None,
             #[cfg(test)]
             test_loopback_egress: false,
         }
