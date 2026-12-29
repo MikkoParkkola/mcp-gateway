@@ -14,6 +14,9 @@ pub(super) fn difference(entry: &Entry, request: &reqwest::Request) -> Option<&'
     if request.method().as_str() != entry.method {
         return Some("the request has another method");
     }
+    if request.body().is_some() {
+        return Some("the request has a body");
+    }
     if !path_matches(&entry.path, url.path()) {
         return Some("the request has another path");
     }

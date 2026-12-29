@@ -571,7 +571,7 @@ impl CapabilityExecutor {
         // Per-host pacing: one lookup decides admission, the client (no
         // redirects, no protocol retries) and the attempts together, taken
         // immediately before the send: nothing between can fail or wait.
-        let (paced, max_answer) = self.permit(&capability.name, &request, &url, config)?;
+        let (paced, max_answer) = self.permit(capability, &request, &url, config)?;
         let client = if paced {
             &self.client.paced
         } else {
@@ -621,12 +621,13 @@ impl CapabilityExecutor {
     /// Whether a rate limit admitted `request`, which goes to `url`, and the
     /// most its answer may weigh.
     ///
-    /// A demo tool's request is checked first, so a refused one spends no
-    /// permit; its host needs a rate limit, because an unpaced call would
-    /// leave on the client that follows redirects.
+    /// A demo tool and its request are checked first, so a refused one spends
+    /// no permit, and the address checked is the one paced. Its host needs a
+    /// rate limit, because an unpaced call would leave on the client that
+    /// follows redirects.
     fn permit(
         &self,
-        tool: &str,
+        capability: &CapabilityDefinition,
         request: &reqwest::Request,
         url: &str,
         config: &RestConfig,
@@ -635,8 +636,10 @@ impl CapabilityExecutor {
             let max_answer = save_file::answer_limit(config.save_file.as_ref());
             return Ok((super::pacing::admit(url)?, max_answer));
         };
+        let tool = &capability.name;
+        demo.admits(Stage::BeforeSend, tool, &Subject::Definition(capability))?;
         demo.admits(Stage::BeforeSend, tool, &Subject::Request(request))?;
-        let paced = super::pacing::admit(url)?;
+        let paced = super::pacing::admit(request.url().as_str())?;
         demo.admits(Stage::BeforeSend, tool, &Subject::Paced(paced))?;
         #[cfg(test)]
         demo.note_handed(request);
@@ -666,6 +669,10 @@ fn paced_redirect_error(request_url: &str, response: &reqwest::Response) -> Erro
 #[cfg(tp4)]
 #[cfg(test)]
 mod answer_cap_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+mod demo_permit_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]

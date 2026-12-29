@@ -112,6 +112,19 @@ pub(crate) fn running(
     servers: &[(&str, u16)],
     ca: &str,
 ) -> (CapabilityBackend, Arc<Demo>) {
+    let (demo, _) = Demo::open(manifest, &[]).expect("an empty pack loads");
+    let demo = Arc::new(demo);
+    (backend(Some(Arc::clone(&demo)), tools, servers, ca), demo)
+}
+
+/// `tools` on the production clients, as [`running`]; without `demo` they are
+/// ordinary tools.
+pub(super) fn backend(
+    demo: Option<Arc<Demo>>,
+    tools: &[&str],
+    servers: &[(&str, u16)],
+    ca: &str,
+) -> CapabilityBackend {
     let map = AddressMap(
         servers
             .iter()
@@ -130,16 +143,14 @@ pub(crate) fn running(
             .no_proxy()
             .dns_resolver(Arc::new(map.clone()))
     });
-    let (demo, _) = Demo::open(manifest, &[]).expect("an empty pack loads");
-    let demo = Arc::new(demo);
-    executor.demo = Some(Arc::clone(&demo));
+    executor.demo = demo;
     let backend = CapabilityBackend::new("demo", Arc::new(executor));
     for text in tools {
         backend
             .register_capability(parsed(text))
             .expect("registered");
     }
-    (backend, demo)
+    backend
 }
 
 /// One call of `name` with `id`.
@@ -154,7 +165,8 @@ pub(super) async fn call(
     Ok(serde_json::to_value(answer).expect("an answer is JSON"))
 }
 
-/// Load `text` as the only tool of `host`'s pack.
-pub(super) fn load(host: &str, text: &str) -> Result<usize, Refusal> {
-    Demo::open(manifest(host), &[(TOOL.to_owned(), text.to_owned())]).map(|(_, tools)| tools.len())
+/// Load `text` as the only tool of the pack `reviewed` describes.
+pub(super) fn load(reviewed: &Manifest, text: &str) -> Result<usize, Refusal> {
+    Demo::open(reviewed.clone(), &[(TOOL.to_owned(), text.to_owned())])
+        .map(|(_, tools)| tools.len())
 }

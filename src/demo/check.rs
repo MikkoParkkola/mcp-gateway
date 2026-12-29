@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The demo's one check, asked at four points of a tool's life.
 
+use std::collections::HashSet;
+
 use super::manifest::{Entry, Manifest};
-use crate::capability::CapabilityDefinition;
+use crate::capability::{CapabilityDefinition, RestConfig};
 use crate::{Error, Result};
 
 /// The most a service may answer, in bytes after unpacking.
@@ -133,6 +135,7 @@ fn definition_fault(
     let fixed = (entry.headers.iter().chain(&entry.fixed_query)).all(|(_, v)| !v.contains('{'));
     let rules = [
         (definition.name == tool, "it has another name"),
+        (primary.service == "rest", "its service is not rest"),
         (definition.metadata.read_only, "it is not marked read-only"),
         (primary.rate_limit.is_some(), "it has no rate limit"),
         (
@@ -144,9 +147,12 @@ fn definition_fault(
             "its reviewed method can write",
         ),
         (fixed, "a reviewed fixed value takes input"),
+        (names_differ(entry), "its reviewed entry lists a part twice"),
         (config.base_url == entry.origin, "it has another address"),
         (config.method == entry.method, "it has another method"),
         (config.path == entry.path, "it has another path"),
+        (same_headers(entry, config), "it sends other headers"),
+        (same_query(entry, config), "it sends another query"),
     ];
     if let Some((_, why)) = rules.iter().find(|(holds, _)| !holds) {
         return Some((*why).to_owned());
@@ -154,6 +160,32 @@ fn definition_fault(
     let same = serde_json::to_value(definition)
         .is_ok_and(|value| crate::hashing::canonical_json_sha256(&value) == entry.definition);
     (!same).then(|| "it is not the reviewed definition".to_owned())
+}
+
+/// Whether `entry` lists each header and each query name once. The comparisons
+/// below and of the request count parts, so a repeated one would hide another.
+fn names_differ(entry: &Entry) -> bool {
+    let (mut headers, mut query) = (HashSet::new(), HashSet::new());
+    let fixed = entry.fixed_query.iter().map(|(name, _)| name);
+    (entry.headers.iter()).all(|(name, _)| headers.insert(name.to_ascii_lowercase()))
+        && fixed.chain(&entry.query).all(|name| query.insert(name))
+}
+
+/// Whether `config` sends the entry's headers and no other.
+fn same_headers(entry: &Entry, config: &RestConfig) -> bool {
+    config.headers.len() == entry.headers.len()
+        && entry.headers.iter().all(|(name, value)| {
+            (config.headers.iter()).any(|(n, v)| n.eq_ignore_ascii_case(name) && v == value)
+        })
+}
+
+/// Whether `config` sends the entry's fixed query parts, takes input for the
+/// caller's, and sends no other.
+fn same_query(entry: &Entry, config: &RestConfig) -> bool {
+    let sent = &config.params;
+    sent.len() == entry.fixed_query.len() + entry.query.len()
+        && (entry.fixed_query.iter()).all(|(name, value)| sent.get(name) == Some(value))
+        && (entry.query.iter()).all(|name| sent.get(name).is_some_and(|v| v.contains('{')))
 }
 
 /// A request as it was handed to the HTTP client.

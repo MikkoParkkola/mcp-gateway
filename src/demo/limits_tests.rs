@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, header};
 
-use super::small_pack::{TOOL, call, changed, manifest, running, tool};
+use super::small_pack::{TOOL, backend, call, changed, manifest, manifest_of, running, tool};
 use crate::capability::maps_harness::{Reply, Stub};
 
 /// The most one service may answer.
@@ -27,17 +27,22 @@ async fn a_redirect_is_not_followed() {
     let servers = [(from, moved.port), (to, target.port)];
     let ca = format!("{moved_ca}\n{target_ca}");
 
-    // The target can be reached through this very map.
-    let (backend, _) = running(manifest(to), &[&tool(to)], &servers, &ca);
-    call(&backend, TOOL, "a").await.expect("the target answers");
-    assert_eq!(target.count(), 1);
+    // An ordinary tool without a limit follows this very redirect. The target
+    // never gets a limit: the ordinary client enters no limited host, which
+    // would hide the client the demo's call leaves on.
+    let unpaced = changed(from, "    rate_limit:\n      interval_ms: 60000\n", "");
+    let ordinary = backend(None, &[&unpaced], &servers, &ca);
+    call(&ordinary, TOOL, "a")
+        .await
+        .expect("the target answers");
+    assert_eq!((moved.count(), target.count()), (1, 1));
 
     let (backend, demo) = running(manifest(from), &[&tool(from)], &servers, &ca);
     call(&backend, TOOL, "a")
         .await
         .expect_err("a redirect is no answer");
     assert_eq!(demo.handed.lock().len(), 1);
-    assert_eq!(moved.count(), 1);
+    assert_eq!(moved.count(), 2);
     assert_eq!(target.count(), 1, "the redirect was followed");
 }
 
@@ -50,7 +55,7 @@ async fn one_host_has_one_slot() {
     let servers = [(host, stub.port), (free, stub.port)];
     let second = changed(host, "name: demo_item", "name: demo_other");
     let mut reviewed = manifest(host);
-    let entry = reviewed.entries[TOOL].clone();
+    let entry = manifest_of(host, &second).entries[TOOL].clone();
     reviewed.entries.insert("demo_other".to_owned(), entry);
     let (backend, _) = running(reviewed, &[&tool(host), &second], &servers, &ca);
 
@@ -79,7 +84,8 @@ async fn a_silent_service_is_given_up() {
     let host = "silent.demo.test";
     let (stub, ca) = Stub::start_tls(Reply::Stall, &[host]).await;
     let text = changed(host, "timeout: 15", "timeout: 1");
-    let (backend, _) = running(manifest(host), &[&text], &[(host, stub.port)], &ca);
+    let reviewed = manifest_of(host, &text);
+    let (backend, _) = running(reviewed, &[&text], &[(host, stub.port)], &ca);
     tokio::time::timeout(crate::test_wait::HANG_BOUND, call(&backend, TOOL, "a"))
         .await
         .expect("the client ends the call itself")
@@ -142,8 +148,15 @@ async fn reading_stops_at_one_megabyte() {
     });
     let (port, ca) = crate::test_tls::https_server_for(app, &[host]).await;
     let (backend, _) = running(manifest(host), &[&tool(host)], &[(host, port)], &ca);
-    call(&backend, TOOL, "a").await.expect_err("too large");
+    let error = call(&backend, TOOL, "a").await.expect_err("too large");
+    assert!(
+        matches!(error, crate::Error::ResponseTooLarge { .. }),
+        "{error}"
+    );
     // What the sockets buffer on the way comes on top of the limit.
     let taken = taken.load(Ordering::SeqCst);
-    assert!(taken < 12 * LIMIT, "{taken} bytes were taken");
+    assert!(
+        (LIMIT..12 * LIMIT).contains(&taken),
+        "{taken} bytes were taken"
+    );
 }

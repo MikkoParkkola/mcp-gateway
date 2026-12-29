@@ -17,8 +17,9 @@ pub(crate) enum Shorten {
 }
 
 /// `message`, the finished answer to a `tools/call`, within
-/// [`MAX_MESSAGE_BYTES`] as it is sent. A longer one is replaced by a notice
-/// with `credits` and the first part of the text.
+/// [`MAX_MESSAGE_BYTES`] as it is sent, apart from the request's own id. A
+/// longer one is replaced by a notice with `credits` and the first part of the
+/// text.
 ///
 /// Credits are never shortened: when they alone do not fit, the answer is
 /// refused whole, as for [`Shorten::Forbidden`].
