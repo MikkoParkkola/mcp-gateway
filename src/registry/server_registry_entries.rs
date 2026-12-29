@@ -102,7 +102,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     // ── database ────────────────────────────────────────────────────────────────────
     ServerCatalogEntry {
         name: "postgres",
-        description: "Query, explain and tune PostgreSQL databases (restricted mode; for read-only access you can rely on, give it a database account limited to reads)",
+        description: "Query, explain and tune PostgreSQL databases (community server, by Crystal DBA; restricted mode; for read-only access you can rely on, give it a database account limited to reads)",
         command: "uvx postgres-mcp@0.4.0 --access-mode=restricted",
         required_env: &["DATABASE_URI"],
         optional_env: &[],
@@ -117,7 +117,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "mysql",
-        description: "Query MySQL and MariaDB databases",
+        description: "Query MySQL and MariaDB databases (community server)",
         command: "npx -y @benborla29/mcp-server-mysql@2.0.9",
         required_env: &["MYSQL_HOST", "MYSQL_USER", "MYSQL_PASS", "MYSQL_DB"],
         optional_env: &["MYSQL_PORT"],
@@ -535,7 +535,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "hubspot",
-        description: "HubSpot CRM contacts, companies, and deals (use a private app scoped read-only)",
+        description: "HubSpot CRM contacts, companies, and deals (HubSpot's older local package; use a private app scoped read-only)",
         command: "npx -y @hubspot/mcp-server@0.4.0",
         required_env: &["PRIVATE_APP_ACCESS_TOKEN"],
         optional_env: &[],
