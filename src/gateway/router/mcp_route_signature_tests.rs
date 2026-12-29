@@ -140,12 +140,16 @@ fn merged_argument(tail: &str) -> Option<&str> {
     None
 }
 
+/// Both files are read: `assemble.rs` registers every route today, and one
+/// added to `mod.rs` later must not escape this check.
 fn registered_mcp_handlers() -> Vec<String> {
-    let table = resolve_routes(
-        &read("src/gateway/router/assemble.rs"),
-        &read("src/gateway/routes.rs"),
-    )
-    .expect("every routes:: name is declared");
+    let sources = [
+        read("src/gateway/router/assemble.rs"),
+        read("src/gateway/router/mod.rs"),
+    ]
+    .concat();
+    let table = resolve_routes(&sources, &read("src/gateway/routes.rs"))
+        .expect("every routes:: name is declared");
     registered_in(&table).expect("the MCP routes are resolvable")
 }
 
