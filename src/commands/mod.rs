@@ -140,7 +140,6 @@ pub(crate) fn clock_now() -> Result<chrono::DateTime<chrono::Utc>, String> {
 // ── tls ──────────────────────────────────────────────────────────────────────
 
 /// Run `mcp-gateway tls` subcommands.
-#[allow(clippy::too_many_lines)]
 pub fn run_tls_command(cmd: TlsCommand) -> ExitCode {
     match cmd {
         TlsCommand::InitCa {

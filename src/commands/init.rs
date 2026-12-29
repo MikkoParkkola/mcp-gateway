@@ -10,8 +10,6 @@ use mcp_gateway::cli::InitProfile;
 use super::{CliExit, doctor, fail, init_backends};
 use crate::cli::stdout::println;
 
-/// Generate a starter gateway configuration file.
-///
 const LOCAL_SAMPLE_CAPABILITIES: &[(&str, &str)] = &[
     (
         "capabilities/knowledge/weather_current.yaml",
