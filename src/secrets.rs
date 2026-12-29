@@ -355,11 +355,16 @@ mod tests {
     fn test_keychain_pattern_detection() {
         let resolver = SecretResolver::new();
         let value = "Bearer {keychain.test-service}";
-        // This will fail if the keychain entry doesn't exist, which is expected
-        let result = resolver.resolve(value);
-        // We're just testing the pattern is recognized
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("not found"));
+        // A stand-in that answers as `security` does when there is no entry:
+        // a test asks nothing of the keychains of whoever runs it.
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("security");
+        crate::test_stub::write_executable(&program, "#!/bin/sh\nexit 44\n");
+        let error =
+            crate::config::keychain::security_program::with(&program, || resolver.resolve(value))
+                .unwrap_err()
+                .to_string();
+        assert!(error.contains("'test-service' not found"), "{error}");
     }
 
     #[test]

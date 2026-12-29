@@ -167,8 +167,8 @@ fn an_updated_build_reads_and_deletes_the_old_builds_entry() {
 }
 
 /// The facts about `security` that the design and the tests rest on and nobody
-/// had measured: it prints the default keychain's path, the one the library
-/// uses; it deletes an entry from a keychain named by that path; and a new
+/// had measured: it prints the default keychain's path, and the library finds
+/// an entry there; it deletes an entry from a keychain named by it; and a new
 /// keychain, once deleted, is not on the user's search list, so a test on a
 /// developer's machine leaves that list as it was.
 #[test]
@@ -197,8 +197,9 @@ fn security_names_the_default_keychain_and_deletes_from_it() {
     let ask = |verb: &str, rest: &[&str]| run(&[&[verb][..], &entry[..], rest].concat());
     let added = ask("add-generic-password", &["-w", "made-up", path]);
     assert!(added.status.success(), "add: {added:?}");
-    // The library's default keychain holds what went into the named one.
-    let default = SecKeychain::default().expect("the default keychain");
+    // Opened by path, as the client does. `SecKeychain::default()` may still
+    // answer with the default that an earlier row in this process had set.
+    let default = SecKeychain::open(path).expect("the default keychain");
     let mut query = security_framework::item::ItemSearchOptions::new();
     query
         .class(security_framework::item::ItemClass::generic_password())
@@ -230,7 +231,7 @@ fn security_names_the_default_keychain_and_deletes_from_it() {
     println!("create-keychain changes the list: {}", with_it != before);
 }
 
-/// For a path beyond ASCII `security` is expected to answer in another form.
+/// The client finds and uses a default keychain whose path is beyond ASCII.
 /// The keychain is the row's own; the runner's default comes back at the end.
 #[test]
 #[ignore = "changes the default keychain: CI starts it by name on a hosted runner"]

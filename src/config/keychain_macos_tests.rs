@@ -148,22 +148,22 @@ fn only_an_asked_hosted_runner_may_use_its_own_keychain() {
     assert!(not_hosted(|_| None).is_some());
 }
 
-/// Both forms `security default-keychain` answers in; anything else is none.
+/// The form `security default-keychain` answers in; anything else is none,
+/// also the hex form that `security` uses in its item lists.
 #[test]
-fn only_the_two_known_answers_name_a_keychain() {
+fn only_one_quoted_path_names_a_keychain() {
     let hex = "0x2F746D702F4BC3A4792E6462  \"/tmp/K\\303\\244y.db\"\n";
     for (answer, want) in [
         (
             "    \"/a b/login.keychain-db\"\n",
             Some("/a b/login.keychain-db"),
         ),
-        (hex, Some("/tmp/K\u{e4}y.db")),
+        ("    \"/tmp/K\u{e4}y.db\"\n", Some("/tmp/K\u{e4}y.db")),
+        (hex, None),
         ("", None),
         ("\"\"", None),
         ("/a/login.keychain-db", None),
         ("\"login.keychain-db\"", None),
-        ("0x2F7 \"/\"", None),
-        ("0x2F74", None),
     ] {
         assert_eq!(keychain_file(answer).as_deref(), want, "{answer:?}");
     }

@@ -270,18 +270,11 @@ impl Call {
     }
 }
 
-/// Reads the answer to `security default-keychain`. ASCII paths come quoted.
-/// Hex first for other paths is how the tool lists items; not yet measured here.
+/// Reads the answer to `security default-keychain`: the path in quotes, as it
+/// is, also beyond ASCII (measured on macOS). Any other shape is no answer.
 pub(super) fn keychain_file(reply: &str) -> Option<String> {
-    let reply = reply.trim();
-    let file = match reply.strip_prefix("0x") {
-        Some(rest) => {
-            let (digits, _) = rest.split_once(' ')?;
-            String::from_utf8(hex::decode(digits).ok()?).ok()?
-        }
-        None => reply.strip_prefix('"')?.strip_suffix('"')?.to_owned(),
-    };
-    file.starts_with('/').then_some(file)
+    let file = reply.trim().strip_prefix('"')?.strip_suffix('"')?;
+    file.starts_with('/').then(|| file.to_owned())
 }
 
 /// The secret travels on standard input, where no process list shows it.
