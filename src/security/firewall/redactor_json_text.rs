@@ -41,9 +41,11 @@ impl Redactor {
     /// whole escapes. The quotes, punctuation, scalars and other keys a span
     /// crosses stay as sent, so the text still parses. A redacted
     /// key takes the first free name in its object, as [`Self::redact_keys`]
-    /// does, so no entry is lost. `None` leaves the leaf to
-    /// [`Self::redact_text`]: not a document, over the size cap, or a span
-    /// that starts outside every literal.
+    /// does, so no entry is lost. A leaf over [`B2_MAX_LEAF_BYTES`] goes to
+    /// [`Self::redact_large_json`]. [`JsonText::NotJson`] leaves the leaf to
+    /// [`Self::redact_text`]: too long for the literal offsets, not a
+    /// document, or a span that starts outside every literal (an [`AWSSK`]
+    /// span there is a number and is dropped instead).
     pub(super) fn walk_json_text(
         &self,
         text: &str,
