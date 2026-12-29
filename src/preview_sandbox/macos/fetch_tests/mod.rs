@@ -186,10 +186,26 @@ impl Rig {
     }
 }
 
-/// `preview` ends clean; the row's failure says what an unclean end left open.
+/// `preview` ends clean; the row's failure says what an unclean end left open
+/// and which images the system still lists: ours among them was never
+/// detached, ours missing was detached and not confirmed.
 async fn clean(preview: Preview) {
+    let started = Instant::now();
     let ended = preview.finish().await;
-    assert!(ended.clean, "the end was not clean: {ended:?}");
+    if ended.clean {
+        return;
+    }
+    let took = started.elapsed();
+    let info = std::process::Command::new("/usr/bin/hdiutil")
+        .arg("info")
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+    let listed: Vec<&str> = info.as_ref().map_or(Vec::new(), |text| {
+        text.lines()
+            .filter(|line| line.starts_with("image-path"))
+            .collect()
+    });
+    panic!("the end was not clean after {took:?}: {ended:?}; listed now: {listed:?}");
 }
 
 /// What `look` finds, asked again and again for up to [`SOON`].

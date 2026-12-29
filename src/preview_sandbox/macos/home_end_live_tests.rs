@@ -1,15 +1,124 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! How a real preview image ends, with the real `hdiutil` on macOS only: the
-//! next run clears what a killed gateway left attached.
+//! How a real preview image ends, with the real `hdiutil` on macOS only: a
+//! listing that is a moment late does not end the teardown, and the next run
+//! clears what a killed gateway left attached.
 
-use std::time::Duration;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use super::super::super::super::home::{PreviewDir, Root};
 use super::super::super::leftovers::{GatewayFolder, clear_leftovers};
-use super::super::super::{Hdiutil, Image, bound};
+use super::super::super::{Detached, Hdiutil, Image, bound};
 use super::super::cleanup_detach;
-use super::{keep, serial};
+use super::{keep, preview_dir, real_image, serial};
+
+/// A listing that names no image.
+const EMPTY: &str = "<plist version=\"1.0\"><dict><key>images</key><array/></dict></plist>";
+
+/// The system's tool and its deadlines, with each step logged to `steps` in
+/// `base` and `script` (shell text) run before it.
+fn behind(base: &Path, script: &str) -> Hdiutil {
+    let file = base.join("behind.sh");
+    let steps = base.join("steps");
+    std::fs::write(
+        &file,
+        format!(
+            "echo \"$1\" >> '{}'\n{script}\nexec /usr/bin/hdiutil \"$@\"\n",
+            steps.display()
+        ),
+    )
+    .expect("write the script");
+    Hdiutil {
+        program: "/bin/sh".into(),
+        lead: vec![file.into_os_string()],
+        ..Hdiutil::system()
+    }
+}
+
+/// The steps [`behind`] logged, taken out of the log.
+fn steps(base: &Path) -> Vec<String> {
+    let log = base.join("steps");
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_file(&log);
+    said.lines().map(str::to_owned).collect()
+}
+
+/// Kills "the first listing after a detach is final": the system can still
+/// show the image for a moment after a detach that succeeded.
+#[test]
+fn an_image_listed_a_moment_after_its_detach_ends_clean() {
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    let (image, temp) = real_image(&Hdiutil::system(), dir, temp);
+    let old = temp.path().join("old.plist").display().to_string();
+    let late = behind(
+        temp.path(),
+        &format!(
+            "[ \"$1\" = detach ] && /usr/bin/hdiutil info -plist > '{old}'\n\
+             if [ \"$1\" = info ] && [ -s '{old}' ]; then mv '{old}' '{old}.read'; exec cat '{old}.read'; fi"
+        ),
+    );
+    let detached = image.detach(&late);
+    let ran = steps(temp.path());
+    if detached == Detached::Failed && image.detach(&Hdiutil::system()) == Detached::Failed {
+        keep(temp);
+    }
+    assert!(
+        matches!(detached, Detached::Plain | Detached::Forced),
+        "{detached:?} after {ran:?}"
+    );
+    assert!(!path.exists(), "the folder goes with its image");
+}
+
+/// Kills "a listing without our image ends the plain tries": while our volume
+/// is still mounted the listing is read again. A read that shows the image is
+/// still what lets a detach run: with none, nothing is detached.
+#[test]
+fn a_mounted_image_missing_from_one_listing_is_still_detached() {
+    let _serial = serial();
+    let (temp, dir, path) = preview_dir();
+    let (image, temp) = real_image(&Hdiutil::system(), dir, temp);
+    let mut blind = behind(
+        temp.path(),
+        &format!("[ \"$1\" = info ] && echo '{EMPTY}' && exit 0"),
+    );
+    blind.detach = Duration::from_secs(2);
+    let began = Instant::now();
+    let unseen = image.detach(&blind);
+    let elapsed = began.elapsed();
+    let unseen_steps = steps(temp.path());
+    let seen = temp.path().join("seen").display().to_string();
+    let late = behind(
+        temp.path(),
+        &format!(
+            "if [ \"$1\" = info ] && [ ! -e '{seen}' ]; then : > '{seen}'; echo '{EMPTY}'; exit 0; fi"
+        ),
+    );
+    let detached = image.detach(&late);
+    let ran = steps(temp.path());
+    if detached == Detached::Failed && image.detach(&Hdiutil::system()) == Detached::Failed {
+        keep(temp);
+    }
+    assert_eq!(unseen, Detached::Failed, "{unseen_steps:?}");
+    assert!(
+        unseen_steps.iter().all(|step| step == "info"),
+        "no detach without a listing that shows the image: {unseen_steps:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(20),
+        "inside the plain budget: {elapsed:?}"
+    );
+    assert!(
+        matches!(detached, Detached::Plain | Detached::Forced),
+        "{detached:?} after {ran:?}"
+    );
+    assert!(
+        ran.starts_with(&["info".to_owned(), "info".to_owned()]),
+        "a second read came before the detach: {ran:?}"
+    );
+    assert!(!path.exists(), "the folder goes with its image");
+}
 
 /// Set in the child this row starts: where its root lives.
 const CHILD_BASE: &str = "PREVIEW_LEFTOVER_CHILD_BASE";
@@ -37,27 +146,36 @@ fn a_killed_gateways_attached_image_is_cleared_by_the_next_run() {
         "{}::a_killed_gateways_attached_image_is_cleared_by_the_next_run",
         module_path!().split_once("::").map_or("", |(_, rest)| rest)
     );
+    let words = temp.path().join("child.out");
+    let out = std::fs::File::create(&words).expect("a file for the child's words");
     let mut child = crate::test_home::test_binary()
-        .args([row.as_str(), "--exact", "--test-threads", "1"])
+        .args([
+            row.as_str(),
+            "--exact",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
         .env(CHILD_BASE, temp.path())
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdout(out.try_clone().expect("the same file"))
+        .stderr(out)
         .spawn()
         .expect("the child gateway");
     let ready = temp.path().join("ready");
-    let end = std::time::Instant::now() + Duration::from_secs(90);
-    while !ready.exists() && std::time::Instant::now() < end {
-        if child.try_wait().ok().flatten().is_some() {
-            break;
-        }
+    let started = std::time::Instant::now();
+    let mut ended = None;
+    while !ready.exists() && ended.is_none() && started.elapsed() < Duration::from_secs(90) {
         std::thread::sleep(Duration::from_millis(200));
+        ended = child.try_wait().ok().flatten();
     }
+    let took = started.elapsed();
     let _ = child.kill();
     let _ = child.wait();
     assert!(
         ready.exists(),
-        "the child attached its image before it was killed"
+        "the child attached no image in {took:?}; it ended by itself: {ended:?}; its words:\n{}",
+        std::fs::read_to_string(&words).unwrap_or_default()
     );
     let root = Root::open(temp.path()).expect("the root");
     let lock = std::fs::read_dir(root.path())
