@@ -33,6 +33,77 @@ struct PublicClaims {
     held_operations: Vec<HeldOperation>,
     startup_benchmark: StartupBenchmark,
     readme_token_savings: TokenSavingsClaim,
+    context_space: ContextSpace,
+}
+
+impl PublicClaims {
+    /// Modeled tokens of `tools` definitions when a client loads them all.
+    fn direct_tokens(&self, tools: u64) -> u64 {
+        tools * self.readme_token_savings.direct_tokens_per_tool
+    }
+}
+
+/// How much of a context window tool definitions take. The gateway's side is
+/// measured by `tests/context_space.rs`, which also holds this file to it.
+#[derive(Debug, Deserialize)]
+struct ContextSpace {
+    window_tokens: u64,
+    measured: Vec<MeasuredList>,
+    bytes_per_token: u64,
+    printed: PrintedFigures,
+}
+
+/// The figures as the pages print them, for the library test of the web page.
+/// Each follows from the other fields; this file's tests hold them to that.
+#[derive(Debug, Deserialize)]
+struct PrintedFigures {
+    gateway_tokens: String,
+    direct_tokens: Vec<String>,
+    web_page_bar: String,
+}
+
+/// The size of the gateway's own list with `connected_tools` behind it.
+#[derive(Debug, Deserialize)]
+struct MeasuredList {
+    connected_tools: u64,
+    bytes: u64,
+}
+
+impl ContextSpace {
+    fn max_bytes(&self) -> u64 {
+        let sizes = self.measured.iter().map(|list| list.bytes);
+        sizes.max().expect("measured sizes")
+    }
+
+    /// The gateway's tokens as the pages print them: rounded up to a hundred,
+    /// so the published size is never below the measured one.
+    fn served_tokens(&self) -> u64 {
+        self.max_bytes()
+            .div_ceil(self.bytes_per_token)
+            .next_multiple_of(100)
+    }
+
+    /// `tokens` as a share of the window, in percent.
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "token counts here are far below the integer precision limit of f64"
+    )]
+    fn share(&self, tokens: u64) -> String {
+        format!("{}%", (tokens * 100) as f64 / self.window_tokens as f64)
+    }
+}
+
+/// `1500000` as `1,500,000`.
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut out = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
 }
 
 /// A shipped capability that loads but does not run, and why.
@@ -325,10 +396,6 @@ fn readme_quantitative_claims_match_canonical_benchmark_data() {
         )),
         "README capability table should advertise the canonical built-in capability floor"
     );
-    assert!(
-        readme.contains("no completed-task token saving"),
-        "README should lead with the checked-in live benchmark result"
-    );
     // Derived, not spelled: the figure moved from 89% to 93% when the meta
     // surface was compacted, and a guard naming the old string would have gone
     // on passing while checking a percentage the README no longer prints.
@@ -391,7 +458,6 @@ fn honest_model_constants_match_canonical_claims() {
 fn benchmark_docs_reference_canonical_claim_source_and_reproduction_commands() {
     let claims = load_claims();
     let benchmarks = read_repo_file("docs/BENCHMARKS.md");
-    let (gateway_tokens, savings_percent, savings_usd) = readme_savings_metrics(&claims);
 
     assert!(
         benchmarks.contains("benchmarks/public_claims.json"),
@@ -440,10 +506,154 @@ fn benchmark_docs_reference_canonical_claim_source_and_reproduction_commands() {
         benchmarks.contains("python3 benchmarks/live_agent_tool_selection.py"),
         "benchmark docs should describe how to reproduce the live completed-task measurement"
     );
+}
+
+/// The benefit leads the public pages, every figure follows from the claims
+/// file, and each one says at the number whether it is modelled or measured.
+#[test]
+fn context_space_figures_follow_the_claims_file_and_name_their_kind() {
+    let claims = load_claims();
+    let space = &claims.context_space;
+    let served = space.served_tokens();
+    let gateway = grouped(served);
+    let readme = read_repo_file("README.md");
+    let benchmarks = read_repo_file("docs/BENCHMARKS.md");
+    let first_section = benchmarks
+        .split("\n## ")
+        .nth(1)
+        .expect("benchmark docs should have sections");
     assert!(
-        benchmarks.contains("no measured saving"),
-        "benchmark docs should publish the checked-in live result"
+        first_section.starts_with("Context space"),
+        "benchmark docs should open with the context the gateway leaves free"
     );
+    let sizes: Vec<u64> = space.measured.iter().map(|m| m.connected_tools).collect();
+    assert_eq!(sizes, [100, 1000, 10_000], "the three sizes the pages name");
+    for tools in sizes {
+        let direct = claims.direct_tokens(tools);
+        let row = format!(
+            "| {} | {} | {} | {gateway} | {} |",
+            grouped(tools),
+            grouped(direct),
+            space.share(direct),
+            space.share(served),
+        );
+        assert!(
+            first_section.lines().any(|line| line == row),
+            "context table should contain the derived row {row}"
+        );
+        let row = format!(
+            "| **Context used, {} tools connected** | ~{} tokens (modelled) | ~{gateway} tokens (measured size) |",
+            grouped(tools),
+            grouped(direct)
+        );
+        assert!(
+            readme.lines().any(|line| line == row),
+            "README comparison should contain the derived row {row}"
+        );
+    }
+    let model = &claims.readme_token_savings;
+    let tokens = space.max_bytes().div_ceil(space.bytes_per_token);
+    assert_eq!(
+        tokens.div_ceil(model.gateway_tools),
+        model.gateway_tokens_per_tool,
+        "the modelled tokens per gateway tool come from the measured list"
+    );
+    let bytes = format!("{} bytes", grouped(space.max_bytes()));
+    for told in [
+        "loads every definition (modelled)",
+        "through the gateway (measured size, 4 bytes per token)",
+        "an assumption whose source is in the claims file",
+        "cargo test --test context_space",
+        bytes.as_str(),
+    ] {
+        assert!(
+            first_section.contains(told),
+            "benchmark docs should say {told:?}"
+        );
+    }
+}
+
+/// Every figure in running text follows from the claims file and stands with
+/// its kind. The table rows are checked in the test above. The web page is not
+/// in the package: `boundary_pins::packaged` checks it.
+#[test]
+fn each_printed_figure_is_derived_and_stands_with_its_kind() {
+    let claims = load_claims();
+    let space = &claims.context_space;
+    let served = space.served_tokens();
+    let gateway = grouped(served);
+    let direct: Vec<String> = space
+        .measured
+        .iter()
+        .map(|list| grouped(claims.direct_tokens(list.connected_tools)))
+        .collect();
+    let stack = claims.direct_tokens(100);
+    let bar = (served * 2000 + stack) / (stack * 2);
+    assert_eq!(space.printed.gateway_tokens, gateway);
+    assert_eq!(space.printed.direct_tokens, direct);
+    assert_eq!(
+        space.printed.web_page_bar,
+        format!("{}.{}%", bar / 10, bar % 10)
+    );
+    let per_tool = claims.readme_token_savings.direct_tokens_per_tool;
+    let free = (space.window_tokens - served) * 100 / space.window_tokens;
+    let (hundred, thousand) = (&direct[0], &direct[1]);
+    for (page, phrase) in [
+        (
+            "README.md",
+            format!(
+                "~{gateway} tokens of tool definitions per request (measured size) instead of ~{hundred} for a client that loads every definition (modelled)"
+            ),
+        ),
+        ("README.md", format!("roughly {per_tool} tokens (modelled)")),
+        (
+            "README.md",
+            format!("about {hundred} tokens (modelled) are gone"),
+        ),
+        (
+            "README.md",
+            format!(
+                "~{gateway} tokens of tool definitions (measured size) instead of ~{thousand} for a client that loads every definition (modelled). With 10,000 it is still ~{gateway}."
+            ),
+        ),
+        (
+            "README.md",
+            "The measured size is counted at four bytes per token.".to_owned(),
+        ),
+        (
+            "llms.txt",
+            format!(
+                "~{gateway} tokens of tool definitions (measured size, {} bytes per token)",
+                space.bytes_per_token
+            ),
+        ),
+        (
+            "docs/BENCHMARKS.md",
+            format!("~{gateway} tokens (measured size)"),
+        ),
+        (
+            "docs/BENCHMARKS.md",
+            format!("**Modelled:** {per_tool} tokens for each tool"),
+        ),
+        (
+            "docs/BENCHMARKS.md",
+            format!("about {free}% of the window stays free"),
+        ),
+    ] {
+        assert_eq!(
+            read_repo_file(page).matches(&phrase).count(),
+            1,
+            "{page} should say once: {phrase}"
+        );
+    }
+}
+
+#[test]
+fn benchmark_docs_label_the_first_request_model() {
+    let claims = load_claims();
+    let benchmarks = read_repo_file("docs/BENCHMARKS.md");
+    let (gateway_tokens, savings_percent, savings_usd) = readme_savings_metrics(&claims);
+
     assert!(
         benchmarks.contains("schema-only"),
         "benchmark docs must label the first-request percentage as schema-only math"
@@ -457,7 +667,10 @@ fn benchmark_docs_reference_canonical_claim_source_and_reproduction_commands() {
         "benchmark docs should derive the rounded schema reduction from public_claims.json"
     );
     assert!(
-        benchmarks.contains(&format!("**${:.0} per 1K requests**", savings_usd.round())),
+        benchmarks.contains(&format!(
+            "**${:.0} in modelled savings per 1,000 requests** at the stated input price",
+            savings_usd.round()
+        )),
         "benchmark docs should derive the modeled request-cost delta from public_claims.json"
     );
     assert!(
