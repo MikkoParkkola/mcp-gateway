@@ -164,6 +164,9 @@ impl KeyNames {
 /// Room for one key's collision suffix (`#` and a counter) and its barrier.
 const SUFFIX_ROOM: usize = 24;
 
+/// `text` with every range in `ranges` (merged, in order) replaced by the
+/// redaction marker. `text` is always a whole leaf, never a slice of one,
+/// so the barrier sees everything before each range.
 pub(super) fn replace_spans(text: &str, ranges: &[(usize, usize)]) -> String {
     let mut out = Spliced::with_capacity(spliced_len(text, ranges));
     let mut cursor = 0;

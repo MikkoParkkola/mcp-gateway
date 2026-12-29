@@ -22,13 +22,16 @@ pub(super) enum JsonText {
     Redacted(String),
 }
 
+/// The literal, of `literals` in document order, that holds the position `at`.
+fn literal_at(literals: &[Literal], at: usize) -> Option<&Literal> {
+    let after = literals.partition_point(|lit| lit.start() <= at);
+    literals[..after].last().filter(|lit| at < lit.end())
+}
+
 /// Whether a match starting at `at` starts inside a VALUE literal: a key never
 /// takes the presigned-link exemption.
 fn in_value_literal(literals: &[Literal], at: usize) -> bool {
-    let after = literals.partition_point(|lit| lit.start() <= at);
-    after
-        .checked_sub(1)
-        .is_some_and(|i| at < literals[i].end() && !literals[i].key)
+    literal_at(literals, at).is_some_and(|lit| !lit.key)
 }
 
 impl Redactor {
@@ -81,10 +84,7 @@ impl Redactor {
         // A value literal whose decoded text is exempt keeps every byte, and a
         // pattern counts only where it still redacts something.
         let exempt_contents = exempt_crossed(text, &literals, &found_by, exempt);
-        let starts_in_literal = |at: usize| {
-            let after = literals.partition_point(|lit| lit.start() <= at);
-            after.checked_sub(1).is_some_and(|i| at < literals[i].end())
-        };
+        let starts_in_literal = |at: usize| literal_at(&literals, at).is_some();
         let mut matched = Vec::new();
         let mut spans = Vec::new();
         for (idx, found) in found_by {

@@ -487,8 +487,6 @@ impl Default for Redactor {
 mod rewrite;
 use rewrite::{KeyNames, project, rename_keys, replace_spans};
 
-// ─── Tests ────────────────────────────────────────────────────────────────────
-
 #[path = "redactor_spans.rs"]
 mod spans;
 use spans::{
@@ -508,6 +506,8 @@ mod awssk;
 
 #[path = "redactor_quoted.rs"]
 mod quoted;
+
+// ─── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 #[path = "redactor_write_check_tests.rs"]

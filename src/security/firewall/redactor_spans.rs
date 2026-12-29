@@ -119,9 +119,6 @@ pub(super) fn overlaps(spans: &[(usize, usize)], literals: &[Literal]) -> usize 
     count
 }
 
-/// `text` with every range in `ranges` (merged, in order) replaced by the
-/// redaction marker. `text` is always a whole leaf, never a slice of one,
-/// so the barrier sees everything before each range.
 /// The length `text` has with `ranges` (in order, disjoint) replaced, each
 /// marker behind its possible barrier space: sized once, the output does not
 /// grow by doubling, which held two copies at the last growth (MIK-8774).
