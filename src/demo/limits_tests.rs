@@ -73,7 +73,7 @@ async fn one_host_has_one_slot() {
     assert_eq!(stub.count(), 2);
 }
 
-/// Passes without the demo's own code: the time limit is the tool's own field.
+/// Control, green before the check has rules: each tool brings its timeout.
 #[tokio::test]
 async fn a_silent_service_is_given_up() {
     let host = "silent.demo.test";
