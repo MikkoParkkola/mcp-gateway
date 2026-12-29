@@ -1206,12 +1206,16 @@ impl MetaMcp {
         caller: &crate::gateway::meta_mcp::MetaMcpCallerContext<'_>,
     ) -> Result<Value> {
         let trace_id = trace::generate();
-        let trace_id_clone = trace_id.clone();
-        trace::with_trace_id(trace_id, async move {
-            self.invoke_tool_traced(args, session_id, caller, &trace_id_clone)
-                .await
-                // Single delivery boundary: unwrap the guard-sealed result.
-                .map(GuardedValue::into_inner)
+        let traced = trace_id.clone();
+        // Opens at the closing line's boundary, so cache hits and early
+        // rejections -- which return inside `invoke_tool_traced` -- pair too.
+        trace::log_tool_request_received(&traced, caller.agent_id, args, session_id);
+        trace::with_trace_id(trace_id.clone(), async move {
+            // Boxed: the traced future is large, and the logging wrapper holds it.
+            let call = Box::pin(self.invoke_tool_traced(args, session_id, caller, &trace_id));
+            // Single delivery boundary: unwrap the guard-sealed result.
+            let call = async { call.await.map(GuardedValue::into_inner) };
+            trace::log_response_returned(&traced, session_id, call, trace::tool_call_outcome).await
         })
         .await
     }
