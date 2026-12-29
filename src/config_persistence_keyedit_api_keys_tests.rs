@@ -7,7 +7,7 @@
 
 use super::*;
 
-/// The auth block `build_init_config` writes (src/commands/mod.rs), with
+/// The auth block `build_init_config` writes (src/commands/init.rs), with
 /// its comments and a fixed token: it holds no `api_keys`.
 const INIT_AUTH: &str = "\
 # Admin credential, generated for this install.

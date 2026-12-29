@@ -264,6 +264,7 @@ const PUBLIC_CLAIM_SURFACES: &[&str] = &[
     "docs/blog/security-aware-mcp-gateway.md",
     "docs/design/RFC-0081-intelligent-tool-surfacing.md",
     "docs/legal/dependency-licenses.tsv",
+    "src/commands/init.rs",
     "src/commands/mod.rs",
     "src/gateway/meta_mcp_helpers.rs",
     "src/gateway/server/support.rs",
