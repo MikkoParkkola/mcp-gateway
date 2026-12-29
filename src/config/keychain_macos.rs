@@ -250,8 +250,8 @@ impl Call {
     }
 }
 
-/// Reads the answer to `security default-keychain`. ASCII paths come quoted;
-/// others start with their bytes in hex. Any other shape is no answer.
+/// Reads the answer to `security default-keychain`. ASCII paths come quoted.
+/// Hex first for other paths is how the tool lists items; not yet measured here.
 pub(super) fn keychain_file(reply: &str) -> Option<String> {
     let reply = reply.trim();
     let file = match reply.strip_prefix("0x") {

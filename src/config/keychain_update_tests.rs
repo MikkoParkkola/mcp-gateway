@@ -85,6 +85,18 @@ impl Drop for DefaultAgain<'_> {
     }
 }
 
+/// Deletes the keychain a row made, whatever happened to the row.
+struct OwnKeychain<'a>(&'a str);
+
+impl Drop for OwnKeychain<'_> {
+    fn drop(&mut self) {
+        let _ = Command::new(SECURITY)
+            .args(["delete-keychain", self.0])
+            .stdin(Stdio::null())
+            .status();
+    }
+}
+
 /// What [`update_child`] does: `write`, `read` or `delete`.
 const ROLE: &str = "MCP_GW_TEST_KEYCHAIN_UPDATE_ROLE";
 const ENTRY: &str = "mcp-gateway.update.1.00ff";
@@ -223,11 +235,29 @@ fn security_names_the_default_keychain_and_deletes_from_it() {
     assert!(deleted.status.success(), "delete-keychain: {deleted:?}");
     assert_eq!(listed(), before, "the search list is not as it was");
     println!("create-keychain changes the list: {}", with_it != before);
+}
 
-    // For a path beyond ASCII `security` answers in another form.
+/// For a path beyond ASCII `security` is expected to answer in another form.
+/// The keychain is the row's own; the runner's default comes back at the end.
+#[test]
+#[ignore = "changes the default keychain: CI starts it by name on a hosted runner"]
+fn a_default_keychain_with_a_non_ascii_path_works() {
+    const ODD: &str = "mcp-gateway.odd.1.00ff";
+    only_on_a_hosted_runner();
+    let run = |args: &[&str]| ended(Command::new(SECURITY).args(args));
+    let named = || {
+        let out = run(&["default-keychain"]);
+        assert!(out.status.success(), "default-keychain: {out:?}");
+        String::from_utf8(out.stdout).expect("text")
+    };
+    let before = keychain_file(&named()).expect("the runner's default keychain");
+
+    let dir = tempfile::tempdir().expect("tempdir");
     let odd = dir.path().join("K\u{e4}ychain.keychain-db");
     let odd = odd.to_str().expect("a UTF-8 path");
-    let _back = DefaultAgain(path);
+    // Dropped in the opposite order: the default first, then the file.
+    let _file = OwnKeychain(odd);
+    let back = DefaultAgain(&before);
     for args in [
         &["create-keychain", "-p", "temporary", odd][..],
         &["unlock-keychain", "-p", "temporary", odd],
@@ -236,12 +266,16 @@ fn security_names_the_default_keychain_and_deletes_from_it() {
         let out = run(args);
         assert!(out.status.success(), "{args:?}: {out:?}");
     }
-    let named = String::from_utf8(run(&["default-keychain"]).stdout).expect("text");
-    println!("default-keychain prints {named:?}");
-    let read = keychain_file(&named).expect("a path");
+    let text = named();
+    println!("default-keychain prints {text:?}");
+    let read = keychain_file(&text).expect("a path");
     assert!(read.ends_with("/K\u{e4}ychain.keychain-db"), "{read}");
     let store = MacKeychain::default_keychain();
-    let made = store.create(PINNED, VALUE);
-    assert_eq!(made, Ok(format!("keychain:{PINNED}")));
-    assert_eq!(store.read(PINNED).expect("read").expose_bytes(), VALUE);
+    let made = store.create(ODD, VALUE);
+    assert_eq!(made, Ok(format!("keychain:{ODD}")));
+    assert_eq!(store.read(ODD).expect("read").expose_bytes(), VALUE);
+
+    drop(back);
+    let after = keychain_file(&named()).expect("a path");
+    assert_eq!(after, before, "the runner's default keychain is not back");
 }

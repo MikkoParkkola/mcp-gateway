@@ -359,16 +359,16 @@ def mutants():
 
 
 def login_rows(st) -> None:
-    """LOGIN_PART runs both login keychain rows by name with the switch on, also after its own red run; a red, a
+    """LOGIN_PART runs the login keychain rows by name with the switch on, also after its own red run; a red, a
     missing or an ignored row fails the leg, and so does a part that no longer lists them."""
     rows = ignored_rows.LOGIN_ROWS
     # The switch and the names are the test file's own, and the part is the one its module is built in.
     tests = Path(ROOT, "src/config/keychain_update_tests.rs").read_text()
     assert 'SWITCH: &str = "MCP_GW_TEST_LOGIN_KEYCHAIN"' in tests
-    assert len(rows) == 2 and all(f"\nfn {x.split('::')[-1]}() {{" in tests for x in rows), rows
+    assert len(rows) == 3 and all(f"\nfn {x.split('::')[-1]}() {{" in tests for x in rows), rows
     assert re.search(rf"#\[cfg\(tp{ignored_rows.LOGIN_PART}\)\]\n#\[cfg[^\n]*\nmod keychain_update_tests;",
                      Path(ROOT, "src/config/mod.rs").read_text()), "keychain_update_tests moved to another part"
-    a, b = rows
+    a, b, c = rows
     with tempfile.TemporaryDirectory() as root:
         log, build = os.path.join(root, "log"), os.path.join(root, "build.sh")
         # Stand-in build: a binary that reports m::a on a plain run (exit PLAIN_EXIT), and with --ignored logs its call
@@ -393,11 +393,13 @@ def login_rows(st) -> None:
         def says(*results: tuple[str, str]) -> str:
             return "".join(f"test {name} ... {result}\\n" for name, result in results)
 
-        call = [f"switch=1 {a} {b} --exact --ignored --show-output --test-threads=1"]
-        # Both pass. The part's own red run does not skip them. Fewer than two passes is a failure.
-        assert leg(says((a, "ok"), (b, "ok"))) == (0, call), leg(says((a, "ok"), (b, "ok")))
-        assert leg(says((a, "ok"), (b, "ok")), "1") == (1, call), "a red part skipped the login keychain rows"
-        for bad in (says((a, "FAILED"), (b, "ok")), says((a, "ok")), says((a, "ok"), (b, "ignored")), ""):
+        call = [f"switch=1 {a} {b} {c} --exact --ignored --show-output --test-threads=1"]
+        # All pass. The part's own red run does not skip them. Fewer passes is a failure.
+        good = says((a, "ok"), (b, "ok"), (c, "ok"))
+        assert leg(good) == (0, call), leg(good)
+        assert leg(good, "1") == (1, call), "a red part skipped the login keychain rows"
+        for bad in (says((a, "FAILED"), (b, "ok"), (c, "ok")), says((a, "ok"), (b, "ok")),
+                    says((a, "ok"), (b, "ok"), (c, "ignored")), ""):
             assert leg(bad) == (1, call), bad
 
 

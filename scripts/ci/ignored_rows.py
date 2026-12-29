@@ -48,7 +48,8 @@ def not_ok(what: str, names: list[str], p: subprocess.Popen) -> list[str]:
 LOGIN_PART = 3
 LOGIN_ROWS = ["config::keychain_update_tests::" + x for x in (
     "an_updated_build_reads_and_deletes_the_old_builds_entry",
-    "security_names_the_default_keychain_and_deletes_from_it")]
+    "security_names_the_default_keychain_and_deletes_from_it",
+    "a_default_keychain_with_a_non_ascii_path_works")]
 
 
 def run_login_rows(binary: str, env: dict[str, str]) -> list[str]:
