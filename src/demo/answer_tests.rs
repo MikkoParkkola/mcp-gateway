@@ -82,6 +82,18 @@ fn a_long_answer_is_cut_and_keeps_its_credit() {
     assert_eq!(wrong, Vec::<&str>::new());
 }
 
+/// A credit is never shortened, so credits over the limit refuse the answer.
+#[test]
+fn credits_that_do_not_fit_refuse_the_answer() {
+    let credit = "c".repeat(MAX_MESSAGE_BYTES);
+    let long = message(&"storm warning ".repeat(10_000));
+    let refused = fit(long, &[&credit], Shorten::Allowed);
+    assert!(weight(&refused) <= MAX_MESSAGE_BYTES);
+    assert_eq!(refused["result"]["isError"], true);
+    let text = refused.to_string();
+    assert!(!text.contains("storm") && !text.contains("ccc"), "{text}");
+}
+
 #[test]
 fn an_unalterable_answer_is_refused_not_cut() {
     let long = message(&"storm warning ".repeat(10_000));
