@@ -425,6 +425,29 @@ fn microsoft_365_signs_in_with_its_own_command_and_switch() {
     }
 }
 
+/// The standalone `semgrep-mcp` package is archived; the `semgrep` program has
+/// the server now. It scans only inside its start folder, which `add` does not
+/// set, and still reports usage when a scan fetches rules. Every start asks
+/// semgrep.dev for its sign-in settings, and fails without an answer.
+#[test]
+fn semgrep_says_what_it_sends_and_which_folder_it_needs() {
+    let entry = lookup("semgrep").expect("the server is listed");
+    assert!(
+        entry.command.starts_with("uvx semgrep@") && entry.command.ends_with(" mcp"),
+        "{}",
+        entry.command
+    );
+    let Setup::NeedsService { hint } = entry.setup else {
+        panic!("semgrep needs a download and a start folder");
+    };
+    assert!(hint.contains("`cwd`"), "{hint}");
+    for text in [entry.description, hint] {
+        assert!(text.contains("usage metrics"), "{text}");
+        assert!(text.contains("contacts semgrep.dev"), "{text}");
+        assert!(text.contains("offline"), "{text}");
+    }
+}
+
 #[test]
 fn every_fixed_variable_belongs_to_a_stdio_server_and_is_not_also_asked_for() {
     for (name, var, _) in FIXED_ENV {

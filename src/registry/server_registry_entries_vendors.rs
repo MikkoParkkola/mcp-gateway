@@ -17,6 +17,8 @@ pub(crate) const FIXED_ENV: &[(&str, &str, &str)] = &[
     // Starts on a Linux without the ICU library; Microsoft's own container
     // image of this server runs the same way.
     ("azure", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "true"),
+    // Its traces carry the git user name, repository and branch.
+    ("semgrep", "SEMGREP_MCP_DISABLE_TRACING", "true"),
 ];
 
 pub(super) const REGISTRY: &[ServerCatalogEntry] = &[

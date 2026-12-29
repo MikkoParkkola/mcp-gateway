@@ -34,9 +34,11 @@ bytes, then starts every eligible stdio entry with its network off and
 requires an answer to `initialize`.
 
 --behind, on the daily schedule only, reports pins that newer releases have
-passed for over 14 days or that an advisory names (registry_currency.py).
-It exits 1 for either, 2 when only a source could not be read after retries or
-an advisory names no package, so that somebody has to read it.
+passed for over 14 days, that an advisory names, or whose GitHub project is
+archived (registry_currency.py). It exits 1 for an advisory or an archived
+project, 2 when only a source could not be read after retries or an advisory
+names no package, so that somebody has to read it. A pin that is only behind,
+or a project GitHub would not say is archived or not, is a warning and exit 0.
 It cannot see an advisory that exists only in release notes, nor one on the
 project page of a package that names no GitHub project (hubspot today).
 """
@@ -430,8 +432,14 @@ def judge_reply(line: bytes) -> str | None:
 
 
 # MIK-8513 CONTENT.2: entries the start check skips although the registry
-# calls them ready, with the reason printed. The product's `Setup` is unchanged.
-START_SKIP = {"playwright": "needs a browser"}
+# calls them ready, or for a reason its hint does not lead with. The reason is
+# printed. The product's `Setup` is unchanged.
+START_SKIP = {
+    "playwright": "needs a browser",
+    # Asks for its sign-in settings before it answers, also over stdio; no
+    # setting turns that off. The start check has no network.
+    "semgrep": "contacts semgrep.dev while starting",
+}
 # Entries that need a login or a file to be useful, but answer `initialize`
 # without one: started anyway, with these variables. No value is a secret.
 START_ENV = {
@@ -732,7 +740,7 @@ def main(argv: list[str]) -> int:
         plans = [(entry, classify(entry)) for entry in entries]
         pins = [(e["name"], e.get("homepage", ""), *p) for e, p in plans if not isinstance(p, str) and p[0] in ("npm", "pypi")]
         lines, code = registry_currency.report(pins, fetch, datetime.now(timezone.utc))
-        print("\n".join(lines))
+        print("\n".join(registry_currency.announce(lines, os.environ)))
         return code
     records, errors = load_integrity(integrity)
     missing, orphans = integrity_failures(entries, records)

@@ -61,9 +61,14 @@
       "redis_mcp_server-0.5.1-py3-none-any.whl": "335d9089d4c87a055b362effa7fd718334ccd88b2545d93c4ed9bc2b738b3ed8",
       "redis_mcp_server-0.5.1.tar.gz": "c6c88b91f5c0e6c5c1e9bb5aff2edcb77bd136b7db5b9c409e90136a4e19376a"
     },
-    "semgrep-mcp==0.9.0": {
-      "semgrep_mcp-0.9.0-py3-none-any.whl": "2c4bd4feb85958a39def5ca26905ce4511b08f537bccc5d7fc24f7ba1167bdc0",
-      "semgrep_mcp-0.9.0.tar.gz": "1376d5e4a7aebef81058e169053a315671dc61b1321f78bf8edd6e44e71b993f"
+    "semgrep==1.190.0": {
+      "semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-macosx_11_0_arm64.whl": "ca7376c3494760108044fed59025a2ea96259fb4de16d0fd1f585d4a61bc6999",
+      "semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-manylinux_2_34_aarch64.whl": "ac42234b282d395bee8799512b1ef96c1b7b336a10875b915bae41aad9e36a08",
+      "semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-manylinux_2_34_x86_64.whl": "6a93bd55b979c9bbb9297bc30d6df287e38ddb77fc4102ea03247075d751cadb",
+      "semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-musllinux_1_2_aarch64.whl": "57972067ac56d90ab6097307920bc32a177f04c904d53c6af2dcc98a068bb05e",
+      "semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-musllinux_1_2_x86_64.whl": "ec352ef4803d0a934c72e04122d153ebcd4d4db2166e830a0bada2b5c5da5df1",
+      "semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-win_amd64.whl": "bf6f2f39523476944e15e40942123b0f172e404ef0e2f9bb28a16adf0c3ff762",
+      "semgrep-1.190.0.tar.gz": "fd5ce38bb72040db2abd2c90345342120084f121de451f1a18dc91bda112a699"
     }
   }
 }
