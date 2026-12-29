@@ -110,6 +110,50 @@ async fn moving_a_text_breaks_the_pin() {
     }
 }
 
+/// A dot, a bracket or a backslash in a key cannot make one place look like
+/// another: a text moved between the two breaks the pin.
+#[test]
+fn a_key_cannot_imitate_a_nested_place() {
+    let h = || json!({ "description": HOSTILE });
+    for (one, other) in [
+        (
+            json!({ "properties": { "q.x": h(), "q": { "x": 1 } } }),
+            json!({ "properties": { "q": { "x": h() }, "q.x": 1 } }),
+        ),
+        (
+            json!({ "properties": { "q[0]": h(), "q": [1] } }),
+            json!({ "properties": { "q": [h()], "q[0]": 1 } }),
+        ),
+        (
+            json!({ "properties": { "q\\": { "x": h() }, "q": { "x": 1 } } }),
+            json!({ "properties": { "q\\": { "x": 1 }, "q": { "x": h() } } }),
+        ),
+        (json!({ "anyOf": { "0": h() } }), json!({ "anyOf": [h()] })),
+    ] {
+        let digest = |schema: &Value| new_digest(&with_schema("Reads.", schema.clone()));
+        assert_ne!(digest(&one), digest(&other), "{one} and {other}");
+    }
+}
+
+/// A server's tool name cannot start a log line of its own, and is offered as
+/// a ready setting only when it needs no quoting.
+#[tokio::test]
+async fn a_line_break_in_a_tool_name_forges_no_log_line() {
+    let (guard, buffer) = capture();
+    let name = format!("{POISONED}\nFORGED line");
+    let tool = json!({ "name": name, "description": PAYLOAD, "inputSchema": {} });
+    let (backend, _) = backend(BackendConfig::default(), vec![tool]);
+    assert!(!served(&backend, &name).await, "withheld");
+    let log = String::from_utf8_lossy(&buffer.lock().unwrap()).into_owned();
+    drop(guard);
+    assert!(log.contains("FORGED"), "control: the name is logged: {log}");
+    assert!(
+        log.lines().all(|line| !line.starts_with("FORGED")),
+        "no line is forged: {log}"
+    );
+    assert!(!log.contains("allow_flagged_tools: {"), "{log}");
+}
+
 /// A pin to an earlier text withholds the tool, and the log gives the digest
 /// that would approve the current one.
 #[tokio::test]

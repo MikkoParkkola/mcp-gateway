@@ -165,7 +165,17 @@ async fn every_shipped_tool_file_passes() {
     let loaded = super::CapabilityLoader::load_directory(root.to_str().expect("a UTF-8 path"))
         .await
         .expect("the shipped files load");
-    assert!(loaded.len() >= 130, "the walk found them: {}", loaded.len());
+    let files = walkdir::WalkDir::new(&root)
+        .into_iter()
+        .map(|entry| entry.expect("the folder lists"))
+        .filter(|e| {
+            e.path()
+                .extension()
+                .is_some_and(|x| x == "yaml" || x == "yml")
+        })
+        .count();
+    assert!(files >= 130, "the walk found them: {files}");
+    assert_eq!(loaded.len(), files, "every shipped file is served");
     let flagged: Vec<String> = loaded
         .iter()
         .flat_map(|c| validate_capability_definition(c, None))
