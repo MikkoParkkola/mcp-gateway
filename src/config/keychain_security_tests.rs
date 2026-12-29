@@ -725,6 +725,25 @@ fn the_older_reader_decodes_our_entries_and_ends() {
     assert!(started.elapsed() < Duration::from_secs(20), "it waited");
 }
 
+/// Nobody can answer macOS's permission window within the limit, so the
+/// refusal says how to give the permission, and that this shows the value.
+#[test]
+fn an_older_reader_without_an_answer_says_how_to_allow_it() {
+    let stand_in = StandIn::silent(&Temporary::new("unused"));
+    let error = stand_in
+        .run(|| crate::secrets::SecretResolver::new().resolve("{keychain.mcp-gateway-test-absent}"))
+        .expect_err("no answer")
+        .to_string();
+    for part in [
+        "asking for permission",
+        "security find-generic-password -s 'mcp-gateway-test-absent' -w",
+        "\"Always Allow\"",
+        "prints the value",
+    ] {
+        assert!(error.contains(part), "{part} missing: {error}");
+    }
+}
+
 /// The hint for a missing entry has `security` ask for the value, so it does
 /// not land in the shell's history, and names what that question cannot take.
 #[test]

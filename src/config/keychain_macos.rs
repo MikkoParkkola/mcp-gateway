@@ -334,7 +334,11 @@ pub(crate) fn lookup_service(service: &str) -> Result<Option<String>, KeychainEr
         &["find-generic-password", "-s", service, "-w"],
         None,
         BOUND,
-    )?;
+    )
+    .map_err(|error| match error {
+        KeychainError::Timeout => KeychainError::Refused(no_answer(service)),
+        other => other,
+    })?;
     if reply.code != Some(0) {
         return Ok(None);
     }
@@ -343,6 +347,16 @@ pub(crate) fn lookup_service(service: &str) -> Result<Option<String>, KeychainEr
         Value::Encoded(bytes) => text(&bytes),
         Value::Typed(bytes) => text(&bytes).trim().to_owned(),
     }))
+}
+
+fn no_answer(service: &str) -> String {
+    format!(
+        "`security` gave no answer in {} s. Most likely macOS opened a window asking for \
+         permission. Run this once in a terminal and choose \"Always Allow\"; it prints the \
+         value:\n  security find-generic-password -s {} -w",
+        BOUND.as_secs(),
+        shell_word(service)
+    )
 }
 
 pub(crate) fn how_to_add(service: &str) -> String {

@@ -31,7 +31,7 @@ src/config/keychain_macos.rs	Call::fetch	BORROW:1	the length check of a typed va
 src/config/keychain_macos.rs	Call::add	BORROW:2	the input line lent to the runner, then the value read back compared in place (:213, :229)
 src/config/keychain_macos.rs	add_command	BORROW:1	the length check of the input line (:298)
 src/config/keychain_macos.rs	decode	BORROW:1	the answer split in place, the value copied into its own owner (:313)
-src/config/keychain_macos.rs	lookup_service	PERMANENT:1	the older readers' value handed out as text, as they always did (ADR-028 rule 11) (:341)
+src/config/keychain_macos.rs	lookup_service	PERMANENT:1	the older readers' value handed out as text, as they always did (ADR-028 rule 11) (:345)
 src/config/keychain_windows.rs	WindowsKeychain as SecretStore::create	BORROW:1	lent to the credential store's create call (:119)
 src/config/secret_file.rs	read_checked_bytes	PERMANENT:1	E3's family-ticket copy, serving read_checked_file too (:594)
 src/config/secret_ref.rs	read_keychain_ref	BORROW:1,PERMANENT:1	the emptiness check (:137); the keychain value copied for use (:142)
