@@ -32,10 +32,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use super::confirm::{Consent, confirm};
-use super::remote_destination::label;
 use super::{CliExit, fail};
 
 use mcp_gateway::capability::CapabilityDefinition;
+use mcp_gateway::cli_support::shown;
 use mcp_gateway::config_persistence::CLI_LOCK_WAIT;
 
 use mcp_gateway::skills::{
@@ -116,7 +116,7 @@ pub async fn run_skills_generate(
                 println!("  mcp-gateway-{} -> {}", r.category, r.paths[0].display());
                 for agent_root in &agent_paths {
                     let link = agent_root.join(format!("mcp-gateway-{}", r.category));
-                    let shown = label(&link.to_string_lossy());
+                    let shown = shown(&link.to_string_lossy());
                     if r.paths.contains(&link) {
                         println!("    linked: {shown}");
                     } else {

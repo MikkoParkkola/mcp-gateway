@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 
 use mcp_gateway::capability::{CapabilityDefinition, parse_capability_file};
 use mcp_gateway::cli::invoke::ToolCatalogue;
+use mcp_gateway::cli_support::shown;
 
 use crate::cli::stdout::println;
 use crate::commands::cap::{loader_checks, refuses};
 use crate::commands::capability_dirs::CapabilityDirs;
-use crate::commands::remote_destination::label;
 
 /// The capability files below `dir`. Hidden names are skipped, as the loader
 /// skips them. Links are not followed: a link the loader would follow stays
@@ -113,7 +113,7 @@ pub(super) fn print_old_pages(names: &HashSet<String>, out_dir: &Path, written: 
     let cwd = std::env::current_dir().unwrap_or_default();
     roots.extend(mcp_gateway::skills::default_agent_paths(&cwd));
     for page in old_pages(names, &roots, written) {
-        let shown = label(&page.to_string_lossy());
+        let shown = shown(&page.to_string_lossy());
         println!("{shown}: may come from a refused file; check it before you delete it");
     }
 }

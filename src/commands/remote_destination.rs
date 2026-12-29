@@ -27,10 +27,9 @@ fn shown(text: &str) -> String {
     }
 }
 
-/// A name or path as a command shows it: a control character (an escape
-/// sequence, a newline) shows as `?`, so it cannot rewrite the prompt or
-/// start a line.
-pub(super) fn label(text: &str) -> String {
+/// A name or path as the question shows it: a control character (an escape
+/// sequence, a newline) shows as `?`, so a target cannot rewrite the prompt.
+fn label(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { '?' } else { c })
         .collect()

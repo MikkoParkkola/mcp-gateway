@@ -7,7 +7,6 @@ use crate::cli::stdout::{print, println};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use super::remote_destination::label;
 use super::{CliExit, check_config_command, fail, usage};
 
 use mcp_gateway::{
@@ -17,6 +16,7 @@ use mcp_gateway::{
         validate_capability_definition,
     },
     cli::CapCommand,
+    cli_support::shown,
     registry::Registry,
 };
 
@@ -199,7 +199,7 @@ async fn cap_validate(file: std::path::PathBuf, render: Render) -> ExitCode {
                 }
             };
             for issue in &issues {
-                eprintln!("{}", label(&issue.to_string()));
+                eprintln!("{}", shown(&issue.to_string()));
             }
             if refuses(&issues) {
                 return fail(
@@ -456,7 +456,7 @@ async fn cap_test_with(
             let errors = issues
                 .iter()
                 .filter(|i| i.severity == IssueSeverity::Error)
-                .map(|i| label(&i.to_string()))
+                .map(|i| shown(&i.to_string()).to_string())
                 .collect::<Vec<_>>();
             Some(errors.join("; "))
         }
@@ -629,7 +629,7 @@ async fn cap_registry_list(capabilities: std::path::PathBuf, render: Render) -> 
 fn check_capability_file(file: &std::path::Path) -> String {
     format!(
         "Check that {} exists and is a capability YAML file.",
-        label(&file.to_string_lossy())
+        shown(&file.to_string_lossy())
     )
 }
 
@@ -637,7 +637,7 @@ fn check_capability_file(file: &std::path::Path) -> String {
 fn fix_and_rerun(file: &std::path::Path) -> String {
     format!(
         "Fix {} as the message says, then rerun 'mcp-gateway cap validate'.",
-        label(&file.to_string_lossy())
+        shown(&file.to_string_lossy())
     )
 }
 
