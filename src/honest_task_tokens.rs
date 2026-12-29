@@ -3,7 +3,7 @@
 //! Task-token comparison that is allowed to lose (MIK-6977).
 //!
 //! The published 80% figure is a *schema-only first-request* model: 100 tools ×
-//! 150 tokens versus the README meta-surface × 266 tokens, with extra
+//! 150 tokens versus the README meta-surface × 270 tokens, with extra
 //! discovery turns counted as zero. This module counts those turns, the caller-supplied host
 //! context carried by every request, and accumulated discovery responses.
 //! Each extra turn reloads both the host context and the meta-surface, so a
@@ -16,7 +16,7 @@
 pub const DIRECT_TOKENS_PER_TOOL: u64 = 150;
 /// Meta-tool definition size used by `benchmarks/public_claims.json`: the
 /// measured average of the README surface at four bytes per token, rounded up.
-pub const META_TOKENS_PER_TOOL: u64 = 266;
+pub const META_TOKENS_PER_TOOL: u64 = 270;
 /// README benchmark meta-surface. Eleven, not nine: `webhooks.enabled`
 /// defaults to true, so a default HTTP deployment is served
 /// `gateway_webhook_status`, and it has a reload context, so it is served
@@ -149,8 +149,8 @@ mod tests {
     fn schema_only_100_tools_matches_readme_model() {
         let row = schema_only_first_request(100);
         assert_eq!(row.eager_tokens, 15_000);
-        assert_eq!(row.meta_tokens, 2_926);
-        assert!((row.savings_percent - 80.493).abs() < 0.01);
+        assert_eq!(row.meta_tokens, 2_970);
+        assert!((row.savings_percent - 80.2).abs() < 0.01);
         assert!(row.meta_wins());
     }
 
