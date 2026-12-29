@@ -101,6 +101,7 @@ fn finite(pages: Vec<(Vec<&'static str>, Option<&'static str>)>) -> Script {
     }
 }
 
+#[cfg(feature = "metrics")]
 fn endless(error_from: Option<usize>, sleep_per_page: Duration) -> Script {
     Script {
         pages: Vec::new(),
