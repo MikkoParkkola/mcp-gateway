@@ -493,6 +493,21 @@ fn an_exit_code_the_search_contradicts_is_a_failure() {
     assert!(stand_in.asked(), "the stand-in never ran");
 }
 
+/// "Taken", and then nobody can say by whom. A timeout is never deleted, so
+/// an entry that somebody else made stays.
+#[test]
+fn a_taken_name_that_cannot_be_confirmed_counts_as_a_timeout() {
+    let keychain = Temporary::new("plain");
+    // The look before the write takes 4 of the 6 seconds; the one after it
+    // needs 4 more and cannot finish.
+    let seconds = Duration::from_secs;
+    let store = MacKeychain::with_keychain(&keychain.path, seconds(6), seconds(4));
+    let stand_in = StandIn::new(&keychain, "exit 45", HANGS);
+    let made = stand_in.run(|| store.create("row.new", b"x"));
+    assert!(stand_in.asked(), "the write never ran");
+    assert_eq!(made, Err(StoreError::TimedOut));
+}
+
 #[test]
 fn a_taken_name_is_refused_and_the_first_value_stays() {
     let keychain = Temporary::new("plain");
@@ -723,6 +738,28 @@ fn the_older_reader_decodes_our_entries_and_ends() {
     assert!(stand_in.run(resolve).is_err(), "no answer is no value");
     assert!(stand_in.ended(), "its process is left");
     assert!(started.elapsed() < Duration::from_secs(20), "it waited");
+}
+
+/// Only exit 44 says there is no entry. After any other end the entry may well
+/// be there, so the hint to create one would be wrong.
+#[test]
+fn an_older_reader_calls_an_entry_missing_only_after_exit_44() {
+    let unused = Temporary::new("unused");
+    for (end, want) in [
+        ("exit 44", Ok(None)),
+        ("exit 51", Err("exit code 51")),
+        ("kill -9 $$", Err("exit code none")),
+    ] {
+        let stand_in = StandIn::new(&unused, HANGS, end);
+        let got = stand_in.run(|| crate::config::keychain::lookup_service("row.absent"));
+        match (got, want) {
+            (Ok(got), Ok(want)) => assert_eq!(got, want, "{end}"),
+            (Err(KeychainError::Unavailable(why)), Err(want)) => {
+                assert!(why.contains(want), "{end}: {why}");
+            }
+            (got, _) => panic!("{end}: {got:?}"),
+        }
+    }
 }
 
 /// Nobody can answer macOS's permission window within the limit, so the

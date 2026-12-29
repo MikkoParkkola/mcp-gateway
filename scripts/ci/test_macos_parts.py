@@ -362,9 +362,10 @@ def login_rows(st) -> None:
     """LOGIN_PART runs the login keychain rows by name with the switch on, also after its own red run; a red, a
     missing or an ignored row fails the leg, and so does a part that no longer lists them."""
     rows = ignored_rows.LOGIN_ROWS
-    # The switch and the names are the test file's own, and the part is the one its module is built in.
+    # The switch is the client's own, the names are the test file's, and the part is the one its module is built in.
     tests = Path(ROOT, "src/config/keychain_update_tests.rs").read_text()
-    assert 'SWITCH: &str = "MCP_GW_TEST_LOGIN_KEYCHAIN"' in tests
+    client = Path(ROOT, "src/config/keychain_macos.rs").read_text()
+    assert 'SWITCH: &str = "MCP_GW_TEST_LOGIN_KEYCHAIN"' in client
     assert len(rows) == 3 and all(f"\nfn {x.split('::')[-1]}() {{" in tests for x in rows), rows
     assert re.search(rf"#\[cfg\(tp{ignored_rows.LOGIN_PART}\)\]\n#\[cfg[^\n]*\nmod keychain_update_tests;",
                      Path(ROOT, "src/config/mod.rs").read_text()), "keychain_update_tests moved to another part"

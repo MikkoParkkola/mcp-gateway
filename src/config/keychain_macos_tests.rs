@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use security_framework::os::macos::keychain::{CreateOptions, SecKeychain};
 
 use super::keychain::{KeychainError, KeychainRead};
-use super::keychain_macos::{MacKeychain, keychain_file};
+use super::keychain_macos::{MacKeychain, keychain_file, not_hosted};
 
 const SENTINEL: &str = "kc-sentinel-7f3a";
 
@@ -122,6 +122,30 @@ fn no_row_reaches_a_persons_keychain() {
     assert!(gone.reason().contains(left_alone), "{gone:?}");
     let older = super::keychain::lookup_service("gw-absent").expect_err("older reader");
     assert!(older.reason().contains(left_alone), "{older:?}");
+}
+
+/// The switch alone, or set to anything but 1, opens nothing.
+#[test]
+fn only_an_asked_hosted_runner_may_use_its_own_keychain() {
+    let named = |switch: &str, actions: &str, runner: &str| {
+        not_hosted(|name| {
+            let value = match name {
+                "GITHUB_ACTIONS" => actions,
+                "RUNNER_ENVIRONMENT" => runner,
+                _ => switch,
+            };
+            Some(value.to_owned())
+        })
+    };
+    assert_eq!(named("1", "true", "github-hosted"), None);
+    for switch in ["", "0", "true"] {
+        let refused = named(switch, "true", "github-hosted");
+        assert_eq!(refused, Some("MCP_GW_TEST_LOGIN_KEYCHAIN"), "{switch:?}");
+    }
+    assert_eq!(named("1", "", "github-hosted"), Some("GITHUB_ACTIONS"));
+    let own = named("1", "true", "self-hosted");
+    assert_eq!(own, Some("RUNNER_ENVIRONMENT"));
+    assert!(not_hosted(|_| None).is_some());
 }
 
 /// Both forms `security default-keychain` answers in; anything else is none.

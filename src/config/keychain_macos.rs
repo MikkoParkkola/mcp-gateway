@@ -35,6 +35,8 @@ const TYPED: usize = 127;
 
 const NOT_FOUND: i32 = -25_300;
 const NEEDS_PASSWORD: [i32; 2] = [-25_293, -25_308];
+/// The tool exits with a status's lowest byte: 44 is -25300, 45 is -25299.
+const ABSENT: Option<i32> = Some(44);
 const TAKEN: Option<i32> = Some(45);
 
 pub(crate) struct MacKeychain {
@@ -92,11 +94,28 @@ fn tool() -> PathBuf {
     PathBuf::from(TOOL)
 }
 
+#[cfg(test)]
+const SWITCH: &str = "MCP_GW_TEST_LOGIN_KEYCHAIN";
+
+/// The first variable that says this is no hosted runner whose step asked for
+/// the rows on its own keychain; None there.
+#[cfg(test)]
+pub(super) fn not_hosted(var: impl Fn(&str) -> Option<String>) -> Option<&'static str> {
+    [
+        (SWITCH, "1"),
+        ("GITHUB_ACTIONS", "true"),
+        ("RUNNER_ENVIRONMENT", "github-hosted"),
+    ]
+    .into_iter()
+    .find(|(name, want)| var(name).as_deref() != Some(*want))
+    .map(|(name, _)| name)
+}
+
 /// Keeps rows away from the keychains of whoever runs them: without a stand-in
-/// the real tool answers only where the hosted runner's step set the switch.
+/// the real tool answers only on such a runner.
 #[cfg(test)]
 fn off_limits(tool: &std::path::Path) -> Result<(), KeychainError> {
-    let hosted = std::env::var_os("MCP_GW_TEST_LOGIN_KEYCHAIN").is_some();
+    let hosted = not_hosted(|name| std::env::var(name).ok()).is_none();
     if hosted || tool != std::path::Path::new(TOOL) {
         return Ok(());
     }
@@ -212,13 +231,14 @@ impl Call {
         }
         let input = Some(line.expose_bytes());
         let reply = run(&self.tool, &["-i"], input, self.remaining()).map_err(for_writer)?;
-        if reply.code == TAKEN
-            && matches!(
-                self.inspect(&file, name),
-                Ok((Item::Ours | Item::Foreign, _))
-            )
-        {
-            return Err(StoreError::Exists);
+        if reply.code == TAKEN {
+            match self.inspect(&file, name) {
+                Ok((Item::Absent, _)) => {}
+                Ok(_) => return Err(StoreError::Exists),
+                // The item may be somebody else's. After a definite failure
+                // the caller would take it for its own and delete it.
+                Err(_) => return Err(StoreError::TimedOut),
+            }
         }
         match reply.code {
             Some(0) => {}
@@ -315,8 +335,15 @@ fn decode(printed: &WipedBytes) -> Result<Value, KeychainError> {
     let Some(text) = held.strip_prefix(ENCODED.as_bytes()) else {
         return Ok(Value::Typed(WipedBytes::new(held.to_vec())));
     };
-    match STANDARD.decode(text) {
-        Ok(bytes) => Ok(Value::Encoded(WipedBytes::new(bytes))),
+    // Owned here, so what a broken text leaves half decoded is wiped as well.
+    let mut room = vec![0; base64::decoded_len_estimate(text.len())];
+    let length = STANDARD.decode_slice(text, &mut room);
+    if let Ok(length) = &length {
+        room.truncate(*length);
+    }
+    let bytes = WipedBytes::new(room);
+    match length {
+        Ok(_) => Ok(Value::Encoded(bytes)),
         Err(_) => Err(KeychainError::Refused(
             "what it holds is not valid base64".into(),
         )),
@@ -339,14 +366,19 @@ pub(crate) fn lookup_service(service: &str) -> Result<Option<String>, KeychainEr
         KeychainError::Timeout => KeychainError::Refused(no_answer(service)),
         other => other,
     })?;
-    if reply.code != Some(0) {
-        return Ok(None);
+    match reply.code {
+        Some(0) => {}
+        ABSENT => return Ok(None),
+        code => return Err(gave_up("read", code)),
     }
-    let text = |bytes: &WipedBytes| String::from_utf8_lossy(bytes.expose_bytes()).into_owned();
-    Ok(Some(match decode(&reply.stdout)? {
-        Value::Encoded(bytes) => text(&bytes),
-        Value::Typed(bytes) => text(&bytes).trim().to_owned(),
-    }))
+    let (bytes, typed) = match decode(&reply.stdout)? {
+        Value::Encoded(bytes) => (bytes, false),
+        Value::Typed(bytes) => (bytes, true),
+    };
+    // Trimmed while borrowed: the text handed out is the only plain copy.
+    let text = String::from_utf8_lossy(bytes.expose_bytes());
+    let text: &str = if typed { text.trim() } else { &text };
+    Ok(Some(text.to_owned()))
 }
 
 fn no_answer(service: &str) -> String {

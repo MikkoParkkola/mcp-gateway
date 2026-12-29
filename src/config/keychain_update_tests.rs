@@ -5,8 +5,8 @@
 //! in the login keychain. So these rows use the real one, and run on a
 //! GitHub-hosted runner alone, which is wiped after the job.
 //!
-//! They are ignored, and started by name in CI with [`SWITCH`] set to 1.
-//! Anywhere else they fail before they touch a keychain.
+//! They are ignored, and started by name in CI with the switch that
+//! [`not_hosted`] looks for. Anywhere else they fail before they touch a keychain.
 
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -15,26 +15,19 @@ use std::time::{Duration, Instant};
 use security_framework::os::macos::keychain::SecKeychain;
 
 use super::keychain::KeychainRead;
-use super::keychain_macos::{MacKeychain, keychain_file};
+use super::keychain_macos::{MacKeychain, keychain_file, not_hosted};
 use crate::secret_store::SecretStore;
 
-const SWITCH: &str = "MCP_GW_TEST_LOGIN_KEYCHAIN";
 const VALUE: &[u8] = b"kc-sentinel-7f3a";
 const SECURITY: &str = "/usr/bin/security";
 
 /// Fails unless this is a hosted runner that was asked for these rows.
 fn only_on_a_hosted_runner() {
-    for (name, want) in [
-        (SWITCH, "1"),
-        ("GITHUB_ACTIONS", "true"),
-        ("RUNNER_ENVIRONMENT", "github-hosted"),
-    ] {
-        assert_eq!(
-            std::env::var(name).as_deref(),
-            Ok(want),
-            "{name}: this row uses the login keychain and runs on a hosted runner only"
-        );
-    }
+    assert_eq!(
+        not_hosted(|name| std::env::var(name).ok()),
+        None,
+        "this row uses the login keychain and runs on a hosted runner only"
+    );
 }
 
 /// Runs `command` to its end, and kills it after 60 s: a window on a runner

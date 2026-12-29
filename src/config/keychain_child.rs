@@ -27,6 +27,10 @@ pub(super) fn run(
     stdin: Option<&[u8]>,
     bound: Duration,
 ) -> Result<Finished, KeychainError> {
+    // A write or delete must not begin once the caller's time is up.
+    if bound.is_zero() {
+        return Err(KeychainError::Timeout);
+    }
     let deadline = Instant::now() + bound;
     let mut command = Command::new(program);
     command
