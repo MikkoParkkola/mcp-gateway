@@ -133,13 +133,13 @@ fn update_child() {
         "prompts are on"
     );
     let answer = if role == "write" {
-        match store.create(NAME, SENTINEL) {
+        match store.create(NAME, SENTINEL.as_bytes()) {
             Ok(_) => UPDATE_OK.to_owned(),
             Err(error) => format!("{error:?}"),
         }
     } else {
         match store.read(NAME) {
-            Ok(value) if value.expose_bytes() == SENTINEL => UPDATE_OK.to_owned(),
+            Ok(value) if value.expose_bytes() == SENTINEL.as_bytes() => UPDATE_OK.to_owned(),
             Ok(_) => "another value".to_owned(),
             // The product folds exactly this one status into `Locked`.
             Err(KeychainError::Locked) => "status -25308, a prompt was needed".to_owned(),
@@ -208,7 +208,7 @@ fn update_answer(mut program: std::process::Command, role: &str, path: &std::pat
 #[test]
 fn an_updated_program_reads_the_entry_the_old_one_wrote() {
     let (dir, _keychain) = temporary_keychain(&[]);
-    let path = dir.path().join("gateway-test.keychain");
+    let path = dir.path().join("gateway-test.keychain-db");
     let this = crate::test_home::test_binary;
     let same = dir.path().join("same-build");
     let other = dir.path().join("other-build");
