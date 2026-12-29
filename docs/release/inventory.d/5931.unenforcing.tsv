@@ -1,4 +1,4 @@
-src/gateway/router/mod.rs	capabilities_unready	1	Chooses the readiness text for a catalogue that is not ready (loading, or failed to load and retrying, with no error in it); decides no access and enforces nothing
+src/gateway/router/assemble.rs	capabilities_unready	1	Chooses the readiness text for a catalogue that is not ready (loading, or failed to load and retrying, with no error in it); decides no access and enforces nothing
 src/gateway/server/startup_owner.rs	backoff	1	Fixed retry schedule for the startup scan (1, 2, 4, 8, 16 s, then 30 s); decides no access and enforces nothing
 src/gateway/server/startup_owner.rs	describe	1	Turns a failed scan attempt's join error into log text; decides nothing
 src/gateway/server/startup_owner.rs	stopped	1	Waits for gateway shutdown on a broadcast channel; decides nothing

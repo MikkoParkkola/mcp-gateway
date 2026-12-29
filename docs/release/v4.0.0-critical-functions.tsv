@@ -174,11 +174,11 @@ src/gateway/router/judged_answer.rs	record_delivery	1	critical	d	record_delivery
 src/gateway/router/meta_refusal_audit.rs	record	1	critical	borderline	Refused::record	Answers 503 when the refusal's audit write fails under FailClosed.
 src/gateway/router/meta_refusal_audit.rs	answer	1	standard	borderline	Refused::answer	Builds the Denied record and its tenants; a mistake would record a refusal as another outcome
 src/gateway/router/meta_refusal_audit.rs	answer_malformed	1	standard	borderline	Refused::answer_malformed	Records a malformed-retry refusal as invalid before answering -32602; a mistake would skip the record
-src/gateway/router/mod.rs	authenticate	1	standard	borderline	authenticate	Layer order (agent auth, adapter, auth); swapping it lets unauthenticated callers assert identity.
+src/gateway/router/assemble.rs	authenticate	1	standard	borderline	authenticate	Layer order (agent auth, adapter, auth); swapping it lets unauthenticated callers assert identity.
 src/gateway/router/mod.rs	build_auth_state	1	standard	borderline	build_auth_state	Builds the AuthState used by the auth middleware and webhook re-validation.
-src/gateway/router/mod.rs	create_router_with_accounts	1	standard	borderline	create_router_with_accounts	Installs the body limit and origin guard over the fully merged router.
-src/gateway/router/mod.rs	metrics_route	1	standard	borderline	metrics_route	Resolves the metrics scrape token; None admits nobody.
-src/gateway/router/mod.rs	bind_multiplexer	1	standard	borderline	bind_multiplexer	Installs the session-stream authorizer and read judge
+src/gateway/router/assemble.rs	create_router_with_accounts	1	standard	borderline	create_router_with_accounts	Installs the body limit and origin guard over the fully merged router.
+src/gateway/router/assemble.rs	metrics_route	1	standard	borderline	metrics_route	Resolves the metrics scrape token; None admits nobody.
+src/gateway/router/assemble.rs	bind_multiplexer	1	standard	borderline	bind_multiplexer	Installs the session-stream authorizer and read judge
 src/gateway/router/origin_guard.rs	fetch_site_allowed	1	critical	b,d	OriginPolicy::fetch_site_allowed	Admits only same-origin or none Sec-Fetch-Site.
 src/gateway/router/origin_guard.rs	host_allowed	1	critical	b	OriginPolicy::host_allowed	Host check against DNS rebinding.
 src/gateway/router/origin_guard.rs	origin_allowed	1	critical	b	OriginPolicy::origin_allowed	Origin allow-list and numeric-self-origin check.
@@ -774,8 +774,8 @@ src/gateway/router/app_state_announce.rs	announce_tools_changed	1	standard	borde
 src/gateway/router/mod.rs	create_router	1	standard	borderline	create_router	Builds the gateway router through the guarded constructor; a mistake silently drops the auth and origin layers.
 src/gateway/router/mod.rs	create_router_with	1	standard	borderline	create_router_with	Merges extra routes before the origin gate and auth chain are layered on; a mistake silently leaves merged routes outside the gate.
 src/gateway/router/mod.rs	is_loopback_bind	1	critical	d	is_loopback_bind	Decides whether the bind host is loopback, which gates refusing a network bind, printing the admin dashboard link and issuing the dashboard bootstrap link [critical vs standard].
-src/gateway/router/mod.rs	readyz	1	standard	borderline	readyz	Reports the pod unready while the audit log refuses appends, keeping traffic off a gateway whose fail-closed audit would refuse calls; decides no request [standard vs unenforcing].
-src/gateway/router/mod.rs	unauthenticated_routes	1	standard	borderline	unauthenticated_routes	Selects the routes mounted outside authentication and the audit layer; a mistake silently exposes a route unauthenticated.
+src/gateway/router/assemble.rs	readyz	1	standard	borderline	readyz	Reports the pod unready while the audit log refuses appends, keeping traffic off a gateway whose fail-closed audit would refuse calls; decides no request [standard vs unenforcing].
+src/gateway/router/assemble.rs	unauthenticated_routes	1	standard	borderline	unauthenticated_routes	Selects the routes mounted outside authentication and the audit layer; a mistake silently exposes a route unauthenticated.
 src/gateway/router/origin_guard.rs	canonical_authority	1	critical	d	canonical_authority	Normalises an Origin or Host authority to a canonical host and port, the comparison that decides whether a numeric Origin names this gateway.
 src/gateway/router/origin_guard.rs	forbidden	1	standard	borderline	forbidden	Builds the 403 JSON-RPC refusal the origin guard returns; a mistake silently turns an origin or host refusal into a non-refusal answer.
 src/gateway/router/origin_guard.rs	is_numeric_host	1	critical	d	is_numeric_host	Decides whether a Host or Origin is a bare IP address, the test that admits numeric hosts and refuses rebindable names on a network bind.

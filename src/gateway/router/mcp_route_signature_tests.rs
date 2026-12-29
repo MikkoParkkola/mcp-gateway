@@ -110,18 +110,18 @@ fn registered_in(table: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// Routers merged into the application router in `router/mod.rs`, each
+/// Routers merged into the application router in `router/assemble.rs`, each
 /// reviewed as registering no `/mcp` path. `extra` is the webhook receiver
 /// (`WebhookRegistry::create_dynamic_routes`), mounted under
 /// `webhooks.base_path`.
 const MERGED_WITHOUT_MCP_ROUTES: &[&str] = &[
-    "super::ui::admin_audit::audited_api_router(&state)",
+    "crate::gateway::ui::admin_audit::audited_api_router(&state)",
     "unauthenticated_routes()",
     "ks_routes",
     "jwks_route",
     "protected_resource_route",
     "metrics_route(&startup_config, multiplexer)",
-    "super::ui::html_router().layer(compression())",
+    "crate::gateway::ui::html_router().layer(compression())",
     "extra",
     "accounts_router",
 ];
@@ -142,7 +142,7 @@ fn merged_argument(tail: &str) -> Option<&str> {
 
 fn registered_mcp_handlers() -> Vec<String> {
     let table = resolve_routes(
-        &read("src/gateway/router/mod.rs"),
+        &read("src/gateway/router/assemble.rs"),
         &read("src/gateway/routes.rs"),
     )
     .expect("every routes:: name is declared");
@@ -299,7 +299,7 @@ fn only_a_declared_outbound_reply_passes() {
 }
 
 /// MIK-7827: a router merged in without review fails closed, as a nested one
-/// does; the reviewed merges in `router/mod.rs` resolve.
+/// does; the reviewed merges in `router/assemble.rs` resolve.
 #[test]
 fn an_unreviewed_merged_router_fails_closed() {
     let route = ".route(\"/mcp\", post(handlers::meta_mcp_handler))";
