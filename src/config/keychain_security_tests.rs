@@ -10,7 +10,6 @@
 //! its place.
 
 use std::collections::BTreeSet;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
@@ -190,9 +189,7 @@ impl StandIn {
             dir.path().display(),
             keychain.text().replace('\'', r"'\''"),
         );
-        std::fs::write(&program, script).expect("write the script");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-            .expect("make it runnable");
+        crate::test_stub::write_executable(&program, &script);
         Self { dir, program }
     }
 
@@ -201,7 +198,7 @@ impl StandIn {
         let made = Self::new(keychain, HANGS, HANGS);
         let pid = made.dir.path().join("pid");
         let script = format!("#!/bin/sh\necho $$ > '{}'\n{HANGS}\n", pid.display());
-        std::fs::write(&made.program, script).expect("write the script");
+        crate::test_stub::write_executable(&made.program, &script);
         made
     }
 

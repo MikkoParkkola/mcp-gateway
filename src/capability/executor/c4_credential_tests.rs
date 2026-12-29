@@ -50,7 +50,6 @@ async fn empty_capability_credential_refused_in_every_env_form() {
 #[tokio::test]
 async fn the_keychain_credential_decodes_ends_and_hints_safely() {
     use base64::Engine as _;
-    use std::os::unix::fs::PermissionsExt as _;
 
     const VALUE: &str = "kc-sentinel-7f3a";
     let dir = tempfile::tempdir().expect("tempdir");
@@ -61,13 +60,10 @@ async fn the_keychain_credential_decodes_ends_and_hints_safely() {
     };
     let ask = |case: &str, script: &str| {
         let program = dir.path().join(case);
-        std::fs::write(
+        crate::test_stub::write_executable(
             &program,
-            format!("#!/bin/sh\necho \"$*\" > \"$0.args\"\n{script}\n"),
-        )
-        .expect("write the script");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-            .expect("make it runnable");
+            &format!("#!/bin/sh\necho \"$*\" > \"$0.args\"\n{script}\n"),
+        );
         let started = std::time::Instant::now();
         // Polled to its end on this thread, the one the stand-in is set for.
         let got = crate::config::keychain::security_program::with(&program, || {
