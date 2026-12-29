@@ -205,21 +205,10 @@ async fn stdio_without_request_scoped_meta_delivers_no_notification() {
 /// releases them, and the third call cannot be dispatched at all unless the
 /// loop reads a new line while two are outstanding.
 ///
-/// That last sentence is also why this row is parked. `Gateway::run_stdio`
-/// awaits each dispatch inline inside `reader.next_line()`
-/// (`src/gateway/server/mod.rs:1648`, from `513647be`, 2026-03-24, #109), so
-/// call B is never read while call A is parked and the fixture sees only
-/// `token-A`. Unlike the `s02` stdio rows above, no fixture change rescues
-/// this one: the criterion IS per-call isolation, and isolation cannot be
-/// demonstrated with a single call in flight. It is a transport limitation,
-/// not a defect in the notification path -- the HTTP half of this same row
-/// passes, and `s02_stdio_progress` proves delivery and token translation
-/// work over stdio for the one call stdio can have in flight.
+/// So this row also needs the serve loop to run each dispatch as its own task
+/// (`src/gateway/server/stdio_loop.rs`). A loop that awaited one call before
+/// reading the next line would never read the release, and the row would fail.
 #[tokio::test]
-#[ignore = "blocked by the serialized stdio serve loop (server/mod.rs:1648, \
-            513647be): call B is never dispatched while call A is parked, so \
-            per-call isolation cannot be observed. Un-ignore with a \
-            concurrent stdio serve loop."]
 async fn s03_progress_stdio_each_call_sees_only_its_own_token() {
     // GIVEN
     let (backend_url, _received, _gate) = spawn_fixture_backend().await;

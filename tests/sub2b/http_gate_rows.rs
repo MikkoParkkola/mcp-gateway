@@ -22,7 +22,6 @@
 /// whether the release was serviced, whether the frame followed it, and
 /// whether the result ever came.
 #[tokio::test]
-#[ignore = "reproduction for the open client-leg defect; un-ignore with the fix"]
 async fn s02_http_flushes_each_notification_rather_than_one_buffer() {
     // GIVEN
     let (backend_url, received, _gate) = spawn_fixture_backend().await;
@@ -123,7 +122,6 @@ async fn s02_http_flushes_each_notification_rather_than_one_buffer() {
 /// separates "the client leg forwards only one notification" from "the second
 /// notification is never produced while a stream is open".
 #[tokio::test]
-#[ignore = "discriminator for the row above; runs with it"]
 async fn s02_http_forwards_a_second_notification_with_no_call_between() {
     let (backend_url, _received, _gate) = spawn_fixture_backend().await;
     let home = tempfile::tempdir().expect("temp home");
