@@ -124,6 +124,7 @@ T	src/commands/skills.rs	run_skills_list	-	CLI subcommand output (skills.rs)
 T	src/commands/skills.rs	run_skills_remove	-	CLI subcommand output (skills.rs)
 T	src/commands/skills.rs	run_skills_search	-	CLI subcommand output (skills.rs)
 T	src/commands/skills.rs	run_skills_show	-	CLI subcommand output (skills.rs)
+P	src/commands/skills_refused.rs	print_old_pages	println!("{shown}: may come from a refused file; check it before you delete it")	CLI only: a page's path with every control character replaced by "?", so a file name cannot start a line or move the cursor
 T	src/commands/stats.rs	run_stats_command	-	CLI subcommand output (stats.rs)
 T	src/commands/tool.rs	tool_completions	-	CLI subcommand output (tool.rs)
 T	src/commands/tool.rs	tool_list	-	CLI subcommand output (tool.rs)
