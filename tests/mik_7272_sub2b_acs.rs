@@ -61,11 +61,11 @@ const BACKEND: &str = "fixture";
 
 /// Emits one notification, then blocks until [`RELEASE_TOOL`] is called.
 const SLOW_TOOL: &str = "slow_notifier";
-/// Releases every blocked [`SLOW_TOOL`] call, as a second call in flight --
-/// which is what makes the liveness assertion in ADR-014 row 4 mean something
-/// on a transport that can carry two calls at once. It is not the only way in:
-/// `spawn_fixture_backend` also hands back the gate, for rows whose transport
-/// cannot have a second call in flight.
+/// Releases every [`SLOW_TOOL`] call blocked on the shared gate, and adds one
+/// permit for the calls that count their releases (`gates`). It is a second
+/// call in flight, which is what makes the liveness assertion in ADR-014 row 4
+/// mean something. It is not the only way in: `spawn_fixture_backend` also
+/// hands back the gate, for rows that keep a single call in flight.
 const RELEASE_TOOL: &str = "release";
 
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
@@ -122,13 +122,9 @@ fn tool_name(request: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// A `notifications/progress` for the call the gateway is making right now.
-fn progress_frame(token: &Value) -> Value {
-    numbered_progress_frame(token, 1)
-}
-
-/// The same, at a caller-chosen step. Two gated notifications must be
-/// distinguishable, or reading the first one twice would pass the row.
+/// A `notifications/progress` for the call the gateway is making right now, at
+/// a chosen step. Two gated notifications must be distinguishable, or reading
+/// the first one twice would pass the row.
 fn numbered_progress_frame(token: &Value, progress: u64) -> Value {
     json!({
         "jsonrpc": "2.0",
@@ -217,12 +213,17 @@ fn slow_stream(
     let gates = request
         .pointer("/params/arguments/gates")
         .and_then(Value::as_u64);
+    // Echoed as the first notification's step, so a row can tell two calls apart.
+    let step = request
+        .pointer("/params/arguments/progress")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
     let body = async_stream::stream! {
         // Held until this answer ends (Handling::Serialised).
         let _hold = hold;
         let first = match &message {
             Some(marker) => message_frame(marker),
-            None => progress_frame(&token),
+            None => numbered_progress_frame(&token, step),
         };
         yield Ok::<_, std::io::Error>(format!("event: message\ndata: {first}\n\n"));
         if gates == Some(3) {
@@ -256,10 +257,8 @@ fn slow_stream(
 /// Spawn the fixture backend. Returns its URL, what it received, and the gate
 /// that holds [`SLOW_TOOL`] parked.
 ///
-/// The gate is handed back so a row can release its own parked call directly.
-/// Over stdio that is the only way: the gateway serves one request at a time,
-/// so a release sent as a second JSON-RPC call is never read while the first
-/// is still parked. Rows with two calls genuinely in flight keep using
+/// The gate is handed back so a row with a single call in flight can release it
+/// directly, without a second JSON-RPC call. Rows with two calls in flight use
 /// [`RELEASE_TOOL`].
 async fn spawn_fixture_backend() -> (String, Received, Arc<Semaphore>) {
     spawn_fixture_backend_handling(Handling::Concurrent).await

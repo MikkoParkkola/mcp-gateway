@@ -20,9 +20,9 @@
 /// response would never reach the release and this row would time out —
 /// ADR-014 row 4's *"deadlocks here instead of passing"*.
 ///
-/// The release is a semaphore permit rather than a second JSON-RPC call
-/// because `Gateway::run_stdio` awaits each dispatch inline: a release sent as
-/// id 3 is not read until the call it releases has already returned.
+/// The release is a semaphore permit rather than a second JSON-RPC call, so
+/// this row keeps one call in flight and does not depend on the serve loop
+/// taking two at once.
 #[tokio::test]
 async fn s02_stdio_progress_reaches_its_own_call_before_the_result() {
     // GIVEN
@@ -51,9 +51,8 @@ async fn s02_stdio_progress_reaches_its_own_call_before_the_result() {
     );
     // Only now — the fixture cannot return until this lands, so reaching the
     // result at all proves the notification preceded it.
-    // Released through the fixture's own gate, not as a second JSON-RPC call:
-    // `Gateway::run_stdio` awaits each dispatch inline, so an id-3 release
-    // would not be read until the call it is meant to release had returned.
+    // Released through the fixture's own gate, not as a second JSON-RPC call,
+    // so one call stays in flight.
     gate.add_permits(1);
     let (_, result) = session.read_until(|frame| has_id(frame, 2)).await;
 
@@ -127,9 +126,8 @@ async fn s02_stdio_message_reaches_its_own_call_before_the_result() {
         "no notifications/message reached the client before the read bound. \
          Frames seen instead: {before_notification:?}"
     );
-    // Released through the fixture's own gate, not as a second JSON-RPC call:
-    // `Gateway::run_stdio` awaits each dispatch inline, so an id-3 release
-    // would not be read until the call it is meant to release had returned.
+    // Released through the fixture's own gate, not as a second JSON-RPC call,
+    // so one call stays in flight.
     gate.add_permits(1);
     let (after_notification, result) = session.read_until(|frame| has_id(frame, 2)).await;
 
@@ -199,27 +197,16 @@ async fn stdio_without_request_scoped_meta_delivers_no_notification() {
 // ── S-03 over stdio: the progress half only ─────────────────────────────────
 
 /// `S-03`, progress half, stdio: two calls in flight, each notification
-/// carrying its own call's token and no other's.
+/// carrying its own call's token and no other's. Each call reports its own
+/// step, so two swapped tokens fail the row.
 ///
 /// Both calls are provably in flight: neither can return until the third call
-/// releases them, and the third call cannot be dispatched at all unless the
-/// loop reads a new line while two are outstanding.
+/// releases them, and that call is sent only once both have notified.
 ///
-/// That last sentence is also why this row is parked. `Gateway::run_stdio`
-/// awaits each dispatch inline inside `reader.next_line()`
-/// (`src/gateway/server/mod.rs:1648`, from `513647be`, 2026-03-24, #109), so
-/// call B is never read while call A is parked and the fixture sees only
-/// `token-A`. Unlike the `s02` stdio rows above, no fixture change rescues
-/// this one: the criterion IS per-call isolation, and isolation cannot be
-/// demonstrated with a single call in flight. It is a transport limitation,
-/// not a defect in the notification path -- the HTTP half of this same row
-/// passes, and `s02_stdio_progress` proves delivery and token translation
-/// work over stdio for the one call stdio can have in flight.
+/// So this row also needs the serve loop to run each dispatch as its own task
+/// (`src/gateway/server/stdio_loop.rs`). A loop that awaited one call before
+/// reading the next line would never read call B, and the row would fail.
 #[tokio::test]
-#[ignore = "blocked by the serialized stdio serve loop (server/mod.rs:1648, \
-            513647be): call B is never dispatched while call A is parked, so \
-            per-call isolation cannot be observed. Un-ignore with a \
-            concurrent stdio serve loop."]
 async fn s03_progress_stdio_each_call_sees_only_its_own_token() {
     // GIVEN
     let (backend_url, _received, _gate) = spawn_fixture_backend().await;
@@ -232,7 +219,7 @@ async fn s03_progress_stdio_each_call_sees_only_its_own_token() {
         .send(&invoke(
             2,
             SLOW_TOOL,
-            &json!({}),
+            &json!({"progress": 1}),
             &json!({"progressToken": "token-A"}),
         ))
         .await;
@@ -240,52 +227,69 @@ async fn s03_progress_stdio_each_call_sees_only_its_own_token() {
         .send(&invoke(
             3,
             SLOW_TOOL,
-            &json!({}),
+            &json!({"progress": 2}),
             &json!({"progressToken": "token-B"}),
         ))
         .await;
-    let (mut seen, first) = session
-        .read_until(|frame| is_method(frame, "notifications/progress"))
-        .await;
-    assert!(first.is_some(), "no notification reached the client");
-    seen.extend(first);
+    let mut seen = Vec::new();
+    for arrived in 0..2 {
+        let (before, notification) = session
+            .read_until(|frame| is_method(frame, "notifications/progress"))
+            .await;
+        seen.extend(before);
+        assert!(
+            notification.is_some(),
+            "{arrived} of 2 notifications arrived before the release: {seen:?}"
+        );
+        seen.extend(notification);
+    }
+    assert!(
+        !seen
+            .iter()
+            .any(|frame| has_id(frame, 2) || has_id(frame, 3)),
+        "a call was answered before the release, so two were not in flight: {seen:?}"
+    );
     session
         .send(&invoke(4, RELEASE_TOOL, &json!({}), &json!({})))
         .await;
-    let (tail, _) = session.read_until(|frame| has_id(frame, 3)).await;
-    seen.extend(tail);
-    // No duplicate token after id 3's answer.
+    for _ in 0..2 {
+        let (before, answer) = session
+            .read_until(|frame| has_id(frame, 2) || has_id(frame, 3))
+            .await;
+        seen.extend(before);
+        seen.extend(answer);
+    }
+    for id in [2, 3] {
+        let answer = seen
+            .iter()
+            .find(|frame| has_id(frame, id))
+            .unwrap_or_else(|| panic!("call {id} was not answered after the release: {seen:?}"));
+        assert!(
+            answer
+                .get("result")
+                .is_some_and(|result| result.get("isError") != Some(&json!(true))),
+            "call {id} did not succeed: {answer}"
+        );
+    }
+    // No duplicate notification after both answers.
     // timing: absence
     seen.extend(session.collect_for_absence(COLLECT_WINDOW).await);
 
     // THEN
-    let tokens: Vec<&Value> = seen
+    let mut delivered: Vec<(Option<&Value>, Option<&Value>)> = seen
         .iter()
         .filter(|frame| is_method(frame, "notifications/progress"))
-        .filter_map(progress_token_of)
+        .map(|frame| (progress_token_of(frame), frame.pointer("/params/progress")))
         .collect();
+    delivered.sort_by_key(|(_, step)| step.and_then(Value::as_u64));
     assert_eq!(
-        tokens
-            .iter()
-            .filter(|token| **token == &json!("token-A"))
-            .count(),
-        1,
-        "call A's token must appear exactly once: {tokens:?}"
-    );
-    assert_eq!(
-        tokens
-            .iter()
-            .filter(|token| **token == &json!("token-B"))
-            .count(),
-        1,
-        "call B's token must appear exactly once: {tokens:?}"
-    );
-    assert!(
-        tokens
-            .iter()
-            .all(|token| **token == json!("token-A") || **token == json!("token-B")),
-        "a notification carried a token no caller supplied — the gateway's \
-         minted token leaked to the client: {tokens:?}"
+        delivered,
+        [
+            (Some(&json!("token-A")), Some(&json!(1))),
+            (Some(&json!("token-B")), Some(&json!(2))),
+        ],
+        "each call's token must arrive exactly once, on that call's own \
+         notification, and no other token may reach the client"
     );
     session.shutdown().await;
 }
