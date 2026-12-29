@@ -253,8 +253,16 @@ pub fn default_agent_paths(base_dir: &Path) -> Vec<PathBuf> {
     ]
 }
 
-/// Attempt a symlink; fall back to recursive copy on platforms that reject it.
+/// A symlink on Unix, a recursive copy elsewhere.
 async fn link_or_copy(src: &Path, dst: &Path, keep: &InstallKeep) -> Result<()> {
+    // On Unix an earlier install left a link; anything else there is the user's.
+    #[cfg(unix)]
+    if dst.exists() && !dst.is_symlink() {
+        return Err(crate::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "not a link an earlier install made; left as it was",
+        )));
+    }
     // Remove stale target if present
     if dst.exists() || dst.is_symlink() {
         let stale = dst.to_path_buf();
@@ -272,7 +280,6 @@ async fn link_or_copy(src: &Path, dst: &Path, keep: &InstallKeep) -> Result<()> 
     }
 
     let (src, dst) = (src.to_path_buf(), dst.to_path_buf());
-    // Try symlink first (Unix), fall back to copy
     #[cfg(unix)]
     {
         #[cfg(test)]

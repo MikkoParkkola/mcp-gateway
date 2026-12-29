@@ -113,9 +113,12 @@ pub async fn run_skills_generate(
         Ok(results) => {
             for r in &results {
                 println!("  mcp-gateway-{} -> {}", r.category, r.paths[0].display());
-                if r.paths.len() > 1 {
-                    for link in r.paths.iter().skip(1) {
+                for agent_root in &agent_paths {
+                    let link = agent_root.join(format!("mcp-gateway-{}", r.category));
+                    if r.paths.contains(&link) {
                         println!("    linked: {}", link.display());
+                    } else {
+                        println!("    not linked, see the log: {}", link.display());
                     }
                 }
             }
