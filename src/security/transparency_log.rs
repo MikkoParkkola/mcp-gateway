@@ -125,8 +125,12 @@ mod anchor;
 mod attributed;
 #[path = "transparency_log_entry_hash.rs"]
 mod entry_hash;
+#[path = "transparency_log_event.rs"]
+mod event;
 #[path = "transparency_log_config.rs"]
 mod log_config;
+#[path = "transparency_log_open.rs"]
+mod open;
 pub use anchor::verify_audit_log;
 pub(crate) use attributed::TaskSettlementRoute;
 use entry_hash::{chain_line, sha256_raw, sig_message};
@@ -141,7 +145,7 @@ pub use verify::{
 };
 pub(crate) use verify::{Malformed, log_contains_entry};
 
-use crate::security::audit::{AuditEnvelope, AuditWho, InvocationTarget};
+use crate::security::audit::AuditEnvelope;
 pub use crate::security::audit_rotation_config::{OnDiskFull, RotationConfig};
 
 // ── Configuration ─────────────────────────────────────────────────────────────
@@ -271,109 +275,6 @@ impl TransparencyLogger {
         self.test_dir.keep(dir, &self.path);
     }
 
-    /// Open (or create) the transparency log file and recover chain state.
-    ///
-    /// # Errors
-    ///
-    /// Returns an `io::Error` if the parent directory cannot be created, if
-    /// the file cannot be opened, or if the last existing line is malformed.
-    pub fn open(config: Arc<TransparencyLogConfig>) -> io::Result<Self> {
-        Self::open_with_wait(
-            config,
-            std::time::Duration::from_secs(DEFAULT_LEASE_WAIT_SECS),
-        )
-    }
-
-    /// [`Self::open`] with the lease wait given (tests refuse at once).
-    pub(crate) fn open_with_wait(
-        config: Arc<TransparencyLogConfig>,
-        wait: std::time::Duration,
-    ) -> io::Result<Self> {
-        Self::open_resolving(config, wait, crate::home_dir::home_dir().as_deref())
-    }
-
-    fn open_resolving(
-        config: Arc<TransparencyLogConfig>,
-        wait: std::time::Duration,
-        home: Option<&Path>,
-    ) -> io::Result<Self> {
-        let path = resolved_path(&config.path, home.map(Path::to_path_buf));
-        #[cfg(test)]
-        open_attempts::note(&path);
-        // Before any filesystem call: hold every registered temp dir that
-        // contains the log, so none can be removed while it opens or writes.
-        #[cfg(test)]
-        let kept_dirs = crate::test_dir_keep::kept_dirs_for(&path);
-        #[cfg(test)]
-        if kept_dirs.is_empty() {
-            crate::test_dir_keep::report_unkept(crate::test_dir_keep::AUDIT_LOG, &path);
-        }
-        #[cfg(test)]
-        crate::test_dir_keep::run_before_first_fs_call();
-        if home.is_none() && crate::home_dir::tilde_rest(&config.path).is_some() {
-            let abs = std::path::absolute(&path).unwrap_or_else(|_| path.clone());
-            tracing::warn!(
-                configured = %config.path,
-                resolved = %abs.display(),
-                "no home directory could be determined; the transparency log is written relative to the working directory"
-            );
-        }
-
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)?;
-        }
-
-        // D6 2.6: take `<path>.lock` (another process may be mid-rotation),
-        // list the segments before touching the active path, then choose the
-        // seed. Genesis only with no active record and no sealed segment.
-        // The writer lease, held until the logger drops: every rotation,
-        // retention and recovery below runs under it, and a second writer of
-        // this path is refused.
-        let lease = lease::acquire(&path, wait)?;
-        let (recovered, log_id) =
-            rotation::recover(&path, &config, &lease, rotation::now_secs(0), None)?;
-        Ok(Self {
-            inner: Mutex::new(Inner {
-                file: recovered.file,
-                counter: recovered.counter,
-                last_entry_hash: recovered.last_entry_hash,
-                seg: recovered.seg,
-                log_id,
-            }),
-            config,
-            path,
-            lease,
-            // Production installs the resolved key through with_record_key
-            // (build_meta_mcp); a logger opened in test code starts keyed.
-            #[cfg(not(test))]
-            record_key: None,
-            #[cfg(test)]
-            record_key: Some(std::sync::Arc::new(
-                crate::gateway::record_principal::test_record_key(),
-            )),
-            #[cfg(test)]
-            hooks: rotation::TestHooks::default(),
-            #[cfg(test)]
-            fail_next_append: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(test)]
-            append_attempts: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(test)]
-            fail_appends: std::sync::atomic::AtomicBool::new(false),
-            failure_policy: crate::security::audit::AuditFailurePolicy::BestEffort,
-            degraded: std::sync::atomic::AtomicBool::new(false),
-            append_failures: std::sync::atomic::AtomicU64::new(0),
-            last_failure_cause: std::sync::atomic::AtomicUsize::new(usize::MAX),
-            bound: bounded::Bound::default(),
-            subscribers: append::Subscribers::default(),
-            #[cfg(test)]
-            test_dir: crate::test_dir_keep::TestDirKeep::default(),
-            #[cfg(test)]
-            _kept_dirs: kept_dirs,
-        })
-    }
-
     /// Instance-local one-shot I/O fault, consumed by the real append path.
     #[cfg(test)]
     pub(crate) fn fail_next_append_for_test(&self) {
@@ -407,120 +308,6 @@ impl TransparencyLogger {
         self.path.clone()
     }
 
-    /// Append one entry covering the completed `request → response` pair.
-    ///
-    /// Hash-chain guarantees:
-    /// - `prev_entry_hash` of this entry equals the `entry_hash` of the
-    ///   previous entry (or `"genesis"` for the very first entry).
-    /// - `entry_hash` is the SHA-256 of the canonical JSON of the entry
-    ///   **without** `entry_hash`, `sig`, and `key_id`.
-    /// - `sig` (when a non-empty `shared_secret` is configured) is
-    ///   `hmac_sha256(shared_secret, raw_entry_hash_bytes)`.
-    ///
-    /// # Errors
-    ///
-    /// Returns `io::Error` if serialisation or the file write fails.
-    pub fn log_invocation(
-        &self,
-        session_id: &str,
-        caller: &str,
-        server: &str,
-        tool: &str,
-        request_hash: &str,
-        response_hash: &str,
-    ) -> io::Result<()> {
-        self.log_invocation_correlated(
-            CorrelationKey {
-                id: session_id,
-                source: CorrelationSource::SessionId,
-            },
-            &AuditEnvelope::ok(AuditWho::from_actor_id(caller)),
-            InvocationTarget::meta(server, tool),
-            request_hash,
-            Some(response_hash),
-        )
-    }
-
-    /// As [`Self::log_invocation`], but records which rung of the correlation
-    /// chain supplied `session_id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns `io::Error` if serialisation or the file write fails.
-    pub fn log_invocation_correlated(
-        &self,
-        key: CorrelationKey<'_>,
-        envelope: &AuditEnvelope,
-        target: InvocationTarget<'_>,
-        request_hash: &str,
-        response_hash: Option<&str>,
-    ) -> io::Result<()> {
-        self.log_invocation_attributed(
-            key,
-            envelope,
-            target,
-            request_hash,
-            response_hash,
-            serde_json::Map::new(),
-            None,
-        )
-    }
-
-    /// Append an arbitrary governance/audit entry into the same tamper-evident
-    /// hash chain. Callers supply their own domain fields (e.g. `actor_id`,
-    /// `action`, `target_id`); the chain fields (`counter`, `prev_entry_hash`,
-    /// `entry_hash`, and `sig`/`key_id` when signing is active) are added here.
-    ///
-    /// The reserved chain-field keys are rejected so a caller cannot forge them.
-    /// Returns the entry's `entry_hash` so the caller can use it as a dedupe key.
-    ///
-    /// # Errors
-    ///
-    /// Returns `io::Error` if a reserved key is supplied, or if serialisation or
-    /// the file write fails.
-    pub fn append_event(
-        &self,
-        fields: serde_json::Map<String, serde_json::Value>,
-        envelope: &AuditEnvelope,
-    ) -> io::Result<String> {
-        Self::reject_reserved_keys(&fields)?;
-        self.append_core(fields, envelope, false)
-            .map(|(_, hash)| hash)
-    }
-
-    /// Like [`Self::append_event`], but re-syncs chain state (`counter`,
-    /// `last_entry_hash`) from the on-disk tail before appending. This is the
-    /// cross-process-safe path: when an external OS lock serialises separate
-    /// processes (e.g. a CLI and the server) writing the same log, each opened
-    /// its own logger and cached a stale counter. Re-syncing under the lock
-    /// picks up entries the other process appended, so the chain never forks.
-    ///
-    /// The underlying file is opened in append mode (`O_APPEND`), so the write
-    /// still lands at the true end of file.
-    ///
-    /// # Errors
-    ///
-    /// Returns `io::Error` if a reserved key is supplied, or if the tail read,
-    /// serialisation, or the file write fails.
-    pub fn append_event_synced(
-        &self,
-        fields: serde_json::Map<String, serde_json::Value>,
-        envelope: &AuditEnvelope,
-    ) -> io::Result<String> {
-        self.append_event_synced_row(fields, envelope)
-            .map(|(_, hash)| hash)
-    }
-
-    /// Append a synced event and return its assigned counter and hash.
-    pub(crate) fn append_event_synced_row(
-        &self,
-        fields: serde_json::Map<String, serde_json::Value>,
-        envelope: &AuditEnvelope,
-    ) -> io::Result<(u64, String)> {
-        Self::reject_reserved_keys(&fields)?;
-        self.append_core(fields, envelope, true)
-    }
-
     /// Install the record key (MIK-8697 §16.12), as `build_meta_mcp` does.
     #[must_use]
     pub(crate) fn with_record_key(
@@ -529,126 +316,6 @@ impl TransparencyLogger {
     ) -> Self {
         self.record_key = Some(key);
         self
-    }
-
-    /// A record's `caller_key` names the caller by a credential digest, so it
-    /// is written keyed (`record_owner`); the in-process lookup keeps the raw
-    /// key. With no record key installed the append fails, closed: the field
-    /// is never written unkeyed and never silently dropped.
-    fn keyed_caller_key(
-        &self,
-        mut fields: serde_json::Map<String, serde_json::Value>,
-    ) -> io::Result<serde_json::Map<String, serde_json::Value>> {
-        let Some(serde_json::Value::String(caller_key)) = fields.get("caller_key") else {
-            return Ok(fields);
-        };
-        let Some(key) = self.record_key.as_deref() else {
-            return Err(io::Error::other(
-                "a caller_key record needs the record key, and this logger has none",
-            ));
-        };
-        let keyed = crate::gateway::record_principal::record_owner(caller_key, key);
-        fields.insert("caller_key".into(), keyed.into());
-        Ok(fields)
-    }
-
-    fn reject_reserved_keys(fields: &serde_json::Map<String, serde_json::Value>) -> io::Result<()> {
-        // D6: only the logger writes segment records, so a caller cannot
-        // forge a seal, an open or an expiry; nor the id record, which would
-        // become the log's newest identity.
-        if let Some(event) = fields.get("event").and_then(serde_json::Value::as_str)
-            && (event.starts_with(rotation::SEGMENT_EVENT_PREFIX)
-                || identity::RESERVED_EVENTS.contains(&event)
-                || settle::RESERVED_EVENTS.contains(&event))
-        {
-            return Err(io::Error::other(format!(
-                "transparency log: event '{event}' is written only by the logger"
-            )));
-        }
-        // Settle records own the `settle.` kinds: a reader of one never sees
-        // another writer's record (a non-string kind matches no reader).
-        if let Some(kind) = fields.get("kind").and_then(serde_json::Value::as_str)
-            && kind.starts_with(settle::KIND_PREFIX)
-        {
-            return Err(io::Error::other(format!(
-                "transparency log: kind '{kind}' is written only by settle"
-            )));
-        }
-        Self::reject_reserved_fields(fields)
-    }
-
-    /// The chain, envelope and segment fields: the one list settle's refusal
-    /// and its caller view both read.
-    pub(crate) fn reserved_field_names() -> impl Iterator<Item = &'static str> {
-        const CHAIN: [&str; 5] = ["counter", "prev_entry_hash", "entry_hash", "sig", "key_id"];
-        CHAIN
-            .into_iter()
-            .chain(AuditEnvelope::RESERVED)
-            .chain(rotation::RESERVED_SEGMENT_FIELDS)
-    }
-
-    /// The chain, envelope and segment fields no caller may supply, whatever
-    /// the record's event.
-    fn reject_reserved_fields(
-        fields: &serde_json::Map<String, serde_json::Value>,
-    ) -> io::Result<()> {
-        for reserved in Self::reserved_field_names() {
-            if fields.contains_key(reserved) {
-                return Err(io::Error::other(format!(
-                    "transparency log: reserved chain field '{reserved}' cannot be supplied by caller"
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    /// Chain one entry from caller-supplied domain `fields`, returning its
-    /// assigned counter and `entry_hash`. Shared by [`Self::log_invocation`],
-    /// [`Self::append_event`],
-    /// and [`Self::append_event_synced`] so the chain logic exists exactly once.
-    ///
-    /// When `resync` is set, the in-memory `counter`/`last_entry_hash` are first
-    /// refreshed from the on-disk tail (for cross-process appends). In-memory
-    /// state is advanced only **after** a successful write+flush, so a failed
-    /// write leaves no counter gap.
-    fn append_core(
-        &self,
-        fields: serde_json::Map<String, serde_json::Value>,
-        envelope: &AuditEnvelope,
-        resync: bool,
-    ) -> io::Result<(u64, String)> {
-        let fields = self.keyed_caller_key(fields)?;
-        let result = self.append_chained(fields, envelope, resync);
-        // An oversized record is refused for that call only: it is an
-        // invalid record, not a log failure, so it never degrades (D6 2.1).
-        if !result.as_ref().is_err_and(rotation::is_oversized) {
-            self.record_append(result.as_ref().err());
-        }
-        result
-    }
-
-    fn append_chained(
-        &self,
-        mut fields: serde_json::Map<String, serde_json::Value>,
-        envelope: &AuditEnvelope,
-        resync: bool,
-    ) -> io::Result<(u64, String)> {
-        envelope.write_into(&mut fields);
-        #[cfg(test)]
-        {
-            self.append_attempts
-                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-            if self.injected_fault(&fields) {
-                return Err(io::Error::other("injected transparency append failure"));
-            }
-        }
-        let mut inner = self
-            .inner
-            .lock()
-            .map_err(|_| io::Error::other("transparency log mutex poisoned"))?;
-        // Rotation and the disk-full path run under `Inner` (and the lease
-        // held since open), so `record_append` sees only the final result.
-        self.append_locked(&mut inner, fields, resync)
     }
 }
 

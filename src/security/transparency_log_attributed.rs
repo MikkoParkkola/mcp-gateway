@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 
 use super::{CorrelationKey, CorrelationSource, TransparencyLogger};
 use crate::gateway::session_id::session_fp;
-use crate::security::audit::{AuditEnvelope, InvocationTarget};
+use crate::security::audit::{AuditEnvelope, AuditWho, InvocationTarget};
 
 /// Most tenant hashes one record carries; past it the record keeps the first
 /// `MAX_RECORDED_TENANTS` sorted hashes and says how many there were in
@@ -76,6 +76,65 @@ const INVOCATION_FIELDS: [&str; 10] = [
 ];
 
 impl TransparencyLogger {
+    /// Append one entry covering the completed `request → response` pair.
+    ///
+    /// Hash-chain guarantees:
+    /// - `prev_entry_hash` of this entry equals the `entry_hash` of the
+    ///   previous entry (or `"genesis"` for the very first entry).
+    /// - `entry_hash` is the SHA-256 of the canonical JSON of the entry
+    ///   **without** `entry_hash`, `sig`, and `key_id`.
+    /// - `sig` (when a non-empty `shared_secret` is configured) is
+    ///   `hmac_sha256(shared_secret, raw_entry_hash_bytes)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `io::Error` if serialisation or the file write fails.
+    pub fn log_invocation(
+        &self,
+        session_id: &str,
+        caller: &str,
+        server: &str,
+        tool: &str,
+        request_hash: &str,
+        response_hash: &str,
+    ) -> io::Result<()> {
+        self.log_invocation_correlated(
+            CorrelationKey {
+                id: session_id,
+                source: CorrelationSource::SessionId,
+            },
+            &AuditEnvelope::ok(AuditWho::from_actor_id(caller)),
+            InvocationTarget::meta(server, tool),
+            request_hash,
+            Some(response_hash),
+        )
+    }
+
+    /// As [`Self::log_invocation`], but records which rung of the correlation
+    /// chain supplied `session_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `io::Error` if serialisation or the file write fails.
+    pub fn log_invocation_correlated(
+        &self,
+        key: CorrelationKey<'_>,
+        envelope: &AuditEnvelope,
+        target: InvocationTarget<'_>,
+        request_hash: &str,
+        response_hash: Option<&str>,
+    ) -> io::Result<()> {
+        self.log_invocation_attributed(
+            key,
+            envelope,
+            target,
+            request_hash,
+            response_hash,
+            serde_json::Map::new(),
+            None,
+        )
+    }
+
     /// As [`Self::log_invocation_correlated`], with `extra` fields (`tenants`,
     /// `data_classes`, ...) inside the chained, signed record.
     ///
