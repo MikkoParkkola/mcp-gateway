@@ -20,9 +20,9 @@
 /// response would never reach the release and this row would time out —
 /// ADR-014 row 4's *"deadlocks here instead of passing"*.
 ///
-/// The release is a semaphore permit rather than a second JSON-RPC call
-/// because `Gateway::run_stdio` awaits each dispatch inline: a release sent as
-/// id 3 is not read until the call it releases has already returned.
+/// The release is a semaphore permit rather than a second JSON-RPC call, so
+/// this row keeps one call in flight and does not depend on the serve loop
+/// taking two at once.
 #[tokio::test]
 async fn s02_stdio_progress_reaches_its_own_call_before_the_result() {
     // GIVEN
@@ -51,9 +51,8 @@ async fn s02_stdio_progress_reaches_its_own_call_before_the_result() {
     );
     // Only now — the fixture cannot return until this lands, so reaching the
     // result at all proves the notification preceded it.
-    // Released through the fixture's own gate, not as a second JSON-RPC call:
-    // `Gateway::run_stdio` awaits each dispatch inline, so an id-3 release
-    // would not be read until the call it is meant to release had returned.
+    // Released through the fixture's own gate, not as a second JSON-RPC call,
+    // so one call stays in flight.
     gate.add_permits(1);
     let (_, result) = session.read_until(|frame| has_id(frame, 2)).await;
 
@@ -127,9 +126,8 @@ async fn s02_stdio_message_reaches_its_own_call_before_the_result() {
         "no notifications/message reached the client before the read bound. \
          Frames seen instead: {before_notification:?}"
     );
-    // Released through the fixture's own gate, not as a second JSON-RPC call:
-    // `Gateway::run_stdio` awaits each dispatch inline, so an id-3 release
-    // would not be read until the call it is meant to release had returned.
+    // Released through the fixture's own gate, not as a second JSON-RPC call,
+    // so one call stays in flight.
     gate.add_permits(1);
     let (after_notification, result) = session.read_until(|frame| has_id(frame, 2)).await;
 

@@ -62,10 +62,9 @@ const BACKEND: &str = "fixture";
 /// Emits one notification, then blocks until [`RELEASE_TOOL`] is called.
 const SLOW_TOOL: &str = "slow_notifier";
 /// Releases every blocked [`SLOW_TOOL`] call, as a second call in flight --
-/// which is what makes the liveness assertion in ADR-014 row 4 mean something
-/// on a transport that can carry two calls at once. It is not the only way in:
-/// `spawn_fixture_backend` also hands back the gate, for rows whose transport
-/// cannot have a second call in flight.
+/// which is what makes the liveness assertion in ADR-014 row 4 mean something.
+/// It is not the only way in: `spawn_fixture_backend` also hands back the gate,
+/// for rows that keep a single call in flight.
 const RELEASE_TOOL: &str = "release";
 
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
@@ -256,10 +255,8 @@ fn slow_stream(
 /// Spawn the fixture backend. Returns its URL, what it received, and the gate
 /// that holds [`SLOW_TOOL`] parked.
 ///
-/// The gate is handed back so a row can release its own parked call directly.
-/// Over stdio that is the only way: the gateway serves one request at a time,
-/// so a release sent as a second JSON-RPC call is never read while the first
-/// is still parked. Rows with two calls genuinely in flight keep using
+/// The gate is handed back so a row with a single call in flight can release it
+/// directly, without a second JSON-RPC call. Rows with two calls in flight use
 /// [`RELEASE_TOOL`].
 async fn spawn_fixture_backend() -> (String, Received, Arc<Semaphore>) {
     spawn_fixture_backend_handling(Handling::Concurrent).await
