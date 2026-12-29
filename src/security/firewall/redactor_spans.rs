@@ -3,7 +3,49 @@
 
 //! Byte-span arithmetic for the credential redactor.
 
+use regex::Regex;
+
 use super::{Literal, REDACTED, decoded};
+
+/// How far behind the furthest end already matched a restart may begin. The
+/// longest fixed-length pattern is 66 bytes, and a match of an unbounded
+/// pattern can only overlap the end of another by starting in its short
+/// prefix, since the earlier greedy body stopped where its class ends. The JWT
+/// pattern takes a whole chain of segments for the same reason: a JWT starting
+/// at another's second segment ends with that chain.
+const OVERLAP_WINDOW: usize = 256;
+
+/// Every match of `re` in `text`, including matches that overlap one another:
+/// `find_iter` resumes after a match's end, so a second credential starting
+/// inside the first would be missed. Each search restarts one char after the
+/// previous match's start, but never more than [`OVERLAP_WINDOW`] behind the
+/// covered end: a restart deep inside a long match would rescan it to its end,
+/// quadratic on text like a repeated token prefix.
+pub(super) fn overlapping_spans(re: &Regex, text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    overlapping_by(text, |at| {
+        let m = re.find_at(text, at)?;
+        spans.push((m.start(), m.end()));
+        Some((m.start(), m.end()))
+    });
+    spans
+}
+
+/// The traversal of [`overlapping_spans`], with the search left to `next`:
+/// given where to look from, it returns the next candidate's start and end
+/// (recording whatever it keeps), or `None` when there is none.
+pub(super) fn overlapping_by(text: &str, mut next: impl FnMut(usize) -> Option<(usize, usize)>) {
+    let (mut at, mut covered) = (0, 0);
+    while let Some((start, end)) = next(at) {
+        covered = covered.max(end);
+        if start == text.len() {
+            break; // an empty match at the end; no pattern matches empty today
+        }
+        let after = start + text[start..].chars().next().map_or(1, char::len_utf8);
+        let floor = text.floor_char_boundary(covered.saturating_sub(OVERLAP_WINDOW));
+        at = after.max(floor);
+    }
+}
 
 /// `spans` (in order) with every byte of `holes` (in order, disjoint) cut
 /// out, so a span crossing a hole leaves the pieces on either side of it.
