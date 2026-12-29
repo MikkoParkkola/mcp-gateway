@@ -197,15 +197,15 @@ async fn stdio_without_request_scoped_meta_delivers_no_notification() {
 // ── S-03 over stdio: the progress half only ─────────────────────────────────
 
 /// `S-03`, progress half, stdio: two calls in flight, each notification
-/// carrying its own call's token and no other's.
+/// carrying its own call's token and no other's. Each call reports its own
+/// step, so two swapped tokens fail the row.
 ///
 /// Both calls are provably in flight: neither can return until the third call
-/// releases them, and the third call cannot be dispatched at all unless the
-/// loop reads a new line while two are outstanding.
+/// releases them, and that call is sent only once both have notified.
 ///
 /// So this row also needs the serve loop to run each dispatch as its own task
 /// (`src/gateway/server/stdio_loop.rs`). A loop that awaited one call before
-/// reading the next line would never read the release, and the row would fail.
+/// reading the next line would never read call B, and the row would fail.
 #[tokio::test]
 async fn s03_progress_stdio_each_call_sees_only_its_own_token() {
     // GIVEN
@@ -219,7 +219,7 @@ async fn s03_progress_stdio_each_call_sees_only_its_own_token() {
         .send(&invoke(
             2,
             SLOW_TOOL,
-            &json!({}),
+            &json!({"progress": 1}),
             &json!({"progressToken": "token-A"}),
         ))
         .await;
@@ -227,52 +227,57 @@ async fn s03_progress_stdio_each_call_sees_only_its_own_token() {
         .send(&invoke(
             3,
             SLOW_TOOL,
-            &json!({}),
+            &json!({"progress": 2}),
             &json!({"progressToken": "token-B"}),
         ))
         .await;
-    let (mut seen, first) = session
-        .read_until(|frame| is_method(frame, "notifications/progress"))
-        .await;
-    assert!(first.is_some(), "no notification reached the client");
-    seen.extend(first);
+    let mut seen = Vec::new();
+    for arrived in 0..2 {
+        let (before, notification) = session
+            .read_until(|frame| is_method(frame, "notifications/progress"))
+            .await;
+        seen.extend(before);
+        assert!(
+            notification.is_some(),
+            "{arrived} of 2 notifications arrived before the release: {seen:?}"
+        );
+        seen.extend(notification);
+    }
     session
         .send(&invoke(4, RELEASE_TOOL, &json!({}), &json!({})))
         .await;
-    let (tail, _) = session.read_until(|frame| has_id(frame, 3)).await;
-    seen.extend(tail);
-    // No duplicate token after id 3's answer.
+    for _ in 0..2 {
+        let (before, answer) = session
+            .read_until(|frame| has_id(frame, 2) || has_id(frame, 3))
+            .await;
+        seen.extend(before);
+        seen.extend(answer);
+    }
+    for id in [2, 3] {
+        assert!(
+            seen.iter().any(|frame| has_id(frame, id)),
+            "call {id} was not answered after the release: {seen:?}"
+        );
+    }
+    // No duplicate notification after both answers.
     // timing: absence
     seen.extend(session.collect_for_absence(COLLECT_WINDOW).await);
 
     // THEN
-    let tokens: Vec<&Value> = seen
+    let mut delivered: Vec<(Option<&Value>, Option<&Value>)> = seen
         .iter()
         .filter(|frame| is_method(frame, "notifications/progress"))
-        .filter_map(progress_token_of)
+        .map(|frame| (progress_token_of(frame), frame.pointer("/params/progress")))
         .collect();
+    delivered.sort_by_key(|(_, step)| step.and_then(Value::as_u64));
     assert_eq!(
-        tokens
-            .iter()
-            .filter(|token| **token == &json!("token-A"))
-            .count(),
-        1,
-        "call A's token must appear exactly once: {tokens:?}"
-    );
-    assert_eq!(
-        tokens
-            .iter()
-            .filter(|token| **token == &json!("token-B"))
-            .count(),
-        1,
-        "call B's token must appear exactly once: {tokens:?}"
-    );
-    assert!(
-        tokens
-            .iter()
-            .all(|token| **token == json!("token-A") || **token == json!("token-B")),
-        "a notification carried a token no caller supplied — the gateway's \
-         minted token leaked to the client: {tokens:?}"
+        delivered,
+        [
+            (Some(&json!("token-A")), Some(&json!(1))),
+            (Some(&json!("token-B")), Some(&json!(2))),
+        ],
+        "each call's token must arrive exactly once, on that call's own \
+         notification, and no other token may reach the client"
     );
     session.shutdown().await;
 }
