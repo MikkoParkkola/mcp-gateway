@@ -5,6 +5,7 @@
 //! stored only when the gateway signed it in. The gateway is a real loopback
 //! listener driven through the real client.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use clap::Parser as _;
@@ -14,6 +15,9 @@ use super::run_login_with;
 use crate::cli::credential::{Backend, read_profile, read_secret};
 use crate::commands::cli_exit::saved_login::{PROFILE, fixture::private_dir};
 use crate::commands::cli_exit::{CliExit, CliOutcome};
+use crate::config::keychain::{KeychainError, KeychainRead};
+use crate::secret_store::{SecretStore, StoreError, StoreKind};
+use crate::wiped_bytes::WipedBytes;
 
 const SIGNED_IN: &str = r#"{"auth":{"enabled":true,"signed_in":true}}"#;
 const CANARY: &str = "canary-key-3b9d71e4a2c80f65";
@@ -60,12 +64,23 @@ pub(super) async fn gateway(status: u16, body: &'static str) -> Gw {
 
 /// `login --with-token --url <base>` with `input` on standard input.
 async fn login(base: &str, input: &[u8], root: &std::path::Path) -> CliOutcome {
+    login_into(base, input, root, None).await
+}
+
+/// [`login`] on a machine whose keychain is `store`.
+async fn login_into(
+    base: &str,
+    input: &[u8],
+    root: &std::path::Path,
+    store: Option<&SmallKeychain>,
+) -> CliOutcome {
     let full = ["mcp-gateway", "login", "--with-token", "--url", base];
     let Some(Command::Login(args)) = Cli::try_parse_from(full).unwrap().command else {
         panic!("not login")
     };
     let mut stdin = std::io::Cursor::new(input.to_vec());
-    run_login_with(args, &mut stdin, false, root, None).await
+    let keychain = store.map(|store| Backend::Keychain { store, read: store });
+    run_login_with(args, &mut stdin, false, root, keychain).await
 }
 
 /// The key the stored profile names, if there is a profile.
@@ -294,6 +309,89 @@ async fn the_key_is_in_no_output() {
     assert!(shown.contains("****"), "short key: no mask in {shown:?}");
     assert!(!shown.contains("short-k8"), "short key in output");
     assert!(!shown.contains("t-k8"), "a tail of a short key in output");
+}
+
+/// An in-memory keychain that keeps values of at most eight bytes.
+#[derive(Default)]
+struct SmallKeychain(Mutex<BTreeMap<String, Vec<u8>>>);
+
+impl SmallKeychain {
+    fn values(&self) -> Vec<Vec<u8>> {
+        self.0.lock().unwrap().values().cloned().collect()
+    }
+}
+
+impl SecretStore for SmallKeychain {
+    crate::secret_store::sync_delete_holding!();
+    fn kind(&self) -> StoreKind {
+        StoreKind::Keychain
+    }
+    fn limit(&self) -> usize {
+        8
+    }
+    fn probe(&self) -> Result<(), StoreError> {
+        Ok(())
+    }
+    fn exists(&self, name: &str) -> Result<bool, StoreError> {
+        Ok(self.0.lock().unwrap().contains_key(name))
+    }
+    /// Keeps whatever it is given: refusing by size is the caller's part.
+    fn create(&self, name: &str, value: &[u8]) -> Result<String, StoreError> {
+        let mut entries = self.0.lock().unwrap();
+        if entries.contains_key(name) {
+            return Err(StoreError::Exists);
+        }
+        entries.insert(name.to_owned(), value.to_vec());
+        Ok(format!("keychain:{name}"))
+    }
+    fn delete(&self, name: &str) -> Result<(), StoreError> {
+        self.0.lock().unwrap().remove(name);
+        Ok(())
+    }
+}
+
+impl KeychainRead for SmallKeychain {
+    fn read(&self, name: &str) -> Result<WipedBytes, KeychainError> {
+        let entries = self.0.lock().unwrap();
+        let value = entries.get(name).ok_or(KeychainError::Missing)?;
+        Ok(WipedBytes::new(value.clone()))
+    }
+}
+
+/// A key longer than the chosen store keeps is refused with that store's own
+/// limit, and leaves nothing behind: no entry, profile, intent or record of
+/// the store on a first login, and an earlier login exactly as it was.
+#[tokio::test]
+async fn a_key_over_the_stores_limit_leaves_nothing_behind() {
+    // Every file with something in it: the empty lock file may stay.
+    let written = |root: &std::path::Path| {
+        let mut files = beside_the_keys(root);
+        files.retain(|text| !text.is_empty());
+        files.sort();
+        files
+    };
+    let gw = gateway(200, SIGNED_IN).await;
+    for earlier in [None, Some("short-k8")] {
+        let root = private_dir();
+        let store = SmallKeychain::default();
+        if let Some(key) = earlier {
+            // The premise: a key at the limit is saved, in this store.
+            let out = login_into(&gw.base, key.as_bytes(), root.path(), Some(&store)).await;
+            assert_eq!(out.exit(), CliExit::Ok, "{}", out.stderr());
+            assert_eq!(store.values(), [key.as_bytes()], "saved in the keychain");
+        }
+        let (files, values) = (written(root.path()), store.values());
+        assert_eq!(files.is_empty(), earlier.is_none(), "{earlier:?}: premise");
+
+        let out = login_into(&gw.base, CANARY.as_bytes(), root.path(), Some(&store)).await;
+        assert_ne!(out.exit(), CliExit::Ok, "{earlier:?}: saved");
+        let shown = format!("{}{}", String::from_utf8_lossy(out.stdout()), out.stderr());
+        assert!(shown.contains("8 bytes"), "{earlier:?}: limit in {shown:?}");
+        assert!(!shown.contains(CANARY), "{earlier:?}: key in output");
+        assert_eq!(store.values(), values, "{earlier:?}: keychain entries");
+        assert_eq!(written(root.path()), files, "{earlier:?}: files");
+        assert_eq!(entries(root.path()), 0, "{earlier:?}: key files");
+    }
 }
 
 // L10 (W9, the environment token never decides the login) is

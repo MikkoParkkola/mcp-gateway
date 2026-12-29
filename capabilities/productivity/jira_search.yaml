@@ -1,4 +1,4 @@
-sha256: cc0eef09971298faba57ccc080fc72492dda2969a5a340acd78b0999d7b18b64
+sha256: ff6ad8bc254a42965e096c7588e532e8aa9e4e3c38b301c3964b25756a571dc4
 fulcrum: "1.0"
 name: jira_search
 description: Search Jira issues using JQL (Jira Query Language) for project management and issue tracking
@@ -20,13 +20,12 @@ schema:
         default: 20
         minimum: 1
         maximum: 100
-      startAt:
-        type: integer
-        description: "Index of first issue to return for pagination (0-based)"
-        default: 0
+      nextPageToken:
+        type: string
+        description: "Token for the next page (nextPageToken of the previous answer)"
       fields:
         type: array
-        description: "Specific fields to include in the response. Omit for defaults."
+        description: "Fields to include for each issue (default: summary, status, assignee, priority, created)"
         items:
           type: string
         examples:
@@ -36,15 +35,12 @@ schema:
   output:
     type: object
     properties:
-      total:
-        type: integer
-        description: Total number of issues matching the query
-      startAt:
-        type: integer
-        description: Index of first returned issue
-      maxResults:
-        type: integer
-        description: Maximum results requested
+      isLast:
+        type: boolean
+        description: Whether this is the last page
+      nextPageToken:
+        type: string
+        description: Token for the next page, absent on the last one
       issues:
         type: array
         description: Array of matching Jira issues
@@ -70,15 +66,20 @@ providers:
     timeout: 20
     config:
       base_url: https://your-domain.atlassian.net
-      path: /rest/api/3/search
-      method: GET
+      path: /rest/api/3/search/jql
+      method: POST
       headers:
         Authorization: "Basic {env.JIRA_BASIC_AUTH}"
         Accept: "application/json"
-      params:
+      # Without these, Jira sends little more than issue ids.
+      static_params:
+        maxResults: 20
+        fields: [summary, status, assignee, priority, created]
+      body:
         jql: "{jql}"
         maxResults: "{maxResults}"
-        startAt: "{startAt}"
+        nextPageToken: "{nextPageToken}"
+        fields: "{fields}"
 
 cache:
   strategy: ttl
@@ -88,7 +89,7 @@ auth:
   required: true
   type: basic
   key: env:JIRA_BASIC_AUTH
-  description: "Set JIRA_BASIC_AUTH to base64(email:api_token). Get token at https://id.atlassian.com/manage-profile/security/api-tokens. Also set JIRA_BASE_URL to your Atlassian domain."
+  description: "Set JIRA_BASIC_AUTH to base64(email:api_token). Get token at https://id.atlassian.com/manage-profile/security/api-tokens. Set base_url in this file to your Atlassian address, then run `mcp-gateway cap pin` on the file."
   header: Authorization
   prefix: Basic
 
@@ -104,4 +105,4 @@ metadata:
   cost_category: free
   execution_time: fast
   read_only: true
-  docs: https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/#api-rest-api-3-search-get
+  docs: https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/#api-rest-api-3-search-jql-post

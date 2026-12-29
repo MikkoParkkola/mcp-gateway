@@ -1,4 +1,4 @@
-sha256: 5750959821ee08038e28e01107c42eec398056ea0e2d57d82f992b3fc965780c
+sha256: adddca98fd614cca8520802d328574cd012cf5fa4c5cad4c7a2ad29b8372142a
 fulcrum: "1.0"
 name: image_to_text
 description: >
@@ -19,7 +19,7 @@ schema:
         service_loads_address: load
       language:
         type: string
-        description: OCR language code (ISO 639-1)
+        description: OCR.space language code (three letters)
         default: eng
         enum:
           - ara
@@ -66,10 +66,10 @@ schema:
           type: object
           properties:
             ParsedText:
-              type: string
+              type: [string, "null"]
               description: Extracted text from the image
             ErrorMessage:
-              type: string
+              type: [string, "null"]
             FileParseExitCode:
               type: integer
       OCRExitCode:
@@ -88,7 +88,6 @@ providers:
       path: /parse/imageurl
       method: GET
       params:
-        apikey: "{env.OCR_SPACE_API_KEY}"
         url: "{image_url}"
         language: "{language}"
         scale: "{scale}"

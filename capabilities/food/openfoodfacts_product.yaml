@@ -1,6 +1,6 @@
 fulcrum: "1.0"
 name: openfoodfacts_product
-description: Get food product information from Open Food Facts - nutrition facts, ingredients, allergens, and Nutri-Score. Scan barcodes or search products. Free, no API key required.
+description: Get food product information from Open Food Facts - nutrition facts, ingredients, allergens, and Nutri-Score. Looks a product up by its barcode. Free, no API key required.
 
 schema:
   input:
@@ -12,12 +12,8 @@ schema:
         examples:
           - "5000112628616"
           - "3017620422003"
-      search:
-        type: string
-        description: Search term (use if no barcode)
-        examples:
-          - "nutella"
-          - "coca cola"
+    required:
+      - barcode
   output:
     type: object
     properties:

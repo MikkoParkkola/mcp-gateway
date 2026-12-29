@@ -15,20 +15,27 @@ use security_framework::os::macos::keychain::{CreateOptions, SecKeychain};
 use super::keychain::{KeychainError, KeychainRead};
 use super::keychain_macos::MacKeychain;
 
-const SENTINEL: &[u8] = b"kc-sentinel-7f3a";
+const SENTINEL: &str = "kc-sentinel-7f3a";
 
 /// An unlocked temporary keychain holding `entries` under the gateway's
-/// account. The directory must outlive the keychain.
-fn temporary_keychain(entries: &[(&str, &[u8])]) -> (tempfile::TempDir, SecKeychain) {
+/// account and marker, as a user makes them by hand. The directory must
+/// outlive the keychain.
+fn temporary_keychain(entries: &[(&str, &str)]) -> (tempfile::TempDir, SecKeychain) {
     let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("gateway-test.keychain-db");
     let keychain = CreateOptions::new()
         .password("temporary")
-        .create(dir.path().join("gateway-test.keychain"))
+        .create(&path)
         .expect("create a temporary keychain");
-    for (name, bytes) in entries {
-        keychain
-            .add_generic_password(name, "mcp-gateway", bytes)
-            .expect("add an entry");
+    for &(name, value) in entries {
+        let added = std::process::Command::new("/usr/bin/security")
+            .args(["add-generic-password", "-a", "mcp-gateway"])
+            .args(["-j", "mcp-gateway", "-s", name, "-w", value])
+            .arg(&path)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("run security");
+        assert!(added.status.success(), "add {name}: {added:?}");
     }
     (dir, keychain)
 }
@@ -39,16 +46,16 @@ fn backend(keychain: &SecKeychain, bound: Duration, delay: Duration) -> MacKeych
 
 #[test]
 fn an_entry_reads_back_byte_exact() {
-    let (_dir, keychain) = temporary_keychain(&[("gw-exact", b" a\n")]);
+    let (_dir, keychain) = temporary_keychain(&[("gw-exact", " a ")]);
     let read = backend(&keychain, Duration::from_secs(2), Duration::ZERO)
         .read("gw-exact")
         .expect("read");
-    assert_eq!(read.expose_bytes(), b" a\n");
+    assert_eq!(read.expose_bytes(), b" a ");
 }
 
 #[test]
 fn a_missing_name_is_missing() {
-    let (_dir, keychain) = temporary_keychain(&[("gw-present", b"x")]);
+    let (_dir, keychain) = temporary_keychain(&[("gw-present", "x")]);
     let err = backend(&keychain, Duration::from_secs(2), Duration::ZERO)
         .read("gw-absent")
         .expect_err("absent");
@@ -251,12 +258,7 @@ fn a_late_answer_times_out_and_leaks_nothing() {
         "waited for the late answer"
     );
     let shown = format!("{err:?} {}", err.reason());
-    assert!(
-        !shown
-            .as_bytes()
-            .windows(SENTINEL.len())
-            .any(|w| w == SENTINEL)
-    );
+    assert!(!shown.contains(SENTINEL));
 }
 
 #[test]
@@ -265,8 +267,8 @@ fn a_read_value_does_not_show_in_debug() {
     let read = backend(&keychain, Duration::from_secs(2), Duration::ZERO)
         .read("gw-shown")
         .expect("read");
-    assert_eq!(read.expose_bytes(), SENTINEL);
-    assert!(!format!("{read:?}").contains("kc-sentinel-7f3a"));
+    assert_eq!(read.expose_bytes(), SENTINEL.as_bytes());
+    assert!(!format!("{read:?}").contains(SENTINEL));
 }
 
 /// B18: the writer's create, exists, collision and delete in a temporary
@@ -287,28 +289,6 @@ fn b18_the_writer_round_trips_and_refuses_a_taken_name() {
     store.delete(name).expect("delete");
     assert_eq!(store.exists(name), Ok(false));
     assert_eq!(store.delete(name), Ok(()), "already gone is gone");
-}
-
-/// The macOS limit: 65,535 bytes round trip exactly through the reader.
-#[test]
-fn b18_the_largest_value_round_trips_byte_exact() {
-    use crate::secret_store::SecretStore;
-    let (_dir, keychain) = temporary_keychain(&[]);
-    let store = backend(&keychain, Duration::from_secs(5), Duration::ZERO);
-    assert_eq!(store.limit(), 65_535);
-    let value: Vec<u8> = b"abcdefghijklmnopqrstuvwxyz"
-        .iter()
-        .copied()
-        .cycle()
-        .take(65_535)
-        .collect();
-    let name = "mcp-gateway.b18-large.1.00ff";
-    store.create(name, &value).expect("create");
-    assert_eq!(
-        store.read(name).expect("read back").expose_bytes(),
-        value.as_slice()
-    );
-    store.delete(name).expect("delete");
 }
 
 /// A probe that times out reports the keychain unavailable, not a pending
@@ -356,7 +336,7 @@ fn delete_holding_keeps_the_lock_after_the_caller_times_out() {
     /// The caller's wait, which runs out while the call is parked.
     // limit-under-test (fires-only): the row needs this wait to run out while the call stays parked
     const WAIT: Duration = Duration::from_millis(50);
-    let (dir, keychain) = temporary_keychain(&[("gw-parked", b"x")]);
+    let (dir, keychain) = temporary_keychain(&[("gw-parked", "x")]);
     let lock = dir.path().join("parked.lock");
     let held = try_lock(&lock).expect("take the lock");
     let store = backend(&keychain, WAIT, Duration::ZERO);

@@ -4162,11 +4162,10 @@ and its result is published as `{"items": <result>}` in `structuredContent`. The
 text content still carries the result in its declared shape, and output
 validation still checks it against the declared schema.
 
-The shipped capabilities this changes: `country_info`, `hackernews_ask`,
-`hackernews_show`, `hackernews_top`, `number_facts` (a string root),
-`public_holidays`, `sentry_list_issues`, `uuid_generate` and `wayback_cdx`. A
-capability file of your own changes the same way when its root is not
-object-shaped: an array or scalar `type`, a type list such as
+The shipped capabilities this changes: `hackernews_ask`, `hackernews_show`,
+`hackernews_top`, `public_holidays`, `sentry_list_issues`, `uuid_generate`
+and `wayback_cdx`. A capability file of your own changes the same way when
+its root is not object-shaped: an array or scalar `type`, a type list such as
 `["object", "null"]`, or no `type` and no `properties` (a root `anyOf`, say).
 The nested schema is given an `$id` of the form
 `urn:mcp-gateway:declared-output:<content hash>` when it has none (or has

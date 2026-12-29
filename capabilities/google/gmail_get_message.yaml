@@ -1,4 +1,4 @@
-sha256: 3da49c290a4f8ec4e4e1319b4af9561ae2fbd2ba59c706456622b536c89e1b26
+sha256: 056d78f2ff1695016169c73bf12821b90b4f35d7a860bbf54e1aa330a68b8935
 fulcrum: "1.0"
 name: gmail_get_message
 description: Get full email message content by message ID
@@ -26,9 +26,9 @@ schema:
     properties:
       id:
         type: string
-      thread_id:
+      threadId:
         type: string
-      label_ids:
+      labelIds:
         type: array
         items:
           type: string
@@ -43,9 +43,9 @@ schema:
             type: object
           parts:
             type: array
-      size_estimate:
+      sizeEstimate:
         type: integer
-      internal_date:
+      internalDate:
         type: string
 
 providers:

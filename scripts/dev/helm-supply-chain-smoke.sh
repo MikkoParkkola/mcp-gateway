@@ -27,7 +27,7 @@ export COSIGN_PASSWORD=""
 [ -f cosign.key ] && [ -f cosign.pub ] || { echo "FAIL: cosign key-pair not generated" >&2; exit 1; }
 
 SIGN_ARGS=(--yes --key cosign.key --tlog-upload=false --allow-insecure-registry)
-VERIFY_ARGS=(--key cosign.pub --insecure-ignore-tlog --allow-insecure-registry)
+VERIFY_ARGS=(--timeout 2m --key cosign.pub --insecure-ignore-tlog --allow-insecure-registry)
 
 # ── Build two DISTINCT minimal images locally (no external pulls) ──────────────
 build_image() {
@@ -57,8 +57,11 @@ echo "== cosign verify on the EXACT signed digest =="
   || { echo "FAIL: cosign verify (image) did not validate a signed digest" >&2; exit 1; }
 
 echo "== the UNSIGNED image digest must NOT verify (hard assertion) =="
-! "$COSIGN" verify "${VERIFY_ARGS[@]}" "$IMG@$UNSIGNED_DIGEST" >/dev/null 2>&1 \
+! "$COSIGN" verify "${VERIFY_ARGS[@]}" "$IMG@$UNSIGNED_DIGEST" >/dev/null 2>unsigned.err \
   || { echo "FAIL: cosign verified an UNSIGNED image digest" >&2; exit 1; }
+# Refused for having no signature: a timeout must not pass for the refusal.
+grep -q 'no signatures found' unsigned.err \
+  || { cat unsigned.err >&2; echo "FAIL: the unsigned digest failed for another reason" >&2; exit 1; }
 
 # ── SBOM (SPDX JSON) of the EXACT pushed digest, present + attested ────────────
 echo "== syft SBOM (SPDX JSON) of the pushed digest =="

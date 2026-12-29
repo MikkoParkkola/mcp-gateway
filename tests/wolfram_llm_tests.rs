@@ -19,9 +19,9 @@ use serde_json::json;
 ///
 /// This validates that the YAML is well-formed and passes the SHA-256 pin check.
 fn load_wolfram_capability() -> mcp_gateway::capability::CapabilityDefinition {
-    let yaml = std::fs::read_to_string("capabilities/knowledge/wolfram_llm.yaml")
+    let yaml = std::fs::read_to_string("capabilities/knowledge/wolfram_llm_query.yaml")
         .expect("capability YAML must exist");
-    parse_capability(&yaml).expect("wolfram_llm.yaml must parse without error")
+    parse_capability(&yaml).expect("wolfram_llm_query.yaml must parse without error")
 }
 
 // ── (a) Input schema validation ──────────────────────────────────────────────
@@ -236,7 +236,7 @@ fn wolfram_capability_missing_appid_env_produces_no_request() {
 #[test]
 fn wolfram_yaml_sha256_pin_is_valid() {
     // GIVEN: the capability YAML file on disk
-    let content = std::fs::read_to_string("capabilities/knowledge/wolfram_llm.yaml")
+    let content = std::fs::read_to_string("capabilities/knowledge/wolfram_llm_query.yaml")
         .expect("file must exist");
 
     // WHEN: hash is computed over the content with the sha256: line stripped
@@ -248,7 +248,7 @@ fn wolfram_yaml_sha256_pin_is_valid() {
         .find(|l| l.starts_with("sha256:"))
         .and_then(|l| l.strip_prefix("sha256:"))
         .map(str::trim)
-        .expect("wolfram_llm.yaml must contain a sha256: pin");
+        .expect("wolfram_llm_query.yaml must contain a sha256: pin");
 
     // THEN: computed hash matches the embedded pin (rug-pull guard is valid)
     assert_eq!(

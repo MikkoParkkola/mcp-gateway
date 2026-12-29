@@ -5,11 +5,11 @@
 //! unresolved ends the scan clean; anything else costs another pass, and
 //! the deadline ends it unclean. The clock is the table's, so no row sleeps.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
 use super::super::watchdog::Kill;
-use super::{DEADLINE, Preview, Scanned, Table, scan};
+use super::{DEADLINE, Preview, Scanned, Table, Unnamed, Why, scan};
 use crate::transport::procargs::{Ident, Killed, Listed, Mark};
 
 const OWN: u32 = 1;
@@ -279,26 +279,55 @@ fn an_unreadable_marker_costs_a_pass() {
     costs_one_pass(unreadable);
 }
 
+/// Kills "a process that may be a stranger's is named as the preview's": a
+/// marker nobody could read ends the scan unclean and names no pid.
 #[test]
-fn what_never_resolves_ends_unclean_at_the_deadline() {
-    let mut unreadable = live(ROOT + 1, Mark::Unreadable);
-    unreadable.marks = VecDeque::from([Mark::Unreadable]);
-    let mut table = fake(&[(11, unreadable)]);
+fn what_never_resolves_ends_unclean_at_the_deadline_and_names_nobody() {
+    let mut table = fake(&[(11, live(ROOT + 1, Mark::Unreadable))]);
     let found = run(&mut table);
     assert!(!found.clean);
-    assert_eq!(found.reported, vec![11]);
+    assert!(found.reported.is_empty(), "{found:?}");
+    assert!(!found.settled, "{found:?}");
+    let open = BTreeMap::from([(Unnamed::ChangedOrUnreadable, 1)]);
+    assert_eq!(found.unnamed, open);
     assert_eq!(table.now(), DEADLINE);
+}
+
+/// Kills "a pid is named though its process changed around the read": it may
+/// be a stranger's by then, whatever the marker said, so it is only counted.
+#[test]
+fn a_marked_process_that_changes_around_its_read_is_not_named() {
+    let mut p = live(ROOT + 1, Mark::Present);
+    p.exec_between = Some(9);
+    let mut table = fake(&[(11, p)]);
+    let first = super::one_pass(
+        &mut table,
+        Preview {
+            root: ROOT,
+            own: OWN,
+            uid: UID,
+        },
+        &BTreeSet::new(),
+        &mut super::Kills::default(),
+        DEADLINE,
+    );
+    assert!(first.marked.is_empty(), "{:?}", first.marked);
+    let open = BTreeMap::from([(Unnamed::ChangedOrUnreadable, 1)]);
+    assert_eq!(first.unnamed, open);
+    assert!(table.kills.is_empty(), "{:?}", table.kills);
 }
 
 #[test]
 fn a_failed_or_possibly_cut_list_is_never_clean() {
     let mut table = fake(&[]);
     table.listing_fails = true;
-    assert!(!run(&mut table).clean, "failed list");
+    let found = run(&mut table);
+    assert!(!found.clean && found.doubt, "failed list: {found:?}");
     // The size query's cap reached: the kernel may have cut the list.
     let mut table = fake(&[(11, live(ROOT + 1, Mark::Absent))]);
     table.cut = true;
-    assert!(!run(&mut table).clean, "cut list");
+    let found = run(&mut table);
+    assert!(!found.clean && found.doubt, "cut list: {found:?}");
 }
 
 #[test]
@@ -347,6 +376,7 @@ fn a_refused_kill_is_reported_and_unclean() {
     let found = run(&mut table);
     assert!(!found.clean);
     assert_eq!(found.reported, vec![11]);
+    assert_eq!(found.why, BTreeMap::from([(11, Why::KillRefused)]));
 }
 
 /// Kills "a refused kill drops out of the report when the last list fails":
