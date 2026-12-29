@@ -30,6 +30,8 @@ mod flagged_tools;
 mod input_schema;
 pub(crate) mod keychain;
 #[cfg(target_os = "linux")]
+mod keychain_child;
+#[cfg(target_os = "linux")]
 mod keychain_linux;
 #[cfg(target_os = "macos")]
 mod keychain_macos;
