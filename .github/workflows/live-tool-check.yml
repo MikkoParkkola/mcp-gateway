@@ -1,0 +1,26 @@
+name: Live tool check (temporary)
+
+# One run of the daily job `tool-services` in registry-packages.yml, on this
+# branch only. This file is never merged.
+on:
+  push:
+    branches: [throwaway/live-tool-check]
+
+permissions:
+  contents: read
+
+jobs:
+  tool-services:
+    name: Services behind the keyless tools answer (live)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install PyYAML
+        run: python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user --quiet 'pyyaml==6.0.2'
+      - name: Check a dead service and a changed answer are refused
+        run: python3 scripts/dev/check-tool-services.py --self-check
+      - name: Ask each service once
+        run: python3 scripts/dev/check-tool-services.py
