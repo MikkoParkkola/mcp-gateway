@@ -17,7 +17,7 @@
 
 **Unlimited MCP servers, tools and APIs. One fixed context cost.**
 
-Plug every tool you own into Claude, Cursor, Codex or any MCP client. MCP Gateway is a single Rust binary that sits between an AI client and all of its tools. Connect any number of MCP servers and REST APIs behind it, and the agent sees only a compact meta-surface of 11 tools by default instead of hundreds of tool definitions. It discovers and calls the right backend tool on demand, and never drowns in tool definitions. 120+ REST API capabilities ship built in, and one command imports the servers you already have. On a 100-tool stack that is ~3,100 tokens of tool definitions per request (measured size) instead of ~15,000 for a client that loads every definition (modelled), as the [benchmarks](docs/BENCHMARKS.md) show, and the answer to "how many tools can I connect" becomes "unlimited."
+Plug every tool you own into Claude, Cursor, Codex or any MCP client. MCP Gateway is a single Rust binary that sits between an AI client and all of its tools. Connect any number of MCP servers and REST APIs behind it, and the agent sees only a compact meta-surface of 11 tools by default instead of hundreds of tool definitions. It discovers and calls the right backend tool on demand, and never drowns in tool definitions. 120+ REST API capabilities ship built in, and one command imports the servers you already have. On a 100-tool stack that is ~3,000 tokens of tool definitions per request (measured size) instead of ~15,000 for a client that loads every definition (modelled), as the [benchmarks](docs/BENCHMARKS.md) show, and the answer to "how many tools can I connect" becomes "unlimited."
 
 ![demo](demo.gif)
 
@@ -291,7 +291,7 @@ Each client entry connects over HTTP when the gateway's health endpoint answers,
 
 ## Why use MCP Gateway?
 
-- **More room for the work.** With 1,000 tools connected, the agent carries ~3,100 tokens of tool definitions (measured size) instead of ~150,000 for a client that loads every definition (modelled). With 10,000 it is still ~3,100. See [Benchmarks](docs/BENCHMARKS.md).
+- **More room for the work.** With 1,000 tools connected, the agent carries ~3,000 tokens of tool definitions (measured size) instead of ~150,000 for a client that loads every definition (modelled). With 10,000 it is still ~3,000. See [Benchmarks](docs/BENCHMARKS.md).
 - **Unlimited tools, discovered on demand.** No more choosing which servers fit the budget. The gateway sets no limit on backends or tools; the agent searches (`gateway_search_tools`) and invokes (`gateway_invoke`) tools as it needs them.
 - **Add any REST API in minutes.** Drop in a YAML file or import an OpenAPI spec with `mcp-gateway cap import`. 120+ capabilities ship built in.
 - **Per-user identity to backends.** Multitenant backends can receive the verified end-user identity with no gateway-stored long-lived credential. See [Multitenant identity](#end-user-identity-v31).
@@ -336,9 +336,9 @@ The context window goes to your files, your conversation and your results instea
 | | Client loads every definition | With gateway |
 |---|----------------|--------------|
 | **Tools in context** | Every definition, every request | 11 meta-tools by default, however many tools are connected |
-| **Context used, 100 tools connected** | ~15,000 tokens (modelled) | ~3,100 tokens (measured size) |
-| **Context used, 1,000 tools connected** | ~150,000 tokens (modelled) | ~3,100 tokens (measured size) |
-| **Context used, 10,000 tools connected** | ~1,500,000 tokens (modelled) | ~3,100 tokens (measured size) |
+| **Context used, 100 tools connected** | ~15,000 tokens (modelled) | ~3,000 tokens (measured size) |
+| **Context used, 1,000 tools connected** | ~150,000 tokens (modelled) | ~3,000 tokens (measured size) |
+| **Context used, 10,000 tools connected** | ~1,500,000 tokens (modelled) | ~3,000 tokens (measured size) |
 | **Practical tool limit** | 20 to 50 tools under context pressure | None set by the gateway; tools are discovered on demand |
 | **Connect a new REST API** | Build an MCP server (days) | Drop a YAML file or import an OpenAPI spec (minutes) |
 | **Changing MCP config** | Restart the AI session, lose context | Capability YAMLs and backends reload live; most other config fields need a gateway restart, which drops open sessions |

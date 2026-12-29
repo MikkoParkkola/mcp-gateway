@@ -137,6 +137,8 @@ async fn served_bytes(count: usize, tools: &str) -> usize {
     let gateway = Gateway::start(&ws).await;
     let mut session = Session::open(&format!("{}/mcp", gateway.url), Some(TOKEN.to_string())).await;
     find_the_named_tool(&mut session, &gateway, count).await;
+    // Before the call: a build with the `spec-preview` feature adds a called tool to the list.
+    let list = session.request("tools/list", json!({})).await;
 
     let answer = session
         .call(
@@ -151,7 +153,6 @@ async fn served_bytes(count: usize, tools: &str) -> usize {
         gateway.logs()
     );
 
-    let list = session.request("tools/list", json!({})).await;
     assert!(list["result"]["nextCursor"].is_null(), "one page: {list}");
     let tools = &list["result"]["tools"];
     let listed = tools.as_array().map(Vec::len);

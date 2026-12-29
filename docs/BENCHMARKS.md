@@ -7,9 +7,9 @@ tools, and everything else is a search away. That leaves the window to the work.
 
 | Tools connected | Tokens when the client loads every definition (modelled) | Share of a 200,000-token window | Tokens through the gateway (measured size, 4 bytes per token) | Share of the window |
 |---:|---:|---:|---:|---:|
-| 100 | 15,000 | 7.5% | 3,100 | 1.55% |
-| 1,000 | 150,000 | 75% | 3,100 | 1.55% |
-| 10,000 | 1,500,000 | 750% | 3,100 | 1.55% |
+| 100 | 15,000 | 7.5% | 3,000 | 1.5% |
+| 1,000 | 150,000 | 75% | 3,000 | 1.5% |
+| 10,000 | 1,500,000 | 750% | 3,000 | 1.5% |
 
 With 10,000 tools, a client that loads everything has no room left to work. Through the
 gateway the same catalog is within reach and about 98% of the window stays free of tool
@@ -20,7 +20,7 @@ definitions.[^lookup]
   definitions on demand uses less.
 - **Measured:** `tests/context_space.rs` runs the gateway in front of one stand-in server
   that lists 100, 1,000 and then 10,000 tools. It reads the tool list an administrator
-  receives, the longest one: 12,287 bytes at most. The token figure is that size at four
+  receives, the longest one: 11,690 bytes at most. The token figure is that size at four
   bytes per token, rounded up. At each size a search finds one named tool and a call reaches it.
 
 The size test runs on macOS and Linux:
@@ -48,8 +48,8 @@ Public quantitative claims are tracked in [benchmarks/public_claims.json](../ben
 | Meta-tools exposed to the AI | 9 minimum / 11 README benchmark | `benchmarks/public_claims.json` |
 | Built-in capability YAMLs | 129 runnable (marketed as 120+) | `benchmarks/public_claims.json` + `find capabilities -name '*.yaml' -not -path '*/examples/*' \| wc -l` (130 files) minus the 1 `held_capabilities` in that file |
 | Startup time | ~8ms | `hyperfine --shell=none --warmup 3 --runs 20 'target/release/mcp-gateway --help'` |
-| Gateway tool list | ~3,100 tokens (measured size), with 100 to 10,000 tools connected | `cargo test --test context_space` |
-| Model (schema-only), 11 gateway tools | 100 tools → ~3080 gateway tokens → 79% smaller | `python3 benchmarks/token_savings.py --scenario readme` |
+| Gateway tool list | ~3,000 tokens (measured size), with 100 to 10,000 tools connected | `cargo test --test context_space` |
+| Model (schema-only), 11 gateway tools | 100 tools → ~2926 gateway tokens → 80% smaller | `python3 benchmarks/token_savings.py --scenario readme` |
 
 ## Startup Performance
 
@@ -73,13 +73,13 @@ python3 benchmarks/token_savings.py --scenario readme --json
 Reference scenario assumptions:
 
 - 100 direct tools at ~150 tokens each
-- 11 Meta-MCP tools in the README benchmark scenario at ~280 tokens each
+- 11 Meta-MCP tools in the README benchmark scenario at ~266 tokens each
 - 1,000 requests
 - Claude Opus input pricing at $15 / million tokens
 
 The base discovery quartet stays constant, and the README benchmark scenario adds kill/revive, disabled-capability listing, workflow state control, config reload and capability reload. Surfacing webhook status adds the 11th tool. Stats, cost report, playbooks and profile controls are not in the modelled surface: each is listed only where the configuration that backs it exists, and a deployment with all of them is served 17. The count is an admin caller's; a caller without admin standing is served five fewer, since webhook status reads every caller's traffic and is admin-only.
 
-For the tool definitions of one request, that gives **~3080 gateway tokens**, **79% smaller** than loading all 100 definitions, or **$179 in modelled savings per 1,000 requests** at the stated input price. A whole task is modelled separately, by `honest_task_tokens` in the library.
+For the tool definitions of one request, that gives **~2926 gateway tokens**, **80% smaller** than loading all 100 definitions, or **$181 in modelled savings per 1,000 requests** at the stated input price. A whole task is modelled separately, by `honest_task_tokens` in the library.
 
 ## Memory Usage
 
