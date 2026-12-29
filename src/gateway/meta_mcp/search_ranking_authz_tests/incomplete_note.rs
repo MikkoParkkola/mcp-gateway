@@ -11,6 +11,7 @@ use super::*;
 use crate::backend::Backend;
 use crate::capability::CapabilityExecutor;
 use crate::config::{BackendConfig, FailsafeConfig, OAuthConfig};
+use crate::gateway::authz::DenyAll;
 use crate::gateway::meta_mcp::authz_tests::ctx;
 use crate::gateway::meta_mcp::{MetaMcpCallerContext, anonymous_caller, identified_caller};
 use crate::identity_propagation::{
@@ -268,9 +269,8 @@ async fn a_server_the_caller_may_not_see_causes_no_note() {
                 shown.get("incomplete").is_some(),
                 "{route:?}: control: a caller who may see it gets the note: {shown}"
             );
-            let no_scope = super::cold_backend::NoBackends;
             assert_eq!(
-                ask(&open, route, ABSENT, &ctx(&no_scope)).await,
+                ask(&open, route, ABSENT, &ctx(&DenyAll)).await,
                 nothing_shown(route, None),
                 "{route:?}: outside the caller's scope"
             );
@@ -423,9 +423,8 @@ async fn an_unfinished_capability_scan_counts_as_not_loaded() {
                 nothing_shown(route, scanning),
                 "{route:?}, denied: {denied:?}"
             );
-            let no_scope = super::cold_backend::NoBackends;
             assert_eq!(
-                ask(&meta, route, ABSENT, &ctx(&no_scope)).await,
+                ask(&meta, route, ABSENT, &ctx(&DenyAll)).await,
                 nothing_shown(route, None),
                 "{route:?}, outside the caller's scope"
             );
