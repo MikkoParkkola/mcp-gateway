@@ -95,12 +95,16 @@ async fn moving_a_text_breaks_the_pin() {
         let schema = json!({ "type": "object", "properties": { "q": { key: "One name." } } });
         with_schema(PAYLOAD, schema)
     };
-    let pin = new_digest(&at("description"));
-    let (same, _) = backend(pinned(pin.clone()), vec![at("description")]);
-    assert!(served(&same, POISONED).await, "control");
-    for key in ["title", "default"] {
-        let (moved, _) = backend(pinned(pin.clone()), vec![at(key)]);
-        assert!(!served(&moved, POISONED).await, "moved to {key}");
+    for (from, to) in [
+        ("description", "title"),
+        ("description", "default"),
+        ("title", "default"),
+    ] {
+        let pin = new_digest(&at(from));
+        let (same, _) = backend(pinned(pin.clone()), vec![at(from)]);
+        assert!(served(&same, POISONED).await, "control: {from}");
+        let (moved, _) = backend(pinned(pin), vec![at(to)]);
+        assert!(!served(&moved, POISONED).await, "moved from {from} to {to}");
     }
 }
 
