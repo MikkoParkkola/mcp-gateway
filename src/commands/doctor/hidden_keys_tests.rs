@@ -87,7 +87,7 @@ fn doctor_adds_no_hidden_settings_row_for_a_fresh_init_config() {
             } else {
                 String::new()
             };
-            let config = crate::commands::build_init_config(with_examples, profile, &starter);
+            let config = crate::commands::init::build_init_config(with_examples, profile, &starter);
             let parsed: Dict = crate::yaml::from_str_loose(&config)
                 .unwrap_or_else(|e| panic!("init --profile {profile} writes invalid YAML: {e}"));
             std::fs::write(&path, &config).expect("write init config");

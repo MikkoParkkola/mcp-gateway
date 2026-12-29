@@ -173,7 +173,7 @@ only when you run it (`src/registry/mod.rs`, `src/commands/cap.rs`).
 - **Backends you configure as stdio commands** are separate programs the
   gateway starts; their network traffic is theirs, not the gateway's. A
   backend run as `npx <package>` downloads that package from npm, and
-  `mcp-gateway init` can write such starter backends (`src/commands/mod.rs`).
+  `mcp-gateway init` can write such starter backends (`src/commands/init.rs`).
 - **OAuth sign-in** opens your default browser at the provider's page
   (`src/oauth/client/browser.rs`). What that page loads is between
   your browser and the provider.

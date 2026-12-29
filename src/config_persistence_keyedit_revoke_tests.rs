@@ -77,7 +77,7 @@ fn r1c_a_comment_on_the_dash_line_is_reported() {
     assert_eq!(dropped, vec![4]);
 }
 
-/// init's auth block (src/commands/mod.rs `build_init_config`) with one key.
+/// init's auth block (src/commands/init.rs `build_init_config`) with one key.
 const INIT_WITH_KEY: &str = "\
 # Admin credential, generated for this install.
 auth:

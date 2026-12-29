@@ -144,6 +144,14 @@ reason = "the transparency log's resolved settings and a Debug that redacts the 
 module = "src/security/transparency_log_entry_hash.rs"
 reason = "an entry's hash chaining and HMAC signing, and the recompute and verify helpers the writer and verify share; the control rows name transparency_log.rs and transparency_log_verify.rs"
 
+[[coverage.not_a_control]]
+module = "src/security/transparency_log_event.rs"
+reason = "the record-append half of the transparency-log control: it keys the caller, refuses a record that names a field or event only the logger writes, and hands the rest to the chain; it refuses no request; the control row names transparency_log.rs"
+
+[[coverage.not_a_control]]
+module = "src/security/transparency_log_open.rs"
+reason = "opens the transparency-log control's file: path, writer lease and recovered chain state; it refuses no request; the control row names transparency_log.rs"
+
 # src/security/agent_identity/extract.rs (the declared x-agent-id / agent_id label reader) is not a control: a label never authorizes anything (agent-identity-proof-rank). It is part of the src/security/agent_identity module, which the controls below cover.
 
 [[coverage.not_a_control]]
