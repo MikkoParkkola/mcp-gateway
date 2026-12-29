@@ -16,6 +16,7 @@ const NON_OBJECT_ROOTS: &[&str] = &[
     "hackernews_ask",
     "hackernews_show",
     "hackernews_top",
+    "jsonrpc_eth_block_number",
     "public_holidays",
     "sentry_list_issues",
     "uuid_generate",

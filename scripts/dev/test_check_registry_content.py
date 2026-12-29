@@ -704,7 +704,22 @@ def o26_start_variables_are_the_ones_add_writes():
         fixed.setdefault(name, {})[var] = value
     expect(fixed, "no FIXED_ENV row found")
     for name, env in fixed.items():
-        expect(crp.START_ENV.get(name) == env, f"{name}: add writes {env}, the start check uses {crp.START_ENV.get(name)}")
+        if name not in crp.START_SKIP:
+            expect(crp.START_ENV.get(name) == env, f"{name}: add writes {env}, the start check uses {crp.START_ENV.get(name)}")
+
+
+def o27_only_the_named_entry_may_need_the_network():
+    crp = load_checker()
+    rec = Recorder(npm_served=NPM_A)
+    rec.handshake = lambda argv, timeout=None: "exited 1 before answering: ConnectionError host='semgrep.dev'"
+    blocks = [entry_block("semgrep", "uvx q@1.0"), entry_block("other", "npx -y p@1.0.0")]
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, out = live_case(crp, tmp, blocks, {"npm": {"p@1.0.0": NPM_A}, "pypi": {"q==1.0": PYPI_FILES}},
+                            {NPM_URL: npm_doc(NPM_A), PYPI_URL: pypi_doc(PYPI_FILES)}, rec)
+    lines = out.splitlines()
+    expect("SKIP semgrep: contacts semgrep.dev while starting" in lines, out)
+    expect(rc == 1 and any(line.startswith("FAIL other: exited 1") for line in lines), f"{rc}: {out}")
+    expect("0/1 eligible entries start" in lines, out)
 
 
 ROWS = [
@@ -715,6 +730,7 @@ ROWS = [
     o15_summary, o16_frame, o20_run_container_bounds, o21_offline_start_exclusive,
     o22_sidecar_types, o23_images_pulled_first, o24_cleanup_and_pull_survive_timeouts,
     o25_settings_file_entry, o26_start_variables_are_the_ones_add_writes,
+    o27_only_the_named_entry_may_need_the_network,
 ]
 
 

@@ -17,9 +17,13 @@ schema:
   input:
     type: object
     properties:
-      first:
-        type: integer
-        description: Number of repositories to return (default 5)
+      variables:
+        type: object
+        description: Variables of the query
+        properties:
+          first:
+            type: integer
+            description: Number of repositories to return (default 5)
   output:
     type: object
     properties:
@@ -56,7 +60,7 @@ providers:
         Accept: "application/json"
         User-Agent: "mcp-gateway"
       body:
-        query: "query { viewer { login name bio repositories(first: 5) { nodes { name stargazerCount } } } }"
+        query: "query($first: Int = 5) { viewer { login name bio repositories(first: $first) { nodes { name stargazerCount } } } }"
 
 cache:
   strategy: exact

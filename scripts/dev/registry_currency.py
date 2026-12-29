@@ -125,6 +125,16 @@ def project_advisories(fetch, repo: str) -> list[dict]:
     return found
 
 
+def is_archived(fetch, repo: str) -> bool | str:
+    """GitHub's own flag, or why it is not known. Not knowing never fails the
+    run, and is never taken for "not archived"."""
+    try:
+        flag = read(fetch, f"https://api.github.com/repos/{repo}")["archived"]
+    except UNREADABLE as e:
+        return repr(e)
+    return flag if isinstance(flag, bool) else f"the answer was {flag!r}"
+
+
 def osv_ids(pins: list[tuple], fetch) -> list[set[str]]:
     queries = [{"package": {"ecosystem": OSV_NAME[kind], "name": pkg}, "version": version} for _, _, kind, pkg, version in pins]
     results = read(fetch, OSV, json.dumps({"queries": queries}).encode())["results"]
@@ -134,11 +144,14 @@ def osv_ids(pins: list[tuple], fetch) -> list[set[str]]:
 
 
 def report(pins: list[tuple], fetch, now: datetime) -> tuple[list[str], int]:
-    """Lines to print and the exit code: 1 for a finding, 2 when the only
-    trouble is a source that could not be read or an advisory that somebody has
-    to read because it names no package. A pin is (entry name, homepage,
+    """Lines to print and the exit code: 1 for an advisory or an archived
+    project, 2 when the only trouble is a source that could not be read or an
+    advisory that somebody has to read because it names no package. A pin that
+    is only behind is a line and exit 0: packages release all the time, and a
+    run that is always red hides the advisory. A pin is (entry name, homepage,
     "npm" or "pypi", package, version)."""
-    lines, unread, outdated, vulnerable = [], 0, 0, 0
+    lines, unread, outdated, vulnerable, archived = [], 0, 0, 0, 0
+    flags: dict[str, bool | str] = {}
     try:
         known = osv_ids(pins, fetch)
     except UNREADABLE as e:
@@ -183,7 +196,29 @@ def report(pins: list[tuple], fetch, now: datetime) -> tuple[list[str], int]:
             except UNREADABLE as e:
                 unread += 1
                 lines.append(f"UNREAD {name}: advisories of {repo}: {e!r}")
+            if repo not in flags:
+                flags[repo] = is_archived(fetch, repo)
+            if isinstance(flags[repo], str):
+                lines.append(f"WARN {name}: is github.com/{repo} archived? unknown: {flags[repo]}")
+        gone = [repo for repo in repos if flags[repo] is True]
+        archived += bool(gone)
+        lines += [f"ARCHIVED {name}: {pkg} {version} comes from github.com/{repo}, which is archived" for repo in gone]
         vulnerable += bool(fixes)
         lines += [f"ADVISORY {name}: {pkg} {version}: {ident}{fix}" for ident, fix in fixes.items()]
-    lines.append(f"{len(pins)} pins: {outdated} behind, {vulnerable} with an advisory, {unread} sources unread")
-    return lines, 1 if outdated or vulnerable else 2 if unread else 0
+    lines.append(
+        f"{len(pins)} pins: {outdated} behind, {vulnerable} with an advisory, {archived} archived, {unread} sources unread"
+    )
+    return lines, 1 if vulnerable or archived else 2 if unread else 0
+
+
+def announce(lines: list[str], environ) -> list[str]:
+    """The lines as the job prints them: on GitHub, a warning is an annotation,
+    and the run summary gets every line. Each stays one line: a break in an
+    advisory's text would let the rest of it start a workflow command."""
+    lines = [" ".join(line.split()) for line in lines]
+    if environ.get("GITHUB_STEP_SUMMARY"):
+        with open(environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            summary.writelines(f"- {line}\n" for line in lines)
+    if environ.get("GITHUB_ACTIONS") != "true":
+        return lines
+    return ["::warning::" + line.replace("%", "%25") if line.startswith(("BEHIND ", "WARN ")) else line for line in lines]

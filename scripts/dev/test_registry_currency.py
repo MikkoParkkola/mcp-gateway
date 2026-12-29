@@ -4,12 +4,16 @@
 """registry_currency.py against recorded answers: no network."""
 
 import json
+import re
+import tempfile
 from datetime import datetime, timezone
+from pathlib import Path
 
 import registry_currency as rc
 
 NOW = datetime(2026, 12, 27, tzinfo=timezone.utc)
 OSV = "https://api.osv.dev/v1/querybatch"
+AWS_REPO = "https://api.github.com/repos/awslabs/mcp"
 MONGO = ("mongodb", "https://github.com/mongodb-js/mongodb-mcp-server", "npm", "mongodb-mcp-server", "3.0.5")
 AWS = ("aws", "https://github.com/awslabs/mcp/tree/main/src/aws-api-mcp-server", "pypi", "awslabs.aws-api-mcp-server", "1.5.6")
 
@@ -40,6 +44,8 @@ def answers():
             advisory("GHSA-4wq9-grf3-qg2p", "awslabs.aws-api-mcp-server", ">= 0.2.13 AND < 1.5.1", "1.5.1"),
             advisory("GHSA-ppc7-5jf2-gcfc", "awslabs.ecs-mcp-server", "< 9.0.0", "9.0.0"),
         ],
+        "https://api.github.com/repos/mongodb-js/mongodb-mcp-server": {"archived": False},
+        AWS_REPO: {"archived": False},
         OSV: {"results": [{}, {}]},
     }
 
@@ -61,19 +67,49 @@ assert "ADVISORY mongodb: mongodb-mcp-server 3.0.5: GHSA-8rgp-3933-3hp2 (fixed i
 assert "ADVISORY aws: awslabs.aws-api-mcp-server 1.5.6: GHSA-4prq-p2x5-w9fh (fixed in 1.6.0)" in lines, lines
 assert not any("4wq9" in line or "ppc7" in line for line in lines), lines
 assert "BEHIND mongodb: mongodb-mcp-server 3.0.5, current is 3.6.0, newer releases since 2026-11-01" in lines, lines
-assert lines[-1] == "2 pins: 1 behind, 2 with an advisory, 0 sources unread", lines
+assert lines[-1] == "2 pins: 1 behind, 2 with an advisory, 0 archived, 0 sources unread", lines
 
-# All current and clean is the only way to exit 0.
+# All current and clean.
 current = answers()
 current["https://registry.npmjs.org/mongodb-mcp-server"]["dist-tags"]["latest"] = "3.0.5"
 for url in current:
-    if url.startswith("https://api.github.com/"):
+    if "/security-advisories?" in url:
         current[url] = []
-assert run(current) == (["2 pins: 0 behind, 0 with an advisory, 0 sources unread"], 0)
+assert run(current) == (["2 pins: 0 behind, 0 with an advisory, 0 archived, 0 sources unread"], 0)
+
+# One cause at a time. Packages release all the time, so a pin that is only
+# behind is a warning: a run that is always red hides the advisory.
+only_behind = {**current, "https://registry.npmjs.org/mongodb-mcp-server": answers()["https://registry.npmjs.org/mongodb-mcp-server"]}
+lines, code = run(only_behind)
+assert code == 0 and lines[-1] == "2 pins: 1 behind, 0 with an advisory, 0 archived, 0 sources unread", (code, lines)
+only_advisory = answers()
+only_advisory["https://registry.npmjs.org/mongodb-mcp-server"]["dist-tags"]["latest"] = "3.0.5"
+lines, code = run(only_advisory)
+assert code == 1 and lines[-1] == "2 pins: 0 behind, 2 with an advisory, 0 archived, 0 sources unread", (code, lines)
+lines, code = run({**current, AWS_REPO: {"archived": True}})
+assert code == 1 and "ARCHIVED aws: awslabs.aws-api-mcp-server 1.5.6 comes from github.com/awslabs/mcp, which is archived" in lines, (code, lines)
+assert lines[-1] == "2 pins: 0 behind, 0 with an advisory, 1 archived, 0 sources unread", lines
+
+# No answer about the archive flag is said, and is neither red nor "not archived".
+for bad in (RuntimeError("down"), (403, b""), (404, b""), (200, b"<html>"), (200, b"{}"), (200, b"[]"), {"archived": None}):
+    lines, code = run({**current, AWS_REPO: bad})
+    assert code == 0 and any(line.startswith("WARN aws: is github.com/awslabs/mcp archived? unknown") for line in lines), (bad, code, lines)
+
+# On GitHub a warning is an annotation, and the run summary holds every line.
+# Text from an advisory cannot start a line of its own, where GitHub would read
+# `::` as a command.
+assert rc.announce(["ADVISORY a: x\r\n::error::y"], {}) == ["ADVISORY a: x ::error::y"]
+assert rc.announce(["ADVISORY a: x\n::error::y"], {"GITHUB_ACTIONS": "true"}) == ["ADVISORY a: x ::error::y"]
+with tempfile.TemporaryDirectory() as tmp:
+    summary = Path(tmp) / "summary"
+    said = rc.announce(["BEHIND a: 1%\n::error::x", "WARN b", "NOTE c", "done"], {"GITHUB_ACTIONS": "true", "GITHUB_STEP_SUMMARY": str(summary)})
+    assert said == ["::warning::BEHIND a: 1%25 ::error::x", "::warning::WARN b", "NOTE c", "done"], said
+    assert summary.read_text() == "- BEHIND a: 1% ::error::x\n- WARN b\n- NOTE c\n- done\n", summary.read_text()
+assert rc.announce(["BEHIND a"], {}) == ["BEHIND a"]
 
 # A source that does not answer is its own result, never "current": every one
 # of the four, by an outage, a rate limit or an answer that is not JSON.
-for url in current:
+for url in (url for url in current if not re.fullmatch(r"https://api\.github\.com/repos/[^/]+/[^/]+", url)):
     for bad in (RuntimeError("down"), (403, b""), (404, b""), (200, b"<html>"), (200, b"{}")):
         lines, code = run({**current, url: bad})
         assert code == 2, (url, bad, lines)

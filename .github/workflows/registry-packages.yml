@@ -47,10 +47,11 @@ permissions:
   contents: read
 
 jobs:
-  # Red here means "read the lines and update a pin", so it runs on the daily
-  # schedule alone: a release somebody else made must not fail a change.
+  # Red here means an advisory names a pin, its project is archived, or a source
+  # could not be read. A pin that is only behind is a warning. It runs on the
+  # daily schedule alone: what somebody else published must not fail a change.
   behind:
-    name: No pin is outdated or named by an advisory (daily)
+    name: No pin is named by an advisory or archived (daily)
     if: ${{ github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

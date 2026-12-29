@@ -337,7 +337,6 @@ fn the_known_not_asked_are_marked() {
         ("wayback_availability", "url"),
         ("wayback_cdx", "url"),
         ("video_download", "video_url"),
-        ("trawl_extract", "url"),
         ("linear_create_webhook", "url"),
         ("linear_attach_url", "url"),
         ("linear_attach_url", "iconUrl"),

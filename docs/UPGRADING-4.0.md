@@ -160,7 +160,7 @@ backend" and "fails a capability file" first.**
 | 132 | The shipped `gws_*` Google Workspace capabilities (18) now run through the `gws` command-line tool; their input schemas follow the tool's own parameters | Install `gws` (`npm i -g @googleworkspace/cli`) and sign in; a caller that sent the old parameter names sends the new ones (see each capability's schema) |
 | 133 | `cloudflare_manage` is removed and replaced by 11 REST capabilities (`cloudflare_*`) against the Cloudflare API v4; the npm package it declared never existed | Call the specific `cloudflare_*` capability; set the account or zone as an input. `deploy_worker` is not included yet |
 | 134 | `metacognition_verify` is removed from the public catalogue: it needs a private tool nobody else can install | None for other users; keep a private copy of the file if you run that tool |
-| 135 | `cisco_scanner` scans skills locally through `skill-scanner`; its `scan_mcp_server` operation and `trawl_extract` are held and refuse to run, because the gateway cannot confine where those tools connect | Use the skill-scanning operation; no action for the held ones, `trawl_extract` refuses with a message naming MIK-7788, and a `scan_mcp_server` call fails input validation with a message naming `scan_skill_file` and MIK-7788. `trawl_extract` lost its `js`, `plan_only` and `no_cache` flags, which the old template never passed |
+| 135 | `cisco_scanner` scans skills locally through `skill-scanner`; its `scan_mcp_server` operation is held and `trawl_extract` is removed, because the gateway cannot confine where those tools connect | Use the skill-scanning operation; a `scan_mcp_server` call fails input validation with a message naming `scan_skill_file` and MIK-7788. `trawl_extract` never ran in 4.0 and has no replacement; a copy of its file does not run either |
 | 136 | `gmail_save_attachment` writes only into `capabilities.files.downloads` and no longer takes `output_dir`; `calendar_get_attachment` returns Google's field names (`fileUrl`, `fileId`, `mimeType`, `iconLink`) | Set `capabilities.files.downloads` (and optionally `downloads_quota_bytes`); read `fileUrl`/`fileId` instead of `file_url`/`file_id` |
 | 137 | A stdio backend may send one JSON-RPC message of at most 16 MiB (one newline-terminated line); a longer one fails the call and stops that backend's process. An HTTP backend's response body has the same limit; a longer one fails that call only, with `RESPONSE_TOO_LARGE` and `retry: false`. Before 4.0 there was no limit | Set `backends.<name>.max_frame_bytes` (64 KiB to 1 GiB) on a backend whose responses are legitimately larger |
 | 138 | `mcp_gateway::key_server::oidc::OidcError` gained six variants (`InsecureIssuer`, `InsecureFetch`, `DiscoveryStatus`, `ClientUnavailable`, `NonceMismatch`, `MergedAssertionSource`) and is not `#[non_exhaustive]`, so an exhaustive `match` on it no longer compiles. The payload of `HttpError` is no longer a `reqwest::Error` | Add the six arms, or end the `match` with a wildcard arm. Read the `reqwest::Error` through `source()` on the `HttpError` payload |
@@ -510,12 +510,13 @@ What changes for callers:
   Probes should read `/livez` and `/readyz` (§10) or `status`.
 - **A refused playbook step reads `step not permitted for this caller`** in `step_errors`, instead
   of a refusal naming the target.
-- **The direct route `POST /mcp/{name}` `tools/list`** now follows the upstream `nextCursor` for up
-  to 32 pages, drops entries it cannot parse, keeps only tools that route's `tools/call` admits,
+- **The direct route `POST /mcp/{name}` `tools/list`** now follows the upstream `nextCursor` to the
+  end of the list, drops entries it cannot parse, keeps only tools that route's `tools/call` admits,
   and answers `{ "tools": [...] }` with no `nextCursor` and no other upstream key. An inbound
-  `cursor` is ignored. A catalogue longer than 32 pages is refused with JSON-RPC `-32005`
-  (`data.reason = "direct_list_page_cap"`) and counted in
-  `mcp_direct_tools_list_page_cap_exceeded_total{backend}`, never truncated.
+  `cursor` is ignored. A catalogue over 64 MiB, one that takes longer than 120 s, or one that
+  repeats a `nextCursor` is refused with JSON-RPC `-32005` (`data.reason` is `size_cap`,
+  `fill_budget` or `cursor_repeat`) and counted in
+  `mcp_direct_tools_list_refused_total{backend,reason}`, never truncated.
 - **The quickstart guide's "Cost tracking" section is split** into "Cost report" and
   "Statistics", so a non-admin keeps the `gateway_cost_report` docs.
 
@@ -1978,8 +1979,8 @@ same way; if that refresh fails, the call is judged against the last list.
   `closed`**, where it used to be forwarded. A backend that serves tools it does not list can no
   longer have those tools called under `closed`; set that backend's `input_schema_enforcement:
   standard` to keep serving them (counted as `input_schema_absent_forward`).
-- **When the gateway cannot read a backend's whole tool list** (the list is longer than the
-  32-page cap, repeats a page cursor, or takes longer than the list time budget), a tool outside
+- **When the gateway cannot read a backend's whole tool list** (the list is larger than the
+  64 MiB cap, repeats a page cursor, or takes longer than the list time budget), a tool outside
   the part read cannot be checked: `closed` refuses it; set that backend's
   `input_schema_enforcement: standard` to forward such calls (counted as
   `input_schema_truncated_forward`). `mcp_backend_list_truncated_total`'s `reason` label says
@@ -2017,7 +2018,7 @@ same way; if that refresh fails, the call is judged against the last list.
   [DEPLOYMENT.md](DEPLOYMENT.md#prometheus-metrics).
 - No new config key.
 
-The 32 pages and the 10 s above are the values of `LIST_MAX_PAGES` and `LIST_FILL_COOLDOWN` at
+The 64 MiB and the 10 s above are the values of `MAX_LIST_MIB` and `LIST_FILL_COOLDOWN` at
 release; a test fails the build if either constant changes without this text.
 
 ## 60. Capability pins read CRLF line endings as LF
@@ -3950,11 +3951,15 @@ It depended on a tool that is not published, so it could not run on any other ma
 
 **Action:** none, unless you use that tool privately; keep your own pinned copy of the capability file.
 
-## 135. Two network-reaching CLI capabilities are held
+## 135. trawl_extract is removed and one cisco_scanner operation is held
 
-**Startup:** no notice, the capabilities load and refuse at call time
+**Startup:** no notice, `trawl_extract` no longer appears in the catalogue and `scan_mcp_server` refuses at call time
 
-A child process can follow a redirect or a DNS rebind to a private address, and the gateway cannot stop it from outside. Until the tool refuses private addresses at connect time (MIK-7788), `trawl_extract` returns `not executable`, and `cisco_scanner` does not offer `scan_mcp_server`: a call is refused with a message naming `scan_skill_file` and MIK-7788. The default `capabilities.process_commands` list does not admit `trawl` or `mcp-scanner remote` either, so a capability you pinned yourself that runs one of them is refused until you list it (an entry is a `command` plus `args_prefix`, for example `mcp-scanner` with `--analyzers yara remote`; setting the key replaces the shipped list, so keep the shipped entries you still need). No 3.x release ran `service: cli` capabilities, so nothing that worked before stops working.
+A child process can follow a redirect or a DNS rebind to a private address, and the gateway cannot stop it from outside.
+
+`trawl_extract` is removed for that reason. It never ran in 4.0. Keeping your own copy of its file does not help: the 3.x file no longer loads, and the file from the 4.0 previews is refused at every call, also when `capabilities.process_commands` lists `trawl`, because the gateway cannot confine where the program connects.
+
+Until its tool refuses private addresses at connect time (MIK-7788), `cisco_scanner` does not offer `scan_mcp_server`: a call is refused with a message naming `scan_skill_file` and MIK-7788. The default `capabilities.process_commands` list does not admit `mcp-scanner remote` either, so a capability you pinned yourself that runs it is refused until you list it (an entry is a `command` plus `args_prefix`, for example `mcp-scanner` with `--analyzers yara remote`; setting the key replaces the shipped list, so keep the shipped entries you still need). No 3.x release ran `service: cli` capabilities, so nothing that worked before stops working.
 
 **Action:** none.
 
@@ -4163,8 +4168,8 @@ text content still carries the result in its declared shape, and output
 validation still checks it against the declared schema.
 
 The shipped capabilities this changes: `hackernews_ask`, `hackernews_show`,
-`hackernews_top`, `public_holidays`, `sentry_list_issues`, `uuid_generate`
-and `wayback_cdx`. A capability file of your own changes the same way when
+`hackernews_top`, `public_holidays`, `sentry_list_issues`, `uuid_generate`,
+`wayback_cdx` and the example `jsonrpc_eth_block_number`. A capability file of your own changes the same way when
 its root is not object-shaped: an array or scalar `type`, a type list such as
 `["object", "null"]`, or no `type` and no `properties` (a root `anyOf`, say).
 The nested schema is given an `$id` of the form
@@ -4841,10 +4846,13 @@ These need no action and have no startup notice.
   add the directory to `capabilities.directories`.
 - **Paginated backends show their whole tool catalogue.** The metadata cache now follows
   `nextCursor`, so tools past a backend's first `tools/list` page appear in search, listing
-  and counts. One refresh of a paginated backend costs up to 32 list requests or 120 s. A
+  and counts. One refresh stops asking for pages past 64 MiB of JSON, with 16 KiB added for each
+  page (about 6,500 bytes a tool for 10,000 tools in 100 pages), and after 120 s, so 100 pages
+  must answer in about 1.2 s each on average. A tool call that has to read the list first waits
+  only for the backend's `timeout` (30 s by default), about 0.3 s a page for 100 pages. A
   drain that stops early keeps what was read, reports its tool count as "at least", and
   increments `mcp_backend_list_truncated_total{backend,reason}`, where `reason` is
-  `page_cap` (32 pages), `cursor_repeat` (the backend repeated a `nextCursor`),
+  `size_cap` (64 MiB read), `cursor_repeat` (the backend repeated a `nextCursor`),
   `fill_budget` (120 s spent) or `unreadable_page` (a page had no `tools` array; the
   drain reads on, but the catalogue is never treated as complete).
 - **Capability hot-reload heals a silent file watcher.** Every 60 s (the gateway's own interval, not a setting; MIK-8782) the gateway re-checks the watched trees and reloads on drift; a slow reload and a lost event source now warn instead of hanging silently.

@@ -68,10 +68,10 @@
   <section class="measure" aria-label="Context cost on a 100-tool stack">
     <h2>Context cost on a 100-tool stack</h2>
     <div class="dim">
-      <div class="bar"><span class="fill" style="width:7.3%"></span></div>
-      <p><strong>~1,100 tokens</strong> of tool definitions per request through the gateway, against <strong>~15,000</strong> when every tool is loaded directly.</p>
+      <div class="bar"><span class="fill" style="width:20.0%"></span></div>
+      <p><strong>~3,000 tokens</strong> of tool definitions per request through the gateway (measured size), against <strong>~15,000</strong> for a client that loads every definition (modelled).</p>
     </div>
-    <p class="note">Modeled, not measured: about 150 tokens per tool and 100 per meta-tool, from the project's published benchmark claims. A client that loads definitions lazily pays less either way, and a task that searches before it calls can spend more tokens over the whole task. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/main/docs/BENCHMARKS.md">Method</a></p>
+    <p class="note">With 10,000 tools connected the gateway's side stays the same size; loaded directly they would take 1,500,000 tokens (modelled). The model counts 150 tokens per tool; a client that loads definitions on demand uses less. The measured size is counted at four bytes per token. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/main/docs/BENCHMARKS.md">Method</a></p>
   </section>
 
   <section id="how">
@@ -101,15 +101,13 @@
       <table>
         <thead><tr><td></td><th scope="col">Every server loaded directly</th><th scope="col">Through the gateway</th></tr></thead>
         <tbody>
-          <tr><th scope="row">Tool definitions per request, 100 tools (modeled)</th><td>~15,000 tokens</td><td>~1,100 tokens</td></tr>
-          <tr><th scope="row">Calling a tool</th><td>The model calls it at once</td><td>The model searches first, then calls</td></tr>
+          <tr><th scope="row">Tool definitions per request, 100 tools</th><td>~15,000 tokens for a client that loads every definition (modelled)</td><td>~3,000 tokens (measured size)</td></tr>
           <tr><th scope="row">Adding a server</th><td>In each client</td><td>Once, in the gateway</td></tr>
           <tr><th scope="row">Adding a REST API</th><td>Needs an MCP server</td><td>A YAML file or an OpenAPI import</td></tr>
           <tr><th scope="row">Checking requests and results</th><td>Up to each client and server</td><td>One firewall for all of them</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="note">With a handful of tools, loading them directly is simpler and saves the search step.</p>
   </section>
 
   <section id="features">
@@ -157,7 +155,7 @@
         <ul>
           <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/README.md#web-dashboard">Dashboard</a> with live status, tool search, server health and costs</li>
           <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/PRIVACY.md#what-it-does-not-do">Nothing loaded from other sites</a>; the binary serves it all</li>
-          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/README.md#web-dashboard">New web UI</a>, with some pages still to come <span class="tag">preview</span></li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/README.md#web-dashboard">New web UI</a> <span class="tag">preview</span></li>
         </ul>
       </article>
       <article>
@@ -186,8 +184,8 @@ mcp-gateway doctor   # in a second terminal, while serve runs</code></pre>
   <section id="faq">
     <h2>Questions</h2>
     <details><summary>What does it cost?</summary><p>Nothing for permitted noncommercial and nonprofit use. Commercial use outside those permissions needs a paid license. See <a href="#license">License</a>.</p></details>
-    <details><summary>Will it make my tasks cheaper?</summary><p>It makes the tool definitions in each request smaller. That is not the same as a cheaper task: in a small measured test of the same search-then-call pattern, all 8 comparisons used more input tokens, because the search step costs tokens too. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/BENCHMARKS.md">Benchmarks</a></p></details>
-    <details><summary>Which clients work with it?</summary><p>Any client that speaks MCP over stdio or streamable HTTP can be pointed at it. The gateway writes the settings for Claude Code, Claude Desktop, Cursor, VS Code Copilot, Windsurf, Cline and Zed. Claude Code is the only client verified against 4.0 so far. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/CLIENTS.md">Supported clients</a></p></details>
+    <details><summary>What do I gain?</summary><p>Room. Your agent can reach every tool you own, and its context window goes to your files and your conversation instead of to tool definitions. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/BENCHMARKS.md">Benchmarks</a></p></details>
+    <details><summary>Which clients work with it?</summary><p>Any client that speaks MCP over stdio or streamable HTTP can be pointed at it. Verified against 4.0 with Claude Code; the gateway also writes the settings for Claude Desktop, Cursor, VS Code Copilot, Windsurf, Cline and Zed. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/CLIENTS.md">Supported clients</a></p></details>
     <details><summary>Does it run on Windows, macOS and Linux?</summary><p>Yes. Each release has files for Windows (x64), macOS (Apple silicon and Intel) and Linux (x64 and ARM). A few features need macOS or Linux. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/CONTRIBUTING.md#windows-test-coverage">Windows limits</a></p></details>
     <details><summary>Where does my data go?</summary><p>Calls go from your machine to the servers and APIs you connect, and the results go to your AI client. The author never receives them. A release build sends the author one small message a day with the version, the operating system and processor type, a random install number and the install date. The receiver also notes the approximate city and country it came from. <code>DO_NOT_TRACK=1</code> turns it off. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/PRIVACY.md">Privacy</a></p></details>
     <details><summary>How do I remove it?</summary><p>Take the gateway entry out of your client's settings, or restore the backup with <code>mcp-gateway setup export --rollback &lt;backup-file&gt;</code>. Stop the gateway, then remove it the way you installed it: <code>brew uninstall mcp-gateway</code>, <code>cargo uninstall mcp-gateway</code>, or delete the file you downloaded. The folder <code>~/.mcp-gateway</code> holds saved sign-ins and records; delete it last if you no longer need them.</p></details>

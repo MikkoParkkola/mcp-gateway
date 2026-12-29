@@ -4,9 +4,7 @@
 //! (F3 design §5 cells #1, #4-#11; the meta-route cells live in
 //! `meta_mcp/list_paging_e2e.rs`).
 
-use super::Backend;
-#[cfg(feature = "metrics")]
-use super::LIST_MAX_PAGES;
+use super::{Backend, ListBounds};
 use crate::config::{BackendConfig, FailsafeConfig};
 use crate::protocol::{JsonRpcResponse, RequestId};
 use async_trait::async_trait;
@@ -46,6 +44,8 @@ struct Script {
     /// Page index whose `nextCursor` is a number, not a string.
     numeric_cursor_page: Option<usize>,
     sleep_per_page: Duration,
+    /// Bytes of filler beside the list on every page.
+    pad: usize,
 }
 
 /// A paging `*/list` upstream that counts requests and records every
@@ -97,9 +97,11 @@ fn finite(pages: Vec<(Vec<&'static str>, Option<&'static str>)>) -> Script {
         keyless_page: None,
         numeric_cursor_page: None,
         sleep_per_page: Duration::ZERO,
+        pad: 0,
     }
 }
 
+#[cfg(feature = "metrics")]
 fn endless(error_from: Option<usize>, sleep_per_page: Duration) -> Script {
     Script {
         pages: Vec::new(),
@@ -109,6 +111,7 @@ fn endless(error_from: Option<usize>, sleep_per_page: Duration) -> Script {
         keyless_page: None,
         numeric_cursor_page: None,
         sleep_per_page,
+        pad: 0,
     }
 }
 
@@ -158,6 +161,9 @@ impl crate::transport::Transport for Pager {
         }
         if script.numeric_cursor_page == Some(page) {
             result["nextCursor"] = json!(1);
+        }
+        if script.pad > 0 {
+            result["x-pad"] = json!("x".repeat(script.pad));
         }
         Ok(JsonRpcResponse::success(id, result))
     }
@@ -268,29 +274,51 @@ async fn resend_permission_spans_all_pages() {
     );
 }
 
-/// #5
+/// #5: pages of a little over 4 MiB cross the 64 MiB listing cap on the 16th.
+/// The filler sits beside the list, so the whole page is what counts.
 #[test]
 #[cfg(feature = "metrics")]
-fn page_cap_overflow_keeps_32_pages_and_marks_truncated() {
-    let pager = Pager::with(
-        "tools/list",
-        "tools",
-        endless(Some(2 * LIST_MAX_PAGES + 1), Duration::ZERO),
-    );
+fn size_cap_overflow_keeps_the_pages_read_and_marks_truncated() {
+    let pager = Pager::with("tools/list", "tools", endless(Some(40), Duration::ZERO));
+    pager.script.lock().pad = 4 << 20;
     let backend = backend_with(Arc::clone(&pager), LONG_TTL);
 
     let (fill, rendered) = counted(false, backend.get_tools_shared());
-    assert_eq!(
-        fill.expect("fill stores what it drained").len(),
-        LIST_MAX_PAGES
-    );
-    assert_eq!(pager.request_count(), LIST_MAX_PAGES);
+    assert_eq!(fill.expect("fill stores what it drained").len(), 16);
+    assert_eq!(pager.request_count(), 16);
     assert!(truncated(&backend), "cap overflow must mark truncated");
     assert_eq!(
-        truncated_count(&rendered, "page_cap").as_deref(),
+        truncated_count(&rendered, "size_cap").as_deref(),
         Some("1"),
         "{rendered}"
     );
+}
+
+/// Empty pages with fresh cursors hold almost no JSON, so each page is charged
+/// 16 KiB as well: at 33 bytes a page, 4,088 of them pass 64 MiB. Without the
+/// charge nothing here stops them.
+#[tokio::test]
+async fn empty_pages_with_fresh_cursors_reach_the_size_cap() {
+    let mut bounds = ListBounds::start();
+    let stopped = (1..=5_000).find_map(|n| {
+        let cursor = json!(format!("c{n:04}"));
+        let page = json!({ "tools": [], "nextCursor": cursor });
+        bounds.stop_after(&page, &cursor).map(|reason| (n, reason))
+    });
+    assert_eq!(stopped, Some((4_088, "size_cap")));
+}
+
+/// The cap stops the next request, never a list that has already ended: two
+/// pages of 40 MiB, the second one the last, are a complete list.
+#[tokio::test]
+async fn a_last_page_over_the_size_cap_still_completes_the_list() {
+    let pager = Pager::tools(vec![(vec!["t0"], Some("c1")), (vec!["t1"], None)]);
+    pager.script.lock().pad = 40 << 20;
+    let backend = backend_with(Arc::clone(&pager), LONG_TTL);
+
+    backend.get_tools_shared().await.expect("fill");
+    assert_eq!(names(&backend), ["t0", "t1"]);
+    assert!(!truncated(&backend));
 }
 
 /// #6
@@ -303,7 +331,7 @@ fn repeated_cursor_stops_drain_at_first_repeat() {
     let (fill, rendered) = counted(false, backend.get_tools_shared());
     fill.expect("fill");
     assert_eq!(names(&backend), ["t0", "t1"]);
-    assert_eq!(pager.request_count(), 2, "must stop, not run all 32 pages");
+    assert_eq!(pager.request_count(), 2, "must stop at the repeat");
     assert!(truncated(&backend));
     assert_eq!(
         truncated_count(&rendered, "cursor_repeat").as_deref(),
@@ -547,10 +575,10 @@ async fn single_page_backend_request_is_unchanged() {
 /// #9
 #[tokio::test]
 async fn complete_fill_clears_truncated_flag() {
-    let pager = Pager::with("tools/list", "tools", endless(None, Duration::ZERO));
+    let pager = Pager::tools(vec![(vec!["t0"], Some("c1")), (vec!["t1"], Some("c1"))]);
     let backend = backend_with(Arc::clone(&pager), Duration::ZERO);
 
-    backend.get_tools_shared().await.expect("capped fill");
+    backend.get_tools_shared().await.expect("cut fill");
     assert!(truncated(&backend), "precondition");
     *pager.script.lock() = finite(vec![(vec!["t0"], Some("c1")), (vec!["t1"], None)]);
 
@@ -629,7 +657,7 @@ fn fill_budget_expiry_keeps_pages_and_marks_truncated() {
     let (fill, rendered) = counted(true, backend.get_tools_shared());
     fill.expect("fill stores what it drained");
     // Pages end at 10 s, 20 s, ... 120 s; the check before page 13 stops it.
-    assert_eq!(pager.request_count(), 12, "budget, not the 32-page cap");
+    assert_eq!(pager.request_count(), 12, "the 120 s budget");
     assert!(truncated(&backend));
     assert_eq!(
         truncated_count(&rendered, "fill_budget").as_deref(),

@@ -102,7 +102,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     // ── database ────────────────────────────────────────────────────────────────────
     ServerCatalogEntry {
         name: "postgres",
-        description: "Query, explain and tune PostgreSQL databases (restricted mode; for read-only access you can rely on, give it a database account limited to reads)",
+        description: "Query, explain and tune PostgreSQL databases (community server, by Crystal DBA; restricted mode; for read-only access you can rely on, give it a database account limited to reads)",
         command: "uvx postgres-mcp@0.4.0 --access-mode=restricted",
         required_env: &["DATABASE_URI"],
         optional_env: &[],
@@ -117,7 +117,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "mysql",
-        description: "Query MySQL and MariaDB databases",
+        description: "Query MySQL and MariaDB databases (community server)",
         command: "npx -y @benborla29/mcp-server-mysql@2.0.9",
         required_env: &["MYSQL_HOST", "MYSQL_USER", "MYSQL_PASS", "MYSQL_DB"],
         optional_env: &["MYSQL_PORT"],
@@ -208,7 +208,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
             flavor: HttpFlavor::Streamable,
         },
         category: "dev-tools",
-        homepage: "https://github.com/getsentry/sentry-mcp",
+        homepage: "https://github.com/getsentry/toolkit",
         auth: Auth::OAuth,
         reach: Reach::Bounded,
         setup: Setup::Ready,
@@ -337,17 +337,17 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "semgrep",
-        description: "Static analysis and security scanning via Semgrep",
-        command: "uvx semgrep-mcp@0.9.0",
+        description: "Static analysis and security scanning via Semgrep (contacts semgrep.dev at every start and does not start offline; scans run on your computer; when a scan fetches rules, Semgrep gets usage metrics)",
+        command: "uvx semgrep@1.190.0 mcp",
         required_env: &[],
         optional_env: &["SEMGREP_APP_TOKEN"],
         transport: CatalogTransport::Stdio,
         category: "code",
-        homepage: "https://github.com/semgrep/mcp",
+        homepage: "https://github.com/semgrep/semgrep",
         auth: Auth::None,
         reach: Reach::Bounded,
         setup: Setup::NeedsService {
-            hint: "the Semgrep engine: first use downloads it (~100 MB)",
+            hint: "the Semgrep engine: first use downloads it (~100 MB). It contacts semgrep.dev at every start and does not start offline. Set `cwd` on this backend to your project folder: it reads files to scan only there, or in the folder your MCP client reports, which comes first. With neither, your home folder or one above it is refused. When a scan fetches rules, Semgrep gets usage metrics",
         },
     },
     ServerCatalogEntry {
@@ -535,7 +535,7 @@ pub(super) const REGISTRY: &[ServerCatalogEntry] = &[
     },
     ServerCatalogEntry {
         name: "hubspot",
-        description: "HubSpot CRM contacts, companies, and deals (use a private app scoped read-only)",
+        description: "HubSpot CRM contacts, companies, and deals (HubSpot's older local package; use a private app scoped read-only)",
         command: "npx -y @hubspot/mcp-server@0.4.0",
         required_env: &["PRIVATE_APP_ACCESS_TOKEN"],
         optional_env: &[],

@@ -232,7 +232,7 @@ One item is `pub` for integration tests only, under the `#[doc(hidden)]` `gatewa
 | `meta_mcp.cache_tools` | REMOVE (MIK-8064). |
 | `cap import --auth-key` bare NAME form | Breaking-removal candidate for the operator's removal pass (decided 2026-11-20); not classed REMOVE, which this table reserves for a form with no effect, since the resolver still reads it. An all-caps value is read as an environment variable name, so a real secret typed in capitals is written into the capability YAML as a "name"; `env:NAME` says the same without the ambiguity. Shipped in v3.5.2, so removing it breaks working scripts. |
 | `error_budget` and its sub-keys | Amended 2026-10-11 (lead ruling, MIK-8044.SURF.2 P4): INTERNAL to KEEP. GH #475 asked for these tuning options in YAML, and the public close-out of #475 says the `error_budget:` section ships in 4.0.0, documented in docs/DEPLOYMENT.md. Hiding them would withdraw a documented, user-requested feature. If MIK-8385 adds a tier column, they are ADVANCED. |
-| Capability `trawl_extract` and the `cisco_scanner` operation `scan_mcp_server` | Held until 4.1 (MIK-7788): the gateway cannot confine where these tools connect. Capability files are outside the five surfaces, so they have no table row. Class INTERNAL: the definitions stay in the tree, refuse to run and are not offered to clients; they leave the user docs until 4.1. |
+| `cisco_scanner` operation `scan_mcp_server` | Held until 4.1 (MIK-7788): the gateway cannot confine where this tool connects. Capability files are outside the five surfaces, so it has no table row. Class INTERNAL: it is not offered to clients and leaves the user docs until 4.1. `trawl_extract`, held for the same reason before, is removed from 4.0.0. |
 
 ## The minimal setup after 4.0
 
