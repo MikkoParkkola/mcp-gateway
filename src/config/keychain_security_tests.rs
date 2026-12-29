@@ -740,47 +740,6 @@ fn the_older_reader_decodes_our_entries_and_ends() {
     assert!(started.elapsed() < Duration::from_secs(20), "it waited");
 }
 
-/// Only exit 44 says there is no entry. After any other end the entry may well
-/// be there, so the hint to create one would be wrong.
-#[test]
-fn an_older_reader_calls_an_entry_missing_only_after_exit_44() {
-    let unused = Temporary::new("unused");
-    for (end, want) in [
-        ("exit 44", Ok(None)),
-        ("exit 51", Err("exit code 51")),
-        ("kill -9 $$", Err("exit code none")),
-    ] {
-        let stand_in = StandIn::new(&unused, HANGS, end);
-        let got = stand_in.run(|| crate::config::keychain::lookup_service("row.absent"));
-        match (got, want) {
-            (Ok(got), Ok(want)) => assert_eq!(got, want, "{end}"),
-            (Err(KeychainError::Unavailable(why)), Err(want)) => {
-                assert!(why.contains(want), "{end}: {why}");
-            }
-            (got, _) => panic!("{end}: {got:?}"),
-        }
-    }
-}
-
-/// Nobody can answer macOS's permission window within the limit, so the
-/// refusal says how to give the permission, and that this shows the value.
-#[test]
-fn an_older_reader_without_an_answer_says_how_to_allow_it() {
-    let stand_in = StandIn::silent(&Temporary::new("unused"));
-    let error = stand_in
-        .run(|| crate::secrets::SecretResolver::new().resolve("{keychain.mcp-gateway-test-absent}"))
-        .expect_err("no answer")
-        .to_string();
-    for part in [
-        "asking for permission",
-        "security find-generic-password -s 'mcp-gateway-test-absent' -w",
-        "\"Always Allow\"",
-        "prints the value",
-    ] {
-        assert!(error.contains(part), "{part} missing: {error}");
-    }
-}
-
 /// The hint for a missing entry has `security` ask for the value, so it does
 /// not land in the shell's history, and names what that question cannot take.
 #[test]

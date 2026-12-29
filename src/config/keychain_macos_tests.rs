@@ -169,6 +169,48 @@ fn only_one_quoted_path_names_a_keychain() {
     }
 }
 
+/// What the older readers get when `script` stands in for `security`.
+fn older_reader(script: &str) -> Result<Option<String>, KeychainError> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let program = dir.path().join("security");
+    crate::test_stub::write_executable(&program, &format!("#!/bin/sh\n{script}\n"));
+    super::keychain::security_program::with(&program, || {
+        super::keychain::lookup_service("gw-absent")
+    })
+}
+
+/// Only exit 44 says there is no entry. After any other end the entry may well
+/// be there, so the hint to create one would be wrong.
+#[test]
+fn an_older_reader_calls_an_entry_missing_only_after_exit_44() {
+    assert_eq!(older_reader("exit 44"), Ok(None));
+    for (end, want) in [
+        ("exit 51", "exit code 51"),
+        ("kill -9 $$", "exit code none"),
+    ] {
+        match older_reader(end) {
+            Err(KeychainError::Unavailable(why)) => assert!(why.contains(want), "{end}: {why}"),
+            got => panic!("{end}: {got:?}"),
+        }
+    }
+}
+
+/// Nobody can answer macOS's permission window within the limit, so the
+/// refusal says how to give the permission, and that this shows the value.
+#[test]
+fn an_older_reader_without_an_answer_says_how_to_allow_it() {
+    let error = older_reader("exec /bin/sleep 600").expect_err("no answer");
+    let error = error.reason();
+    for part in [
+        "asking for permission",
+        "security find-generic-password -s 'gw-absent' -w",
+        "\"Always Allow\"",
+        "prints the value",
+    ] {
+        assert!(error.contains(part), "{part} missing: {error}");
+    }
+}
+
 #[test]
 fn a_late_answer_times_out_and_leaks_nothing() {
     let (_dir, keychain) = temporary_keychain(&[("gw-late", SENTINEL)]);
