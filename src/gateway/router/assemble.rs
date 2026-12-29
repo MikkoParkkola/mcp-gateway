@@ -87,7 +87,7 @@ fn capabilities_unready(state: &AppState) -> Option<String> {
 /// for both the main chain and the accounts owner routes, so the order is
 /// written once. `None` adapter installs no layer: the no-adapter deployment
 /// keeps its exact previous behaviour.
-fn authenticate(
+pub(super) fn authenticate(
     routes: Router<Arc<AppState>>,
     agent_auth: AgentAuthState,
     adapter: Option<OpenWebUiAdapterState>,
@@ -337,7 +337,7 @@ pub(crate) fn create_router_with_accounts(
 /// pinned before anything else runs (ADR-023); the error count wraps that, so
 /// it sees the final answer of every route, authentication's and the admin
 /// routes' refusals included.
-fn outermost(app: Router, pin_source: Arc<crate::config_reload::LiveConfig>) -> Router {
+pub(super) fn outermost(app: Router, pin_source: Arc<crate::config_reload::LiveConfig>) -> Router {
     app.layer(middleware::from_fn_with_state(pin_source, pin_generation))
         .layer(middleware::from_fn(error_layer))
 }
