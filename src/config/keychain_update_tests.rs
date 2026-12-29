@@ -152,8 +152,8 @@ fn an_updated_build_reads_and_deletes_the_old_builds_entry() {
 /// The facts about `security` that the design and the tests rest on and nobody
 /// had measured: it prints the default keychain's path, the one the library
 /// uses; it deletes an entry from a keychain named by that path; and a new
-/// keychain does not join the user's search list, so a test on a developer's
-/// machine leaves that list alone.
+/// keychain, once deleted, is not on the user's search list, so a test on a
+/// developer's machine leaves that list as it was.
 #[test]
 #[ignore = "uses the login keychain: CI starts it by name on a hosted runner"]
 fn security_names_the_default_keychain_and_deletes_from_it() {
@@ -206,8 +206,9 @@ fn security_names_the_default_keychain_and_deletes_from_it() {
     let before = listed();
     let made = run(&["create-keychain", "-p", "temporary", new]);
     assert!(made.status.success(), "create-keychain: {made:?}");
-    let after = listed();
-    // Also takes it off the list, if it is there.
-    run(&["delete-keychain", new]);
-    assert_eq!(after, before, "create-keychain changed the search list");
+    let with_it = listed();
+    let deleted = run(&["delete-keychain", new]);
+    assert!(deleted.status.success(), "delete-keychain: {deleted:?}");
+    assert_eq!(listed(), before, "the search list is not as it was");
+    println!("create-keychain changes the list: {}", with_it != before);
 }

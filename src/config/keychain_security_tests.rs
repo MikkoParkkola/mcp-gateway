@@ -4,9 +4,10 @@
 //! that an updated gateway can still read them.
 //!
 //! Every row uses temporary keychains it makes itself, never the login
-//! keychain, and `security create-keychain` leaves the user's search list
-//! alone. Rows about what `security` is asked, or how it fails, put a small
-//! script in its place.
+//! keychain. Each is deleted through `security` at the end, which also takes it
+//! off the user's search list, should `create-keychain` have put it there.
+//! Rows about what `security` is asked, or how it fails, put a small script in
+//! its place.
 
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt as _;
@@ -35,26 +36,34 @@ fn base64(value: &[u8]) -> String {
 }
 
 /// `/usr/bin/security` with `args`, killed after 10 s: a window nobody
-/// answers must not hang the suite.
-fn security(args: &[&str]) -> Output {
+/// answers must not hang the suite. `None` if it gave no answer.
+fn bounded(args: &[&str]) -> Option<Output> {
     let mut child = Command::new(SECURITY)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("start security");
+        .ok()?;
     let deadline = Instant::now() + Duration::from_secs(10);
     // The output is a few lines, so a full pipe cannot hold the child.
-    while child.try_wait().expect("poll security").is_none() {
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("security {} gave no answer in 10 s", args[0]);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return child.wait_with_output().ok(),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
         }
-        std::thread::sleep(Duration::from_millis(20));
     }
-    child.wait_with_output().expect("security's output")
+}
+
+fn security(args: &[&str]) -> Output {
+    bounded(args).unwrap_or_else(|| panic!("security {} gave no answer in 10 s", args[0]))
 }
 
 fn done(args: &[&str]) {
@@ -145,6 +154,15 @@ impl Temporary {
     }
 }
 
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        // Before the folder goes. No panic here: the row may be failing already.
+        if let Some(path) = self.path.to_str() {
+            let _ = bounded(&["delete-keychain", path]);
+        }
+    }
+}
+
 /// A script in the place of `security`. It records its arguments and its
 /// input, names `keychain` as the default one, and then runs `write` for
 /// `-i` and `other` for everything else.
@@ -176,6 +194,15 @@ impl StandIn {
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
             .expect("make it runnable");
         Self { dir, program }
+    }
+
+    /// One that never answers, not even which keychain is the default.
+    fn silent(keychain: &Temporary) -> Self {
+        let made = Self::new(keychain, HANGS, HANGS);
+        let pid = made.dir.path().join("pid");
+        let script = format!("#!/bin/sh\necho $$ > '{}'\n{HANGS}\n", pid.display());
+        std::fs::write(&made.program, script).expect("write the script");
+        made
     }
 
     fn run<T>(&self, body: impl FnOnce() -> T) -> T {
@@ -251,7 +278,7 @@ fn a_new_entry_carries_the_marker_and_the_prefixed_value() {
 fn odd_values_come_back_byte_for_byte() {
     let keychain = Temporary::new("plain");
     let store = keychain.store();
-    let values = [
+    let texts = [
         "a\"b",
         "a'b",
         "a\\b\\",
@@ -266,12 +293,16 @@ fn odd_values_come_back_byte_for_byte() {
         "$HOME`x`",
         "mcp-gateway:base64:not a prefix of ours",
     ];
-    for (number, value) in values.iter().enumerate() {
+    // A NUL, a byte UTF-8 never has, and a character cut off in the middle.
+    let raw: [&[u8]; 3] = [b"a\0b", b"a\xffb", b"a\xe2\x82"];
+    let values = texts.iter().map(|text| text.as_bytes()).chain(raw);
+    for (number, value) in values.enumerate() {
         let name = format!("{NAME}.{number}");
-        store.create(&name, value.as_bytes()).expect(value);
+        let made = store.create(&name, value);
+        assert_eq!(made, Ok(format!("keychain:{name}")), "{value:?}");
         assert!(keychain.held(&name).starts_with(PREFIX), "{value:?}");
-        let read = store.read(&name).expect(value);
-        assert_eq!(read.expose_bytes(), value.as_bytes(), "{value:?}");
+        let read = store.read(&name).expect("read back");
+        assert_eq!(read.expose_bytes(), value, "{value:?}");
     }
 }
 
@@ -378,6 +409,21 @@ fn a_beta_entry_stops_the_start_with_the_repair_and_security_is_not_started() {
     }
 }
 
+/// A new sign-in replaces the entry a pre-release wrote: the delete needs no
+/// marker, and the name is free again.
+#[test]
+fn a_beta_entry_can_be_deleted_and_its_name_used_again() {
+    let keychain = Temporary::new("plain");
+    keychain.by_a_beta(NAME, "the-old-one");
+    let store = keychain.store();
+    store.delete(NAME).expect("delete the beta's entry");
+    assert!(keychain.attributes(NAME).is_none(), "it is still there");
+    store.create(NAME, VALUE.as_bytes()).expect("create");
+    assert!(keychain.held(NAME).starts_with(PREFIX));
+    let read = store.read(NAME).expect("read");
+    assert_eq!(read.expose_bytes(), VALUE.as_bytes());
+}
+
 #[test]
 fn a_locked_keychain_is_refused_and_security_is_not_started() {
     let keychain = Temporary::new("plain");
@@ -408,6 +454,26 @@ fn a_security_that_never_answers_is_ended() {
     assert_eq!(read.expect_err("no answer"), KeychainError::Timeout);
     assert!(stand_in.ended(), "the read's process is left");
     let made = stand_in.run(|| store.create("row.new", b"x"));
+    assert_eq!(made, Err(StoreError::TimedOut));
+    assert!(stand_in.ended(), "the write's process is left");
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "waited for an answer"
+    );
+}
+
+/// The same when already the question for the default keychain gets no answer.
+#[test]
+fn a_default_keychain_that_is_never_named_is_a_timeout() {
+    let stand_in = StandIn::silent(&Temporary::new("plain"));
+    let store = stand_in.run(MacKeychain::search_list);
+    let started = Instant::now();
+    // The read comes first: a gateway that does not ask ends the row here,
+    // before it could write to a real keychain.
+    let read = stand_in.run(|| store.read(NAME));
+    assert_eq!(read.expect_err("no answer"), KeychainError::Timeout);
+    assert!(stand_in.ended(), "the read's process is left");
+    let made = stand_in.run(|| store.create(NAME, b"x"));
     assert_eq!(made, Err(StoreError::TimedOut));
     assert!(stand_in.ended(), "the write's process is left");
     assert!(
@@ -650,6 +716,11 @@ fn the_older_reader_decodes_our_entries_and_ends() {
         let stand_in = StandIn::new(&unused, HANGS, &format!("{held}; exit 0"));
         let got = stand_in.run(resolve).expect(want);
         assert_eq!(got, format!("k={want}"));
+        // By service alone, as ever: users chose their own account names.
+        assert_eq!(
+            stand_in.recorded("args").trim_end(),
+            "find-generic-password -s mcp-gateway-test-absent -w"
+        );
     }
     let stand_in = StandIn::new(&unused, HANGS, HANGS);
     let started = Instant::now();

@@ -53,7 +53,7 @@ LOGIN_ROWS = ["config::keychain_update_tests::" + x for x in (
 
 def run_login_rows(binary: str, env: dict[str, str]) -> list[str]:
     """LOGIN_ROWS from BINARY with the switch on; every one must report a single `ok`."""
-    p = subprocess.Popen([binary, *LOGIN_ROWS, "--exact", "--ignored", "--test-threads=1"],
+    p = subprocess.Popen([binary, *LOGIN_ROWS, "--exact", "--ignored", "--show-output", "--test-threads=1"],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          env={**env, "MCP_GW_TEST_LOGIN_KEYCHAIN": "1"}, cwd=ROOT)
     return not_ok("login keychain row", LOGIN_ROWS, p)

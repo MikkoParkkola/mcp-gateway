@@ -393,7 +393,7 @@ def login_rows(st) -> None:
         def says(*results: tuple[str, str]) -> str:
             return "".join(f"test {name} ... {result}\\n" for name, result in results)
 
-        call = [f"switch=1 {a} {b} --exact --ignored --test-threads=1"]
+        call = [f"switch=1 {a} {b} --exact --ignored --show-output --test-threads=1"]
         # Both pass. The part's own red run does not skip them. Fewer than two passes is a failure.
         assert leg(says((a, "ok"), (b, "ok"))) == (0, call), leg(says((a, "ok"), (b, "ok")))
         assert leg(says((a, "ok"), (b, "ok")), "1") == (1, call), "a red part skipped the login keychain rows"

@@ -61,7 +61,11 @@ async fn the_keychain_credential_decodes_ends_and_hints_safely() {
     };
     let ask = |case: &str, script: &str| {
         let program = dir.path().join(case);
-        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).expect("write the script");
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\necho \"$*\" > \"$0.args\"\n{script}\n"),
+        )
+        .expect("write the script");
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
             .expect("make it runnable");
         let started = std::time::Instant::now();
@@ -77,6 +81,13 @@ async fn the_keychain_credential_decodes_ends_and_hints_safely() {
     };
     let ours = ask("ours", &format!("echo 'mcp-gateway:base64:{coded}'"));
     assert_eq!(ours.expect("our entry"), VALUE);
+    // By service alone, as ever: users chose their own account names.
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("ours.args"))
+            .expect("what it was asked")
+            .trim_end(),
+        "find-generic-password -s mcp-gateway-test-absent -w"
+    );
     let typed = ask("typed", "echo typed-by-hand");
     assert_eq!(typed.expect("a hand-made entry"), "typed-by-hand");
     ask("hangs", "exec /bin/sleep 600").expect_err("no answer is no value");
