@@ -387,7 +387,7 @@ async fn cap_import(
                 return fail(
                     CliExit::LocalFailure,
                     &format!("{failed} tools could not be written"),
-                    "Each failed tool is named above: move or rename the files in the way, or pick another --output.",
+                    "Each failed tool is named above with its reason. For a file in the way, move or rename it, or pick another --output.",
                 );
             }
             ExitCode::SUCCESS

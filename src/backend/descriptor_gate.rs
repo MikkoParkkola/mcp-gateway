@@ -18,7 +18,7 @@ use tracing::{info, warn};
 
 use super::Backend;
 use crate::protocol::Tool;
-use crate::validator::{Rule, Severity, ToolPoisoningRule};
+use crate::validator::{Rule, Severity, ToolPoisoningRule, tool_text};
 
 /// What judging one listing decided, applied to the backend only once the
 /// listing's store is accepted.
@@ -59,39 +59,10 @@ impl Verdicts {
     }
 }
 
-/// Hex SHA-256 over exactly what the rule judges, each field prefixed by its
-/// UTF-8 byte length as u64 big-endian: name, description, then every
-/// top-level parameter's name and description, parameters sorted by name. No
-/// dependence on JSON map ordering.
+/// Hex SHA-256 over exactly what the rule judges: every text of the tool with
+/// its place and role. No dependence on JSON map ordering.
 pub(crate) fn descriptor_digest(tool: &Tool) -> String {
-    let mut fields: Vec<&str> = vec![&tool.name, tool.description.as_deref().unwrap_or("")];
-    if let Some(props) = tool
-        .input_schema
-        .get("properties")
-        .and_then(|p| p.as_object())
-    {
-        let mut names: Vec<&String> = props.keys().collect();
-        names.sort();
-        for name in names {
-            fields.push(name);
-            fields.push(
-                props[name]
-                    .get("description")
-                    .and_then(|d| d.as_str())
-                    .unwrap_or(""),
-            );
-        }
-    }
-    let lengths: Vec<[u8; 8]> = fields
-        .iter()
-        .map(|f| (f.len() as u64).to_be_bytes())
-        .collect();
-    crate::hashing::sha256_hex_chunks(
-        fields
-            .iter()
-            .zip(&lengths)
-            .flat_map(|(field, len)| [len.as_slice(), field.as_bytes()]),
-    )
+    tool_text::digest(&tool_text::of_tool(tool))
 }
 
 /// Drop every tool whose descriptor fails the rule at blocking severity,

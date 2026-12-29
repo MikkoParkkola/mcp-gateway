@@ -1,0 +1,2 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/skills/watcher.rs	regenerate_changed_files	refuse_unloadable	1	no-record	skills regeneration: no page for a file the loader refuses; no call delivery

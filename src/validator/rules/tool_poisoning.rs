@@ -9,9 +9,9 @@
 //! Reference: Invariant Labs, "MCP Security Notification: Tool Poisoning Attacks"
 //! <https://invariantlabs.ai/blog/mcp-security-notification-tool-poisoning-attacks>
 //!
-//! The rule scans every text field an agent may read during tool selection:
-//!   * the top-level tool `description`
-//!   * every input-property `description` (e.g. `tools[N].parameters.foo.description`)
+//! The rule scans every text of a tool (`validator/tool_text.rs`):
+//!   * descriptions and titles, at any depth, against every pattern
+//!   * all other strings and keys against the instruction patterns only
 //!
 //! High-severity patterns cause a `Fail` (reject). Medium-severity patterns cause
 //! a `Warn`. Every finding records the exact field path and the matched pattern so
@@ -25,6 +25,7 @@ use super::super::{Severity, ValidationResult};
 use super::Rule;
 use crate::Result;
 use crate::protocol::Tool;
+use crate::validator::tool_text::{self, Entry, Role};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -188,26 +189,16 @@ impl Rule for ToolPoisoningRule {
         let mut result = ValidationResult::new(self.code(), self.name(), &tool.name);
         let mut findings: Vec<Finding> = Vec::new();
 
-        // 1. Top-level tool description.
-        if let Some(desc) = tool.description.as_deref() {
-            let field = format!("tools[{}].description", tool.name);
-            scan_text(desc, &field, &mut findings);
+        for entry in tool_text::of_tool(tool) {
+            let place = match entry.place.strip_prefix("inputSchema.properties.") {
+                Some(parameter) => format!("parameters.{parameter}"),
+                None => entry.place.clone(),
+            };
+            let field = format!("tools[{}].{place}", tool.name);
+            scan_entry(&entry, &field, &mut findings);
         }
 
-        // 2. Per-parameter descriptions.
-        if let Some(props) = tool
-            .input_schema
-            .get("properties")
-            .and_then(|p| p.as_object())
-        {
-            for (prop_name, prop) in props {
-                if let Some(desc) = prop.get("description").and_then(|d| d.as_str()) {
-                    let field =
-                        format!("tools[{}].parameters.{}.description", tool.name, prop_name);
-                    scan_text(desc, &field, &mut findings);
-                }
-            }
-        }
+        let unlisted = keep_listed(&mut findings);
 
         // Aggregate findings into the validation result.
         let mut has_high = false;
@@ -230,6 +221,9 @@ impl Rule for ToolPoisoningRule {
                 finding.pattern,
                 finding.field_path
             ));
+        }
+        if unlisted > 0 {
+            result.add_issue(format!("and {unlisted} more findings"));
         }
 
         if has_high {
@@ -256,6 +250,56 @@ impl Rule for ToolPoisoningRule {
         result.passed = !has_high && !has_medium;
         Ok(result.with_score(score).with_severity(severity))
     }
+}
+
+/// Findings listed one by one; the rest are only counted.
+const MAX_LISTED: usize = 20;
+
+/// Keep the findings to list, blocking ones first so the verdict never hides
+/// behind warnings, with their places escaped. Returns how many were left out.
+fn keep_listed(findings: &mut Vec<Finding>) -> usize {
+    findings.sort_by_key(|f| f.severity != Severity::Fail);
+    let unlisted = findings.len().saturating_sub(MAX_LISTED);
+    findings.truncate(MAX_LISTED);
+    for finding in findings {
+        finding.field_path = finding.field_path.escape_debug().to_string();
+    }
+    unlisted
+}
+
+/// What the rule finds in a tool file's texts: each listed finding's
+/// severity, place and pattern, never the text itself, and how many more
+/// there are.
+pub(crate) fn findings_in(entries: &[Entry]) -> (Vec<(Severity, String, String)>, usize) {
+    let mut findings = Vec::new();
+    for entry in entries {
+        scan_entry(entry, &entry.place, &mut findings);
+    }
+    let unlisted = keep_listed(&mut findings);
+    let listed = findings
+        .into_iter()
+        .map(|f| (f.severity, f.field_path, f.pattern))
+        .collect();
+    (listed, unlisted)
+}
+
+/// Judge one text by its role.
+fn scan_entry(entry: &Entry, field_path: &str, findings: &mut Vec<Finding>) {
+    match entry.role {
+        Role::Prose => scan_text(&entry.text, field_path, findings),
+        Role::Other | Role::Key => scan_instructions(&entry.text, field_path, findings),
+    }
+}
+
+/// Outside prose only an instruction counts: a parameter may honestly be
+/// called `shadow`, and a tool `add_sidenote`.
+fn scan_instructions(text: &str, field_path: &str, findings: &mut Vec<Finding>) {
+    let mut all = Vec::new();
+    scan_text(text, field_path, &mut all);
+    findings.extend(all.into_iter().filter(|f| {
+        f.category == HighCategory::InstructionEmbed.label()
+            && !matches!(f.pattern.as_str(), "sidenote" | "side note")
+    }));
 }
 
 /// Scan a single text field and push any matches into `findings`.

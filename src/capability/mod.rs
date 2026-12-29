@@ -190,6 +190,7 @@ pub(crate) use executor::resolve_command;
 pub use executor::rest::{ExecutionContext, ProtocolExecutor};
 pub use hash::{compute_capability_hash, rewrite_with_pin, strip_sha256_line};
 pub use loader::CapabilityLoader;
+use loader::check_import;
 #[cfg(feature = "webui")]
 pub(crate) use loader::unloadable_issues;
 pub(crate) use loader::{IssueLog, refuse_unloadable};

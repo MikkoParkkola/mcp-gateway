@@ -67,11 +67,13 @@ impl GeneratedCapability {
     /// # Errors
     ///
     /// Returns an error if the directory cannot be created or the file cannot
-    /// be written. When `directory` already holds this name, as
+    /// be written, or if the tool's text carries a hidden instruction
+    /// (CAP-016); then nothing is written. When `directory` already holds this name, as
     /// `<name>.yaml` or as `<name>.yml` (the loader reads both), the write is
     /// refused with an [`Error::Io`] of kind `AlreadyExists` (`is_name_taken`
     /// tells it apart) and the existing file is left byte-identical.
     pub fn write_to_file(&self, directory: &str) -> Result<()> {
+        crate::capability::check_import(&self.yaml)?;
         let dir = Path::new(directory);
         if !dir.exists() {
             fs::create_dir_all(dir)

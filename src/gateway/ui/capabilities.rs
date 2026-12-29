@@ -187,6 +187,10 @@ pub struct CapabilityMeta {
     pub pin: &'static str,
     /// SHA-256 of the raw bytes: the editor's base for `If-Match`.
     pub sha256: String,
+    /// Why the loader refuses this file's content, a pin that does not match
+    /// included; absent when it does not. `pin` alone tells the pin's state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) not_served: Option<String>,
 }
 
 // ── Parse helpers ─────────────────────────────────────────────────────────────
@@ -273,6 +277,7 @@ pub(super) async fn list_capabilities(
                 path: path.to_string_lossy().into_owned(),
                 pin: file_writer::pin_state(&yaml),
                 sha256: file_writer::sha256_of(&yaml),
+                not_served: file_writer::not_served_because(&yaml, &path),
             });
         }
     }
