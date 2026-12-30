@@ -155,7 +155,8 @@ class Script(unittest.TestCase):
         files = changed("providers/primary/config/method", "POST")
         listed = [("birds", "POST", "/v1/birds", "birds_list"), OPERATIONS[1]]
         self.refused(["birds_list", "POST", "GET or HEAD"], files=files, operations=listed)
-        self.refused(["a.yaml", "POST", "GET or HEAD"], files=files)
+        pack, left_out = make({**GOOD, "c.yaml": files["a.yaml"]})
+        self.assertEqual((pack, left_out), (make()[0], {"files not on the list": 1}))
 
     def test_p16_a_malformed_hash_line_is_refused(self):
         old, _ = make()
