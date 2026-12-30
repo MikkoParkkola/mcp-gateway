@@ -21,9 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from a cache now. Other calls run each time, also when they only read. If a
   capability of your own has a `cache:` block and only reads, add
   `read_only: true` under `metadata` to keep its cache.
-  A capability that switches its cache off, with `strategy: none` or `ttl: 0`,
-  is now asked afresh on every call; before, an answer such as a video's status
-  could be up to 60 seconds old.
+  A capability that switches its cache off with `strategy: none` is now asked
+  afresh on every call; before, an answer such as a video's status could be up
+  to 60 seconds old.
   Reported with a fix by @terafin in
   [#3773](https://github.com/MikkoParkkola/mcp-gateway/pull/3773).
 
