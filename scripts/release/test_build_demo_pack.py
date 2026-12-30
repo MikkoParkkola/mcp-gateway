@@ -145,6 +145,9 @@ class Script(unittest.TestCase):
         old, _ = make()
         filled = build.with_hashes(old, "HASH birds_list 11\nHASH birds_by_id 22\n")
         self.assertEqual([e["definition"] for e in filled["entries"].values()], ["22", "11"])
+        laid_out = {name: json.dumps(yaml.safe_load(text)) for name, text in filled["files"].items()}
+        same, _ = make(old={**filled, "files": laid_out})
+        self.assertEqual(same["entries"], filled["entries"], "another layout is no change")
         new, _ = make(changed("description", "Now something else."), old=filled)
         self.assertEqual([e["definition"] for e in new["entries"].values()], ["22", ""])
         again = build.with_hashes(new, "HASH birds_list 33\nHASH birds_by_id 44\n")
