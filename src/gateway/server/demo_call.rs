@@ -8,8 +8,12 @@ use super::stdio_delivery::StdioAnswer;
 use crate::demo::answer::fit;
 use crate::demo::check::Demo;
 use crate::demo::run::BACKEND;
-use crate::error::rpc_codes::{INVALID_PARAMS, METHOD_NOT_FOUND};
+use crate::error::rpc_codes::{INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND};
 use crate::gateway::meta_mcp_helpers::parse_code_mode_tool_ref;
+use crate::protocol::JsonRpcResponse;
+
+/// The longest request id the demo repeats, in bytes as it is sent.
+const MAX_ID_BYTES: usize = 1024;
 
 /// What becomes of one message.
 pub(super) enum Verdict {
@@ -23,6 +27,11 @@ pub(super) enum Verdict {
 
 /// Judge `message`. Whatever is not named here is refused.
 pub(super) fn judge(demo: &Demo, message: &Value) -> Verdict {
+    // Every answer repeats its id, which nothing can shorten.
+    if message["id"].to_string().len() > MAX_ID_BYTES {
+        let refusal = JsonRpcResponse::error(None, INVALID_REQUEST, "The id is too long.");
+        return Verdict::Refused(refusal.to_value_lossy());
+    }
     // Without a method it is no request; the dispatch says so and runs nothing.
     let Some(method) = message["method"].as_str() else {
         return Verdict::Go(Vec::new());
