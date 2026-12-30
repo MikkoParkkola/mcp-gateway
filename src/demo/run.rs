@@ -81,9 +81,7 @@ impl Loaded {
 
     /// Add the tools to `backend`.
     pub(crate) fn install(&self, backend: &CapabilityBackend) -> Result<()> {
-        self.tools
-            .iter()
-            .try_for_each(|tool| backend.register_capability(tool.clone()))
+        backend.register_capabilities(self.tools.clone())
     }
 }
 
