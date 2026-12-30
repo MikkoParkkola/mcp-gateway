@@ -8,6 +8,7 @@ mark come from the lists, whatever the file says.
   build_demo_pack.py FOLDER       make the pack from the tool files in FOLDER
   build_demo_pack.py --hashes LOG fill in the hashes a test run printed for new or changed tools"""
 
+import collections
 import csv
 import json
 import pathlib
@@ -68,7 +69,20 @@ def read(file):
     return tool, (config["method"], config["base_url"].rstrip("/") + config["path"])
 
 
-def finished(tool, name, address, service):
+def inputs_kept(tool, name, named):
+    """The tool's input schema without the optional inputs for the headers in `named`, and those headers."""
+    schema = dict(tool["schema"]["input"])
+    schema["properties"] = dict(schema.get("properties", {}))
+    dropped = set()
+    for header, value in tool["providers"]["primary"]["config"].get("headers", {}).items():
+        if header.lower() in named and schema["properties"].pop(str(value)[1:-1], None) is not None:
+            dropped.add(header.lower())
+            if str(value)[1:-1] in schema.get("required", []):
+                raise Refused(f"{name}: the input {str(value)[1:-1]} is required")
+    return schema, dropped
+
+
+def finished(tool, inputs, name, address, service):
     """The tool as the pack holds it, and its reviewed entry without a hash."""
     origin = "/".join(address.split("/")[:3])
     path = address[len(origin):]
@@ -77,8 +91,10 @@ def finished(tool, name, address, service):
     params = {key: str(value) for key, value in old.get("params", {}).items()}
     # A file's own headers are gone here, so an input meant for one would never be sent.
     sent = set(re.findall(r"\{([^}]+)\}", " ".join([path, *params.values()])))
-    if unsent := sorted(set(tool["schema"]["input"].get("properties", {})) - sent):
+    if unsent := sorted(set(inputs["properties"]) - sent):
         raise Refused(f"{name}: the input {', '.join(unsent)} is never sent")
+    if unfilled := sorted(sent - set(inputs["properties"])):
+        raise Refused(f"{name}: nothing fills {', '.join(unfilled)}")
     config = {"base_url": origin, "path": path, "method": old["method"], "headers": headers, "params": params}
     output = dict(tool["schema"].get("output") or {"type": "object"})
     file = {"fulcrum": "1.0", "name": name, "description": tool["description"]}
@@ -86,7 +102,7 @@ def finished(tool, name, address, service):
         file["attribution"] = service["credit"]
         output["properties"] = {**output.get("properties", {}), "attribution": {"type": "string"}}
         output["additionalProperties"] = True
-    file["schema"] = {"input": tool["schema"]["input"], "output": output}
+    file["schema"] = {"input": inputs, "output": output}
     file["metadata"] = {"read_only": True}
     file["providers"] = {"primary": {
         "service": "rest", "timeout": TIMEOUT_SECONDS, "rate_limit": {"interval_ms": int(service["interval_ms"])},
@@ -102,8 +118,8 @@ def finished(tool, name, address, service):
 
 
 def build(files, operations, services, old):
-    """The pack, and how many tool files are not on the list."""
-    tools = {}
+    """The pack, and what was left out how many times: files not on the list, and inputs for a named header."""
+    tools, left_out, idle = {}, collections.Counter(), {}
     for file in sorted(files.iterdir()):
         tool, address = read(file)
         tools.setdefault(address, []).append(tool)
@@ -120,13 +136,22 @@ def build(files, operations, services, old):
         found = tools.pop(address, [])
         if len(found) != 1:
             raise Refused(f"{name}: {len(found)} files for {method} {address[1]}, not one")
-        text, entry = finished(found[0], name, address[1], row)
+        named = set(filter(None, row["headers_left_out"].lower().split(";")))
+        inputs, dropped = inputs_kept(found[0], name, named)
+        idle[service] = idle.get(service, named) - dropped
+        left_out.update(f"input for the header {header}" for header in dropped)
+        text, entry = finished(found[0], inputs, name, address[1], row)
         if old and old["files"].get(name) == text:
             entry["definition"] = old["entries"][name]["definition"]
         pack["entries"][name], pack["files"][name] = entry, text
+    for service, headers in idle.items():
+        if headers:
+            raise Refused(f"{service}: no tool has an input for the header {', '.join(sorted(headers))}")
     if (size := len(written(pack).encode())) > MAX_BYTES:
         raise Refused(f"the pack has {size} bytes, more than {MAX_BYTES}")
-    return pack, sum(map(len, tools.values()))
+    if tools:
+        left_out["files not on the list"] = sum(map(len, tools.values()))
+    return pack, left_out
 
 
 def written(pack):
@@ -149,7 +174,9 @@ def main(arguments):
         pack = with_hashes(old, pathlib.Path(arguments[1]).read_text(encoding="utf-8"))
     elif len(arguments) == 1:
         pack, left_out = build(pathlib.Path(arguments[0]), operations(), services(), old)
-        print(f"{len(pack['entries'])} tools, {len(written(pack).encode())} bytes; {left_out} files left out")
+        print(f"{len(pack['entries'])} tools, {len(written(pack).encode())} bytes")
+        for what, times in left_out.items():
+            print(f"left out: {what}, {times}")
         for name, text in pack["files"].items():
             if len(yaml.safe_load(text)["description"]) > LONG_TEXT:
                 print(f"warning: {name} has a text over {LONG_TEXT} characters")
