@@ -22,7 +22,7 @@ pub(crate) enum Shorten {
 /// `message`, the finished answer to a `tools/call`, within
 /// [`MAX_MESSAGE_BYTES`] as it is sent, apart from the request's own id. A
 /// longer one is replaced by a notice with `credits` and the first part of the
-/// text.
+/// text. An error stays an error with its code; its `data` is dropped.
 ///
 /// Credits are never shortened: when they alone do not fit, the answer is
 /// refused whole, as for [`Shorten::Forbidden`].
@@ -32,21 +32,29 @@ pub(crate) fn fit(message: Value, credits: &[&str], shorten: Shorten) -> Value {
         return message;
     }
     let (id, result) = (&message["id"], &message["result"]);
+    let error = message.get("error");
     let sizes = format!(
-        "the service's text makes a message of {} KB, and {} KB is the most this demo sends. \
+        "this answer makes a message of {} KB, and {} KB is the most this demo sends. \
          Narrow the question, or fetch it in smaller parts.",
         size.div_ceil(1024),
         MAX_MESSAGE_BYTES / 1024
     );
     let kept = protocol_fields(result);
     let answer = |text: &str, failed: bool| {
+        if let Some(error) = error {
+            let error = json!({ "code": error["code"], "message": text });
+            return json!({ "jsonrpc": "2.0", "id": id, "error": error });
+        }
         let mut result = kept.clone();
         result["content"] = json!([{ "type": "text", "text": text }]);
         result["isError"] = json!(failed);
         json!({ "jsonrpc": "2.0", "id": id, "result": result })
     };
     let refused = || answer(&format!("Answer refused: {sizes}"), true);
-    let text = service_text(whole_text(result));
+    let text = match error {
+        Some(error) => error["message"].as_str().unwrap_or_default().to_owned(),
+        None => service_text(whole_text(result)),
+    };
     if shorten == Shorten::Forbidden || text.is_empty() {
         return refused();
     }
