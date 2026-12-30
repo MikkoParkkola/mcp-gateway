@@ -19,7 +19,7 @@ OPERATIONS = [("birds", "GET", "/v1/birds", "birds_list"), ("birds", "GET", "/v1
 SERVICE = {
     "service": "birds", "base": f"{HOST}/v1", "interval_ms": "2000", "limit_group": "birds", "limit_per_hour": "1800",
     "headers": "accept=application/json", "credit": "Source: Birds", "shorten": "allowed", "licence": "CC0 1.0",
-    "headers_left_out": "", "source": "https://example.test/terms",
+    "headers_left_out": "", "source": "https://example.test/terms", "fixed_query": "size=10",
 }
 
 
@@ -139,21 +139,44 @@ class Script(unittest.TestCase):
 
     def test_p10_the_pack_has_a_limit(self):
         self.assertEqual(build.MAX_BYTES, 2 * 1024 * 1024)
-        self.refused(["2097152"], files=changed("description", "a" * build.MAX_BYTES))
+        large, _ = make(changed("description", "a" * build.MAX_BYTES))
+        with self.assertRaisesRegex(build.Refused, "2097152"):
+            build.written(large)
+
+    def test_p14_a_fixed_query_value_must_be_a_reviewed_one(self):
+        for field, value in [("api_key", "abc123"), ("size", "abc123")]:
+            with self.assertRaises(build.Refused) as caught:
+                make(changed("providers/primary/config/params", {"q": "{q}", "size": "10", field: value}))
+            told = str(caught.exception)
+            self.assertTrue("birds_list" in told and field in told, told)
+            self.assertNotIn("abc123", told)
+
+    def test_p15_only_reading_methods(self):
+        files = changed("providers/primary/config/method", "POST")
+        listed = [("birds", "POST", "/v1/birds", "birds_list"), OPERATIONS[1]]
+        self.refused(["birds_list", "POST", "GET or HEAD"], files=files, operations=listed)
+        self.refused(["a.yaml", "POST", "GET or HEAD"], files=files)
+
+    def test_p16_a_malformed_hash_line_is_refused(self):
+        old, _ = make()
+        for line in ["birds_list", "birds_list 11", f"birds_list {'g' * 64}", f"birds_list {'1' * 64} more"]:
+            with self.subTest(line), self.assertRaises(build.Refused):
+                build.with_hashes(old, f"HASH {line}\n")
 
     def test_p12_a_changed_tool_loses_its_hash_until_it_is_filled_in(self):
+        one, two, three, four = (digit * 64 for digit in "1234")
         old, _ = make()
-        filled = build.with_hashes(old, "HASH birds_list 11\nHASH birds_by_id 22\n")
-        self.assertEqual([e["definition"] for e in filled["entries"].values()], ["22", "11"])
+        filled = build.with_hashes(old, f"HASH birds_list {one}\nHASH birds_by_id {two}\n")
+        self.assertEqual([e["definition"] for e in filled["entries"].values()], [two, one])
         laid_out = {name: json.dumps(yaml.safe_load(text)) for name, text in filled["files"].items()}
         same, _ = make(old={**filled, "files": laid_out})
         self.assertEqual(same["entries"], filled["entries"], "another layout is no change")
         new, _ = make(changed("description", "Now something else."), old=filled)
-        self.assertEqual([e["definition"] for e in new["entries"].values()], ["22", ""])
-        again = build.with_hashes(new, "HASH birds_list 33\nHASH birds_by_id 44\n")
-        self.assertEqual([e["definition"] for e in again["entries"].values()], ["22", "33"])
-        with self.assertRaises(build.Refused):
-            build.with_hashes(new, "HASH birds_other 55\n")
+        self.assertEqual([e["definition"] for e in new["entries"].values()], [two, ""])
+        again = build.with_hashes(new, f"HASH birds_list {three}\nHASH birds_by_id {four}\n")
+        self.assertEqual([e["definition"] for e in again["entries"].values()], [two, three])
+        with self.assertRaisesRegex(build.Refused, "birds_other"):
+            build.with_hashes(new, f"HASH birds_other {one}\n")
 
 
 class Lists(unittest.TestCase):
