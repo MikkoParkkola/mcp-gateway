@@ -1621,7 +1621,7 @@ It calls `POST /ui/api/dashboard-link`, which replaces any unused link and
 returns a new one. The credential is read from the environment, never from an
 argument, so it does not appear in the command line other users can list; read
 it as above rather than typing it into the command, which would put it in shell
-history. Without `--url`, the gateway address comes from the config, and a config
+history. Without `--gateway`, the gateway address comes from the config, and a config
 that fails to load is an error rather than a guess.
 
 On an mTLS listener, pass a client certificate the listener trusts (from
@@ -1632,8 +1632,8 @@ and also read `MCP_GATEWAY_CLIENT_CERT` and `MCP_GATEWAY_CLIENT_KEY`:
 mcp-gateway dashboard-link --client-cert client.crt --client-key client.key
 ```
 
-Without `--url` or `--ca-cert`, the server certificate must chain to
-`mtls.ca_cert`, the only root trusted. With `--url`, no config is read: name the server's CA with
+Without `--gateway` or `--ca-cert`, the server certificate must chain to
+`mtls.ca_cert`, the only root trusted. With `--gateway`, no config is read: name the server's CA with
 `--ca-cert` (or `MCP_GATEWAY_CA_CERT`), which likewise replaces the built-in
 roots, or leave it out for a server certificate from a public CA. A config that
 requires a client certificate refuses to run without one.

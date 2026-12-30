@@ -63,6 +63,9 @@ pub mod definition;
 pub mod discovery;
 mod execution_context;
 pub(crate) mod executor;
+#[cfg(tp1)]
+#[cfg(test)]
+mod file_text_tests;
 #[cfg(feature = "webui")]
 pub(crate) mod file_writer;
 #[cfg(feature = "webui")]
@@ -108,6 +111,10 @@ mod maps_pacing_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod maps_tools_tests;
+/// Shared by the rows here and in `backend`, which another test part builds.
+#[cfg(test)]
+#[path = "nested_text_fixture_tests.rs"]
+pub(crate) mod nested_text_fixture;
 mod openapi;
 mod pacing;
 #[cfg(tp1)]
@@ -183,6 +190,7 @@ pub(crate) use executor::resolve_command;
 pub use executor::rest::{ExecutionContext, ProtocolExecutor};
 pub use hash::{compute_capability_hash, rewrite_with_pin, strip_sha256_line};
 pub use loader::CapabilityLoader;
+use loader::check_import;
 #[cfg(feature = "webui")]
 pub(crate) use loader::unloadable_issues;
 pub(crate) use loader::{IssueLog, refuse_unloadable};

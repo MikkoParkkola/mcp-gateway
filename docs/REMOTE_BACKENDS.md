@@ -336,10 +336,11 @@ it. See "Per-user backends answer from the caller's own catalogue" in
 
 ## Tools with a poisoned description
 
-Every tool a backend lists is checked with the tool-poisoning rule (AX-010). A tool that fails it
+Every tool a backend lists is checked with the tool-poisoning rule (AX-010): its descriptions and
+titles at any depth, and its names and other values for hidden instructions. A tool that fails it
 at blocking severity is left out of every tool list and refused by name, for every caller of the
 backend, once any listing has shown it. The gateway logs a `Tool withheld` warning once per
-distinct description, with the rule's findings and a digest.
+distinct tool text, with the rule's findings and a digest.
 
 `allow_flagged_tools` serves a tool you have reviewed, pinned to that digest:
 
@@ -352,7 +353,7 @@ backends:
       tool_name: "9c56cc51b374c3ba189210d5b6d4bf57790d351c96c47c02190ecf1e430635ab"
 ```
 
-A changed description gets a new digest and is withheld again. See UPGRADING-4.0 §75.
+Any changed text of the tool gives a new digest, and the tool is withheld again. See UPGRADING-4.0 §75.
 
 ## Offering only some of a backend's tools
 
