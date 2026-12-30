@@ -3,34 +3,159 @@
 """Make the demo's pack (src/demo/pack.json) from finished tool files and the two reviewed lists in demo_pack/.
 
 A tool file gives a tool's description, schemas, address and query. Its pace, credit, headers, timeout and read-only
-mark come from the lists, whatever the file says."""
+mark come from the lists, whatever the file says.
 
+  build_demo_pack.py FOLDER       make the pack from the tool files in FOLDER
+  build_demo_pack.py --hashes LOG fill in the hashes a test run printed for new or changed tools"""
+
+import csv
+import json
 import pathlib
+import re
+import sys
+
+import yaml
 
 LISTS = pathlib.Path(__file__).with_name("demo_pack")
 PACK = pathlib.Path(__file__).parents[2] / "src/demo/pack.json"
 MAX_BYTES = 2 * 1024 * 1024
+LONG_TEXT = 2000
+TIMEOUT_SECONDS = 15
+# The fields a tool file may hold. The program holds the finished file to its own list (src/demo/check.rs).
+FIELDS = {
+    "": {"fulcrum", "name", "description", "attribution", "schema", "metadata", "cache", "providers"},
+    "schema": {"input", "output"},
+    "providers": {"primary"},
+    "providers/primary": {"service", "timeout", "rate_limit", "config"},
+    "providers/primary/config": {"base_url", "path", "method", "headers", "params"},
+}
 
 
 class Refused(Exception):
     """Why no pack is made."""
 
 
+def rows(name):
+    with open(LISTS / name, newline="", encoding="utf-8") as file:
+        return list(csv.DictReader(file, delimiter="\t"))
+
+
 def operations():
-    raise Refused("the list of operations is not written yet")
+    return [(row["service"], row["method"], row["path"], row["name"]) for row in rows("operations.tsv")]
 
 
 def services():
-    raise Refused("the list of services is not written yet")
+    return {row["service"]: row for row in rows("services.tsv")}
+
+
+def read(file):
+    """The tool in `file`, and the address it calls."""
+    tool = yaml.safe_load(file.read_text(encoding="utf-8"))
+    for place, known in FIELDS.items():
+        here = tool
+        for name in filter(None, place.split("/")):
+            here = here.get(name) or {}
+        if unknown := sorted(set(here) - known):
+            raise Refused(f"{file.name}: the field {place}/{unknown[0]} is not known")
+    primary = tool["providers"]["primary"]
+    if primary["service"] != "rest":
+        raise Refused(f"{file.name}: its service is not rest")
+    config = primary["config"]
+    inputs = tool["schema"]["input"].get("properties", {})
+    for name, value in config.get("params", {}).items():
+        if "{" in str(value) and str(value)[1:-1] not in inputs:
+            raise Refused(f"{file.name}: {name} is filled with something other than one input")
+    return tool, (config["method"], config["base_url"].rstrip("/") + config["path"])
+
+
+def finished(tool, name, address, service):
+    """The tool as the pack holds it, and its reviewed entry without a hash."""
+    origin = "/".join(address.split("/")[:3])
+    path = address[len(origin):]
+    old = tool["providers"]["primary"]["config"]
+    headers = dict(part.split("=", 1) for part in service["headers"].split(";") if part)
+    params = {key: str(value) for key, value in old.get("params", {}).items()}
+    config = {"base_url": origin, "path": path, "method": old["method"], "headers": headers, "params": params}
+    output = dict(tool["schema"].get("output") or {"type": "object"})
+    file = {"fulcrum": "1.0", "name": name, "description": tool["description"]}
+    if service["credit"]:
+        file["attribution"] = service["credit"]
+        output["properties"] = {**output.get("properties", {}), "attribution": {"type": "string"}}
+        output["additionalProperties"] = True
+    file["schema"] = {"input": tool["schema"]["input"], "output": output}
+    file["metadata"] = {"read_only": True}
+    file["providers"] = {"primary": {
+        "service": "rest", "timeout": TIMEOUT_SECONDS, "rate_limit": {"interval_ms": int(service["interval_ms"])},
+        "config": {key: value for key, value in config.items() if value},
+    }}
+    entry = {
+        "origin": origin, "method": old["method"], "path": path,
+        "query": [key for key, value in params.items() if "{" in value],
+        "fixed_query": [[key, value] for key, value in params.items() if "{" not in value],
+        "headers": [list(header) for header in headers.items()], "definition": "", "shorten": service["shorten"],
+    }
+    return yaml.safe_dump(file, sort_keys=False, allow_unicode=True, width=1000), entry
 
 
 def build(files, operations, services, old):
-    raise Refused("no pack is made yet")
+    """The pack, and how many tool files are not on the list."""
+    tools = {}
+    for file in sorted(files.iterdir()):
+        tool, address = read(file)
+        tools.setdefault(address, []).append(tool)
+    pack, names = {"entries": {}, "files": {}}, {}
+    for service, method, path, name in sorted(operations, key=lambda row: row[3]):
+        if first := names.get(name.lower()):
+            raise Refused(f"{first} and {name}: one name for two tools")
+        names[name.lower()] = name
+        row = services.get(service)
+        if missing := "row" if row is None else next((f for f in ("base", "interval_ms", "shorten") if not row[f]), ""):
+            raise Refused(f"{service}: the list of services has no {missing} for it")
+        base = "/".join(row["base"].split("/")[:3])
+        address = (method, base + path)
+        found = tools.pop(address, [])
+        if len(found) != 1:
+            raise Refused(f"{name}: {len(found)} files for {method} {address[1]}, not one")
+        text, entry = finished(found[0], name, address[1], row)
+        if old and old["files"].get(name) == text:
+            entry["definition"] = old["entries"][name]["definition"]
+        pack["entries"][name], pack["files"][name] = entry, text
+    if (size := len(written(pack).encode())) > MAX_BYTES:
+        raise Refused(f"the pack has {size} bytes, more than {MAX_BYTES}")
+    return pack, sum(map(len, tools.values()))
 
 
 def written(pack):
-    raise Refused("no pack is made yet")
+    return json.dumps(pack, indent=1, ensure_ascii=False) + "\n"
 
 
 def with_hashes(pack, log):
-    raise Refused("no pack is made yet")
+    """`pack` with the hashes in `log` for the tools that have none."""
+    entries = {name: dict(entry) for name, entry in pack["entries"].items()}
+    for name, value in re.findall(r"^HASH (\S+) (\S+)$", log, re.MULTILINE):
+        if name not in entries:
+            raise Refused(f"{name}: it is not in the pack")
+        entries[name]["definition"] = entries[name]["definition"] or value
+    return {**pack, "entries": entries}
+
+
+def main(arguments):
+    old = json.loads(PACK.read_text(encoding="utf-8"))
+    if arguments[:1] == ["--hashes"] and len(arguments) == 2:
+        pack = with_hashes(old, pathlib.Path(arguments[1]).read_text(encoding="utf-8"))
+    elif len(arguments) == 1:
+        pack, left_out = build(pathlib.Path(arguments[0]), operations(), services(), old)
+        print(f"{len(pack['entries'])} tools, {len(written(pack).encode())} bytes; {left_out} files left out")
+        for name, text in pack["files"].items():
+            if len(yaml.safe_load(text)["description"]) > LONG_TEXT:
+                print(f"warning: {name} has a text over {LONG_TEXT} characters")
+    else:
+        sys.exit(__doc__)
+    PACK.write_text(written(pack), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Refused as refusal:
+        sys.exit(f"no pack is made: {refusal}")
