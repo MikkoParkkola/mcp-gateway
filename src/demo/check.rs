@@ -21,7 +21,7 @@ pub(crate) enum Stage {
     Load,
     /// A call arrived; nothing stored was looked at yet.
     BeforeCache,
-    /// The request is finished and not yet sent.
+    /// The executor has the call, or its finished request; nothing was sent.
     BeforeSend,
 }
 
@@ -146,7 +146,7 @@ fn definition_fault(
         (definition.metadata.read_only, "it is not marked read-only"),
         (primary.rate_limit.is_some(), "it has no rate limit"),
         (
-            entry.origin.starts_with("https://") && !entry.origin.contains(['{', '@']),
+            plain_https(&entry.origin),
             "its reviewed address is not a plain https one",
         ),
         (
@@ -167,6 +167,14 @@ fn definition_fault(
     let same = serde_json::to_value(definition)
         .is_ok_and(|value| crate::hashing::canonical_json_sha256(&value) == entry.definition);
     (!same).then(|| "it is not the reviewed definition".to_owned())
+}
+
+/// Whether `origin` is a fixed https address in its normal form, the form the
+/// finished request's address is compared in.
+fn plain_https(origin: &str) -> bool {
+    origin.starts_with("https://")
+        && !origin.contains('{')
+        && url::Url::parse(origin).is_ok_and(|url| url.origin().ascii_serialization() == origin)
 }
 
 /// Whether `entry` lists each header and each query name once. The comparisons

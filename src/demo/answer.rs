@@ -53,7 +53,9 @@ pub(crate) fn fit(message: Value, credits: &[&str], shorten: Shorten) -> Value {
     };
     // The longest first part that fits, by halves: more text never weighs
     // less. One longer than the limit cannot fit, so it is not tried.
+    // The whole text is one of them: other fields may have been what was long.
     let ends: Vec<usize> = (text.char_indices().map(|(at, _)| at))
+        .chain(std::iter::once(text.len()))
         .take_while(|at| *at <= MAX_MESSAGE_BYTES)
         .collect();
     let fitting = ends.partition_point(|end| weight(&cut(*end)) <= MAX_MESSAGE_BYTES);
