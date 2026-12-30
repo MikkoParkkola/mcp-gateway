@@ -490,6 +490,25 @@ async fn only_the_reviewed_headers_arrive() {
     assert_eq!(arrived["digitraffic-user"], "mcp-gateway-demo");
 }
 
+/// Row R1. A new or changed tool fails here, by name, until somebody has read
+/// it and given the build script this row's output.
+#[test]
+fn every_tool_in_the_pack_has_the_hash_of_its_content() {
+    let pack: serde_json::Value = serde_json::from_str(super::run::PACK).expect("the pack is JSON");
+    let files = pack["files"].as_object().expect("the pack has files");
+    assert!(!files.is_empty(), "premise: the pack holds tools");
+    let mut wrong = String::new();
+    for (name, text) in files {
+        let tool = parsed(text.as_str().expect("a file is a text"));
+        let content = serde_json::to_value(tool).expect("a tool is JSON");
+        let hash = crate::hashing::canonical_json_sha256(&content);
+        if pack["entries"][name]["definition"] != hash {
+            wrong = format!("{wrong}\nHASH {name} {hash}");
+        }
+    }
+    assert!(wrong.is_empty(), "tools without their hash:{wrong}");
+}
+
 /// Without a rate limit the call would leave on the client that follows
 /// redirects, so a loaded tool that lost its limit is refused.
 #[tokio::test]
