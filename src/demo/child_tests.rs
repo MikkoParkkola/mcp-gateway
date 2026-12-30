@@ -77,6 +77,9 @@ fn demo_child() {
         if let Some(answer) = &case.answer {
             let (stub, ca) = Stub::start_tls(Reply::json(answer), &[HOST]).await;
             *seams::EXECUTOR.lock() = Some(executor(&[(HOST, stub.port)], &ca));
+            // The stand-in opens the store of saved sign-ins; the demo must not.
+            let home = crate::home_dir::home_dir().expect("the row's home");
+            std::fs::remove_dir(home.join(".mcp-gateway/oauth")).expect("the stand-in's folder");
         }
         if case.try_proxy {
             let client = reqwest::Client::builder().build().expect("a client");
