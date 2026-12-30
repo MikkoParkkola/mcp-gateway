@@ -1,0 +1,36 @@
+{
+  "entries": {
+    "datacite_clients": {
+      "origin": "https://api.datacite.org",
+      "method": "GET",
+      "path": "/clients",
+      "query": ["query"],
+      "fixed_query": [["page[size]", "10"]],
+      "headers": [],
+      "definition": ""
+    },
+    "datacite_clients_by_id": {
+      "origin": "https://api.datacite.org",
+      "method": "GET",
+      "path": "/clients/{id}",
+      "query": [],
+      "fixed_query": [],
+      "headers": [],
+      "definition": ""
+    },
+    "datacite_providers": {
+      "origin": "https://api.datacite.org",
+      "method": "GET",
+      "path": "/providers",
+      "query": ["query"],
+      "fixed_query": [["page[size]", "10"]],
+      "headers": [],
+      "definition": ""
+    }
+  },
+  "files": {
+    "datacite_clients": "fulcrum: \"1.0\"\nname: datacite_clients\ndescription: Finds research data repositories registered with DataCite by name or keyword.\nattribution: \"Source: DataCite, metadata CC0 1.0\"\nschema:\n  input:\n    type: object\n    properties:\n      query:\n        type: string\n        description: Words to look for, such as a repository's name\n    required: [query]\n  output:\n    type: object\n    additionalProperties: true\n    properties:\n      attribution:\n        type: string\nmetadata:\n  read_only: true\nproviders:\n  primary:\n    service: rest\n    timeout: 15\n    rate_limit:\n      interval_ms: 1000\n    config:\n      base_url: https://api.datacite.org\n      path: /clients\n      method: GET\n      params:\n        query: \"{query}\"\n        \"page[size]\": \"10\"\n",
+    "datacite_clients_by_id": "fulcrum: \"1.0\"\nname: datacite_clients_by_id\ndescription: Reads one research data repository registered with DataCite.\nattribution: \"Source: DataCite, metadata CC0 1.0\"\nschema:\n  input:\n    type: object\n    properties:\n      id:\n        type: string\n        description: The repository's DataCite id, such as cern.zenodo\n    required: [id]\n  output:\n    type: object\n    additionalProperties: true\n    properties:\n      attribution:\n        type: string\nmetadata:\n  read_only: true\nproviders:\n  primary:\n    service: rest\n    timeout: 15\n    rate_limit:\n      interval_ms: 1000\n    config:\n      base_url: https://api.datacite.org\n      path: /clients/{id}\n      method: GET\n",
+    "datacite_providers": "fulcrum: \"1.0\"\nname: datacite_providers\ndescription: Finds organisations that register research data with DataCite by name or keyword.\nattribution: \"Source: DataCite, metadata CC0 1.0\"\nschema:\n  input:\n    type: object\n    properties:\n      query:\n        type: string\n        description: Words to look for, such as an organisation's name\n    required: [query]\n  output:\n    type: object\n    additionalProperties: true\n    properties:\n      attribution:\n        type: string\nmetadata:\n  read_only: true\nproviders:\n  primary:\n    service: rest\n    timeout: 15\n    rate_limit:\n      interval_ms: 1000\n    config:\n      base_url: https://api.datacite.org\n      path: /providers\n      method: GET\n      params:\n        query: \"{query}\"\n        \"page[size]\": \"10\"\n"
+  }
+}

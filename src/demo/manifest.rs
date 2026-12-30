@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 
 /// What one tool may send.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Entry {
     /// `https://<host>`, with a port only when it is not 443.
     pub(crate) origin: String,
@@ -20,6 +22,9 @@ pub(crate) struct Entry {
     pub(crate) headers: Vec<(String, String)>,
     /// The hash of the reviewed definition.
     pub(crate) definition: String,
+    /// Whether the service lets its text be shortened.
+    #[serde(default)]
+    pub(crate) shorten: super::answer::Shorten,
 }
 
 /// Every reviewed operation, by tool name.

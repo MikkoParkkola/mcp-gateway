@@ -45,6 +45,7 @@ src/gateway/server/construct.rs	shutdown_account_custody	-	account-custody shutd
 src/gateway/server/construct.rs	shutdown_account_custody_by	-	account-custody shutdown, bounded by the stop deadline, once per stop
 src/gateway/server/construct.rs	start_account_custody	-	startup account custody, once per serve
 src/gateway/server/construct.rs	start_account_custody_inner	-	startup account custody, once per serve
+src/gateway/server/construct.rs	with_demo	-	Gateway construction, once at startup
 src/gateway/server/construct.rs	with_env	-	Gateway construction, once at startup
 src/gateway/server/construct.rs	with_watched_config	-	Gateway construction, once at startup
 src/gateway/server/control_plane_store.rs	auth_on_with_store_dir	-	test-only (inline cfg(test) module)

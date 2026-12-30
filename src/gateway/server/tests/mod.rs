@@ -27,6 +27,12 @@ mod allowed_root_routes;
 #[cfg(all(unix, feature = "firewall"))]
 mod allowed_root_secret_rows;
 #[cfg(tp5)]
+mod demo_answers;
+#[cfg(tp5)]
+mod demo_driver;
+#[cfg(tp5)]
+mod demo_gate;
+#[cfg(tp5)]
 mod descriptor_copies;
 #[cfg(tp5)]
 mod fresh_slot_verdict;

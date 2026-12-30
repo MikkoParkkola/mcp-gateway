@@ -469,6 +469,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
         }
         #[cfg(feature = "runtime-substrate")]
         Some(Command::Runtime(rt_cmd)) => run_runtime_command(rt_cmd),
+        Some(Command::Demo) => Box::pin(run_demo()).await,
         Some(Command::Serve { stdio: true }) => Box::pin(run_stdio_server(cli)).await,
         Some(Command::Serve { stdio: false }) | None => Box::pin(run_server(cli, plan)).await,
     }
@@ -645,6 +646,19 @@ fn fatal(message: &str) {
     error!(target: "mcp_gateway", "{message}");
     if !tracing::event_enabled!(target: "mcp_gateway", tracing::Level::ERROR, message) {
         eprintln!("{}", crate::log_escape::escaped(message));
+    }
+}
+
+async fn run_demo() -> ExitCode {
+    if let Err(e) = commands::check_upgrade(&commands::upgrade_data_dir()) {
+        warn!(target: "mcp_gateway", "upgrade check failed: {e}");
+    }
+    match crate::demo::run::command().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            fatal(&format!("The demo stopped: {e}"));
+            ExitCode::FAILURE
+        }
     }
 }
 

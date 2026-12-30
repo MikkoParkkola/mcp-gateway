@@ -619,4 +619,8 @@ pub(crate) enum Command {
         after_help = "Examples:\n  mcp-gateway login --with-token --gateway https://gw.example.com\n"
     )]
     Login(super::login::LoginArgs),
+
+    /// Try the gateway with real, read-only tools of public services
+    #[command(after_help = "Examples:\n  mcp-gateway demo\n")]
+    Demo,
 }

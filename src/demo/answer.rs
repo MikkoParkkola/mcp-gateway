@@ -8,9 +8,12 @@ use serde_json::{Value, json};
 pub(crate) const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
 /// Whether a service lets its text be shortened.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Shorten {
     /// A long answer is cut.
+    #[default]
     Allowed,
     /// A long answer is refused whole.
     Forbidden,

@@ -218,7 +218,14 @@ impl Gateway {
             custody: None,
             retire: None,
             serving_audit,
+            demo: None,
         })
+    }
+
+    /// Serve the demo's tools and nothing else.
+    pub(crate) fn with_demo(mut self, demo: crate::demo::run::Loaded) -> Self {
+        self.demo = Some(demo);
+        self
     }
 
     /// Hand the HTTP stop the boot's retirement plan cell (see `crate::retire`).

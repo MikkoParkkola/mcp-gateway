@@ -280,6 +280,8 @@ pub struct Gateway {
     /// The record key and the serving log, opened once at construction and shared by every
     /// metadata build (WIRE.4).
     serving_audit: serving_audit::ServingAudit,
+    /// The demo's tools and reviewed list; `None` for every other gateway.
+    demo: Option<crate::demo::run::Loaded>,
     /// In-process test settings: data directory and bound-port channel.
     #[cfg(test)]
     test_seams: test_seams::TestSeams,

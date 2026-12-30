@@ -238,6 +238,8 @@ impl CapabilityWatcher {
         shutdown_rx: tokio::sync::broadcast::Receiver<()>,
         changes: Option<CatalogueChanged>,
     ) -> Result<Self> {
+        #[cfg(test)]
+        super::FILE_WATCHERS.with(|started| started.set(started.get() + 1));
         let tuning = ReloadTuning::default();
         if let Some(changes) = &changes {
             // Before any early return: without a file watcher the catalogue

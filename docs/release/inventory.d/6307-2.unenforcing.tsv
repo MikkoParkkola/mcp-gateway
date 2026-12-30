@@ -1,0 +1,1 @@
+src/gateway/server/construct.rs	with_demo	1	Stores the demo's tools and reviewed list on the gateway at startup; decides nothing. The list is enforced by the capability executor.

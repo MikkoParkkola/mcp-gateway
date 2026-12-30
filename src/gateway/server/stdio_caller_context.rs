@@ -6,6 +6,14 @@
 use super::{Gateway, STDIO_CREDENTIAL_PRINCIPAL, StdioClient, StdioNonce};
 use crate::gateway::meta_mcp::MetaMcpCallerContext;
 
+#[cfg(test)]
+thread_local! {
+    /// The administrator standing last handed to a stdio call on this thread.
+    pub(in crate::gateway) static LAST_STANDING:
+        std::cell::Cell<Option<crate::gateway::authz::AdminStanding>> =
+        const { std::cell::Cell::new(None) };
+}
+
 impl Gateway {
     /// Handle `tools/call`: policy, signing, admission/replay, then dispatch.
     ///
@@ -30,6 +38,9 @@ impl Gateway {
             Option<&'a crate::config_reload::Generation>,
         ),
     ) -> MetaMcpCallerContext<'a> {
+        let admin = crate::gateway::authz::AdminStanding::Gateway;
+        #[cfg(test)]
+        LAST_STANDING.with(|last| last.set(Some(admin)));
         MetaMcpCallerContext {
             // Filled after the route stage, by the task intent, when the
             // session serves `tasks/*` (its store is open) and the call asked
@@ -55,7 +66,7 @@ impl Gateway {
             // dispatcher: it previously lived on the HTTP path
             // alone, so stdio was never checked and the default
             // non-admin context went unnoticed.
-            admin: crate::gateway::authz::AdminStanding::Gateway,
+            admin,
             surface_request: crate::gateway::recovery::SurfaceRequest::Configured,
             // MRTR.9 declares capabilities per request, in the same `_meta`
             // this shape was classified from, so a modern call is read there.
