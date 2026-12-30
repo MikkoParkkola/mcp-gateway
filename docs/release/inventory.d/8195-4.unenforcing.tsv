@@ -41,4 +41,7 @@ src/gateway/server/stdio_delivery.rs	split	1	Moves the fields of a Finalized int
 src/gateway/server/stdio_nonce.rs	bytes	1	Plain getter for the nonce bytes; the fingerprint comparison happens in source_fingerprint and continuation redemption.
 src/gateway/server/stdio_refusal.rs	stdio_busy_response	1	Formats the -32000 server-busy JSON-RPC error for a request id; the refusal itself is decided by admit_stdio_request's semaphore try_acquire.
 src/gateway/server/stdio_refusal.rs	stdio_busy_batch_response	1	Formats per-element busy or Invalid Request answers for a batch under JSON-RPC rules; the capacity refusal is decided by admit_stdio_request.
+src/gateway/server/stdio_refusal.rs	answer_parse_error	1	Queues the parse-error answer for a line that is not JSON, or logs that it was dropped; decides nothing.
+src/gateway/server/stdio_refusal.rs	refuse_busy	1	Queues the busy answer for one request when one is owed (none for a notification), or logs that it was dropped; the refusal itself is decided by admit_stdio_request.
+src/gateway/server/stdio_refusal.rs	refuse_busy_batch	1	Queues the answer for a refused batch when one is owed (none for notifications alone): busy per request, Invalid Request for a malformed element; or logs that it was dropped. The refusal itself is decided by admit_stdio_request.
 src/gateway/server/stdio_writer.rs	write_response	1	Serialises one value and writes it with newline to the sink, reporting pipe loss; the withhold decision is made upstream by the judge and run_stdout_writer.
