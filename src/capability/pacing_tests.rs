@@ -1,8 +1,33 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Pacing row RL7: the host key pacing counts by.
+//! Pacing rows: the host key pacing counts by (RL7), and the exact wait.
 
-use super::pacing::{HostKey, host_key};
+use std::time::Duration;
+
+use governor::clock::FakeRelativeClock;
+
+use super::pacing::{HostKey, host_key, quota};
+use crate::failsafe::{Acquire, RateLimiter};
+
+/// Control, passes before and after the demo: the wait a refusal names is the
+/// wait that is left, and the next call is admitted when it is over, not a
+/// millisecond before.
+#[test]
+fn the_named_wait_is_exact() {
+    let clock = FakeRelativeClock::default();
+    let limiter = RateLimiter::always_on(quota(60_000), clock.clone());
+    let left = |ms: u64| match limiter.acquire() {
+        Acquire::Refused { wait, .. } => assert_eq!(wait, Duration::from_millis(ms)),
+        _ => panic!("admitted {ms} ms early"),
+    };
+    assert!(matches!(limiter.acquire(), Acquire::Admitted));
+    left(60_000);
+    clock.advance(Duration::from_millis(59_999));
+    left(1);
+    // limit-under-test (injected-clock): the row moves the clock itself, nothing waits
+    clock.advance(Duration::from_millis(1));
+    assert!(matches!(limiter.acquire(), Acquire::Admitted));
+}
 
 fn key(host: &str, port: u16) -> HostKey {
     HostKey {

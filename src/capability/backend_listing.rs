@@ -10,6 +10,7 @@ use std::time::Duration;
 use super::{CapabilityBackend, CapabilityDefinition, Tool};
 use crate::backend::BackendRegistry;
 use crate::capability::executor::SeenLogins;
+use crate::demo::check::{Stage, Subject};
 
 /// A stored token can change on disk without a notice: the watch looks again
 /// at least this often.
@@ -79,6 +80,17 @@ impl CapabilityBackend {
     /// Get a specific capability by name — O(1) via the name index.
     pub fn get(&self, name: &str) -> Option<CapabilityDefinition> {
         self.capabilities.read().get(name).cloned()
+    }
+
+    /// The demo's check on calling `name`, asked before anything stored can be
+    /// returned. Outside the demo, and for a name not served, it asks nothing.
+    pub(crate) fn demo_admits(&self, name: &str) -> crate::Result<()> {
+        let Some(demo) = &self.executor.demo else {
+            return Ok(());
+        };
+        self.get(name).map_or(Ok(()), |tool| {
+            demo.admits(Stage::BeforeCache, name, &Subject::Definition(&tool))
+        })
     }
 
     /// List the served capability names in insertion order.

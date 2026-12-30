@@ -61,6 +61,7 @@ use super::{
 };
 use crate::cache::ResponseCache;
 use crate::capability::execution_context::{RefusalTest, record_refusal};
+use crate::demo::check::{Demo, Stage, Subject};
 use crate::gateway::gateway_writes::WriteRecord;
 use crate::oauth::{TokenInfo, TokenStorage};
 use crate::secrets::SecretResolver;
@@ -122,6 +123,8 @@ pub struct CapabilityExecutor {
     pub(super) mcp_children: Arc<mcp::McpChildren>,
     /// Mirrors the capability backend's multi-user flag.
     pub(super) multi_user: std::sync::atomic::AtomicBool,
+    /// The demo's reviewed list; every call is held to it. `None` outside the demo.
+    pub(crate) demo: Option<Arc<Demo>>,
 }
 
 impl CapabilityExecutor {
@@ -568,7 +571,7 @@ impl CapabilityExecutor {
         // Per-host pacing: one lookup decides admission, the client (no
         // redirects, no protocol retries) and the attempts together, taken
         // immediately before the send: nothing between can fail or wait.
-        let paced = crate::capability::pacing::admit(&url)?;
+        let (paced, max_answer) = self.permit(capability, &request, &url, config)?;
         let client = if paced {
             &self.client.paced
         } else {
@@ -584,7 +587,7 @@ impl CapabilityExecutor {
             idempotent,
             &self.health,
             if paced { 1 } else { MAX_SEND_ATTEMPTS },
-            save_file::answer_limit(config.save_file.as_ref()),
+            max_answer,
         )
         .await?;
         // The paced client follows no redirect: its 3xx is the call's answer.
@@ -614,6 +617,36 @@ impl Default for CapabilityExecutor {
     }
 }
 
+impl CapabilityExecutor {
+    /// Whether a rate limit admitted `request`, which goes to `url`, and the
+    /// most its answer may weigh.
+    ///
+    /// A demo tool and its request are checked first, so a refused one spends
+    /// no permit, and the address checked is the one paced. Its host needs a
+    /// rate limit, because an unpaced call would leave on the client that
+    /// follows redirects.
+    fn permit(
+        &self,
+        capability: &CapabilityDefinition,
+        request: &reqwest::Request,
+        url: &str,
+        config: &RestConfig,
+    ) -> Result<(bool, usize)> {
+        let Some(demo) = &self.demo else {
+            let max_answer = save_file::answer_limit(config.save_file.as_ref());
+            return Ok((super::pacing::admit(url)?, max_answer));
+        };
+        let tool = &capability.name;
+        demo.admits(Stage::BeforeSend, tool, &Subject::Definition(capability))?;
+        demo.admits(Stage::BeforeSend, tool, &Subject::Request(request))?;
+        let paced = super::pacing::admit(request.url().as_str())?;
+        demo.admits(Stage::BeforeSend, tool, &Subject::Paced(paced))?;
+        #[cfg(test)]
+        demo.note_handed(request);
+        Ok((paced, crate::demo::check::MAX_ANSWER_BYTES))
+    }
+}
+
 /// A paced call's 3xx answer as an error naming the host it pointed to. Only
 /// the host: a Location can carry a signed token or a credential in its path
 /// or query.
@@ -636,6 +669,10 @@ fn paced_redirect_error(request_url: &str, response: &reqwest::Response) -> Erro
 #[cfg(tp4)]
 #[cfg(test)]
 mod answer_cap_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+mod demo_permit_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]
