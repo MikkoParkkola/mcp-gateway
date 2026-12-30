@@ -321,6 +321,10 @@ impl Gateway {
             );
         }
 
+        if let Some(demo) = &self.demo {
+            meta_mcp_builder.demo = Arc::clone(&demo.list).into();
+        }
+
         let mut meta_mcp = Arc::new(meta_mcp_builder);
         meta_mcp.set_context_integrity_kernel(
             crate::context_integrity::ContextIntegrityKernel::new(

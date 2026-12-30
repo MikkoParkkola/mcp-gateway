@@ -16,6 +16,11 @@ pub(crate) fn keep_state_in(dir: PathBuf) -> crate::Result<()> {
         .map_err(|_| crate::Error::Internal("the state folder was already chosen".to_owned()))
 }
 
+/// Whether this process is the demo, which opens nothing of the user's.
+pub(crate) fn keeps_demo_state() -> bool {
+    DEMO_STATE.get().is_some()
+}
+
 /// Gateway state directory, honoring the existing operator override.
 ///
 /// Always absolute when the working directory is readable: a relative override

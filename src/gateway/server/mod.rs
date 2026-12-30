@@ -36,6 +36,7 @@ mod cost_restore_attribution_tests;
 #[cfg(all(test, feature = "cost-governance"))]
 mod cost_save_stamp_tests;
 mod counter_wiring;
+mod demo_call;
 mod events_wiring;
 mod health_floor;
 mod health_wiring;
@@ -282,6 +283,8 @@ pub struct Gateway {
     serving_audit: serving_audit::ServingAudit,
     /// The demo's tools and reviewed list; `None` for every other gateway.
     demo: Option<crate::demo::run::Loaded>,
+    /// A stop signal caught before the stdio session, which takes it over.
+    caught_stop: parking_lot::Mutex<Option<futures::future::BoxFuture<'static, ()>>>,
     /// In-process test settings: data directory and bound-port channel.
     #[cfg(test)]
     test_seams: test_seams::TestSeams,

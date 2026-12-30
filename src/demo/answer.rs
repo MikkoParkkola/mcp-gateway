@@ -38,8 +38,15 @@ pub(crate) fn fit(message: Value, credits: &[&str], shorten: Shorten) -> Value {
         size.div_ceil(1024),
         MAX_MESSAGE_BYTES / 1024
     );
-    let refused = || answer(id, &format!("Answer refused: {sizes}"), true);
-    let text = whole_text(result);
+    let kept = protocol_fields(result);
+    let answer = |text: &str, failed: bool| {
+        let mut result = kept.clone();
+        result["content"] = json!([{ "type": "text", "text": text }]);
+        result["isError"] = json!(failed);
+        json!({ "jsonrpc": "2.0", "id": id, "result": result })
+    };
+    let refused = || answer(&format!("Answer refused: {sizes}"), true);
+    let text = service_text(whole_text(result));
     if shorten == Shorten::Forbidden || text.is_empty() {
         return refused();
     }
@@ -49,7 +56,7 @@ pub(crate) fn fit(message: Value, credits: &[&str], shorten: Shorten) -> Value {
             credits.join("\n"),
             &text[..end]
         );
-        answer(id, &notice, result["isError"] == true)
+        answer(&notice, result["isError"] == true)
     };
     // The longest first part that fits, by halves: more text never weighs
     // less. One longer than the limit cannot fit, so it is not tried.
@@ -76,10 +83,39 @@ fn whole_text(result: &Value) -> String {
     texts.join("\n")
 }
 
-fn answer(id: &Value, text: &str, failed: bool) -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": { "content": [{ "type": "text", "text": text }], "isError": failed },
-    })
+/// The fields of `result` that say how to read it, such as `resultType`: all
+/// but the answer itself. Dropped when they alone would take up the room.
+fn protocol_fields(result: &Value) -> Value {
+    let mut kept = result.as_object().cloned().unwrap_or_default();
+    kept.retain(|name, _| !matches!(name.as_str(), "content" | "structuredContent" | "isError"));
+    let kept = Value::Object(kept);
+    if weight(&kept) > MAX_MESSAGE_BYTES / 4 {
+        return json!({});
+    }
+    kept
+}
+
+/// What the services said in `text`. The gateway puts a tool's whole result,
+/// or a chain's, into its own text as JSON; the texts inside are the data.
+fn service_text(text: String) -> String {
+    fn collect(value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::Object(object) if object.get("content").is_some_and(Value::is_array) => {
+                found.push(whole_text(value));
+            }
+            Value::Object(object) => object.values().for_each(|inner| collect(inner, found)),
+            Value::Array(items) => items.iter().for_each(|inner| collect(inner, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    if let Ok(whole) = serde_json::from_str::<Value>(&text) {
+        collect(&whole, &mut found);
+    }
+    found.retain(|part| !part.is_empty());
+    if found.is_empty() {
+        text
+    } else {
+        found.join("\n")
+    }
 }

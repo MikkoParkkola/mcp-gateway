@@ -1,1 +1,5 @@
+src/gateway/server/construct.rs	stop_signal	1	Waits for the shared shutdown signal before a stdio session exists; decides no access.
+src/gateway/server/construct.rs	stopped_by	1	Stores a caught stop signal on the gateway for its stdio session; decides nothing.
 src/gateway/server/construct.rs	with_demo	1	Stores the demo's tools and reviewed list on the gateway at startup; decides nothing. The list is enforced by the capability executor.
+src/gateway/server/demo_call.rs	limited	1	Shortens the demo's answer to its size limit with the credits it owes; admits nothing.
+src/gateway/server/stdio_delivery.rs	changed	1	Puts a stdio answer's message through a given function before it is judged; decides nothing itself.
