@@ -19,7 +19,11 @@ use crate::protocol::{JsonRpcResponse, RequestId};
 use crate::transport::Transport;
 
 /// Lists three tools and counts the calls that reach it.
-struct Server(Arc<AtomicUsize>);
+struct Server {
+    calls: Arc<AtomicUsize>,
+    /// What it says about the tool `read`.
+    read_only: bool,
+}
 
 #[async_trait::async_trait]
 impl Transport for Server {
@@ -32,11 +36,11 @@ impl Transport for Server {
                 { "name": "send", "inputSchema": schema,
                   "annotations": { "readOnlyHint": false } },
                 { "name": "read", "inputSchema": schema,
-                  "annotations": { "readOnlyHint": true } },
+                  "annotations": { "readOnlyHint": self.read_only } },
             ] })
         } else {
             assert_eq!(method, "tools/call");
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.calls.fetch_add(1, Ordering::SeqCst);
             json!({ "content": [{ "type": "text", "text": "ok" }], "isError": false })
         };
         let id = RequestId::Number(1);
@@ -60,9 +64,14 @@ fn gateway() -> (MetaMcp, Arc<Backend>, Arc<AtomicUsize>) {
         "alpha",
         BackendConfig::default(),
         &FailsafeConfig::default(),
-        Duration::from_secs(300),
+        // The tool list is never kept, so a test can have it read again.
+        Duration::ZERO,
     ));
-    backend.set_transport_for_test(Arc::new(Server(Arc::clone(&calls))));
+    let server = Server {
+        calls: Arc::clone(&calls),
+        read_only: true,
+    };
+    backend.set_transport_for_test(Arc::new(server));
     let registry = Arc::new(BackendRegistry::new());
     let _ = registry.register(Arc::clone(&backend));
     let cache = Some(Arc::new(ResponseCache::new()));
@@ -127,6 +136,25 @@ async fn a_chain_runs_each_of_two_identical_writes() {
     let answer = meta.code_mode_execute(&chain, None, &caller()).await;
     assert!(answer.is_ok(), "{answer:?}");
     assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+/// The answer is stored while the tool is a read, so only the check before
+/// serving can stop it once the server lists the tool as a write.
+#[tokio::test]
+async fn a_stored_answer_is_not_served_once_the_tool_may_write() {
+    let (meta, backend, calls) = gateway();
+    let args = json!({ "server": "alpha", "tool": "read", "arguments": { "to": "a" } });
+    for (read_only, reached) in [(true, 1), (true, 1), (false, 2)] {
+        let server = Server {
+            calls: Arc::clone(&calls),
+            read_only,
+        };
+        backend.set_transport_for_test(Arc::new(server));
+        backend.get_tools_shared().await.expect("the list");
+        let answer = meta.invoke_tool(&args, None, &caller()).await;
+        assert!(answer.is_ok(), "{answer:?}");
+        assert_eq!(calls.load(Ordering::SeqCst), reached, "{read_only}");
+    }
 }
 
 /// How many of two identical calls of a read-only capability with this `cache`
