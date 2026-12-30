@@ -141,7 +141,7 @@ def build(files, operations, services, old):
         idle[service] = idle.get(service, named) - dropped
         left_out.update(f"input for the header {header}" for header in dropped)
         text, entry = finished(found[0], inputs, name, address[1], row)
-        if old and old["files"].get(name) == text:
+        if old and name in old["files"] and content(old["files"][name]) == content(text):
             entry["definition"] = old["entries"][name]["definition"]
         pack["entries"][name], pack["files"][name] = entry, text
     for service, headers in idle.items():
@@ -152,6 +152,11 @@ def build(files, operations, services, old):
     if tools:
         left_out["files not on the list"] = sum(map(len, tools.values()))
     return pack, left_out
+
+
+def content(text):
+    """What a tool file says, whatever its layout: the program hashes this, not the text."""
+    return json.dumps(yaml.safe_load(text), sort_keys=True)
 
 
 def written(pack):
