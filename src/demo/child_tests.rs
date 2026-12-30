@@ -506,6 +506,12 @@ fn a_thousand_tools_are_served_and_found() {
         let searched = begun.elapsed();
         let last = format!("{TOOL}_{:04}", count - 1);
         assert!(found.contains(&last), "{count} tools: {found}");
+        // A word every tool has: the answer lists a few and counts them all.
+        let search = json!({ "name": "gateway_search", "arguments": { "query": "catalogue" } });
+        let all = running.ask("tools/call", &search);
+        let text = all["result"]["content"][0]["text"].as_str().expect("text");
+        let all: Value = serde_json::from_str(text).expect("the text is JSON");
+        assert_eq!(all["total_available"], count, "not all are served");
         let peak = running.peak_memory();
         println!("{count} tools: search in {searched:?}, {peak}");
         let (well, _, errors) = running.end();
