@@ -18,8 +18,8 @@ HOST = "https://api.example.test"
 OPERATIONS = [("birds", "GET", "/v1/birds", "birds_list"), ("birds", "GET", "/v1/birds/{id}", "birds_by_id")]
 SERVICE = {
     "service": "birds", "base": f"{HOST}/v1", "interval_ms": "2000", "limit_group": "birds", "limit_per_hour": "1800",
-    "headers": "accept=application/json", "credit": "Source: Birds", "shorten": "Allowed", "licence": "CC0 1.0",
-    "source": "https://example.test/terms",
+    "headers": "accept=application/json", "credit": "Source: Birds", "shorten": "allowed", "licence": "CC0 1.0",
+    "headers_left_out": "", "source": "https://example.test/terms",
 }
 
 
@@ -68,10 +68,10 @@ class Script(unittest.TestCase):
 
     def test_p1_good_files_give_the_same_pack_each_time(self):
         pack, left_out = make()
-        self.assertEqual((list(pack["entries"]), left_out), (["birds_by_id", "birds_list"], 0))
+        self.assertEqual((list(pack["entries"]), left_out), (["birds_by_id", "birds_list"], {}))
         self.assertEqual(build.written(pack), build.written(make()[0]))
         more = make({**GOOD, "c.yaml": tool("/nests")})
-        self.assertEqual(more, (pack, 1), "a file that is not on the list is left out and counted")
+        self.assertEqual(more, (pack, {"files not on the list": 1}), "a file that is not on the list is left out and counted")
 
     def test_p2_each_operation_has_one_file(self):
         self.refused(["birds_by_id"], files={"a.yaml": GOOD["a.yaml"]})
@@ -99,7 +99,7 @@ class Script(unittest.TestCase):
         self.assertEqual((primary["config"]["base_url"], primary["config"]["path"]), (HOST, "/v1/birds"))
         self.assertEqual((entry["origin"], entry["path"]), (HOST, "/v1/birds"))
         self.assertEqual((entry["query"], entry["fixed_query"]), (["q"], [["size", "10"]]))
-        self.assertEqual((entry["headers"], entry["shorten"]), ([["accept", "application/json"]], "Allowed"))
+        self.assertEqual((entry["headers"], entry["shorten"]), ([["accept", "application/json"]], "allowed"))
 
     def test_p8_what_is_not_known_stops_the_build(self):
         primary = "providers/primary"
@@ -115,6 +115,21 @@ class Script(unittest.TestCase):
         files = changed("providers/primary/config/headers", {"x-lang": "{lang}"})
         files["a.yaml"]["schema"]["input"]["properties"]["lang"] = {"type": "string"}
         self.refused(["birds_list", "lang"], files=files)
+
+    def test_p8d_a_part_of_the_path_without_an_input_stops_the_build(self):
+        files = copy.deepcopy(GOOD)
+        files["b.yaml"]["schema"]["input"]["properties"] = {}
+        self.refused(["birds_by_id", "id"], files=files)
+
+    def test_p8c_only_a_named_optional_header_input_is_left_out(self):
+        files = changed("providers/primary/config/headers", {"X-Lang": "{lang}"})
+        inputs = files["a.yaml"]["schema"]["input"]
+        inputs["properties"]["lang"] = {"type": "string"}
+        named = {"birds": {**SERVICE, "headers_left_out": "x-lang"}}
+        self.assertEqual(make(files, services=named), (make()[0], {"input for the header x-lang": 1}))
+        self.refused(["birds", "x-lang"], services=named)
+        inputs["required"] = ["lang"]
+        self.refused(["birds_list", "lang"], files=files, services=named)
 
     def test_p9_a_credited_tool_says_where_its_credit_goes(self):
         output = yaml.safe_load(make()[0]["files"]["birds_list"])["schema"]["output"]
@@ -168,7 +183,7 @@ class Lists(unittest.TestCase):
         shipped = json.loads(build.PACK.read_text())
         operations = [row for row in build.operations() if row[3] in shipped["entries"]]
         made, left_out = build.build(build.LISTS / "tools", operations, build.services(), shipped)
-        self.assertEqual((build.written(made), left_out), (build.PACK.read_text(), 0))
+        self.assertEqual((build.written(made), left_out), (build.PACK.read_text(), {}))
 
 
 if __name__ == "__main__":
