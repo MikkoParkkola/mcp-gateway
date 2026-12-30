@@ -12,6 +12,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A yes to the question before `gateway_kill_server` now runs it.** The
   gateway read a client's yes as a no, so the server stayed in use. A
   decline, a cancel, an error or an unclear answer still leaves it in use.
+- **A repeated tool call now runs again unless the tool only reads.** With the
+  response cache on, which is the default, the gateway answered an identical
+  call within 60 seconds from its cache for any tool. A second write reported
+  success and never ran. A capability with its own `cache:` block did the same
+  for as long as that block's `ttl`. Only a tool whose server marks it
+  `readOnlyHint: true`, or a capability marked `read_only: true`, is answered
+  from a cache now. Other calls run each time, also when they only read. If a
+  capability of your own has a `cache:` block and only reads, add
+  `read_only: true` under `metadata` to keep its cache.
+  A capability that switches its cache off with `strategy: none` is now asked
+  afresh on every call; before, an answer such as a video's status could be up
+  to 60 seconds old.
+  Reported with a fix by @terafin in
+  [#3773](https://github.com/MikkoParkkola/mcp-gateway/pull/3773).
 
 ## [3.5.7] - 2026-12-25
 

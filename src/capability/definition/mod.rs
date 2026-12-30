@@ -1047,10 +1047,16 @@ impl CapabilityDefinition {
         &self.providers.fallback
     }
 
-    /// Check if caching is enabled
+    /// Whether the executor may store and serve this capability's results.
+    ///
+    /// Only for a capability declared `read_only: true`: a cache hit runs
+    /// nothing, so on a write it reports an effect that never happened.
     #[must_use]
     pub fn is_cacheable(&self) -> bool {
-        self.cache.ttl > 0 && !self.cache.strategy.is_empty() && self.cache.strategy != "none"
+        self.metadata.read_only
+            && self.cache.ttl > 0
+            && !self.cache.strategy.is_empty()
+            && self.cache.strategy != "none"
     }
 }
 

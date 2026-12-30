@@ -955,3 +955,63 @@ async fn send_with_retry_does_not_retry_timeouts_when_not_idempotent() {
         "a non-idempotent timeout must NOT be retried (single attempt)"
     );
 }
+
+/// How many requests two identical calls send, for a capability with an active
+/// `cache:` block and the given `metadata` lines.
+async fn requests_for_two_calls(metadata: &str) -> usize {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let sent = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&sent);
+    let app = Router::new().fallback(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        async { Json(serde_json::json!({ "ok": true })) }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let capability = crate::capability::parse_capability(&format!(
+        r"
+name: cache_probe
+description: Counts its requests
+cache:
+  strategy: exact
+  ttl: 60
+providers:
+  primary:
+    service: rest
+    config:
+      base_url: http://{addr}
+      path: /items
+      method: POST
+metadata:
+  category: test
+{metadata}"
+    ))
+    .unwrap();
+    let executor = CapabilityExecutor::new();
+    for _ in 0..2 {
+        let context = CapabilityExecutionContext::default().with_isolated_loopback_egress();
+        executor
+            .execute_with_context(&capability, serde_json::json!({ "to": "a" }), context)
+            .await
+            .unwrap();
+    }
+    sent.load(Ordering::SeqCst)
+}
+
+/// A cached answer runs nothing, so on a write it reports a success that never
+/// happened (#3773).
+#[tokio::test]
+async fn a_cache_block_without_read_only_never_answers_a_repeated_call() {
+    assert_eq!(requests_for_two_calls("").await, 2, "no mark");
+    assert_eq!(requests_for_two_calls("  read_only: false\n").await, 2);
+}
+
+/// Guard, green before the fix too.
+#[tokio::test]
+async fn a_cache_block_with_read_only_answers_a_repeated_call() {
+    assert_eq!(requests_for_two_calls("  read_only: true\n").await, 1);
+}

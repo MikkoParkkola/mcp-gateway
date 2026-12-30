@@ -644,6 +644,8 @@ steps:
 #[tokio::test]
 async fn authz_12_refused_caller_is_not_served_a_cached_result() {
     let (registry, calls) = counted_backend("alpha");
+    let backend = registry.get("alpha").expect("registered");
+    backend.declare_read_only_for_test("read");
     let meta = MetaMcp::with_features(
         registry,
         Some(Arc::new(crate::cache::ResponseCache::new())),

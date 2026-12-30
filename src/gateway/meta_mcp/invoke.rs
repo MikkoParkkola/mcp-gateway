@@ -831,7 +831,10 @@ impl MetaMcp {
             }
         }
 
-        if !want_full && let Some(ref cache) = self.cache {
+        if !want_full
+            && self.cache_admits(server, tool)
+            && let Some(ref cache) = self.cache
+        {
             let cache_key = {
                 let base = ResponseCache::build_key(server, tool, &arguments);
                 format!("{base}{projection_key_suffix}{identity_suffix}")
@@ -1263,7 +1266,10 @@ impl MetaMcp {
             }
         }
 
-        if !want_full && let Some(ref cache) = self.cache {
+        if !want_full
+            && self.cache_admits(server, tool)
+            && let Some(ref cache) = self.cache
+        {
             let cache_key = {
                 let base = ResponseCache::build_key(server, tool, &arguments);
                 format!("{base}{projection_key_suffix}{identity_suffix}")
@@ -1500,6 +1506,23 @@ impl MetaMcp {
             result
         };
         Self::attach_context_integrity_metadata(delivered, &evaluation)
+    }
+
+    /// Whether the response cache may store or serve this call: only for a
+    /// tool that declares it reads. A capability answers for itself, otherwise
+    /// the server's own list does. Unknown means no, so the call runs.
+    /// A capability whose `cache:` block switches caching off is not cached
+    /// here either; without a block it is.
+    fn cache_admits(&self, server: &str, tool: &str) -> bool {
+        if let Some(capabilities) = self.get_capabilities()
+            && server == capabilities.name
+            && let Some(capability) = capabilities.get(tool)
+        {
+            return capability.metadata.read_only
+                && (capability.cache.strategy.is_empty() || capability.is_cacheable());
+        }
+        let backend = self.backends.get(server);
+        backend.is_some_and(|backend| backend.declares_read_only(tool))
     }
 
     fn capability_context_flags(&self, server: &str, tool: &str) -> (bool, bool) {
