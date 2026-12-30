@@ -81,6 +81,8 @@ async fn only_two_tools_can_be_called() {
     let mut let_through = Vec::new();
     for name in BUILT_IN.iter().filter(|name| !OPEN.contains(name)) {
         let nested = json!({ "tool": name, "arguments": given });
+        let mut mixed = step(TOOL, "a");
+        mixed["chain"] = json!([nested]);
         for (way, call, arguments) in [
             ("directly", *name, given.clone()),
             ("inside execute", "gateway_execute", nested.clone()),
@@ -89,6 +91,7 @@ async fn only_two_tools_can_be_called() {
                 "gateway_execute",
                 json!({ "chain": [nested] }),
             ),
+            ("in a chain beside a listed tool", "gateway_execute", mixed),
         ] {
             if !is_refused(&session.call(call, arguments).await) {
                 let_through.push(format!("{name} {way}"));
