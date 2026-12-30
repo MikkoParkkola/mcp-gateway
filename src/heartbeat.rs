@@ -641,6 +641,8 @@ pub(crate) fn start(
     data_dir: PathBuf,
     mut shutdown: tokio::sync::broadcast::Receiver<()>,
 ) -> tokio::task::JoinHandle<()> {
+    #[cfg(test)]
+    seam::STARTED.with(|started| started.set(started.get() + 1));
     tokio::spawn(async move {
         // No release client (no TLS backend): the task ends and sends nothing.
         let Some(target) = resolve(&data_dir) else {

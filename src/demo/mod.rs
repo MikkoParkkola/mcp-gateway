@@ -7,6 +7,7 @@ pub(crate) mod answer;
 pub(crate) mod check;
 pub(crate) mod manifest;
 mod request;
+pub(crate) mod run;
 
 #[cfg(tp3)]
 #[cfg(test)]
@@ -14,6 +15,9 @@ mod answer_tests;
 #[cfg(tp3)]
 #[cfg(test)]
 mod check_tests;
+#[cfg(tp3)]
+#[cfg(test)]
+mod child_tests;
 #[cfg(tp3)]
 #[cfg(test)]
 mod limits_tests;

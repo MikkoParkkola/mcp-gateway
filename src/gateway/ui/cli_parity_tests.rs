@@ -270,6 +270,7 @@ const CLI_COMMANDS: &[CliCommand] = &[
             note: "already remote",
         },
     ),
+    cmd("demo", LocalOnly("runs its own gateway on this host")),
     cmd("discovery adopt", gw("POST", routes::UI_DISCOVERY_ADOPT)),
     cmd("discovery list", NoLocalWrite(GATEWAY_READ)),
     cmd("doctor", NoLocalWrite("checks; its --fix writes nothing")),

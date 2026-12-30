@@ -82,6 +82,17 @@ fn a_long_answer_is_cut_and_keeps_its_credit() {
     assert_eq!(wrong, Vec::<&str>::new());
 }
 
+/// Only the fields beside the text made it too long: no text is lost.
+#[test]
+fn a_short_text_is_kept_whole() {
+    let mut long = message("storm warning");
+    long["result"]["structuredContent"] = json!({ "rows": "a".repeat(MAX_MESSAGE_BYTES) });
+    let cut = fit(long, CREDITS, Shorten::Allowed);
+    assert!(weight(&cut) <= MAX_MESSAGE_BYTES);
+    let text = text_of(&cut);
+    assert!(text.ends_with("First part:\nstorm warning"), "{text}");
+}
+
 /// A credit is never shortened, so credits over the limit refuse the answer.
 #[test]
 fn credits_that_do_not_fit_refuse_the_answer() {
@@ -92,6 +103,36 @@ fn credits_that_do_not_fit_refuse_the_answer() {
     assert_eq!(refused["result"]["isError"], true);
     let text = refused.to_string();
     assert!(!text.contains("storm") && !text.contains("ccc"), "{text}");
+}
+
+/// Row 32, an error: the gateway repeats a protocol version it does not know in
+/// full, for every method. The client still gets an error with its code.
+#[test]
+fn a_long_error_stays_one_failed_answer() {
+    let id = crate::protocol::RequestId::Number(7);
+    let version = "m".repeat(100 * 1024);
+    let repeated =
+        crate::protocol::modern_refusal::unsupported_version_error(Some(id), &version, true)
+            .to_value_lossy();
+    let wide = "\u{1F600}".repeat(50_000);
+    let error = json!({ "code": -32602, "message": wide, "data": { "copy": wide } });
+    let wide = json!({ "jsonrpc": "2.0", "id": 7, "error": error });
+    for long in [repeated, wide] {
+        assert!(weight(&long) > MAX_MESSAGE_BYTES, "premise: it is long");
+        for shorten in [Shorten::Allowed, Shorten::Forbidden] {
+            let short = fit(long.clone(), CREDITS, shorten);
+            assert!(weight(&short) <= MAX_MESSAGE_BYTES, "{}", weight(&short));
+            assert_eq!(short["id"], 7);
+            assert_eq!(short["error"]["code"], long["error"]["code"]);
+            assert!(short["error"]["message"].is_string());
+            assert!(short.get("result").is_none() && short["error"].get("data").is_none());
+        }
+        let start: String = (long["error"]["message"].as_str().expect("a text").chars())
+            .take(10)
+            .collect();
+        let cut = fit(long, CREDITS, Shorten::Allowed)["error"]["message"].to_string();
+        assert!(cut.contains(&start), "the text's start is kept");
+    }
 }
 
 #[test]

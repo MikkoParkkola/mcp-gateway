@@ -137,7 +137,12 @@ impl Gateway {
         );
         meta_mcp.set_live_config(Arc::clone(&live_config));
         // MIK-7272.OWNER.2: `<tasks.store_dir>/stdio`, or `None` to serve as before.
-        let task_store = stdio_tasks::open(&self.config, &meta_mcp, &live_config).await;
+        // The demo answers no `tasks/*`, so it opens no store and offers no tasks.
+        let task_store = if self.demo.is_some() {
+            None
+        } else {
+            stdio_tasks::open(&self.config, &meta_mcp, &live_config).await
+        };
         // MIK-7839.CANCEL.3: a session future dropped before EOF never reaches
         // the async teardown; this guard still stops its task workers.
         let _stop_tasks = task_store.as_ref().map(|(tasks, _)| tasks.stop_on_drop());
@@ -153,14 +158,18 @@ impl Gateway {
         // The heartbeat ends on the signal, or when the sender drops with
         // this function (end of input).
         let heartbeat_stop = signal_tx.subscribe();
-        #[cfg(test)]
-        let stop_signal = super::test_seams::shutdown_signal_or_trigger(
-            signal_tx,
-            self.test_seams.take_shutdown_trigger(),
-        );
-        #[cfg(not(test))]
-        let stop_signal = super::support::shutdown_signal(signal_tx);
-        tokio::pin!(stop_signal);
+        // One caught before the session may have fired already, so it is used.
+        let caught = self.caught_stop.lock().take();
+        let mut stop_signal = caught.unwrap_or_else(|| {
+            #[cfg(test)]
+            let own = super::test_seams::shutdown_signal_or_trigger(
+                signal_tx,
+                self.test_seams.take_shutdown_trigger(),
+            );
+            #[cfg(not(test))]
+            let own = super::support::shutdown_signal(signal_tx);
+            Box::pin(own)
+        });
         // Polled once here, before the catalogue install and warm start can
         // spawn a backend, so the OS handlers are registered from now on
         // rather than from the read loop's first poll: a signal in between
@@ -199,11 +208,14 @@ impl Gateway {
 
         // The daily heartbeat (docs/PRIVACY.md, "Daily heartbeat"): never
         // awaited; stdout stays the protocol's alone (it logs at debug only).
-        let _heartbeat = crate::heartbeat::start(
-            self.config.security.posture,
-            data_dir.clone(),
-            heartbeat_stop,
-        );
+        // The demo sends nothing but its calls.
+        let _heartbeat = self.demo.is_none().then(|| {
+            crate::heartbeat::start(
+                self.config.security.posture,
+                data_dir.clone(),
+                heartbeat_stop,
+            )
+        });
 
         // Reap what warm-start and lazy starts spawn, and probe backends so a
         // dead one recovers. Both were HTTP-only or EOF-only before: stdio has
@@ -252,7 +264,9 @@ impl Gateway {
             nudge_rx,
             writer.clone(),
         );
-        let _capability_watcher = meta_mcp.get_capabilities().and_then(|cap_backend| {
+        // The demo's tools are part of the program: there is nothing to watch.
+        let watched = (meta_mcp.get_capabilities()).filter(|_| self.demo.is_none());
+        let _capability_watcher = watched.and_then(|cap_backend| {
             cap_backend.spawn_listing_watch(Arc::clone(&self.backends), announcer.shutdown());
             #[allow(
                 clippy::disallowed_methods,

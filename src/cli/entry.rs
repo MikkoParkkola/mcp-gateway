@@ -39,7 +39,7 @@ pub fn run(args: Cli) -> ExitCode {
     );
     // Bound outside the runtime, so the log flush runs after the runtime's
     // own shutdown and keeps what that shutdown logs.
-    let flush_logs = match setup_tracing_flush(&args.log_level, args.log_format.as_deref()) {
+    let flush_logs = match setup_tracing_flush(args.log_filter(), args.log_format.as_deref()) {
         Ok(flush) => flush,
         Err(e) => {
             return fail(
@@ -469,6 +469,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
         }
         #[cfg(feature = "runtime-substrate")]
         Some(Command::Runtime(rt_cmd)) => run_runtime_command(rt_cmd),
+        Some(Command::Demo) => Box::pin(run_demo()).await,
         Some(Command::Serve { stdio: true }) => Box::pin(run_stdio_server(cli)).await,
         Some(Command::Serve { stdio: false }) | None => Box::pin(run_server(cli, plan)).await,
     }
@@ -645,6 +646,21 @@ fn fatal(message: &str) {
     error!(target: "mcp_gateway", "{message}");
     if !tracing::event_enabled!(target: "mcp_gateway", tracing::Level::ERROR, message) {
         eprintln!("{}", crate::log_escape::escaped(message));
+    }
+}
+
+async fn run_demo() -> ExitCode {
+    // An option shared by all commands parses here too, and would be ignored.
+    if std::env::args_os().len() != 2 {
+        return commands::usage("demo", "the demo takes no options");
+    }
+    match crate::demo::run::command().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => commands::fail(
+            CliExit::LocalFailure,
+            &format!("The demo stopped: {e}"),
+            "Check that the temporary folder can be written, then start the demo again.",
+        ),
     }
 }
 

@@ -15,6 +15,7 @@ mod plan;
 pub use data_dir::gateway_data_dir;
 #[cfg(feature = "cost-governance")]
 pub(crate) use data_dir::legacy_data_dir;
+pub(crate) use data_dir::{keep_state_in, keeps_demo_state};
 #[cfg(test)]
 pub(crate) use plan::plan_skipping_substitution;
 pub use plan::{Applied, ConfigPlan, PlanView, plan_config};

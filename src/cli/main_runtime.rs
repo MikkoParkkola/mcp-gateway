@@ -40,7 +40,9 @@ impl RuntimeShutdown {
     pub(crate) fn of(command: Option<&Command>) -> Self {
         match command {
             // No subcommand serves HTTP.
-            Some(Command::Serve { .. }) | None => Self::Bounded(SERVE_RUNTIME_SHUTDOWN_TIMEOUT),
+            Some(Command::Serve { .. } | Command::Demo) | None => {
+                Self::Bounded(SERVE_RUNTIME_SHUTDOWN_TIMEOUT)
+            }
             Some(Command::Doctor { .. }) => Self::Bounded(DOCTOR_RUNTIME_SHUTDOWN_TIMEOUT),
             Some(_) => Self::WaitForBlockingWork,
         }

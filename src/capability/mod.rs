@@ -51,7 +51,7 @@ pub(crate) mod op_gate;
 #[cfg(all(test, feature = "webui"))]
 pub(crate) use backend::catalogue_copies;
 #[cfg(test)]
-pub(crate) use backend::listing_watches_started;
+pub(crate) use backend::{FILE_WATCHERS, listing_watches_started};
 #[cfg(tp1)]
 #[cfg(test)]
 mod cache_bound_tests;

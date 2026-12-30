@@ -30,6 +30,7 @@ impl MetaMcp {
         Self {
             backends: super::scoped_backends::Registry::new(backends),
             change_feed: std::sync::OnceLock::new(),
+            demo: std::sync::OnceLock::new(),
             events: std::sync::OnceLock::new(),
             counters: std::sync::OnceLock::new(),
             #[cfg(feature = "webui")]

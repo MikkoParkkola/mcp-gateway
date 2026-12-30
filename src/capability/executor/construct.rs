@@ -21,7 +21,10 @@ impl CapabilityExecutor {
     ///
     /// Panics if the HTTP client cannot be created.
     pub fn new() -> Self {
-        let token_storage = TokenStorage::default_location().ok().map(Arc::new);
+        // No tool of the demo signs in, so it opens no store of saved sign-ins.
+        let token_storage = (!crate::config_persistence::keeps_demo_state())
+            .then(|| TokenStorage::default_location().ok().map(Arc::new))
+            .flatten();
 
         Self {
             client: client::build(None),

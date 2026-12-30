@@ -299,3 +299,14 @@ pub enum RuntimeCommand {
 // inventory's line citations above stay put.
 pub(crate) mod auth;
 pub(crate) mod login;
+
+impl Cli {
+    /// What the log shows. The demo's is fixed and reads no variable.
+    fn log_filter(&self) -> tracing_subscriber::EnvFilter {
+        if matches!(self.command, Some(Command::Demo)) {
+            tracing_subscriber::EnvFilter::new("warn")
+        } else {
+            crate::log_filter(&self.log_level)
+        }
+    }
+}
