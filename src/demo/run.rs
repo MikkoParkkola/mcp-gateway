@@ -185,23 +185,69 @@ pub(crate) async fn command() -> ExitCode {
     ended(serve(PACK).await)
 }
 
+/// What stopped the demo, by where it came from: that decides the advice.
+#[derive(Debug)]
+pub(crate) enum Stopped {
+    /// The tools this program carries were refused.
+    Pack(Error),
+    /// The state folder could not be made.
+    Folder(Error),
+    Other(Error),
+}
+
+impl From<Error> for Stopped {
+    fn from(error: Error) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl Stopped {
+    /// The error, and what its reader can do about it.
+    pub(super) fn told(&self) -> (&Error, &'static str) {
+        match self {
+            Self::Pack(error) => (
+                error,
+                concat!(
+                    "The fault is in this version of mcp-gateway, not on your computer. ",
+                    "Update mcp-gateway; if it stays, report it at ",
+                    env!("CARGO_PKG_REPOSITORY"),
+                    "/issues."
+                ),
+            ),
+            Self::Folder(error) => (
+                error,
+                "Check that the temporary folder can be written, then start the demo again.",
+            ),
+            Self::Other(error) => (
+                error,
+                concat!(
+                    "Start the demo again; if it stays, report it at ",
+                    env!("CARGO_PKG_REPOSITORY"),
+                    "/issues."
+                ),
+            ),
+        }
+    }
+}
+
 /// Say how the session ended.
-pub(crate) fn ended(session: Result<()>) -> ExitCode {
-    let Err(error) = session else {
+pub(crate) fn ended(session: std::result::Result<(), Stopped>) -> ExitCode {
+    let Err(stopped) = session else {
         return ExitCode::SUCCESS;
     };
+    let (error, advice) = stopped.told();
     fail(
         CliExit::LocalFailure,
         &format!("The demo stopped: {error}"),
-        "Check that the temporary folder can be written, then start the demo again.",
+        advice,
     )
 }
 
 /// Serve `pack` on stdin and stdout.
-pub(crate) async fn serve(pack: &str) -> Result<()> {
+pub(crate) async fn serve(pack: &str) -> std::result::Result<(), Stopped> {
     // Caught before there is a folder to leave behind, and kept for the session.
     let mut stop = Gateway::stop_signal();
-    let state = StateFolder::create()?;
+    let state = StateFolder::create().map_err(Stopped::Folder)?;
     crate::config_persistence::keep_state_in(state.0.clone())?;
     let gateway = tokio::select! {
         biased;
@@ -209,14 +255,16 @@ pub(crate) async fn serve(pack: &str) -> Result<()> {
         // Boxed: with the start inside, this future would be over 16 KB.
         ready = Box::pin(prepared(pack, &state.0)) => ready?,
     };
-    Box::pin(gateway.stopped_by(stop).run_stdio()).await
+    Ok(Box::pin(gateway.stopped_by(stop).run_stdio()).await?)
 }
 
 /// The gateway for `pack`, ready to run.
-async fn prepared(pack: &str, state: &Path) -> Result<Gateway> {
+async fn prepared(pack: &str, state: &Path) -> std::result::Result<Gateway, Stopped> {
     #[cfg(test)]
     seams::before_the_pack().await;
-    let loaded = Loaded::open(Pack::read(pack)?)?;
+    let loaded = Pack::read(pack)
+        .and_then(Loaded::open)
+        .map_err(Stopped::Pack)?;
     let env = Arc::new(LiveEnv::default());
     let gateway = Gateway::new_evaluated(preset(state), env, None).await?;
     Ok(gateway.with_demo(loaded))

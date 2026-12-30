@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use super::run::{ended, seams, serve};
+use super::run::{Stopped, ended, seams, serve};
 use super::small_pack::{TOOL, changed, executor, manifest_of, tool};
 use crate::capability::maps_harness::{Reply, Stub};
 use crate::test_wait::HANG_BOUND;
@@ -537,6 +537,15 @@ fn one_bad_tool_among_a_thousand_is_named() {
         "error: The demo stopped: Configuration error: {bad}: it has no rate limit\n{NOT_YOURS}\n"
     );
     assert!(errors.contains(&told), "{errors}");
+}
+
+/// Neither the pack nor the folder: no blame, and somewhere to turn.
+#[test]
+fn any_other_fault_has_its_own_advice() {
+    let stopped = Stopped::from(crate::Error::Internal("x".to_owned()));
+    let advice = "Start the demo again; if it stays, report it at \
+        https://github.com/MikkoParkkola/mcp-gateway/issues.";
+    assert_eq!(stopped.told().1, advice);
 }
 
 /// Row 22.
