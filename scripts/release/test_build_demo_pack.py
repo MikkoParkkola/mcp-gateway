@@ -25,7 +25,7 @@ SERVICE = {
 
 def tool(path, params=None):
     """A tool file as a converter may write it, with a pace, a credit and a mark of its own."""
-    inputs = {name: {"type": "string"} for name in ("id", "q")}
+    inputs = {name: {"type": "string"} for name in ("id", "q") if f"{{{name}}}" in f"{path} {params}"}
     return {
         "fulcrum": "1.0", "name": "any_name", "description": f"Reads {path}.", "attribution": "Someone else",
         "schema": {"input": {"type": "object", "properties": inputs}, "output": {"type": "object"}},
@@ -110,6 +110,11 @@ class Script(unittest.TestCase):
         ]:
             with self.subTest(place, value=value):
                 self.refused(["a.yaml"], files=changed(place, value))
+
+    def test_p8b_an_input_that_is_never_sent_stops_the_build(self):
+        files = changed("providers/primary/config/headers", {"x-lang": "{lang}"})
+        files["a.yaml"]["schema"]["input"]["properties"]["lang"] = {"type": "string"}
+        self.refused(["birds_list", "lang"], files=files)
 
     def test_p9_a_credited_tool_says_where_its_credit_goes(self):
         output = yaml.safe_load(make()[0]["files"]["birds_list"])["schema"]["output"]
