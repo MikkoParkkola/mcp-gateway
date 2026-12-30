@@ -82,6 +82,17 @@ fn a_long_answer_is_cut_and_keeps_its_credit() {
     assert_eq!(wrong, Vec::<&str>::new());
 }
 
+/// Only the fields beside the text made it too long: no text is lost.
+#[test]
+fn a_short_text_is_kept_whole() {
+    let mut long = message("storm warning");
+    long["result"]["structuredContent"] = json!({ "rows": "a".repeat(MAX_MESSAGE_BYTES) });
+    let cut = fit(long, CREDITS, Shorten::Allowed);
+    assert!(weight(&cut) <= MAX_MESSAGE_BYTES);
+    let text = text_of(&cut);
+    assert!(text.ends_with("First part:\nstorm warning"), "{text}");
+}
+
 /// A credit is never shortened, so credits over the limit refuse the answer.
 #[test]
 fn credits_that_do_not_fit_refuse_the_answer() {
