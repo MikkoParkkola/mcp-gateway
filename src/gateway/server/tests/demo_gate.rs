@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::demo_driver::{Era, Item, Kind, Session, is_refused, messages, start, step, until};
 use crate::capability::maps_harness::{Reply, Stub};
-use crate::config::Config;
+use crate::config::{Config, ProtocolRevisionWindow};
 use crate::demo::small_pack::{TOOL, tool};
 use crate::gateway::authz::AdminStanding;
 use crate::gateway::server::stdio_caller_context::LAST_STANDING;
@@ -503,7 +503,12 @@ async fn the_whole_effective_configuration_is_pinned() {
         sections.remove("firewall");
     }
     let found = serde_json::to_value(&preset).expect("a configuration is JSON");
-    let differing = differing("", Some(&wanted), Some(&found));
+    let mut differing = differing("", Some(&wanted), Some(&found));
+    // The one setting that is never written.
+    let window = preset.server.protocol_revision_window;
+    if window != ProtocolRevisionWindow::Off {
+        differing.push(format!("/server/protocol_revision_window is {window:?}"));
+    }
     assert_eq!(differing, Vec::<String>::new(), "the whole preset");
     assert_eq!(undecided(&preset), Vec::<String>::new(), "the preset");
     assert_eq!(undecided(live.running()), Vec::<String>::new(), "serving");
