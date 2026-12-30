@@ -183,6 +183,8 @@ impl Folders {
             .env("XDG_CONFIG_HOME", at("config"))
             .env("XDG_CACHE_HOME", at("cache"))
             .env("XDG_DATA_HOME", at("data"))
+            // This row owns the folder, so the child's stores may open in it.
+            .env("MCP_GATEWAY_TEST_KEPT_DIRS", self.tmp())
             .env(CASE, serde_json::to_string(case).expect("a case is JSON"))
             .current_dir(at("work"))
             .stdin(Stdio::piped())

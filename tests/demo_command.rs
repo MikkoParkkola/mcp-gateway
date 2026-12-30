@@ -45,7 +45,9 @@ fn surround(root: &Path, command: &mut Command) {
     let config = format!(
         "backends:\n  {MARKER}:\n    http_url: \"http://127.0.0.1:9/\"\n    enabled: true\n"
     );
-    std::fs::write(work.join("gateway.yaml"), &config).expect("a config file");
+    // The gateway refuses a config file that others can read.
+    mcp_gateway::gateway::test_helpers::write_owner_only(&work.join("gateway.yaml"), &config)
+        .expect("a config file");
     let pack = json!({ "entries": {}, "files": { MARKER: MARKER } });
     std::fs::write(work.join("pack.json"), pack.to_string()).expect("a pack");
     command

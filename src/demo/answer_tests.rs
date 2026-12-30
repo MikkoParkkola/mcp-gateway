@@ -105,6 +105,24 @@ fn credits_that_do_not_fit_refuse_the_answer() {
     assert!(!text.contains("storm") && !text.contains("ccc"), "{text}");
 }
 
+/// Row 32, an error: the gateway repeats a protocol version it does not know in
+/// full, for every method. The client gets one short message that says it
+/// failed, a result or an error and never both.
+#[test]
+fn a_long_error_stays_one_failed_answer() {
+    let id = crate::protocol::RequestId::Number(7);
+    let version = "m".repeat(100 * 1024);
+    let long = crate::protocol::modern_refusal::unsupported_version_error(Some(id), &version, true)
+        .to_value_lossy();
+    assert!(weight(&long) > MAX_MESSAGE_BYTES, "premise: it is long");
+    let short = fit(long, &[], Shorten::Allowed);
+    assert!(weight(&short) <= MAX_MESSAGE_BYTES, "{}", weight(&short));
+    assert_eq!(short["id"], 7);
+    let (result, error) = (short.get("result"), short.get("error"));
+    assert!(result.is_some() != error.is_some(), "{short}");
+    assert!(error.is_some() || short["result"]["isError"] == true);
+}
+
 #[test]
 fn an_unalterable_answer_is_refused_not_cut() {
     let long = message(&"storm warning ".repeat(10_000));

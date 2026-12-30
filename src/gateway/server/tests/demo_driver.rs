@@ -149,7 +149,7 @@ async fn started(
             .send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
             .await;
     } else {
-        let answer = session.ask("ping", json!({})).await;
+        let answer = session.ask("server/discover", json!({})).await;
         assert!(answer["result"].is_object(), "premise: {answer}");
     }
     // The start has installed its own catalogue by now; the ordinary gateway

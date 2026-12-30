@@ -139,31 +139,6 @@ async fn a_long_answer_is_cut_on_the_wire() {
     assert_eq!(wrong, Vec::<String>::new());
 }
 
-/// Row 32, an error: the gateway repeats the name of an unknown parameter. The
-/// client still gets one message, a result or an error, that says it failed.
-#[tokio::test]
-async fn a_long_error_stays_one_failed_answer() {
-    let mut long = step(TOOL, "a");
-    long["arguments"]["m".repeat(100 * 1024)] = json!(1);
-    for (kind, host) in [
-        (Kind::Ordinary, "error-any.demo.test"),
-        (Kind::Demo, "error-own.demo.test"),
-    ] {
-        let (mut session, stub) = serve(kind, Era::Handshake, host, "{}").await;
-        let line = session.ask_line("tools/call", execute(&long)).await;
-        assert_eq!(stub.count(), 0, "premise: refused before it is sent");
-        if kind == Kind::Ordinary {
-            assert!(line.len() > LIMIT, "premise: {} bytes", line.len());
-            continue;
-        }
-        let answer: Value = serde_json::from_str(&line).expect("a line is JSON");
-        let has = |name: &str| answer.get(name).is_some();
-        assert!(line.len() <= LIMIT, "{} bytes", line.len());
-        assert!(has("result") != has("error"), "not one of the two");
-        assert!(has("error") || answer["result"]["isError"] == true);
-    }
-}
-
 /// Row 32, the search: it holds no service's data, so it owes no credit.
 #[tokio::test]
 async fn a_long_search_result_is_cut_on_the_wire() {
@@ -339,11 +314,26 @@ async fn answers_within_the_limit_are_not_touched() {
         let answers = messages(&line);
         assert!(answers.iter().all(|one| one.to_string().len() <= LIMIT));
         assert_eq!(stub.count(), 2);
-        seen.push(answers.iter().map(text).collect::<Vec<_>>());
+        assert!(answers.iter().all(|one| text(one).contains("heron-first")));
+        seen.push(answers.iter().map(untraced).collect::<Vec<_>>());
     }
     assert_eq!(
         seen[0], seen[1],
         "the demo's answers and an ordinary gateway's"
     );
-    assert!(seen[0].iter().all(|text| text.contains("heron-first")));
+}
+
+/// The whole of `answer`, its text read as JSON, without the trace id: that
+/// one is new in every answer, so it has to be there and is not compared.
+fn untraced(answer: &Value) -> Value {
+    let mut inner: Value = serde_json::from_str(&text(answer)).expect("the text is JSON");
+    let trace = inner
+        .as_object_mut()
+        .expect("an object")
+        .remove("_trace_id");
+    let traced = trace.is_some_and(|id| id.as_str().is_some_and(|id| !id.is_empty()));
+    assert!(traced, "no trace id: {answer}");
+    let mut whole = answer.clone();
+    whole["result"]["content"][0]["text"] = inner;
+    whole
 }
