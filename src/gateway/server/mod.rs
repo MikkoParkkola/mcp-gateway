@@ -282,7 +282,8 @@ pub struct Gateway {
     /// metadata build (WIRE.4).
     serving_audit: serving_audit::ServingAudit,
     /// The demo's tools and reviewed list; `None` for every other gateway.
-    demo: Option<crate::demo::run::Loaded>,
+    /// Boxed: every start holds a `Gateway` across an await.
+    demo: Option<Box<crate::demo::run::Loaded>>,
     /// A stop signal caught before the stdio session, which takes it over.
     caught_stop: parking_lot::Mutex<Option<futures::future::BoxFuture<'static, ()>>>,
     /// In-process test settings: data directory and bound-port channel.

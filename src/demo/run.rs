@@ -192,7 +192,8 @@ pub(crate) async fn serve(pack: &str) -> Result<()> {
     let gateway = tokio::select! {
         biased;
         () = &mut stop => return Ok(()),
-        ready = prepared(pack, &state.0) => ready?,
+        // Boxed: with the start inside, this future would be over 16 KB.
+        ready = Box::pin(prepared(pack, &state.0)) => ready?,
     };
     Box::pin(gateway.stopped_by(stop).run_stdio()).await
 }

@@ -238,7 +238,7 @@ impl Gateway {
 
     /// Serve the demo's tools and nothing else.
     pub(crate) fn with_demo(mut self, demo: crate::demo::run::Loaded) -> Self {
-        self.demo = Some(demo);
+        self.demo = Some(Box::new(demo));
         self
     }
 

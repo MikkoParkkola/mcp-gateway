@@ -196,6 +196,8 @@ const ID_CALLERS: &[(&str, usize)] = &[
     ("src/capability/executor/mod.rs", 2),
     ("src/config_persistence_journal_v2_drain.rs", 1),
     ("src/config_reload/grant_audit.rs", 1),
+    // The demo's state folder name (an owner-only temp folder, not a secret).
+    ("src/demo/run.rs", 1),
     ("src/events/backend_source.rs", 1),
     ("src/events/lease.rs", 1),
     ("src/events/upstream_session_notes.rs", 2),
