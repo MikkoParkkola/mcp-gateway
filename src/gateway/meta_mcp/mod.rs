@@ -199,6 +199,8 @@ pub(crate) const LOCAL_OPERATOR_PRINCIPAL: &str = "\0local-operator.v1";
 pub struct MetaMcp {
     pub(super) backends: scoped_backends::Registry,
     pub(super) change_feed: std::sync::OnceLock<crate::gateway::ChangeFeed>,
+    /// The demo's reviewed list; set only when the demo starts.
+    pub(super) demo: std::sync::OnceLock<Arc<crate::demo::check::Demo>>,
     /// MCP Events hub (MIK-7630); unset while events are off or on stdio.
     pub(super) events: std::sync::OnceLock<Arc<crate::events::EventsHub>>,
     /// The web UI's windowed call counters; set by the HTTP server.

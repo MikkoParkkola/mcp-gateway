@@ -57,7 +57,7 @@ ONE_SHOT_COMMANDS = frozenset({
     "registry",
     "remove", "runtime", "setup", "skills", "stats", "tls", "tool", "trust", "upgrade", "validate",
 })
-LONG_RUNNING_COMMANDS = frozenset({"serve", "kubernetes"})
+LONG_RUNNING_COMMANDS = frozenset({"demo", "serve", "kubernetes"})
 # clap's own: the help subcommand and the help and version flags print and exit.
 ONE_SHOT = tuple(sorted(ONE_SHOT_COMMANDS)) + ("help", "--help", "-h", "--version", "-V")
 GATEWAY_IMAGE = re.compile(r"(?:^|/)mcp-gateway(?:[:@]\S*)?$")

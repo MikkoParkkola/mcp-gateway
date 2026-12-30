@@ -305,6 +305,11 @@ impl CapabilityExecutor {
         params: Value,
         context: CapabilityExecutionContext,
     ) -> Result<Value> {
+        // Every protocol passes here, and nothing stored was looked at yet.
+        if let Some(demo) = &self.demo {
+            let tool = Subject::Definition(capability);
+            demo.admits(Stage::BeforeSend, &capability.name, &tool)?;
+        }
         validate_personal_capability_identity(capability, &context)?;
 
         let start_time = std::time::Instant::now();
@@ -618,13 +623,13 @@ impl Default for CapabilityExecutor {
 }
 
 impl CapabilityExecutor {
-    /// Whether a rate limit admitted `request`, which goes to `url`, and the
-    /// most its answer may weigh.
+    /// The last step before sending: says if the call is paced, and how large
+    /// a reply to accept.
     ///
-    /// A demo tool and its request are checked first, so a refused one spends
-    /// no permit, and the address checked is the one paced. Its host needs a
-    /// rate limit, because an unpaced call would leave on the client that
-    /// follows redirects.
+    /// In the demo, `request` must first match its reviewed entry; only then
+    /// is a slot taken, on the host found in `request` and not in `url`.
+    /// Hosts with no limit are turned away there: only paced calls use the
+    /// client that ignores redirects.
     fn permit(
         &self,
         capability: &CapabilityDefinition,
@@ -637,7 +642,6 @@ impl CapabilityExecutor {
             return Ok((super::pacing::admit(url)?, max_answer));
         };
         let tool = &capability.name;
-        demo.admits(Stage::BeforeSend, tool, &Subject::Definition(capability))?;
         demo.admits(Stage::BeforeSend, tool, &Subject::Request(request))?;
         let paced = super::pacing::admit(request.url().as_str())?;
         demo.admits(Stage::BeforeSend, tool, &Subject::Paced(paced))?;

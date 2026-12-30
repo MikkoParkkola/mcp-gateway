@@ -260,6 +260,8 @@ impl CapabilityBackend {
 thread_local! {
     /// Listing watches started on this thread (MIK-8278 T3 wiring row).
     static LISTING_WATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Capability file watchers started on this thread.
+    pub(crate) static FILE_WATCHERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Listing watches started on this thread so far.

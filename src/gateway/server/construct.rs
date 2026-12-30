@@ -218,7 +218,28 @@ impl Gateway {
             custody: None,
             retire: None,
             serving_audit,
+            demo: None,
+            caught_stop: parking_lot::Mutex::new(None),
         })
+    }
+
+    /// Resolves when the process is told to stop. A signal counts from this
+    /// call on and is kept until someone waits for it.
+    pub(crate) fn stop_signal() -> futures::future::BoxFuture<'static, ()> {
+        let (told, _) = tokio::sync::broadcast::channel(1);
+        Box::pin(super::support::shutdown_signal(told))
+    }
+
+    /// Let `stop` end the stdio session, in place of a signal of its own.
+    pub(crate) fn stopped_by(self, stop: futures::future::BoxFuture<'static, ()>) -> Self {
+        *self.caught_stop.lock() = Some(stop);
+        self
+    }
+
+    /// Serve the demo's tools and nothing else.
+    pub(crate) fn with_demo(mut self, demo: crate::demo::run::Loaded) -> Self {
+        self.demo = Some(Box::new(demo));
+        self
     }
 
     /// Hand the HTTP stop the boot's retirement plan cell (see `crate::retire`).

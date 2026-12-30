@@ -85,6 +85,7 @@ pub(crate) fn manifest_of(host: &str, text: &str) -> Manifest {
         fixed_query: vec![("format".to_owned(), "json".to_owned())],
         headers: vec![("digitraffic-user".to_owned(), "mcp-gateway-demo".to_owned())],
         definition: crate::hashing::canonical_json_sha256(&definition),
+        shorten: super::answer::Shorten::Allowed,
     };
     Manifest {
         entries: HashMap::from([(TOOL.to_owned(), entry)]),
@@ -124,12 +125,25 @@ pub(crate) fn running(
 
 /// `tools` on the production clients, as [`running`]; without `demo` they are
 /// ordinary tools.
-pub(super) fn backend(
+pub(crate) fn backend(
     demo: Option<Arc<Demo>>,
     tools: &[&str],
     servers: &[(&str, u16)],
     ca: &str,
 ) -> CapabilityBackend {
+    let mut executor = executor(servers, ca);
+    executor.demo = demo;
+    let backend = CapabilityBackend::new("demo", Arc::new(executor));
+    for text in tools {
+        backend
+            .register_capability(parsed(text))
+            .expect("registered");
+    }
+    backend
+}
+
+/// The production clients, sent to `servers` and trusting `ca`.
+pub(crate) fn executor(servers: &[(&str, u16)], ca: &str) -> CapabilityExecutor {
     let map = AddressMap(
         servers
             .iter()
@@ -142,20 +156,12 @@ pub(super) fn backend(
             .collect(),
     );
     let ca = ca.to_owned();
-    let mut executor = CapabilityExecutor::with_test_route(move || {
+    CapabilityExecutor::with_test_route(move || {
         crate::outgoing_tls::client_builder(crate::outgoing_tls::OutgoingTls::system_plus_pem(&ca))
             .expect("TLS")
             .no_proxy()
             .dns_resolver(Arc::new(map.clone()))
-    });
-    executor.demo = demo;
-    let backend = CapabilityBackend::new("demo", Arc::new(executor));
-    for text in tools {
-        backend
-            .register_capability(parsed(text))
-            .expect("registered");
-    }
-    backend
+    })
 }
 
 /// One call of `name` with `id`.

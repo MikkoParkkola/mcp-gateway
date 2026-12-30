@@ -45,6 +45,9 @@ src/gateway/server/construct.rs	shutdown_account_custody	-	account-custody shutd
 src/gateway/server/construct.rs	shutdown_account_custody_by	-	account-custody shutdown, bounded by the stop deadline, once per stop
 src/gateway/server/construct.rs	start_account_custody	-	startup account custody, once per serve
 src/gateway/server/construct.rs	start_account_custody_inner	-	startup account custody, once per serve
+src/gateway/server/construct.rs	stop_signal	-	demo start only, once per process
+src/gateway/server/construct.rs	stopped_by	-	demo start only, once per process
+src/gateway/server/construct.rs	with_demo	-	Gateway construction, once at startup
 src/gateway/server/construct.rs	with_env	-	Gateway construction, once at startup
 src/gateway/server/construct.rs	with_watched_config	-	Gateway construction, once at startup
 src/gateway/server/control_plane_store.rs	auth_on_with_store_dir	-	test-only (inline cfg(test) module)
@@ -69,6 +72,9 @@ src/gateway/server/control_plane_store.rs	write_probe_does_not_follow_a_planted_
 src/gateway/server/counter_wiring.rs	shutdown_save	-	shutdown saves, off the request path
 src/gateway/server/counter_wiring.rs	save_now	-	startup and shutdown counter saves, off the request path
 src/gateway/server/counter_wiring.rs	start	-	startup counter restore and periodic saver, once per serve
+src/gateway/server/demo_call.rs	called	-	demo only; an ordinary gateway never calls it
+src/gateway/server/demo_call.rs	judge	-	demo only; an ordinary gateway never calls it
+src/gateway/server/demo_call.rs	limited	-	demo only; an ordinary gateway never calls it
 src/gateway/server/events_wiring.rs	install	-	startup events-hub and webhook wiring, once per serve
 src/gateway/server/events_wiring.rs	fence_binding	-	off-path: the events hub's fence read for a delivery and a listener run, never a tools/call
 src/gateway/server/events_wiring.rs	listener_mint_for_test	-	test-only: compiled out of every build but tests
@@ -197,6 +203,7 @@ src/gateway/server/stdio_channel.rs	reply_id	stdio_invoke_tiny	classifies every 
 src/gateway/server/stdio_channel.rs	resolve	-	on-path, untimed: replies to bridged client requests only; the timed rows make no bridged request
 src/gateway/server/stdio_channel.rs	send_request	-	on-path, untimed: bridged client prompts only; the timed rows raise none
 src/gateway/server/stdio_channel.rs	send_request_committing	-	on-path, untimed: bridged client prompts only; the timed rows raise none
+src/gateway/server/stdio_delivery.rs	changed	-	demo only; an ordinary gateway never calls it
 src/gateway/server/stdio_delivery.rs	deliver	stdio_invoke_tiny	records and settles every judged stdio answer
 src/gateway/server/stdio_delivery.rs	delivered_unjudged	-	test-only (cfg(test)); the serve loop judges via judge_and_commit
 src/gateway/server/stdio_delivery.rs	finalized	stdio_invoke_tiny	every stdio tools/call answer is finalized with it

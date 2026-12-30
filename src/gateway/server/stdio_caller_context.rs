@@ -6,6 +6,14 @@
 use super::{Gateway, STDIO_CREDENTIAL_PRINCIPAL, StdioClient, StdioNonce};
 use crate::gateway::meta_mcp::MetaMcpCallerContext;
 
+#[cfg(test)]
+thread_local! {
+    /// The administrator standing last handed to a stdio call on this thread.
+    pub(in crate::gateway) static LAST_STANDING:
+        std::cell::Cell<Option<crate::gateway::authz::AdminStanding>> =
+        const { std::cell::Cell::new(None) };
+}
+
 impl Gateway {
     /// Handle `tools/call`: policy, signing, admission/replay, then dispatch.
     ///

@@ -9,7 +9,8 @@ use crate::capability::CapabilityBackend;
 use crate::demo::check::Demo;
 use crate::demo::small_pack::{manifest_of, parsed, tool};
 
-/// The limit is the checked request's own: neither a host without one, nor a
+/// The request itself is checked, and spends nothing when it is refused. The
+/// limit is the checked request's own: neither a host without one, nor a
 /// second address beside the request, lets it through or holds it up.
 #[tokio::test]
 async fn a_demo_call_is_paced_by_the_address_that_was_checked() {
@@ -38,6 +39,20 @@ async fn a_demo_call_is_paced_by_the_address_that_was_checked() {
     CapabilityBackend::new("demo", Arc::new(CapabilityExecutor::new()))
         .register_capability(item.clone())
         .expect("registered");
+
+    // The reviewed tool with a request that is not its own: refused, and the
+    // one permit is still there for the good request below.
+    let mut stray = request.try_clone().expect("a request without a body");
+    stray.url_mut().set_path("/orders/a");
+    let refused = executor
+        .permit(&item, &stray, &address, config)
+        .expect_err("another path")
+        .to_string();
+    assert!(
+        refused.contains("the request has another path"),
+        "{refused}"
+    );
+
     let elsewhere = "https://nowhere.demo.test/items/a";
     let (paced, _) = executor
         .permit(&item, &request, elsewhere, config)

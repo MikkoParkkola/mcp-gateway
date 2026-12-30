@@ -246,6 +246,18 @@ fn table() -> Vec<(&'static str, Expect)> {
             Expect::TwoLines(|p| tls_issue(p, "issue-client", "agent 1", "agent-1.crt")),
         ),
         (
+            "demo",
+            // Every row runs with `--log-level off`, an option the demo refuses.
+            Expect::TwoLines(|_| Case {
+                env: Vec::new(),
+                args: strings(&["demo"]),
+                exit: 2,
+                stdout: String::new(),
+                first: Pin::Exact("error: the demo takes no options".to_owned()),
+                second: Pin::Exact("Run 'mcp-gateway demo --help' for usage.".to_owned()),
+            }),
+        ),
+        (
             "doctor",
             Expect::TwoLines(|_| Case {
                 env: Vec::new(),

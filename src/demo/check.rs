@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The demo's one check, asked at four points of a tool's life.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
+use super::answer::Shorten;
 use super::manifest::{Entry, Manifest};
 use crate::capability::definition::maps_rules::check_parsed;
 use crate::capability::{CapabilityDefinition, RestConfig};
@@ -16,12 +17,13 @@ pub(crate) const MAX_ANSWER_BYTES: usize = 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stage {
     /// The pack is being made.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no program makes a pack yet"))]
     Build,
     /// The demo is starting.
     Load,
     /// A call arrived; nothing stored was looked at yet.
     BeforeCache,
-    /// The request is finished and not yet sent.
+    /// The executor has the call, or its finished request; nothing was sent.
     BeforeSend,
 }
 
@@ -125,7 +127,17 @@ fn file_fault(entry: &Entry, tool: &str, text: &str) -> Option<String> {
         check_parsed(std::path::Path::new(tool), &definition)
             .err()
             .map(|error| error.to_string())
+            .or_else(|| structural_fault(&definition))
     })
+}
+
+/// The first error the ordinary loader refuses such a file for, a hidden
+/// instruction among them.
+fn structural_fault(definition: &CapabilityDefinition) -> Option<String> {
+    crate::capability::validate_capability_definition(definition, None)
+        .into_iter()
+        .find(|issue| issue.severity == crate::capability::IssueSeverity::Error)
+        .map(|issue| issue.message)
 }
 
 /// What is wrong with a parsed tool. The hash alone holds it to its reviewed
@@ -146,7 +158,7 @@ fn definition_fault(
         (definition.metadata.read_only, "it is not marked read-only"),
         (primary.rate_limit.is_some(), "it has no rate limit"),
         (
-            entry.origin.starts_with("https://") && !entry.origin.contains(['{', '@']),
+            plain_https(&entry.origin),
             "its reviewed address is not a plain https one",
         ),
         (
@@ -167,6 +179,14 @@ fn definition_fault(
     let same = serde_json::to_value(definition)
         .is_ok_and(|value| crate::hashing::canonical_json_sha256(&value) == entry.definition);
     (!same).then(|| "it is not the reviewed definition".to_owned())
+}
+
+/// Whether `origin` is a fixed https address in its normal form, the form the
+/// finished request's address is compared in.
+fn plain_https(origin: &str) -> bool {
+    origin.starts_with("https://")
+        && !origin.contains('{')
+        && url::Url::parse(origin).is_ok_and(|url| url.origin().ascii_serialization() == origin)
 }
 
 /// Whether `entry` lists each header and each query name once. The comparisons
@@ -208,6 +228,8 @@ pub(crate) struct Handed {
 #[derive(Debug, Default)]
 pub(crate) struct Demo {
     manifest: Manifest,
+    /// Each tool's credit, for a tool that has one.
+    credits: HashMap<String, String>,
     /// Each refusal's stage, for the rows.
     #[cfg(test)]
     pub(crate) refused: parking_lot::Mutex<Vec<Stage>>,
@@ -234,14 +256,41 @@ impl Demo {
                 })?,
             );
         }
+        let credit =
+            |tool: &CapabilityDefinition| Some((tool.name.clone(), tool.attribution.clone()?));
         let demo = Self {
             manifest,
+            credits: tools.iter().filter_map(credit).collect(),
             #[cfg(test)]
             refused: parking_lot::Mutex::default(),
             #[cfg(test)]
             handed: parking_lot::Mutex::default(),
         };
         Ok((demo, tools))
+    }
+
+    /// Whether `tool` is a reviewed one.
+    pub(crate) fn lists(&self, tool: &str) -> bool {
+        self.manifest.entries.contains_key(tool)
+    }
+
+    /// What an answer made with `tools` owes: each credit once, and whether
+    /// every service lets its text be shortened.
+    pub(crate) fn owed(&self, tools: &[String]) -> (Vec<&str>, Shorten) {
+        let mut credits: Vec<&str> = Vec::new();
+        let mut shorten = Shorten::Allowed;
+        for tool in tools {
+            if let Some(credit) = self.credits.get(tool)
+                && !credits.contains(&credit.as_str())
+            {
+                credits.push(credit);
+            }
+            let entry = self.manifest.entries.get(tool);
+            if entry.is_some_and(|entry| entry.shorten == Shorten::Forbidden) {
+                shorten = Shorten::Forbidden;
+            }
+        }
+        (credits, shorten)
     }
 
     /// [`check`] for a call, as the call's error.

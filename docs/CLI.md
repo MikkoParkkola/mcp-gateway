@@ -225,6 +225,7 @@ Every command is in one class:
 | `config reload` | `JSON_DEFAULT` |
 | `config show` | `JSON_DEFAULT` |
 | `dashboard-link` | `JSON_CAPABLE` |
+| `demo` | `ACTION` |
 | `discovery adopt` | `JSON_DEFAULT` |
 | `discovery list` | `JSON_DEFAULT` |
 | `doctor` | `JSON_CAPABLE` |

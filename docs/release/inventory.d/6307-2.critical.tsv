@@ -1,0 +1,2 @@
+src/gateway/server/demo_call.rs	judge	1	critical	d	judge	Decides which messages of the demo's client reach the dispatch and refuses every other one; a mistake would open the gateway's own tools to whoever runs the demo.
+src/gateway/server/demo_call.rs	called	1	critical	d	called	Names the pack's tools a demo call would run, in a chain too, or none when it wants any other; a mistake would let a built-in tool through inside a chain.
