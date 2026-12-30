@@ -139,6 +139,31 @@ async fn a_long_answer_is_cut_on_the_wire() {
     assert_eq!(wrong, Vec::<String>::new());
 }
 
+/// Row 32, an error: the gateway repeats the name of an unknown parameter. The
+/// client still gets one message, a result or an error, that says it failed.
+#[tokio::test]
+async fn a_long_error_stays_one_failed_answer() {
+    let mut long = step(TOOL, "a");
+    long["arguments"]["m".repeat(100 * 1024)] = json!(1);
+    for (kind, host) in [
+        (Kind::Ordinary, "error-any.demo.test"),
+        (Kind::Demo, "error-own.demo.test"),
+    ] {
+        let (mut session, stub) = serve(kind, Era::Handshake, host, "{}").await;
+        let line = session.ask_line("tools/call", execute(&long)).await;
+        assert_eq!(stub.count(), 0, "premise: refused before it is sent");
+        if kind == Kind::Ordinary {
+            assert!(line.len() > LIMIT, "premise: {} bytes", line.len());
+            continue;
+        }
+        let answer: Value = serde_json::from_str(&line).expect("a line is JSON");
+        let has = |name: &str| answer.get(name).is_some();
+        assert!(line.len() <= LIMIT, "{} bytes", line.len());
+        assert!(has("result") != has("error"), "not one of the two");
+        assert!(has("error") || answer["result"]["isError"] == true);
+    }
+}
+
 /// Row 32, the search: it holds no service's data, so it owes no credit.
 #[tokio::test]
 async fn a_long_search_result_is_cut_on_the_wire() {
