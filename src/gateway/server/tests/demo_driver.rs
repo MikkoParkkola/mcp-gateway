@@ -27,6 +27,8 @@ pub(super) const REFUSED: &str = "not part of this demo";
 pub(super) enum Kind {
     Demo,
     Ordinary,
+    /// An ordinary gateway that also keeps costs, which are off by default.
+    KeepingCosts,
 }
 
 /// The protocol a client speaks.
@@ -91,9 +93,18 @@ async fn started(
 ) -> Session {
     let dir = crate::test_dir_keep::kept_tempdir();
     let state = dir.path().join("data");
+    let config = preset(&state);
+    #[cfg(feature = "cost-governance")]
+    let config = {
+        let mut config = config;
+        if kind == Kind::KeepingCosts {
+            config.cost_governance.enabled = Some(true);
+        }
+        config
+    };
     let mut gateway = {
         let _here = super::super::test_seams::data_dir_for_constructions(state.clone());
-        Gateway::new_with_env(preset(&state), Arc::new(LiveEnv::default()), None)
+        Gateway::new_with_env(config, Arc::new(LiveEnv::default()), None)
             .await
             .expect("the gateway is built")
             .with_data_dir(state)
@@ -143,7 +154,7 @@ async fn started(
     }
     // The start has installed its own catalogue by now; the ordinary gateway
     // then gets the same tools, without the reviewed list.
-    if kind == Kind::Ordinary {
+    if kind != Kind::Demo {
         let texts: Vec<&str> = items.iter().map(|(_, _, text)| text.as_str()).collect();
         let tools = backend(None, &texts, servers, ca);
         session.meta.set_capabilities(Arc::new(tools));

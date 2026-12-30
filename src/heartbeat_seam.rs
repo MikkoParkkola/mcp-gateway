@@ -96,6 +96,8 @@ pub(super) fn take_stall(dir: &Path) -> Option<Stall> {
 // `start` spawns sees the flag of the row that set it, and no other row does.
 thread_local! {
     static NO_RELEASE_CLIENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Heartbeat tasks started on this thread.
+    pub(crate) static STARTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// While this is held, the release client cannot be built on this thread.

@@ -313,6 +313,57 @@ async fn what_never_reaches_the_dispatch_stays_small() {
     assert!(next.to_string().contains("heron"), "{next}");
 }
 
+/// Heartbeats, listing watches and file watchers started on this thread, where
+/// a row's gateway runs.
+fn background() -> [usize; 3] {
+    [
+        crate::heartbeat::seam::STARTED.with(std::cell::Cell::get),
+        crate::capability::listing_watches_started(),
+        crate::capability::FILE_WATCHERS.with(std::cell::Cell::get),
+    ]
+}
+
+/// What a session of `kind` starts, counted after its start and again after a
+/// search, a call and a chain; and whether it keeps costs.
+async fn started_by(kind: Kind, host: &str) -> ([[usize; 3]; 2], bool) {
+    let before = background();
+    let since = || {
+        let now = background();
+        std::array::from_fn(|at| now[at] - before[at])
+    };
+    let (mut session, _stub) = one(kind, Era::Handshake, host).await;
+    let at_start = since();
+    let found = session
+        .call("gateway_search", json!({ "query": "example catalogue" }))
+        .await;
+    assert!(found.to_string().contains(TOOL), "premise: {found}");
+    let answer = session.call("gateway_execute", step(TOOL, "a")).await;
+    assert!(answer.to_string().contains("heron"), "premise: {answer}");
+    let chain = json!({ "chain": [step(TOOL, "a")] });
+    session.call("gateway_execute", chain).await;
+    let backends = session.meta.backends.for_test().all();
+    assert!(backends.is_empty(), "{} backends", backends.len());
+    #[cfg(feature = "cost-governance")]
+    let costs = session.meta.budget_enforcer.is_some();
+    #[cfg(not(feature = "cost-governance"))]
+    let costs = false;
+    ([at_start, since()], costs)
+}
+
+/// Row 14b.
+#[tokio::test]
+async fn nothing_runs_in_the_background() {
+    let started = started_by(Kind::Demo, "quiet.demo.test").await;
+    assert_eq!(started, ([[0; 3]; 2], false));
+}
+
+/// Row 14c, control: the same counts see what an ordinary start runs.
+#[tokio::test]
+async fn an_ordinary_start_runs_them() {
+    let started = started_by(Kind::KeepingCosts, "busy.demo.test").await;
+    assert_eq!(started, ([[1; 3]; 2], cfg!(feature = "cost-governance")));
+}
+
 /// The fields a written configuration leaves out.
 const LEFT_OUT: &[&str] = &[
     "config/features/security.rs: 5",
