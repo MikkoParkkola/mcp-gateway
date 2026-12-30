@@ -9,7 +9,8 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::Instant;
 
 use serde_json::{Value, json};
 
@@ -274,15 +275,31 @@ impl Running {
     }
 
     /// Close stdin and wait: whether it ended well, its messages, its stderr.
+    /// A child that does not end fails the row, and `drop` kills and reaps it.
     fn end(mut self) -> (bool, Vec<Value>, String) {
         drop(self.stdin.take());
-        let mut errors = String::new();
         let mut stderr = self.child.stderr.take().expect("piped");
-        stderr.read_to_string(&mut errors).expect("stderr reads");
+        let errors = std::thread::spawn(move || {
+            let mut errors = String::new();
+            stderr.read_to_string(&mut errors).map(|_| errors)
+        });
+        let deadline = Instant::now() + HANG_BOUND;
+        let mut messages = Vec::new();
+        // Its stdout closes when it ends.
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) => messages.extend(serde_json::from_str::<Value>(&line).ok()),
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    panic!("the child did not end within {HANG_BOUND:?}")
+                }
+            }
+        }
+        messages.retain(Value::is_object);
         let well = self.child.wait().expect("the child ends").success();
-        let lines = self.lines.iter();
-        let messages = lines.filter_map(|line| serde_json::from_str::<Value>(&line).ok());
-        (well, messages.filter(Value::is_object).collect(), errors)
+        let errors = errors.join().expect("the reader ends");
+        (well, messages, errors.expect("stderr reads"))
     }
 }
 
