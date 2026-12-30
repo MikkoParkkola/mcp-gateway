@@ -32,6 +32,11 @@ const PROXIES: [&str; 6] = [
     "all_proxy",
 ];
 
+/// The advice when the pack itself is refused.
+const NOT_YOURS: &str = "The fault is in this version of mcp-gateway, not on your computer. \
+    Update mcp-gateway; if it stays, report it at \
+    https://github.com/MikkoParkkola/mcp-gateway/issues.";
+
 /// What the child does besides starting the demo.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Case {
@@ -508,6 +513,32 @@ fn a_thousand_tools_are_served_and_found() {
     }
 }
 
+/// Row R3. The user reads which tool, why, and whose fault it is.
+#[test]
+fn one_bad_tool_among_a_thousand_is_named() {
+    let (host, bad) = ("many8.demo.test", format!("{TOOL}_0500"));
+    let unpaced = changed(host, "    rate_limit:\n      interval_ms: 60000\n", "");
+    let unpaced = unpaced.replacen(TOOL, &bad, 1);
+    let mut pack = many(1024);
+    assert!(
+        pack["files"][&bad].is_string(),
+        "premise: it is one of them"
+    );
+    let entry = &manifest_of(host, &unpaced).entries[TOOL];
+    pack["entries"][&bad] = serde_json::to_value(entry).expect("an entry is JSON");
+    pack["files"][&bad] = json!(unpaced);
+    let folders = Folders::new();
+    let command = folders.command(&folders.large(&pack));
+    let (well, messages, errors) = Running::start(command).end();
+    assert!(!well, "it started");
+    assert_eq!(messages, Vec::<Value>::new());
+    assert_eq!(folders.states(), no_paths(), "the state folder is left");
+    let told = format!(
+        "error: The demo stopped: Configuration error: {bad}: it has no rate limit\n{NOT_YOURS}\n"
+    );
+    assert!(errors.contains(&told), "{errors}");
+}
+
 /// Row 22.
 #[test]
 fn one_bad_tool_stops_the_start() {
@@ -563,6 +594,9 @@ fn one_bad_tool_stops_the_start() {
         }
         if !errors.contains(named) || !errors.contains(reason) {
             wrong.push(format!("{reason}: not said: {errors}"));
+        }
+        if !errors.contains(NOT_YOURS) {
+            wrong.push(format!("{reason}: other advice: {errors}"));
         }
         if !left.is_empty() {
             wrong.push(format!("{reason}: the state folder is left"));
