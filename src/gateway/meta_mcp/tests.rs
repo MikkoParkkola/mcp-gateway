@@ -367,7 +367,7 @@ fn mtls_agent(id: &str) -> crate::identity_grants::GrantAgent {
 /// The session id a connection declaring MCP 2026-07-28 arrives with.
 ///
 /// The revision removed protocol-level sessions and the router spells that
-/// absence as an empty id rather than `None` (`session_key`, `mod.rs`). Tests
+/// absence as an empty id rather than `None` (`session_key`). Tests
 /// that pass a named session do not reach the defect at all, so the empty id
 /// is the condition under test, not an incidental fixture detail.
 const MODERN_SESSIONLESS: Option<&str> = Some("");

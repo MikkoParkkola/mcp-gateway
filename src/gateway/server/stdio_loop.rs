@@ -10,7 +10,9 @@ use tracing::{debug, info, warn};
 use super::BuiltMetaMcp;
 use super::Gateway;
 use super::persistence;
-use super::stdio_refusal::{admit_stdio_request, stdio_busy_batch_response, stdio_busy_response};
+use super::stdio_refusal::{
+    admit_stdio_request, answer_parse_error, refuse_busy, refuse_busy_batch,
+};
 use super::warmstart::build_warm_start_list;
 use super::warmstart::{WarmStartMode, WarmerGuard};
 use super::{
@@ -19,8 +21,6 @@ use super::{
 };
 use super::{StdioNonce, identity_grants, spawn_health_loop, spawn_idle_reaper, stdio_dispatches};
 use crate::Result;
-use crate::error::rpc_codes::PARSE_ERROR;
-use crate::gateway::outbound::OutboundFrame;
 
 impl Gateway {
     /// [`Self::run_stdio`] over any pipe pair. Test builds may pass a gate the
@@ -367,21 +367,7 @@ impl Gateway {
             let request: serde_json::Value = match serde_json::from_str(&line) {
                 Ok(v) => v,
                 Err(e) => {
-                    // `try_send` (MIK-7684): the reader never waits for stdout
-                    // room, or a client that stops reading parks it before EOF.
-                    // A full queue drops the answer, as for the busy refusal;
-                    // it has no id, so the client could not match it anyway.
-                    let parse_error = serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "id": null,
-                        "error": {"code": PARSE_ERROR, "message": format!("Parse error: {e}")}
-                    });
-                    if writer
-                        .try_send(OutboundFrame::gateway_stdio(parse_error))
-                        .is_err()
-                    {
-                        warn!("stdio: a parse error could not be queued, dropped");
-                    }
+                    answer_parse_error(&writer, &e);
                     continue;
                 }
             };
@@ -437,16 +423,7 @@ impl Gateway {
             // may run at once.
             if request.is_array() {
                 let Some(slot) = admit_stdio_request(&inflight) else {
-                    warn!("stdio: refusing a batch, too many requests already in flight");
-                    if let Some(refusal) = stdio_busy_batch_response(&request)
-                        && writer
-                            .try_send(OutboundFrame::gateway_stdio(refusal))
-                            .is_err()
-                    {
-                        warn!(
-                            "stdio: the batch refusal itself could not be queued, ids unanswered"
-                        );
-                    }
+                    refuse_busy_batch(&writer, &request);
                     continue;
                 };
                 if writer.is_closed() {
@@ -518,24 +495,7 @@ impl Gateway {
             // takes no slot: nothing is in flight yet when it runs.
             let slot = if spawned {
                 let Some(slot) = admit_stdio_request(&inflight) else {
-                    warn!("stdio: refusing a request, too many already in flight");
-                    if let Some(refusal) = stdio_busy_response(&request) {
-                        // `try_send`, not `send`: the refusal exists to avoid
-                        // parking the reader, and awaiting a full stdout queue
-                        // parks it just the same. A queue with no room is
-                        // already telling the client to slow down.
-                        if writer
-                            .try_send(OutboundFrame::gateway_stdio(refusal))
-                            .is_err()
-                        {
-                            // Dropped, not buffered: any wait here is the
-                            // parked reader again. Logged because the client
-                            // is then holding an id that will never be
-                            // answered, and the drop is the only record of
-                            // why.
-                            warn!("stdio: the refusal itself could not be queued, id unanswered");
-                        }
-                    }
+                    refuse_busy(&writer, &request);
                     continue;
                 };
                 Some(slot)

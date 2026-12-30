@@ -225,6 +225,9 @@ src/gateway/server/stdio_notify.rs	dispatch_batch_read	stdio_batch_tiny	on the s
 src/gateway/server/stdio_notify.rs	dispatch_streaming_notifications	stdio_invoke_tiny	wraps each stdio dispatch inside run_stdio_on
 src/gateway/server/stdio_notify.rs	queue_notification	-	on-path, untimed: only when a dispatch emits a notification; the timed rows' backend emits none
 src/gateway/server/stdio_refusal.rs	admit_stdio_request	stdio_invoke_tiny	admits every stdio request in the read loop
+src/gateway/server/stdio_refusal.rs	answer_parse_error	-	only for a line that is not JSON; no call is served
+src/gateway/server/stdio_refusal.rs	refuse_busy	-	on-path, untimed: only when stdio admission is saturated; the timed rows never saturate it
+src/gateway/server/stdio_refusal.rs	refuse_busy_batch	-	on-path, untimed: only when stdio admission is saturated; the timed rows never saturate it
 src/gateway/server/stdio_refusal.rs	stdio_busy_batch_response	-	on-path, untimed: only when stdio admission is saturated; the timed rows never saturate it
 src/gateway/server/stdio_refusal.rs	stdio_busy_response	-	on-path, untimed: only when stdio admission is saturated; the timed rows never saturate it
 src/gateway/server/stdio_route_stage.rs	authorize_targets	stdio_invoke_tiny	the route stage every stdio tools/call runs before admission

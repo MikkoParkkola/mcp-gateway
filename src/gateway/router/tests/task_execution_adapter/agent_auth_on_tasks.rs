@@ -254,13 +254,13 @@ async fn attached(request: axum::extract::Request) -> axum::Json<Value> {
 /// counting (`outermost`). Without the pin, gateway auth answers 500.
 fn probe_router(state: &Arc<AppState>) -> axum::Router {
     let routes = axum::Router::new().route(PROBE, axum::routing::post(attached));
-    let routes = crate::gateway::router::authenticate(
+    let routes = crate::gateway::router::assemble::authenticate(
         routes,
         state.agent_auth.clone(),
         None,
         crate::gateway::router::build_auth_state(state),
     );
-    crate::gateway::router::outermost(
+    crate::gateway::router::assemble::outermost(
         routes.with_state(Arc::clone(state)),
         Arc::clone(&state.live_config),
     )
