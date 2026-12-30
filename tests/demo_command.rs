@@ -107,16 +107,36 @@ fn demo_ignores_its_surroundings() {
     for id in [1, 2] {
         assert_eq!(answer(&output, id), answer(&quiet, id));
     }
+    // Every fault is named, so none hides another.
+    let mut wrong = Vec::new();
+    // The program reads this one with its arguments, whichever command runs.
+    for port in ["9", "not-a-number"] {
+        let root = folders();
+        let mut command = program(root.path(), &["demo"]);
+        command.env("MCP_GATEWAY_PORT", port);
+        let output = talk(command, &hello());
+        if !output.status.success() || output.stdout != quiet.stdout {
+            let err = String::from_utf8_lossy(&output.stderr);
+            wrong.push(format!("the port variable {port:?} counts: {err}"));
+        }
+    }
     let (out, err) = (
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
-    assert!(!out.contains(MARKER) && !err.contains(MARKER), "{err}");
-    let expected = String::from_utf8_lossy(&quiet.stderr).lines().count();
-    assert_eq!(err.lines().count(), expected, "extra lines: {err}");
-    for root in [&plain, &loud] {
-        assert!(!root.path().join(STAMP).exists(), "a stamp file");
+    if out.contains(MARKER) || err.contains(MARKER) {
+        wrong.push(format!("a marker came through: {err}"));
     }
+    let expected = String::from_utf8_lossy(&quiet.stderr).lines().count();
+    if err.lines().count() != expected {
+        wrong.push(format!("not {expected} lines: {err}"));
+    }
+    for root in [&plain, &loud] {
+        if root.path().join(STAMP).exists() {
+            wrong.push("a stamp file".to_owned());
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Row 13b.
