@@ -1,0 +1,33 @@
+fulcrum: "1.0"
+name: datacite_clients
+description: Finds research data repositories registered with DataCite by name or keyword.
+attribution: "Source: DataCite, metadata CC0 1.0"
+schema:
+  input:
+    type: object
+    properties:
+      query:
+        type: string
+        description: Words to look for, such as a repository's name
+    required: [query]
+  output:
+    type: object
+    additionalProperties: true
+    properties:
+      attribution:
+        type: string
+metadata:
+  read_only: true
+providers:
+  primary:
+    service: rest
+    timeout: 15
+    rate_limit:
+      interval_ms: 1000
+    config:
+      base_url: https://api.datacite.org
+      path: /clients
+      method: GET
+      params:
+        query: "{query}"
+        "page[size]": "10"
