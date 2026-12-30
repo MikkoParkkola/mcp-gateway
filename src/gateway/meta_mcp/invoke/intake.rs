@@ -114,6 +114,15 @@ impl MetaMcp {
 
         let server = refuse_missing_str(args, "server")?;
         let tool = refuse_missing_str(args, "tool")?;
+        // The demo's check stands before anything that can answer the call: the
+        // gate below, the response cache and the capability's own cache.
+        if let Some(capabilities) = self.caller_capabilities().filter(|c| c.name == server) {
+            capabilities.demo_admits(tool).inspect_err(|_| {
+                super::audit::note_pre_send(
+                    crate::gateway::meta_mcp::dispatch_log::PreSend::Refused,
+                );
+            })?;
+        }
         if let Some(answer) = self.gated(args, (server, tool), caller, session_id).await {
             return answer
                 .map(TracedOutcome::Live)

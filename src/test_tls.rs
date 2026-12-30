@@ -21,9 +21,12 @@ struct Identity {
     key: String,
 }
 
-/// A leaf valid for `localhost` and `127.0.0.1` in every respect except that
-/// its issuer is trusted nowhere.
-fn identity() -> Identity {
+/// The names a server answers under unless a row picks its own.
+const LOCAL: &[&str] = &["localhost", "127.0.0.1"];
+
+/// A leaf valid for `names` in every respect except that its issuer is
+/// trusted nowhere.
+fn identity(names: &[&str]) -> Identity {
     use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
     let ca_key = KeyPair::generate().expect("CA key");
     let mut ca_params = CertificateParams::new(Vec::new()).expect("CA params");
@@ -36,8 +39,8 @@ fn identity() -> Identity {
     let ca = ca_params.clone().self_signed(&ca_key).expect("CA");
     let issuer = Issuer::new(ca_params, ca_key);
     let leaf_key = KeyPair::generate().expect("leaf key");
-    let mut leaf_params =
-        CertificateParams::new(vec!["localhost".to_owned(), "127.0.0.1".to_owned()]).expect("leaf");
+    let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+    let mut leaf_params = CertificateParams::new(names).expect("leaf");
     leaf_params
         .distinguished_name
         .push(rcgen::DnType::CommonName, "localhost");
@@ -52,8 +55,14 @@ fn identity() -> Identity {
 /// Serve `app` over HTTPS on 127.0.0.1 under a fresh CA ([`identity`]).
 /// Returns the base URL (`https://localhost:<port>`) and the CA's PEM.
 pub(crate) async fn https_server(app: axum::Router) -> (String, String) {
+    let (port, ca) = https_server_for(app, LOCAL).await;
+    (format!("https://localhost:{port}"), ca)
+}
+
+/// [`https_server`] under `names`, as its port on 127.0.0.1 and the CA's PEM.
+pub(crate) async fn https_server_for(app: axum::Router, names: &[&str]) -> (u16, String) {
     let _ = aws_lc_rs::default_provider().install_default();
-    let Identity { ca, leaf, key } = identity();
+    let Identity { ca, leaf, key } = identity(names);
     let tls = axum_server::tls_rustls::RustlsConfig::from_pem(leaf.into_bytes(), key.into_bytes())
         .await
         .expect("tls");
@@ -66,7 +75,7 @@ pub(crate) async fn https_server(app: axum::Router) -> (String, String) {
             .serve(app.into_make_service())
             .await;
     });
-    (format!("https://localhost:{port}"), ca)
+    (port, ca)
 }
 
 /// The default provider, or one limited to `groups` in the order given.
@@ -120,7 +129,7 @@ pub(crate) fn negotiate_https_once(
 ) -> (String, String, std::thread::JoinHandle<Negotiated>) {
     use rustls::pki_types::pem::PemObject as _;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-    let Identity { ca, leaf, key } = identity();
+    let Identity { ca, leaf, key } = identity(LOCAL);
     let chain = vec![CertificateDer::from_pem_slice(leaf.as_bytes()).expect("leaf PEM")];
     let key = PrivateKeyDer::from_pem_slice(key.as_bytes()).expect("key PEM");
     let tls = rustls::ServerConfig::builder_with_provider(provider(groups))

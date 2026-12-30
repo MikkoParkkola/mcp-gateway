@@ -45,6 +45,8 @@ mod bridged_origin;
 mod code_mode;
 #[path = "tests/confirmation_binding.rs"]
 mod confirmation_binding;
+#[path = "tests/demo_check.rs"]
+mod demo_check;
 #[path = "tests/enforced_transform.rs"]
 mod enforced_transform;
 #[path = "tests/input_requests.rs"]

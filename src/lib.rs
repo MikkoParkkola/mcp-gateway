@@ -75,6 +75,9 @@ pub(crate) mod ui_api_version;
 // The decision set serves only the web UI's routes and stream.
 #[cfg(feature = "webui")]
 mod decisions;
+// The command that starts the demo comes with its own change.
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) mod demo;
 #[doc(hidden)]
 pub mod discovery;
 mod duration_bound;

@@ -1,0 +1,437 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! What the demo's check refuses, and that the ordinary call beside it goes
+//! through. Every call runs the normal executor against a local https server.
+
+use std::sync::Arc;
+
+use super::check::{Stage, Subject, check};
+use super::manifest::{Entry, Manifest};
+use super::small_pack::{TOOL, call, changed, load, manifest, manifest_of, parsed, running, tool};
+use crate::capability::maps_harness::{Reply, Stub};
+use crate::capability::{CapabilityBackend, CapabilityExecutor};
+
+/// One fault each: what the good tool says, what the bad one says, and the
+/// reason it is refused.
+const FAULTS: &[(&str, &str, &str)] = &[
+    // Quoted: a plain value that begins with a brace is no text in YAML.
+    (
+        "https://faults.demo.test",
+        "\"{id}://faults.demo.test\"",
+        "it has another address",
+    ),
+    ("https://", "https://{id}.", "it has another address"),
+    ("https://", "https://user:word@", "it has another address"),
+    ("https://", "http://", "it has another address"),
+    (
+        "\n      path:",
+        ":8443\n      path:",
+        "it has another address",
+    ),
+    ("method: GET", "method: \"{id}\"", "it has another method"),
+    ("method: GET", "method: POST", "it has another method"),
+    ("/items/{id}", "/admin/{id}", "it has another path"),
+    (
+        "User: mcp-gateway-demo",
+        "User: \"{id}\"",
+        "it sends other headers",
+    ),
+    (
+        "User: mcp-gateway-demo",
+        "User: mcp-gateway-demo\n        X-Extra: one",
+        "it sends other headers",
+    ),
+    ("format: json", "format: \"{id}\"", "it sends another query"),
+    (
+        "format: json",
+        "format: json\n        more: a",
+        "it sends another query",
+    ),
+    ("q: \"{q}\"", "x: \"{q}\"", "it sends another query"),
+    ("q: \"{q}\"", "q: fixed", "it sends another query"),
+    ("name: demo_item", "name: demo_other", "it has another name"),
+    ("service: rest", "service: other", "its service is not rest"),
+    (
+        "read_only: true",
+        "read_only: false",
+        "it is not marked read-only",
+    ),
+    (
+        "    rate_limit:\n      interval_ms: 60000\n",
+        "",
+        "it has no rate limit",
+    ),
+    (
+        "metadata:",
+        "surprise: 1\nmetadata:",
+        "the field /surprise is not allowed",
+    ),
+    (
+        "metadata:",
+        "auth:\n  required: true\n  type: bearer\n  key: env:DEMO_WORD\nmetadata:",
+        "the field /auth is not allowed",
+    ),
+    (
+        "      method: GET",
+        "      save_file:\n        data: image\n        encoding: base64\n        filename: item.png\n      method: GET",
+        "the field /providers/primary/config/save_file is not allowed",
+    ),
+    (
+        "providers:",
+        "providers:\n  other:\n    service: rest\n    config:\n      base_url: https://b.test\n      path: /x",
+        "the field /providers/other is not allowed",
+    ),
+    (
+        "providers:",
+        "providers:\n  fallback:\n    - service: rest\n      config:\n        base_url: https://b.test\n        path: /x",
+        "the field /providers/fallback is not allowed",
+    ),
+    // Loads, but no backend registers it: its answer has no place for a credit.
+    (
+        "      attribution:\n",
+        "      credit:\n",
+        "Configuration error: demo_item: attribution is declared, so schema.output must declare an `attribution` string property",
+    ),
+];
+
+/// A text in the good tool, what replaces it, the same change to its entry,
+/// and the reason it is refused.
+type EntryFault = (&'static str, &'static str, fn(&mut Entry), &'static str);
+
+/// Faults of the reviewed entry itself: the tool agrees with it where it can,
+/// so only the rule on the entry is left to refuse.
+const ENTRY_FAULTS: &[EntryFault] = &[
+    (
+        "https://",
+        "http://",
+        |e| e.origin = e.origin.replace("https://", "http://"),
+        "its reviewed address is not a plain https one",
+    ),
+    (
+        "method: GET",
+        "method: POST",
+        |e| e.method = "POST".to_owned(),
+        "its reviewed method can write",
+    ),
+    (
+        "format: json",
+        "format: \"{id}\"",
+        |e| e.fixed_query[0].1 = "{id}".to_owned(),
+        "a reviewed fixed value takes input",
+    ),
+    (
+        "",
+        "",
+        |e| e.headers.push(e.headers[0].clone()),
+        "its reviewed entry lists a part twice",
+    ),
+    (
+        "",
+        "",
+        |e| e.fixed_query.push(e.fixed_query[0].clone()),
+        "its reviewed entry lists a part twice",
+    ),
+    (
+        "",
+        "",
+        |e| e.query.push("format".to_owned()),
+        "its reviewed entry lists a part twice",
+    ),
+    (
+        "",
+        "",
+        |e| e.headers.push(("x-extra".to_owned(), "one".to_owned())),
+        "it sends other headers",
+    ),
+    (
+        "",
+        "",
+        |e| e.query.push("more".to_owned()),
+        "it sends another query",
+    ),
+];
+
+/// Why `text` is refused, when build and load both refuse it, name the tool
+/// and agree.
+fn refusal(reviewed: &Manifest, text: &str) -> Option<String> {
+    let build = check(reviewed, Stage::Build, TOOL, &Subject::File(text)).err()?;
+    let load = load(reviewed, text).err()?;
+    let named = (build.stage, load.stage) == (Stage::Build, Stage::Load)
+        && [&build.tool, &load.tool] == [TOOL, TOOL]
+        && build.why == load.why;
+    named.then_some(build.why)
+}
+
+/// Each bad tool comes with its own hash, so the hash refuses none of them;
+/// the last one differs in nothing but the hash.
+#[test]
+fn each_bad_tool_is_refused_at_build_and_at_load() {
+    let host = "faults.demo.test";
+    let mut wrong = Vec::new();
+    let mut expect = |reviewed: &Manifest, bad: &str, why: &str| {
+        let refused = refusal(reviewed, bad);
+        if refused.as_deref() != Some(why) {
+            wrong.push(format!("{why}: {refused:?}, for\n{bad}"));
+        }
+    };
+    for (from, to, why) in FAULTS {
+        let bad = changed(host, from, to);
+        expect(&manifest_of(host, &bad), &bad, why);
+    }
+    for (from, to, edit, why) in ENTRY_FAULTS {
+        let bad = changed(host, from, to);
+        let mut reviewed = manifest_of(host, &bad);
+        edit(reviewed.entries.get_mut(TOOL).expect("the entry"));
+        expect(&reviewed, &bad, why);
+    }
+    let reworded = changed(host, "Reads one item", "Reads another item");
+    let reviewed = manifest(host);
+    expect(&reviewed, &reworded, "it is not the reviewed definition");
+    assert_eq!(wrong, Vec::<String>::new(), "let through, or misnamed");
+
+    let good = tool(host);
+    assert_eq!(
+        check(&reviewed, Stage::Build, TOOL, &Subject::File(&good)),
+        Ok(())
+    );
+    assert_eq!(load(&reviewed, &good), Ok(1));
+    CapabilityBackend::new("demo", Arc::new(CapabilityExecutor::new()))
+        .register_capability(parsed(&good))
+        .expect("a tool that loads can be registered");
+}
+
+/// Control, passes without a rule in the check: the reviewed call leaves as
+/// its entry says and is answered.
+#[tokio::test]
+async fn the_reviewed_call_leaves_as_its_entry_says() {
+    let host = "reviewed.demo.test";
+    let (stub, ca) = Stub::start_tls(Reply::json(r#"{"ok":1}"#), &[host]).await;
+    let (backend, demo) = running(manifest(host), &[&tool(host)], &[(host, stub.port)], &ca);
+    call(&backend, TOOL, "a").await.expect("answered");
+    assert_eq!(*demo.refused.lock(), Vec::<Stage>::new());
+    let handed = demo.handed.lock().clone();
+    assert_eq!(handed.len(), 1);
+    assert_eq!(handed[0].method, "GET");
+    let url = url::Url::parse(&handed[0].url).expect("an address");
+    let mut query: Vec<_> = url.query_pairs().into_owned().collect();
+    query.sort();
+    assert_eq!(
+        url.origin().ascii_serialization(),
+        format!("https://{host}")
+    );
+    assert_eq!(url.path(), "/items/a");
+    assert_eq!(
+        query,
+        [("format", "json"), ("q", "x")].map(|(k, v)| (k.to_owned(), v.to_owned()))
+    );
+    assert_eq!(stub.seen()[0].path, "/items/a");
+}
+
+/// A change to a finished request, and the reason it is refused.
+type RequestFault = (fn(&mut reqwest::Request), &'static str);
+
+/// One change each to the finished good request.
+const REQUEST_FAULTS: &[RequestFault] = &[
+    (
+        |r| goes_to(r, "http://direct.demo.test/items/a?q=x&format=json"),
+        "the request goes to another address",
+    ),
+    (
+        |r| goes_to(r, "https://direct.demo.test:8443/items/a?q=x&format=json"),
+        "the request goes to another address",
+    ),
+    (
+        |r| goes_to(r, "https://user@direct.demo.test/items/a?q=x&format=json"),
+        "the request goes to another address",
+    ),
+    (
+        |r| goes_to(r, "https://direct.demo.test.b.test/items/a?q=x&format=json"),
+        "the request goes to another address",
+    ),
+    (
+        |r| *r.method_mut() = reqwest::Method::POST,
+        "the request has another method",
+    ),
+    (
+        |r| *r.body_mut() = Some("text".into()),
+        "the request has a body",
+    ),
+    (
+        |r| r.url_mut().set_path("/orders/a"),
+        "the request has another path",
+    ),
+    (
+        |r| r.url_mut().set_query(Some("q=x")),
+        "the request has another query",
+    ),
+    (
+        |r| r.url_mut().set_query(Some("q=x&format=xml")),
+        "the request has another query",
+    ),
+    (
+        |r| r.url_mut().set_query(Some("q=x&format=json&extra=1")),
+        "the request has another query",
+    ),
+    (
+        |r| drop(r.headers_mut().remove(HEADER)),
+        "the request has other headers",
+    ),
+    (
+        |r| drop(r.headers_mut().insert(HEADER, value("someone-else"))),
+        "the request has other headers",
+    ),
+    (
+        |r| drop(r.headers_mut().insert("x-extra", value("one"))),
+        "the request has other headers",
+    ),
+];
+
+const HEADER: &str = "digitraffic-user";
+
+fn goes_to(request: &mut reqwest::Request, address: &str) {
+    *request.url_mut() = address.parse().expect("an address");
+}
+
+fn value(text: &'static str) -> reqwest::header::HeaderValue {
+    reqwest::header::HeaderValue::from_static(text)
+}
+
+/// A finished request must match its reviewed entry. The rules are asked
+/// directly: a tool changed after the start is refused before they are.
+#[test]
+fn a_finished_request_must_match_its_reviewed_entry() {
+    let reviewed = manifest("direct.demo.test");
+    let verdict = |change: fn(&mut reqwest::Request)| {
+        let good = "https://direct.demo.test/items/a?q=x&format=json";
+        let mut request =
+            reqwest::Request::new(reqwest::Method::GET, good.parse().expect("an address"));
+        request
+            .headers_mut()
+            .insert(HEADER, value("mcp-gateway-demo"));
+        change(&mut request);
+        let subject = Subject::Request(&request);
+        let refusal = check(&reviewed, Stage::BeforeSend, TOOL, &subject).err();
+        refusal.map(|refusal| refusal.why)
+    };
+    assert_eq!(verdict(|_| ()), None, "the good request");
+    for (row, (change, why)) in REQUEST_FAULTS.iter().enumerate() {
+        assert_eq!(verdict(*change).as_deref(), Some(*why), "row {row}");
+    }
+}
+
+/// A loaded tool that no longer matches its reviewed entry, one fault each.
+/// A refusal spends no permit: the good call after them all, on the same
+/// host, is admitted by the 60 s limit.
+#[tokio::test]
+async fn a_request_that_left_its_entry_is_refused_before_it_is_sent() {
+    let host = "changed.demo.test";
+    let other = "elsewhere.demo.test";
+    let (stub, ca) = Stub::start_tls(Reply::json("{}"), &[host, other]).await;
+    let servers = [(host, stub.port), (other, stub.port)];
+    let origin = format!("https://{host}");
+    let faults: &[(&str, &str, &str)] = &[
+        (
+            &origin,
+            "https://elsewhere.demo.test",
+            "it has another address",
+        ),
+        ("method: GET", "method: HEAD", "it has another method"),
+        ("/items/{id}", "/admin/{id}", "it has another path"),
+        ("q: \"{q}\"", "x: \"{q}\"", "it sends another query"),
+        ("format: json", "format: xml", "it sends another query"),
+        (
+            "User: mcp-gateway-demo",
+            "User: someone-else",
+            "it sends other headers",
+        ),
+        (
+            "User: mcp-gateway-demo",
+            "User: mcp-gateway-demo\n        X-Extra: one",
+            "it sends other headers",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (from, to, why) in faults {
+        let (backend, demo) = running(manifest(host), &[&changed(host, from, to)], &servers, &ca);
+        let outcome = call(&backend, TOOL, "a").await;
+        let refused = outcome.is_err_and(|error| error.to_string().contains(why));
+        if !refused || *demo.refused.lock() != [Stage::BeforeSend] {
+            wrong.push(*to);
+        }
+    }
+    assert_eq!(wrong, Vec::<&str>::new(), "not refused before the send");
+    assert_eq!(stub.count(), 0, "the service saw a request");
+
+    let (backend, _) = running(manifest(host), &[&tool(host)], &servers, &ca);
+    call(&backend, TOOL, "a")
+        .await
+        .expect("the reviewed call goes through");
+    assert_eq!(stub.count(), 1);
+}
+
+/// Control, passes without a rule in the check. What reaches the service: the
+/// reviewed headers, and those the HTTP client adds itself. Nothing else, so
+/// no sign-in and no cookie.
+#[tokio::test]
+async fn only_the_reviewed_headers_arrive() {
+    let host = "headers.demo.test";
+    let (stub, ca) = Stub::start_tls(Reply::json("{}"), &[host]).await;
+    let agent = "mcp-gateway (https://github.com/MikkoParkkola/mcp-gateway)";
+    let text = changed(
+        host,
+        "User: mcp-gateway-demo",
+        &format!("User: mcp-gateway-demo\n        User-Agent: {agent}"),
+    );
+    let mut reviewed = manifest_of(host, &text);
+    let entry = reviewed.entries.get_mut(TOOL).expect("the entry");
+    entry
+        .headers
+        .push(("user-agent".to_owned(), agent.to_owned()));
+    let (backend, demo) = running(reviewed, &[&text], &[(host, stub.port)], &ca);
+    call(&backend, TOOL, "a")
+        .await
+        .expect("the call goes through");
+
+    let names = |headers: &reqwest::header::HeaderMap| {
+        let mut names: Vec<String> = headers.keys().map(ToString::to_string).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        names(&demo.handed.lock()[0].headers),
+        ["digitraffic-user", "user-agent"]
+    );
+    let arrived = &stub.seen()[0].headers;
+    assert_eq!(
+        names(arrived),
+        [
+            "accept",
+            "accept-encoding",
+            "digitraffic-user",
+            "host",
+            "user-agent"
+        ]
+    );
+    assert_eq!(arrived["user-agent"], agent);
+    assert_eq!(arrived["digitraffic-user"], "mcp-gateway-demo");
+}
+
+/// Without a rate limit the call would leave on the client that follows
+/// redirects, so a loaded tool that lost its limit is refused.
+#[tokio::test]
+async fn an_unpaced_host_is_refused() {
+    let host = "unpaced.demo.test";
+    let (stub, ca) = Stub::start_tls(Reply::json("{}"), &[host]).await;
+    let text = changed(host, "    rate_limit:\n      interval_ms: 60000\n", "");
+    let (backend, demo) = running(manifest(host), &[&text], &[(host, stub.port)], &ca);
+    let outcome = call(&backend, TOOL, "a").await;
+    assert_eq!(stub.count(), 0, "the service saw a request");
+    let refused = outcome.expect_err("refused").to_string();
+    assert!(refused.contains("it has no rate limit"), "{refused}");
+    assert_eq!(*demo.refused.lock(), [Stage::BeforeSend]);
+
+    let (backend, _) = running(manifest(host), &[&tool(host)], &[(host, stub.port)], &ca);
+    call(&backend, TOOL, "a")
+        .await
+        .expect("the paced call goes through");
+}
