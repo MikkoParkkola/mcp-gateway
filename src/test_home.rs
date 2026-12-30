@@ -192,7 +192,9 @@ fn cleared_without_home(rel: &str, text: &str) -> Vec<(String, String)> {
 #[test]
 fn every_test_binary_spawn_goes_through_test_binary() {
     const OWN: (&str, &str) = ("src/test_home.rs", "test_binary");
-    const SHELL_WRAPPED: [(&str, &str); 6] = [
+    const SHELL_WRAPPED: [(&str, &str); 7] = [
+        // An open umask, so an owner-only folder is the demo's own doing.
+        ("src/demo/child_tests.rs", "command"),
         ("src/file_mode_inherit_tests.rs", "in_child"),
         (
             "src/identity_propagation/audit_fail_closed_tests.rs",
