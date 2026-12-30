@@ -75,6 +75,10 @@ def finished(tool, name, address, service):
     old = tool["providers"]["primary"]["config"]
     headers = dict(part.split("=", 1) for part in service["headers"].split(";") if part)
     params = {key: str(value) for key, value in old.get("params", {}).items()}
+    # A file's own headers are gone here, so an input meant for one would never be sent.
+    sent = set(re.findall(r"\{([^}]+)\}", " ".join([path, *params.values()])))
+    if unsent := sorted(set(tool["schema"]["input"].get("properties", {})) - sent):
+        raise Refused(f"{name}: the input {', '.join(unsent)} is never sent")
     config = {"base_url": origin, "path": path, "method": old["method"], "headers": headers, "params": params}
     output = dict(tool["schema"].get("output") or {"type": "object"})
     file = {"fulcrum": "1.0", "name": name, "description": tool["description"]}
