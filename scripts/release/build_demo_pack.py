@@ -38,7 +38,7 @@ class Refused(Exception):
 
 def rows(name):
     with open(LISTS / name, newline="", encoding="utf-8") as file:
-        return list(csv.DictReader(file, delimiter="\t"))
+        return list(csv.DictReader(file, delimiter="\t", restval=""))
 
 
 def operations():
@@ -66,7 +66,18 @@ def read(file):
     for name, value in config.get("params", {}).items():
         if "{" in str(value) and str(value)[1:-1] not in inputs:
             raise Refused(f"{file.name}: {name} is filled with something other than one input")
+    only_reads(file.name, config["method"])
     return tool, (config["method"], config["base_url"].rstrip("/") + config["path"])
+
+
+def only_reads(what, method):
+    if method not in ("GET", "HEAD"):
+        raise Refused(f"{what}: its method {method} is not GET or HEAD")
+
+
+def pairs(text):
+    """The names and values of a list's field: name=value;name=value"""
+    return dict(part.split("=", 1) for part in text.split(";") if part)
 
 
 def inputs_kept(tool, name, named):
@@ -87,8 +98,12 @@ def finished(tool, inputs, name, address, service):
     origin = "/".join(address.split("/")[:3])
     path = address[len(origin):]
     old = tool["providers"]["primary"]["config"]
-    headers = dict(part.split("=", 1) for part in service["headers"].split(";") if part)
+    headers, reviewed = pairs(service["headers"]), pairs(service["fixed_query"])
     params = {key: str(value) for key, value in old.get("params", {}).items()}
+    for key, value in params.items():
+        # The value stays out of the message: it may be a credential.
+        if "{" not in value and reviewed.get(key) != value:
+            raise Refused(f"{name}: the fixed value of {key} is not on the list of services")
     # A file's own headers are gone here, so an input meant for one would never be sent.
     sent = set(re.findall(r"\{([^}]+)\}", " ".join([path, *params.values()])))
     if unsent := sorted(set(inputs["properties"]) - sent):
@@ -120,6 +135,8 @@ def finished(tool, inputs, name, address, service):
 def build(files, operations, services, old):
     """The pack, and what was left out how many times: files not on the list, and inputs for a named header."""
     tools, left_out, idle = {}, collections.Counter(), {}
+    for _, method, _, name in operations:
+        only_reads(name, method)
     for file in sorted(files.iterdir()):
         tool, address = read(file)
         tools.setdefault(address, []).append(tool)
@@ -147,8 +164,6 @@ def build(files, operations, services, old):
     for service, headers in idle.items():
         if headers:
             raise Refused(f"{service}: no tool has an input for the header {', '.join(sorted(headers))}")
-    if (size := len(written(pack).encode())) > MAX_BYTES:
-        raise Refused(f"the pack has {size} bytes, more than {MAX_BYTES}")
     if tools:
         left_out["files not on the list"] = sum(map(len, tools.values()))
     return pack, left_out
@@ -160,13 +175,20 @@ def content(text):
 
 
 def written(pack):
-    return json.dumps(pack, indent=1, ensure_ascii=False) + "\n"
+    """The pack as text, within its limit."""
+    text = json.dumps(pack, indent=1, ensure_ascii=False) + "\n"
+    if (size := len(text.encode())) > MAX_BYTES:
+        raise Refused(f"the pack has {size} bytes, more than {MAX_BYTES}")
+    return text
 
 
 def with_hashes(pack, log):
     """`pack` with the hashes in `log` for the tools that have none."""
     entries = {name: dict(entry) for name, entry in pack["entries"].items()}
-    for name, value in re.findall(r"^HASH (\S+) (\S+)$", log, re.MULTILINE):
+    for line in re.findall(r"^HASH\b.*", log, re.MULTILINE):
+        if not (found := re.fullmatch(r"HASH (\S+) ([0-9a-f]{64})", line)):
+            raise Refused(f"no hash in this line of the log: {line}")
+        name, value = found.groups()
         if name not in entries:
             raise Refused(f"{name}: it is not in the pack")
         entries[name]["definition"] = entries[name]["definition"] or value

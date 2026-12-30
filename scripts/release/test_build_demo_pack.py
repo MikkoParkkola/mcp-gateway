@@ -77,7 +77,7 @@ class Script(unittest.TestCase):
         self.refused(["birds_by_id"], files={"a.yaml": GOOD["a.yaml"]})
         self.refused(["birds_list"], files={**GOOD, "c.yaml": GOOD["a.yaml"]})
         config = "providers/primary/config/"
-        for place, value in [("method", "POST"), ("path", "/bird"), ("base_url", "https://other.example.test/v1")]:
+        for place, value in [("method", "HEAD"), ("path", "/bird"), ("base_url", "https://other.example.test/v1")]:
             with self.subTest(place):
                 self.refused(["birds_list"], files=changed(config + place, value))
 
