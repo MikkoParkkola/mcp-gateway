@@ -1,0 +1,170 @@
+# SPDX-FileCopyrightText: 2026 Mikko Parkkola
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+"""The demo's pack is made from finished tool files and two reviewed lists, and from nothing else. Rows P use small
+made-up lists; rows L read the lists the program ships with."""
+
+import collections
+import copy
+import json
+import pathlib
+import tempfile
+import unittest
+
+import yaml
+
+import build_demo_pack as build
+
+HOST = "https://api.example.test"
+OPERATIONS = [("birds", "GET", "/v1/birds", "birds_list"), ("birds", "GET", "/v1/birds/{id}", "birds_by_id")]
+SERVICE = {
+    "service": "birds", "base": f"{HOST}/v1", "interval_ms": "2000", "limit_group": "birds", "limit_per_hour": "1800",
+    "headers": "accept=application/json", "credit": "Source: Birds", "shorten": "Allowed", "licence": "CC0 1.0",
+    "source": "https://example.test/terms",
+}
+
+
+def tool(path, params=None):
+    """A tool file as a converter may write it, with a pace, a credit and a mark of its own."""
+    inputs = {name: {"type": "string"} for name in ("id", "q")}
+    return {
+        "fulcrum": "1.0", "name": "any_name", "description": f"Reads {path}.", "attribution": "Someone else",
+        "schema": {"input": {"type": "object", "properties": inputs}, "output": {"type": "object"}},
+        "metadata": {"read_only": False, "category": "imported"},
+        "providers": {"primary": {
+            "service": "rest", "timeout": 99, "rate_limit": {"interval_ms": 1},
+            "config": {"base_url": f"{HOST}/v1", "path": path, "method": "GET", "headers": {"x-own": "1"},
+                       "params": params or {}},
+        }},
+    }
+
+
+GOOD = {"a.yaml": tool("/birds", {"q": "{q}", "size": "10"}), "b.yaml": tool("/birds/{id}")}
+
+
+def changed(place, value):
+    """The good files with one field of the first set to `value`."""
+    files = copy.deepcopy(GOOD)
+    *way, last = place.split("/")
+    here = files["a.yaml"]
+    for name in way:
+        here = here[name]
+    here[last] = value
+    return files
+
+
+def make(files=None, operations=None, services=None, old=None):
+    with tempfile.TemporaryDirectory() as folder:
+        for name, content in (GOOD if files is None else files).items():
+            (pathlib.Path(folder) / name).write_text(yaml.safe_dump(content))
+        return build.build(pathlib.Path(folder), operations or OPERATIONS, services or {"birds": SERVICE}, old or {})
+
+
+class Script(unittest.TestCase):
+    def refused(self, words, **given):
+        with self.assertRaises(build.Refused) as caught:
+            make(**given)
+        for word in words:
+            self.assertIn(word, str(caught.exception))
+
+    def test_p1_good_files_give_the_same_pack_each_time(self):
+        pack, left_out = make()
+        self.assertEqual((list(pack["entries"]), left_out), (["birds_by_id", "birds_list"], 0))
+        self.assertEqual(build.written(pack), build.written(make()[0]))
+        more = make({**GOOD, "c.yaml": tool("/nests")})
+        self.assertEqual(more, (pack, 1), "a file that is not on the list is left out and counted")
+
+    def test_p2_each_operation_has_one_file(self):
+        self.refused(["birds_by_id"], files={"a.yaml": GOOD["a.yaml"]})
+        self.refused(["birds_list"], files={**GOOD, "c.yaml": GOOD["a.yaml"]})
+        config = "providers/primary/config/"
+        for place, value in [("method", "POST"), ("path", "/bird"), ("base_url", "https://other.example.test/v1")]:
+            with self.subTest(place):
+                self.refused(["birds_list"], files=changed(config + place, value))
+
+    def test_p5_a_name_is_used_once(self):
+        self.refused(["Birds_List"], operations=[OPERATIONS[0], (*OPERATIONS[1][:3], "Birds_List")])
+
+    def test_p6_a_service_is_complete(self):
+        self.refused(["birds"], services={"other": SERVICE})
+        self.refused(["birds", "interval_ms"], services={"birds": {**SERVICE, "interval_ms": ""}})
+
+    def test_p7_the_lists_decide_what_a_file_may_not(self):
+        pack, _ = make()
+        entry, file = pack["entries"]["birds_list"], yaml.safe_load(pack["files"]["birds_list"])
+        primary = file["providers"]["primary"]
+        self.assertEqual((file["name"], file["attribution"]), ("birds_list", "Source: Birds"))
+        self.assertEqual(file["metadata"], {"read_only": True})
+        self.assertEqual((primary["rate_limit"], primary["timeout"]), ({"interval_ms": 2000}, 15))
+        self.assertEqual(primary["config"]["headers"], {"accept": "application/json"})
+        self.assertEqual((primary["config"]["base_url"], primary["config"]["path"]), (HOST, "/v1/birds"))
+        self.assertEqual((entry["origin"], entry["path"]), (HOST, "/v1/birds"))
+        self.assertEqual((entry["query"], entry["fixed_query"]), (["q"], [["size", "10"]]))
+        self.assertEqual((entry["headers"], entry["shorten"]), ([["accept", "application/json"]], "Allowed"))
+
+    def test_p8_what_is_not_known_stops_the_build(self):
+        primary = "providers/primary"
+        for place, value in [
+            ("webhook", {}), ("auth", {"key": "env:TOKEN"}), (f"{primary}/config/save_file", True),
+            ("providers/fallback", {}), (f"{primary}/service", "graphql"),
+            (f"{primary}/config/params", {"key": "{env.TOKEN}"}), (f"{primary}/config/params", {"key": "a{q}"}),
+        ]:
+            with self.subTest(place, value=value):
+                self.refused(["a.yaml"], files=changed(place, value))
+
+    def test_p9_a_credited_tool_says_where_its_credit_goes(self):
+        output = yaml.safe_load(make()[0]["files"]["birds_list"])["schema"]["output"]
+        self.assertEqual((output["properties"]["attribution"], output["additionalProperties"]), ({"type": "string"}, True))
+        plain, _ = make(services={"birds": {**SERVICE, "credit": ""}})
+        self.assertNotIn("attribution", yaml.safe_load(plain["files"]["birds_list"]))
+
+    def test_p10_the_pack_has_a_limit(self):
+        self.assertEqual(build.MAX_BYTES, 2 * 1024 * 1024)
+        self.refused(["2097152"], files=changed("description", "a" * build.MAX_BYTES))
+
+    def test_p12_a_changed_tool_loses_its_hash_until_it_is_filled_in(self):
+        old, _ = make()
+        filled = build.with_hashes(old, "HASH birds_list 11\nHASH birds_by_id 22\n")
+        self.assertEqual([e["definition"] for e in filled["entries"].values()], ["22", "11"])
+        new, _ = make(changed("description", "Now something else."), old=filled)
+        self.assertEqual([e["definition"] for e in new["entries"].values()], ["22", ""])
+        again = build.with_hashes(new, "HASH birds_list 33\nHASH birds_by_id 44\n")
+        self.assertEqual([e["definition"] for e in again["entries"].values()], ["22", "33"])
+        with self.assertRaises(build.Refused):
+            build.with_hashes(new, "HASH birds_other 55\n")
+
+
+class Lists(unittest.TestCase):
+    def test_l1_over_a_thousand_tools_each_with_its_own_name(self):
+        operations = build.operations()
+        self.assertGreaterEqual(len(operations), 1001)
+        self.assertEqual(len({name.lower() for *_, name in operations}), len(operations))
+        self.assertEqual(len({row[:3] for row in operations}), len(operations))
+
+    def test_l3_every_service_is_described(self):
+        used, services = {row[0] for row in build.operations()}, build.services()
+        self.assertEqual(used, set(services))
+        for name, row in services.items():
+            for field in ("base", "interval_ms", "limit_group", "shorten", "licence", "source"):
+                self.assertTrue(row[field], f"{name}: {field}")
+
+    def test_l4_no_service_is_asked_more_often_than_it_allows(self):
+        hosts, limits = collections.defaultdict(dict), {}
+        for row in build.services().values():
+            host = row["base"].split("/")[2]
+            group = hosts[row["limit_group"]]
+            group[host] = max(group.get(host, 0), int(row["interval_ms"]))
+            if row["limit_per_hour"]:
+                limits[row["limit_group"]] = int(row["limit_per_hour"])
+        self.assertTrue(limits)
+        for group, limit in limits.items():
+            self.assertLessEqual(sum(3_600_000 / ms for ms in hosts[group].values()), limit, group)
+
+    def test_l5_the_pack_in_the_program_is_what_the_script_makes(self):
+        shipped = json.loads(build.PACK.read_text())
+        operations = [row for row in build.operations() if row[3] in shipped["entries"]]
+        made, left_out = build.build(build.LISTS / "tools", operations, build.services(), shipped)
+        self.assertEqual((build.written(made), left_out), (build.PACK.read_text(), 0))
+
+
+if __name__ == "__main__":
+    unittest.main()
