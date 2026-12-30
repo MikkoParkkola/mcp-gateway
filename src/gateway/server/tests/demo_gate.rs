@@ -448,8 +448,29 @@ fn undecided(config: &Config) -> Vec<String> {
     wrong
 }
 
-/// Row 14. The whole written text joins the decided values in the change that
-/// makes this row pass.
+/// A new gateway setting must be judged for the demo before it is accepted.
+const PRESET: &str = include_str!("demo_preset.json");
+
+/// The settings below `place` in which `found` is not what is `wanted`.
+fn differing(place: &str, wanted: Option<&Value>, found: Option<&Value>) -> Vec<String> {
+    if let (Some(Value::Object(wanted)), Some(Value::Object(found))) = (wanted, found) {
+        let names: std::collections::BTreeSet<_> = wanted.keys().chain(found.keys()).collect();
+        let below = |name: &String| {
+            differing(
+                &format!("{place}/{name}"),
+                wanted.get(name),
+                found.get(name),
+            )
+        };
+        return names.into_iter().flat_map(below).collect();
+    }
+    if wanted == found {
+        return Vec::new();
+    }
+    vec![format!("{place} is {found:?}, not {wanted:?}")]
+}
+
+/// Row 14. The whole written text, and the decided values as they are served.
 #[tokio::test]
 async fn the_whole_effective_configuration_is_pinned() {
     let sources = [
@@ -467,7 +488,23 @@ async fn the_whole_effective_configuration_is_pinned() {
     }
     let (session, _stub) = one(Kind::Demo, Era::Handshake, "settings.demo.test").await;
     let live = session.meta.live_config().expect("a live configuration");
-    let preset = crate::demo::run::preset(std::path::Path::new("state"));
+    let state = std::path::Path::new("state");
+    let preset = crate::demo::run::preset(state);
+    let mut wanted: Value = serde_json::from_str(PRESET).expect("the expected text is JSON");
+    // Written with the system's own separator.
+    wanted["tasks"]["store_dir"] = json!(state.join("tasks"));
+    // Two sections exist only with their feature.
+    if !cfg!(feature = "cost-governance") {
+        let sections = wanted.as_object_mut().expect("sections");
+        sections.remove("cost_governance");
+    }
+    if !cfg!(feature = "firewall") {
+        let sections = wanted["security"].as_object_mut().expect("sections");
+        sections.remove("firewall");
+    }
+    let found = serde_json::to_value(&preset).expect("a configuration is JSON");
+    let differing = differing("", Some(&wanted), Some(&found));
+    assert_eq!(differing, Vec::<String>::new(), "the whole preset");
     assert_eq!(undecided(&preset), Vec::<String>::new(), "the preset");
     assert_eq!(undecided(live.running()), Vec::<String>::new(), "serving");
 }
