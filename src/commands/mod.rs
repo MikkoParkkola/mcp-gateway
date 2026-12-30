@@ -192,7 +192,7 @@ fn refuse_existing_tls_output(out: &std::path::Path, stem: &str) -> Result<(), E
                 return Err(fail(
                     CliExit::LocalFailure,
                     &format!("{} already exists.", path.display()),
-                    "Remove it first or choose a different --out.",
+                    "Remove it first or choose a different --output.",
                 ));
             }
             Err(e) => {
@@ -202,7 +202,7 @@ fn refuse_existing_tls_output(out: &std::path::Path, stem: &str) -> Result<(), E
                         "cannot tell whether {} exists ({e}); nothing was written.",
                         path.display()
                     ),
-                    "Check the directory's access permissions, or choose a different --out.",
+                    "Check the directory's access permissions, or choose a different --output.",
                 ));
             }
         }

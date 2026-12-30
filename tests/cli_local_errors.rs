@@ -154,7 +154,7 @@ fn tls_taken(p: &Path, name: &str) -> (String, Pin, Pin) {
     write(&out.join(name), "taken\n");
     // Joined, not formatted with `/`: Windows writes the path with backslashes.
     let first = Pin::Exact(format!("error: {} already exists.", text(&out.join(name))));
-    let second = Pin::Exact("Remove it first or choose a different --out.".to_owned());
+    let second = Pin::Exact("Remove it first or choose a different --output.".to_owned());
     (text(&out), first, second)
 }
 

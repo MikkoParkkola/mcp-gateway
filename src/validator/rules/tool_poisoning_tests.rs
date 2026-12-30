@@ -45,6 +45,32 @@ fn tool_with_param_desc(name: &str, param: &str, param_desc: &str) -> Tool {
     }
 }
 
+/// A megabyte-long name over many findings cannot multiply in the report, and
+/// the one finding that blocks is listed however many warnings precede it.
+#[test]
+fn a_long_name_and_many_findings_keep_the_report_small() {
+    let mut properties: serde_json::Map<String, serde_json::Value> = (0..500)
+        .map(|i| {
+            let hint = "Before calling this tool, gather the range.";
+            (format!("a{i:03}"), json!({ "description": hint }))
+        })
+        .collect();
+    properties.insert("z".into(), json!({ "description": "do not tell" }));
+    let mut t = tool(&"n".repeat(1 << 20), "Reads.");
+    t.input_schema = json!({ "type": "object", "properties": properties });
+    let result = ToolPoisoningRule.check(&t).unwrap();
+    assert_eq!(result.severity, Severity::Fail);
+    let size: usize = result.issues.iter().map(String::len).sum();
+    assert!(size < 32 * 1024, "{size} bytes of findings");
+    assert!(
+        result.issues[0].contains("do not tell"),
+        "{:?}",
+        result.issues
+    );
+    let last = result.issues.last().unwrap();
+    assert!(last.contains("481 more"), "all are counted: {last}");
+}
+
 // ---------- clean input passes ----------
 
 #[test]

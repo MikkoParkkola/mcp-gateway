@@ -18,6 +18,8 @@ use crate::cli::stdout::println;
 
 #[path = "skills_json.rs"]
 mod json;
+#[path = "skills_refused.rs"]
+mod refused;
 #[path = "skills_write.rs"]
 mod write;
 
@@ -32,6 +34,8 @@ use std::process::ExitCode;
 use super::confirm::{Consent, confirm};
 use super::{CliExit, fail};
 
+use mcp_gateway::capability::CapabilityDefinition;
+use mcp_gateway::cli_support::shown;
 use mcp_gateway::config_persistence::CLI_LOCK_WAIT;
 
 use mcp_gateway::skills::{
@@ -55,24 +59,27 @@ pub async fn run_skills_generate(
         Ok(dirs) => dirs,
         Err(e) => return e.exit(),
     };
-    let mut caps = match super::capability_dirs::load(&dirs).await {
-        Ok(c) => c.all().to_vec(),
+    let catalogue = match super::capability_dirs::load(&dirs).await {
+        Ok(c) => c,
         Err(e) => return e.exit(),
     };
+    let category = category.map(|c| c.to_lowercase());
+    let wanted = |c: &CapabilityDefinition| {
+        server.as_deref().is_none_or(|s| c.name.starts_with(s))
+            && category
+                .as_deref()
+                .is_none_or(|k| c.metadata.category.to_lowercase() == k)
+    };
+    let refused = refused::names(&dirs, &catalogue, wanted).await;
+    let mut caps = catalogue.all().to_vec();
     if caps.is_empty() && matches!(dirs, super::capability_dirs::CapabilityDirs::Configured(_)) {
+        refused::print_old_pages(&refused, &out_dir, &[]);
         return super::capability_dirs::none_found_failure();
     }
 
-    // Apply optional filters
-    if let Some(ref prefix) = server {
-        caps.retain(|c| c.name.starts_with(prefix.as_str()));
-    }
-    if let Some(ref cat) = category {
-        let cat_lower = cat.to_lowercase();
-        caps.retain(|c| c.metadata.category.to_lowercase() == cat_lower);
-    }
-
+    caps.retain(wanted);
     if caps.is_empty() {
+        refused::print_old_pages(&refused, &out_dir, &[]);
         return fail(
             CliExit::LocalFailure,
             "No capabilities matched the given filters",
@@ -107,12 +114,18 @@ pub async fn run_skills_generate(
         Ok(results) => {
             for r in &results {
                 println!("  mcp-gateway-{} -> {}", r.category, r.paths[0].display());
-                if r.paths.len() > 1 {
-                    for link in r.paths.iter().skip(1) {
-                        println!("    linked: {}", link.display());
+                for agent_root in &agent_paths {
+                    let link = agent_root.join(format!("mcp-gateway-{}", r.category));
+                    let shown = shown(&link.to_string_lossy());
+                    if r.paths.contains(&link) {
+                        println!("    linked: {shown}");
+                    } else {
+                        println!("    not linked, see the log: {shown}");
                     }
                 }
             }
+            let written: Vec<PathBuf> = results.iter().flat_map(|r| r.paths.clone()).collect();
+            refused::print_old_pages(&refused, &out_dir, &written);
             println!("\nDone. {} bundle(s) generated.", results.len());
             ExitCode::SUCCESS
         }

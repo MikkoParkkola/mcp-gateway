@@ -11,10 +11,12 @@ use super::{CliExit, check_config_command, fail, usage};
 
 use mcp_gateway::{
     capability::{
-        AuthTemplate, CapabilityExecutor, CapabilityLoader, IssueSeverity, OpenApiConverter,
-        parse_capability_file, validate_capability, validate_capability_definition,
+        AuthTemplate, CapabilityDefinition, CapabilityExecutor, CapabilityLoader, Issue,
+        IssueSeverity, OpenApiConverter, parse_capability_file, validate_capability,
+        validate_capability_definition,
     },
     cli::CapCommand,
+    cli_support::shown,
     registry::Registry,
 };
 
@@ -165,23 +167,41 @@ pub(crate) async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::
     }
 }
 
+/// The loader's two checks on the parsed `file`: the basic one's error, or
+/// every issue of the structural one.
+pub(super) fn loader_checks(
+    cap: &CapabilityDefinition,
+    file: &std::path::Path,
+) -> mcp_gateway::Result<Vec<Issue>> {
+    validate_capability(cap)?;
+    let path = file.to_string_lossy();
+    Ok(validate_capability_definition(cap, Some(&path)))
+}
+
+/// Whether the gateway skips a file with these `issues`.
+pub(super) fn refuses(issues: &[Issue]) -> bool {
+    issues.iter().any(|i| i.severity == IssueSeverity::Error)
+}
+
 async fn cap_validate(file: std::path::PathBuf, render: Render) -> ExitCode {
     match parse_capability_file(&file).await {
         Ok(cap) => {
-            if let Err(e) = validate_capability(&cap) {
-                return fail(
-                    CliExit::LocalFailure,
-                    &format!("Validation failed: {e}"),
-                    &fix_and_rerun(&file),
-                );
-            }
-            // The structural checks the loader runs: an error here means the
-            // gateway would skip the file, a warning that it loads with a smell.
-            let issues = validate_capability_definition(&cap, Some(&file.to_string_lossy()));
+            // An error here means the gateway would skip the file, a warning
+            // that it loads with a smell.
+            let issues = match loader_checks(&cap, &file) {
+                Ok(issues) => issues,
+                Err(e) => {
+                    return fail(
+                        CliExit::LocalFailure,
+                        &format!("Validation failed: {e}"),
+                        &fix_and_rerun(&file),
+                    );
+                }
+            };
             for issue in &issues {
-                eprintln!("{issue}");
+                eprintln!("{}", shown(&issue.to_string()));
             }
-            if issues.iter().any(|i| i.severity == IssueSeverity::Error) {
+            if refuses(&issues) {
                 return fail(
                     CliExit::LocalFailure,
                     "Validation failed: structural errors above",
@@ -387,7 +407,7 @@ async fn cap_import(
                 return fail(
                     CliExit::LocalFailure,
                     &format!("{failed} tools could not be written"),
-                    "Each failed tool is named above: move or rename the files in the way, or pick another --output.",
+                    "Each failed tool is named above with its reason. For a file in the way, move or rename it, or pick another --output.",
                 );
             }
             ExitCode::SUCCESS
@@ -430,6 +450,26 @@ async fn cap_test_with(
             );
         }
     };
+    // A file the gateway refuses is not run here either.
+    let refused = match loader_checks(&cap, file) {
+        Ok(issues) if refuses(&issues) => {
+            let errors = issues
+                .iter()
+                .filter(|i| i.severity == IssueSeverity::Error)
+                .map(|i| shown(&i.to_string()).to_string())
+                .collect::<Vec<_>>();
+            Some(errors.join("; "))
+        }
+        Ok(_) => None,
+        Err(e) => Some(e.to_string()),
+    };
+    if let Some(why) = refused {
+        return Printed::error(
+            CliExit::LocalFailure,
+            &format!("Not run, the gateway refuses this file: {why}"),
+            &fix_and_rerun(file),
+        );
+    }
     let params: serde_json::Value = match serde_json::from_str(args) {
         Ok(v) => v,
         Err(e) => {
@@ -589,7 +629,7 @@ async fn cap_registry_list(capabilities: std::path::PathBuf, render: Render) -> 
 fn check_capability_file(file: &std::path::Path) -> String {
     format!(
         "Check that {} exists and is a capability YAML file.",
-        file.display()
+        shown(&file.to_string_lossy())
     )
 }
 
@@ -597,7 +637,7 @@ fn check_capability_file(file: &std::path::Path) -> String {
 fn fix_and_rerun(file: &std::path::Path) -> String {
     format!(
         "Fix {} as the message says, then rerun 'mcp-gateway cap validate'.",
-        file.display()
+        shown(&file.to_string_lossy())
     )
 }
 

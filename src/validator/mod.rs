@@ -17,6 +17,7 @@ pub mod rules;
 pub mod rules_schema;
 pub mod sarif;
 pub(crate) mod schema_helpers;
+pub(crate) mod tool_text;
 
 use crate::Result;
 use crate::protocol::Tool;

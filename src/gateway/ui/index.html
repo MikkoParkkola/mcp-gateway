@@ -2059,10 +2059,12 @@ function renderCapabilities() {
         <div class="cap-title">
           <span>${esc(name)}</span>
           ${toolCount !== '' ? `<span class="badge badge-running">${toolCount} tool${toolCount !== 1 ? 's' : ''}</span>` : ''}
+          ${cap.not_served ? '<span class="badge badge-down">not served</span>' : ''}
         </div>
         <span class="cap-meta" id="cap-chevron-${esc(name)}">&#9660;</span>
       </div>
       <div class="cap-body" id="cap-body-${esc(name)}">
+        ${cap.not_served ? `<p style="color:var(--red-text);font-size:0.9rem">Not served: ${esc(cap.not_served)}</p>` : ''}
         <textarea id="cap-editor-${esc(name)}" spellcheck="false" aria-label="YAML for ${esc(name)}" placeholder="Loading YAML..."
           onkeydown="capTabIndent(event)"></textarea>
         <div class="cap-body-actions">
