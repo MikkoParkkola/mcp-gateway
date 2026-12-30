@@ -7,7 +7,7 @@
       "query": ["query"],
       "fixed_query": [["page[size]", "10"]],
       "headers": [],
-      "definition": ""
+      "definition": "0bf7bc2d5fce64195e13f0eb56f849e654a0d61e178f1b0a4039a1cce630e642"
     },
     "datacite_clients_by_id": {
       "origin": "https://api.datacite.org",
@@ -16,7 +16,7 @@
       "query": [],
       "fixed_query": [],
       "headers": [],
-      "definition": ""
+      "definition": "488c372e5db05b1bf3bfa73f1a16928ebadb91044ea4ca2f72877cee447e3713"
     },
     "datacite_providers": {
       "origin": "https://api.datacite.org",
@@ -25,7 +25,7 @@
       "query": ["query"],
       "fixed_query": [["page[size]", "10"]],
       "headers": [],
-      "definition": ""
+      "definition": "8f35833d4a4328c912b1c03dcf7d0794f6ce79baef7ddee2321a5e42e8652361"
     }
   },
   "files": {
