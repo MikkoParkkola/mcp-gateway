@@ -94,9 +94,13 @@ const FAULTS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// A text in the good tool, what replaces it, the same change to its entry,
+/// and the reason it is refused.
+type EntryFault = (&'static str, &'static str, fn(&mut Entry), &'static str);
+
 /// Faults of the reviewed entry itself: the tool agrees with it where it can,
 /// so only the rule on the entry is left to refuse.
-const ENTRY_FAULTS: &[(&str, &str, fn(&mut Entry), &str)] = &[
+const ENTRY_FAULTS: &[EntryFault] = &[
     (
         "https://",
         "http://",
@@ -223,8 +227,11 @@ async fn the_reviewed_call_leaves_as_its_entry_says() {
     assert_eq!(stub.seen()[0].path, "/items/a");
 }
 
-/// One change each to the finished good request, and the reason it is refused.
-const REQUEST_FAULTS: &[(fn(&mut reqwest::Request), &str)] = &[
+/// A change to a finished request, and the reason it is refused.
+type RequestFault = (fn(&mut reqwest::Request), &'static str);
+
+/// One change each to the finished good request.
+const REQUEST_FAULTS: &[RequestFault] = &[
     (
         |r| goes_to(r, "http://direct.demo.test/items/a?q=x&format=json"),
         "the request goes to another address",
