@@ -499,7 +499,7 @@ fn a_thousand_tools_are_served_and_found() {
         let begun = Instant::now();
         let mut running = Running::start(command);
         running.hello();
-        let ready = begun.elapsed();
+        println!("{count} tools: ready in {:?}", begun.elapsed());
         let search = json!({ "name": "gateway_search", "arguments": { "query": "heron" } });
         let begun = Instant::now();
         let found = running.ask("tools/call", &search).to_string();
@@ -507,7 +507,7 @@ fn a_thousand_tools_are_served_and_found() {
         let last = format!("{TOOL}_{:04}", count - 1);
         assert!(found.contains(&last), "{count} tools: {found}");
         let peak = running.peak_memory();
-        println!("{count} tools: ready in {ready:?}, search in {searched:?}, {peak}");
+        println!("{count} tools: search in {searched:?}, {peak}");
         let (well, _, errors) = running.end();
         assert!(well, "{errors}");
     }
