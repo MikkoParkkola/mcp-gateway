@@ -66,13 +66,7 @@ def read(file):
     for name, value in config.get("params", {}).items():
         if "{" in str(value) and str(value)[1:-1] not in inputs:
             raise Refused(f"{file.name}: {name} is filled with something other than one input")
-    only_reads(file.name, config["method"])
     return tool, (config["method"], config["base_url"].rstrip("/") + config["path"])
-
-
-def only_reads(what, method):
-    if method not in ("GET", "HEAD"):
-        raise Refused(f"{what}: its method {method} is not GET or HEAD")
 
 
 def pairs(text):
@@ -136,7 +130,8 @@ def build(files, operations, services, old):
     """The pack, and what was left out how many times: files not on the list, and inputs for a named header."""
     tools, left_out, idle = {}, collections.Counter(), {}
     for _, method, _, name in operations:
-        only_reads(name, method)
+        if method not in ("GET", "HEAD"):
+            raise Refused(f"{name}: its method {method} is not GET or HEAD")
     for file in sorted(files.iterdir()):
         tool, address = read(file)
         tools.setdefault(address, []).append(tool)
