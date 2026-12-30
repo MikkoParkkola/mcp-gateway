@@ -188,8 +188,13 @@ impl Rig {
 
 /// `preview` ends clean; the row's failure says what an unclean end left open.
 async fn clean(preview: Preview) {
+    let started = Instant::now();
     let ended = preview.finish().await;
-    assert!(ended.clean, "the end was not clean: {ended:?}");
+    let took = started.elapsed();
+    assert!(
+        ended.clean,
+        "the end was not clean after {took:?}: {ended:?}"
+    );
 }
 
 /// What `look` finds, asked again and again for up to [`SOON`].

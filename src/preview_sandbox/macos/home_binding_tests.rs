@@ -241,7 +241,7 @@ fn the_tries_and_their_reads_stay_inside_the_one_detach_deadline() {
     tool.info = Duration::from_secs(20);
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let started = std::time::Instant::now();
-    let (_, said) = super::plain_tries(&tool, &dir, &disk, started + tool.detach);
+    let (_, said) = super::plain_tries(&tool, &dir, &disk, None, started + tool.detach);
     let elapsed = started.elapsed();
     assert!(
         elapsed < Duration::from_secs(12),
@@ -280,7 +280,7 @@ fn a_busy_detach_leaves_the_next_read_only_the_rest_of_the_budget() {
     tool.info = Duration::from_secs(40);
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let started = std::time::Instant::now();
-    let (_, said) = super::plain_tries(&tool, &dir, &disk, started + tool.detach);
+    let (_, said) = super::plain_tries(&tool, &dir, &disk, None, started + tool.detach);
     let elapsed = started.elapsed();
     assert!(
         elapsed < Duration::from_secs(12),
@@ -308,7 +308,8 @@ fn the_last_words_of_hdiutil_are_kept_over_the_tries_and_through_a_timeout() {
     );
     tool.detach = Duration::from_secs(2);
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
-    let (_, said) = super::plain_tries(&tool, &dir, &disk, std::time::Instant::now() + tool.detach);
+    let until = std::time::Instant::now() + tool.detach;
+    let (_, said) = super::plain_tries(&tool, &dir, &disk, None, until);
     assert!(
         said.as_deref().is_some_and(|s| s.contains("Resource busy")),
         "{said:?}"
@@ -319,7 +320,8 @@ fn the_last_words_of_hdiutil_are_kept_over_the_tries_and_through_a_timeout() {
         0,
     );
     tool.detach = Duration::from_secs(2);
-    let (_, said) = super::plain_tries(&tool, &dir, &disk, std::time::Instant::now() + tool.detach);
+    let until = std::time::Instant::now() + tool.detach;
+    let (_, said) = super::plain_tries(&tool, &dir, &disk, None, until);
     assert!(
         said.as_deref().is_some_and(|s| s.contains("still waiting")),
         "{said:?}"

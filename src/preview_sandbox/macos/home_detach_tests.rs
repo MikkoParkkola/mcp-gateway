@@ -8,7 +8,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use super::super::super::home::{ImageDisk, PreviewDir};
-use super::super::{Binding, Detached, Hdiutil, Plain, detach_disk, gone, listed_by, plain_tries};
+use super::super::{
+    Binding, Detached, Hdiutil, Plain, bound, detach_disk, gone, listed_by, plain_tries,
+    worth_another_read,
+};
 use super::{calls, detaches, listing, logging, preview};
 
 /// A preview whose image is still attached with no mount (unmounted from
@@ -91,7 +94,7 @@ fn a_plain_detach_that_cannot_start_is_not_a_refused_one() {
     tool.lead = vec![file.into_os_string()];
     let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
     let until = std::time::Instant::now() + tool.detach;
-    let (ended, _) = plain_tries(&tool, &dir, &disk, until);
+    let (ended, _) = plain_tries(&tool, &dir, &disk, None, until);
     assert_eq!(calls(&log), ["info -plist"], "one listing, no detach");
     assert_eq!(ended, Plain::NotTried);
 }
@@ -252,7 +255,8 @@ fn a_disk_node_that_goes_a_moment_after_the_detach_is_gone() {
          [ $n -ge 3 ] && rm -f \"$NODE\"\n\
          empty",
     );
-    let evidence = gone(&tool, &dir, &disk, Instant::now() + Duration::from_secs(60));
+    let until = Instant::now() + Duration::from_secs(60);
+    let evidence = gone(&tool, &dir, &disk, Plain::Detached, until);
     assert!(evidence.is_ok(), "{evidence:?}, {:?}", calls(&log));
     let reads = calls(&log);
     assert_eq!(reads.len(), 3, "until the node went: {reads:?}");
@@ -265,7 +269,8 @@ fn a_disk_node_that_stays_or_an_image_still_listed_is_never_gone() {
     let (_temp, dir, mut tool, log, disk) = scripted_info("empty");
     tool.info = Duration::from_secs(2);
     let started = Instant::now();
-    let evidence = gone(&tool, &dir, &disk, started + Duration::from_secs(60));
+    let until = started + Duration::from_secs(60);
+    let evidence = gone(&tool, &dir, &disk, Plain::Refused, until);
     let elapsed = started.elapsed();
     let held = evidence.expect_err("the node stays");
     assert_eq!(held, "its disk entry is still there", "{:?}", calls(&log));
@@ -274,10 +279,89 @@ fn a_disk_node_that_stays_or_an_image_still_listed_is_never_gone() {
         "inside the listing's own deadline: {elapsed:?}"
     );
     let (_temp, dir, tool, log, disk) = scripted_info("rm -f \"$NODE\"; ours");
-    let evidence = gone(&tool, &dir, &disk, Instant::now() + tool.info);
+    let until = Instant::now() + tool.info;
+    let evidence = gone(&tool, &dir, &disk, Plain::Refused, until);
     assert!(evidence.is_err(), "still listed: {:?}", calls(&log));
     let reads = calls(&log);
     assert_eq!(reads.len(), 1, "that answer stands: {reads:?}");
+}
+
+/// After a detach that succeeded, our own old entry is read again and can
+/// clear; one that never does is reported at the caller's deadline, well
+/// before the listing's own.
+#[test]
+fn an_old_entry_after_a_detach_clears_or_is_reported_at_the_deadline() {
+    // The disk the listing names; no such node exists.
+    let disk = ImageDisk::from_attach_output(b"/dev/disk987654\tGUID\n").expect("a disk");
+    let (_temp, dir, tool, log, _node) = scripted_info("[ $n = 1 ] && ours\nempty");
+    let until = Instant::now() + Duration::from_secs(60);
+    let evidence = gone(&tool, &dir, &disk, Plain::Detached, until);
+    assert!(evidence.is_ok(), "{evidence:?}, {:?}", calls(&log));
+    assert_eq!(calls(&log).len(), 2, "one more read cleared it");
+
+    let (_temp, dir, mut tool, log, _node) = scripted_info("ours");
+    tool.info = Duration::from_secs(60);
+    let started = Instant::now();
+    let until = started + Duration::from_secs(2);
+    let evidence = gone(&tool, &dir, &disk, Plain::Detached, until);
+    let elapsed = started.elapsed();
+    assert!(evidence.is_err(), "a true leftover is never gone");
+    assert!(calls(&log).len() > 1, "read again: {:?}", calls(&log));
+    assert!(elapsed < Duration::from_secs(20), "{elapsed:?}");
+}
+
+/// An entry with another disk, or two of ours, is an answer even after a
+/// detach that succeeded: the image is attached anew or more than once.
+#[test]
+fn another_or_a_doubled_entry_after_a_detach_stops_at_once() {
+    for (what, disks) in [
+        ("another", vec!["/dev/disk5"]),
+        ("doubled", vec!["/dev/disk5", "/dev/disk6"]),
+    ] {
+        let (temp, dir, tool, log, _node) = scripted_info("ours");
+        let image = dir.image_path();
+        let entries: Vec<_> = disks.iter().map(|d| (image.as_path(), *d, None)).collect();
+        std::fs::write(temp.path().join("ours.plist"), listing(&entries)).expect("write");
+        let disk = ImageDisk::from_attach_output(b"/dev/disk6\tGUID\n").expect("a disk");
+        let until = Instant::now() + tool.info;
+        let evidence = gone(&tool, &dir, &disk, Plain::Detached, until);
+        assert!(evidence.is_err(), "{what}");
+        assert_eq!(calls(&log).len(), 1, "{what}: {:?}", calls(&log));
+    }
+}
+
+/// Only a listing that cannot be trusted, or one without our image while our
+/// volume is mounted, is worth another read.
+#[test]
+fn only_an_unreadable_or_a_late_listing_is_read_again() {
+    let (_temp, dir, tool, _log, _node) = scripted_info("ours");
+    let ours = bound(&tool, &dir.image_path());
+    let none = Binding::Entries(Vec::new());
+    for (what, listed, mounted, again) in [
+        ("unreadable", &Binding::Unknown, false, true),
+        ("unreadable, mounted", &Binding::Unknown, true, true),
+        ("absent, mounted", &none, true, true),
+        ("absent, not mounted", &none, false, false),
+        ("ours, not mounted", &ours, false, false),
+        ("ours, mounted", &ours, true, false),
+    ] {
+        assert_eq!(worth_another_read(listed, || mounted), again, "{what}");
+    }
+}
+
+/// The plain tries keep to a caller's deadline shorter than their own limit:
+/// neither a listing nor a detach gets fresh time.
+#[test]
+fn the_plain_tries_end_at_a_callers_earlier_deadline() {
+    let (_temp, dir, mut tool, log, disk) = scripted_info("exit 1");
+    (tool.detach, tool.info) = (Duration::from_secs(60), Duration::from_secs(60));
+    let started = Instant::now();
+    let until = started + Duration::from_secs(2);
+    let (ended, _) = plain_tries(&tool, &dir, &disk, None, until);
+    let elapsed = started.elapsed();
+    assert_eq!(ended, Plain::NotTried);
+    assert!(detaches(&log).is_empty(), "{:?}", calls(&log));
+    assert!(elapsed < Duration::from_secs(20), "{elapsed:?}");
 }
 
 /// Kills "one unreadable listing ends the plain tries": it says nothing
