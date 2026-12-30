@@ -36,6 +36,8 @@ const PROXIES: [&str; 6] = [
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Case {
     pack: String,
+    /// Read the pack from here instead: a large one fits into no variable.
+    file: Option<PathBuf>,
     /// Serve [`HOST`] locally with this answer.
     answer: Option<String>,
     hold: bool,
@@ -47,6 +49,7 @@ impl Case {
     fn of(pack: String) -> Self {
         Self {
             pack,
+            file: None,
             answer: None,
             hold: false,
             try_proxy: false,
@@ -60,6 +63,24 @@ fn pack(host: &str, text: &str) -> String {
     json!({ "entries": { TOOL: entry }, "files": { TOOL: text } }).to_string()
 }
 
+/// `count` tools on up to twelve hosts, each reviewed as it is. Only the last
+/// is about herons.
+fn many(count: usize) -> Value {
+    let mut pack = json!({ "entries": {}, "files": {} });
+    for n in 0..count {
+        let host = format!("many{}.demo.test", n % 12);
+        let name = format!("{TOOL}_{n:04}");
+        let mut text = changed(&host, TOOL, &name);
+        if n + 1 == count {
+            text = text.replace("Reads one item", "Reads one heron");
+        }
+        let entry = &manifest_of(&host, &text).entries[TOOL];
+        pack["entries"][&name] = serde_json::to_value(entry).expect("an entry is JSON");
+        pack["files"][&name] = json!(text);
+    }
+    pack
+}
+
 /// The child: the demo's own start on this process's stdin and stdout.
 #[test]
 #[ignore = "run by the rows below, as a child process"]
@@ -69,7 +90,10 @@ fn demo_child() {
     let Ok(case) = std::env::var(CASE) else {
         return;
     };
-    let case: Case = serde_json::from_str(&case).expect("the row's case");
+    let mut case: Case = serde_json::from_str(&case).expect("the row's case");
+    if let Some(file) = &case.file {
+        case.pack = std::fs::read_to_string(file).expect("the row's pack");
+    }
     // Ends the line the test runner has begun.
     println!();
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
@@ -124,6 +148,15 @@ impl Folders {
 
     fn tmp(&self) -> PathBuf {
         self.root.path().join("tmp")
+    }
+
+    /// The case for a large `pack`.
+    fn large(&self, pack: &Value) -> Case {
+        let file = self.root.path().join("pack.json");
+        std::fs::write(&file, pack.to_string()).expect("the pack is written");
+        let mut case = Case::of(String::new());
+        case.file = Some(file);
+        case
     }
 
     /// Every file and folder with its content.
@@ -267,6 +300,14 @@ impl Running {
             "tools/call",
             &json!({ "name": "gateway_execute", "arguments": call }),
         )
+    }
+
+    /// The most memory the child has held, where the system says.
+    fn peak_memory(&self) -> String {
+        let status = format!("/proc/{}/status", self.child.id());
+        let status = std::fs::read_to_string(status).unwrap_or_default();
+        let peak = status.lines().find(|line| line.starts_with("VmHWM:"));
+        peak.unwrap_or("memory not measured").to_owned()
     }
 
     /// Ask the process to stop, as a client or the system does.
@@ -445,6 +486,30 @@ fn an_early_stop_leaves_nothing() {
     running.terminate();
     running.end();
     assert_eq!(folders.states(), no_paths(), "the state folder is left");
+}
+
+/// Row R2. The numbers are printed for a reader, never judged: this is an
+/// unoptimised build. One tool alone shows what the others cost.
+#[test]
+fn a_thousand_tools_are_served_and_found() {
+    for count in [1, 1024] {
+        let folders = Folders::new();
+        let command = folders.command(&folders.large(&many(count)));
+        let begun = Instant::now();
+        let mut running = Running::start(command);
+        running.hello();
+        let ready = begun.elapsed();
+        let search = json!({ "name": "gateway_search", "arguments": { "query": "heron" } });
+        let begun = Instant::now();
+        let found = running.ask("tools/call", &search).to_string();
+        let searched = begun.elapsed();
+        let last = format!("{TOOL}_{:04}", count - 1);
+        assert!(found.contains(&last), "{count} tools: {found}");
+        let peak = running.peak_memory();
+        println!("{count} tools: ready in {ready:?}, search in {searched:?}, {peak}");
+        let (well, _, errors) = running.end();
+        assert!(well, "{errors}");
+    }
 }
 
 /// Row 22.
