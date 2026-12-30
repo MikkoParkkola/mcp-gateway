@@ -268,6 +268,34 @@ async fn a_full_handshake_works() {
     }
 }
 
+/// Row 18d. An answer repeats its request's id, so a long one would pass the
+/// limit whatever the answer says.
+#[tokio::test]
+async fn an_id_too_long_to_repeat_is_refused() {
+    let (mut session, stub) = one(Kind::Demo, Era::Handshake, "long-id.demo.test").await;
+    let call = json!({ "name": "gateway_execute", "arguments": step(TOOL, "a") });
+    let mut wrong = Vec::new();
+    for (method, params) in [
+        ("ping", json!({})),
+        ("resources/list", json!({})),
+        ("tools/call", call),
+    ] {
+        let mut request = session.request(method, params);
+        request["id"] = json!("i".repeat(64 * 1024));
+        session.send(&request).await;
+        let line = session.line().await;
+        let answer = &messages(&line)[0];
+        let refused = answer["error"].is_object() && answer.get("id") == Some(&Value::Null);
+        if line.len() > 64 * 1024 || !refused {
+            wrong.push(format!("{method}: {} bytes, refused {refused}", line.len()));
+        }
+    }
+    if stub.count() != 0 {
+        wrong.push("the call ran".to_owned());
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
 /// The administrator standing a real call got.
 async fn standing(kind: Kind, host: &str) -> Option<AdminStanding> {
     let (mut session, stub) = one(kind, Era::Handshake, host).await;
