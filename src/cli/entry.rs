@@ -656,10 +656,11 @@ async fn run_demo() -> ExitCode {
     }
     match crate::demo::run::command().await {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            fatal(&format!("The demo stopped: {e}"));
-            ExitCode::FAILURE
-        }
+        Err(e) => commands::fail(
+            CliExit::LocalFailure,
+            &format!("The demo stopped: {e}"),
+            "Check that the temporary folder can be written, then start the demo again.",
+        ),
     }
 }
 
