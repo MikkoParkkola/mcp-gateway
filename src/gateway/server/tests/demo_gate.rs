@@ -296,6 +296,25 @@ async fn an_id_too_long_to_repeat_is_refused() {
     assert_eq!(wrong, Vec::<String>::new());
 }
 
+/// Row 18e. The demo answers no `tasks/*`, so it offers no tasks, and a call
+/// that asks for one gets its answer at once.
+#[tokio::test]
+async fn no_call_becomes_a_task() {
+    let (mut session, _stub) = one(Kind::Demo, Era::Modern, "no-task.demo.test").await;
+    let offered = session.ask("server/discover", json!({})).await.to_string();
+    let call = json!({ "name": "gateway_execute", "arguments": step(TOOL, "a"), "task": {} });
+    let mut request = session.request("tools/call", call);
+    request["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"] =
+        json!({ "extensions": { "io.modelcontextprotocol/tasks": {} } });
+    session.send(&request).await;
+    let answer = session.line().await;
+    let found = (
+        offered.contains("io.modelcontextprotocol/tasks"),
+        answer.contains("heron"),
+    );
+    assert_eq!(found, (false, true), "{answer}");
+}
+
 /// The administrator standing a real call got.
 async fn standing(kind: Kind, host: &str) -> Option<AdminStanding> {
     let (mut session, stub) = one(kind, Era::Handshake, host).await;
