@@ -3,13 +3,14 @@
 //! Meta-MCP implementation — meta-tools for dynamic discovery and playbooks.
 //!
 //! Module layout:
-//! - `mod.rs` — struct, constructors, shared consts and dispatch types, test module declarations
+//! - `mod.rs` — struct, shared consts, test module declarations
 //! - `caller_context.rs` — `MetaMcpCallerContext`
-//! - `builders.rs` — `with_*` builders and setters
+//! - `dispatch_shape.rs` — what a dispatch below the gate is given and the shape of its result
+//! - `builders.rs` — `with_*` builders and setters, publishing a grant store
 //! - `accessors.rs` — accessor helpers used by sibling modules
 //! - `handlers.rs` — `server/discover`, `initialize`, `tools/list`
 //! - `call_dispatch.rs` — `tools/call` routing and the dispatch below the gate
-//! - `session_tools.rs` — FSM workflow-state and routing-profile meta-tools
+//! - `session_tools.rs` — FSM workflow-state and routing-profile meta-tools, and their session key
 //! - `search.rs` — `code_mode_search`, `code_mode_execute`, `execute_chain`, `list_tools`, `search_tools`
 //! - `invoke.rs` — `invoke_tool`, `dispatch_to_backend`, stats, kill/revive, playbook, reload
 //! - `resources.rs` — `handle_resources_*` and `find_resource_owner`
@@ -18,7 +19,7 @@
 //! - `surfaced.rs` — `with_surfaced_tools`, `resolve_surfaced_tool`, `list_servers`
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 #[cfg(feature = "spec-preview")]
@@ -99,6 +100,8 @@ pub(crate) mod dispatch_log;
 mod dispatch_names;
 pub(in crate::gateway::meta_mcp) mod publish_gate;
 pub(crate) use dispatch_names::is_composite_meta_tool;
+mod dispatch_shape;
+use dispatch_shape::{DispatchTarget, ResultShape};
 mod effects;
 mod events_hook;
 mod first_fill;
@@ -158,6 +161,7 @@ pub(crate) use task_confirmation::{
 
 mod accessors;
 mod builders;
+pub(crate) use builders::publish_identity_grants;
 mod call_dispatch;
 mod caller_context;
 mod construction;
@@ -166,6 +170,7 @@ pub(crate) mod hiding;
 pub(crate) mod passthrough;
 mod session_tools;
 pub use caller_context::MetaMcpCallerContext;
+use session_tools::{NO_SESSION_FOR_PROFILE, NO_SESSION_FOR_STATE, session_key};
 
 // ============================================================================
 // Constants
@@ -530,101 +535,6 @@ pub struct MetaMcp {
     pub(super) restart_slot: crate::gateway::restart_slot::RestartSlot,
 }
 
-/// The session a request belongs to, if it has one.
-///
-/// MCP 2026-07-28 removed protocol-level sessions, and the router spells that
-/// absence as an empty id rather than `None` (`router::handlers`, the
-/// `declares_modern_by_header` branch). The rest of the router already reads
-/// it that way — `router::helpers::attach_session_header` omits the header
-/// rather than emitting an empty one — so an empty id is not a session with an
-/// unusual name, it is the absence of one.
-///
-/// Routing profiles must read it the same way or they break `ORDER.2`: the
-/// empty key is shared by *every* sessionless caller, so a profile stored
-/// under it does not merely vary the tool set per connection, it varies it
-/// across connections.
-fn session_key(session_id: Option<&str>) -> Option<&str> {
-    session_id.filter(|sid| !sid.is_empty())
-}
-
-/// Refusal shared by the two routing-profile meta-tools.
-///
-/// Both are refused, not only the writer: answering `gateway_get_profile`
-/// would describe a selection the caller cannot make and cannot rely on.
-const NO_SESSION_FOR_PROFILE: &str = "Routing profiles are per-session, and this connection has no session. \
-     MCP 2026-07-28 removed protocol-level sessions; the tool set is decided \
-     by the authorization presented on each request.";
-
-/// The same refusal for the FSM workflow state, and for the same reason: the
-/// state is stored per session, and a connection with no session would be
-/// storing it under a key every other sessionless connection also reads.
-///
-/// It also closes the recovery route: a sessionless caller cannot reach that
-/// shared state by supplying a header its protocol revision no longer uses,
-/// because `session_key` maps the empty header to the same `None`.
-const NO_SESSION_FOR_STATE: &str = "The workflow state is per-session, and this connection has no session. \
-     MCP 2026-07-28 removed protocol-level sessions; capability visibility is \
-     decided by the authorization presented on each request.";
-
-/// The request `dispatch_below_gate_shaped` routes, common to both entry
-/// points above it.
-struct DispatchTarget<'a> {
-    id: RequestId,
-    tool_name: &'a str,
-    // MIK-8014: borrowed from the request where the caller still owns it.
-    arguments: std::borrow::Cow<'a, Value>,
-    session_id: Option<&'a str>,
-    caller: &'a MetaMcpCallerContext<'a>,
-}
-
-impl<'a> DispatchTarget<'a> {
-    /// One call to route below the gate (MIK-8498 DISPATCH.2): the bundle
-    /// every routing step takes, so no step re-spells its five parts.
-    fn new(
-        id: RequestId,
-        tool_name: &'a str,
-        arguments: std::borrow::Cow<'a, Value>,
-        session_id: Option<&'a str>,
-        caller: &'a MetaMcpCallerContext<'a>,
-    ) -> Self {
-        Self {
-            id,
-            tool_name,
-            arguments,
-            session_id,
-            caller,
-        }
-    }
-}
-
-/// How a dispatch's own result is presented, and the only thing the two
-/// entry points above disagree about. The routing, the checks and the error
-/// side are one code path.
-#[derive(Clone, Copy)]
-enum ResultShape {
-    /// The synchronous meta-tool reply: `wrap_tool_success`, unchanged.
-    Wrapped,
-    /// The tool's result as it came back, for a task to settle on.
-    Native,
-}
-
-impl ResultShape {
-    /// The shape a result takes for the name the caller presented, when no
-    /// entry point fixed it (a repeated task call's failed fill): a surfaced
-    /// backend tool is its own tool to the client and answers native;
-    /// `gateway_invoke` and every other name answer as the meta reply.
-    ///
-    /// Not the rule for the routes themselves: a retry routed to its origin
-    /// backend answers native whatever its name (`invoke_named_backend_tool`).
-    fn of_presented(tool_name: &str, surfaced: &visible::SurfacedMap) -> Self {
-        if tool_name == "gateway_invoke" || surfaced.unscoped(tool_name).is_none() {
-            Self::Wrapped
-        } else {
-            Self::Native
-        }
-    }
-}
-
 // ============================================================================
 // Tests (extracted to tests.rs for LOC compliance)
 // ============================================================================
@@ -646,35 +556,6 @@ mod account_rest_tests;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
-
-/// Publish a grant store and advance the policy epoch, in that order, under
-/// the store's write lock.
-///
-/// THE ONE PLACE THAT ORDERING LIVES. `MetaMcp::set_identity_grants` and
-/// `ReloadContext::reload_identity_grants` both route through here rather than
-/// each spelling out write-then-bump: duplicating four lines at a second site
-/// is how the `Release` gets dropped in a later edit, and the failure is
-/// silent — a reader observing the new epoch while still seeing the old
-/// grants.
-pub(crate) fn publish_identity_grants(
-    sink: &RwLock<LocalIdentityGrantStore>,
-    epoch: &AtomicU64,
-    grants: LocalIdentityGrantStore,
-    key: Option<&crate::security::rule_id::RuleKey>,
-) {
-    // Keyed before the swap, so no reader sees the new rows without ids.
-    let grants = match key {
-        Some(key) => grants.with_rule_ids(key),
-        None => grants,
-    };
-    let mut lock = sink.write();
-    *lock = grants;
-    let prev = epoch.fetch_add(1, Ordering::Release);
-    debug_assert!(
-        epoch.load(Ordering::Relaxed) > prev,
-        "policy epoch must be monotonic; a reset reuses keys minted under superseded grants"
-    );
-}
 
 // NOTE, and it is a finding rather than a style choice: `policy_epoch_tests.rs`
 // once had no `mod` declaration anywhere in `src/`, so it never compiled while
