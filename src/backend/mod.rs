@@ -53,6 +53,9 @@ pub struct Backend {
     failsafe_config: crate::config::FailsafeConfig,
     /// Cached tools
     tools_cache: CachedMetadata<Vec<Tool>>,
+    /// The tools whose own `readOnlyHint` was true in the last list, before
+    /// missing hints are filled in from the tools' names.
+    declared_read_only: parking_lot::RwLock<std::collections::HashSet<String>>,
     /// Cached resources
     resources_cache: CachedMetadata<Vec<Resource>>,
     /// Cached resource templates

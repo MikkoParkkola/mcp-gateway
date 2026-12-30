@@ -132,6 +132,7 @@ impl Backend {
             },
             failsafe_config: failsafe_config.clone(),
             tools_cache: CachedMetadata::new(),
+            declared_read_only: parking_lot::RwLock::default(),
             resources_cache: CachedMetadata::new(),
             resource_templates_cache: CachedMetadata::new(),
             prompts_cache: CachedMetadata::new(),

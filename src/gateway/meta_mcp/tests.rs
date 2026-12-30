@@ -2159,8 +2159,11 @@ mod attestation_wiring {
         use crate::cache::ResponseCache;
         use crate::trust::{CacheOutcome, SignedResultProvenance};
 
+        let registry = provenance_test_backend();
+        let backend = registry.get("remote_docs").expect("registered");
+        backend.declare_read_only_for_test("search");
         let mut meta = MetaMcp::with_features(
-            provenance_test_backend(),
+            registry,
             Some(Arc::new(ResponseCache::new())),
             None,
             None,

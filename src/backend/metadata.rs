@@ -136,10 +136,32 @@ impl Backend {
     pub async fn get_tools_shared(&self) -> Result<Arc<Vec<Tool>>> {
         self.get_cached_list_shared(&self.tools_cache, "tools/list", "tools", |result| {
             let mut tools = serde_json::from_value::<ToolsListResult>(result)?.tools;
+            *self.declared_read_only.write() = tools
+                .iter()
+                .filter(|tool| {
+                    tool.annotations
+                        .as_ref()
+                        .and_then(|hints| hints.read_only_hint)
+                        == Some(true)
+                })
+                .map(|tool| tool.name.clone())
+                .collect();
             normalize_tool_annotations(&self.name, &mut tools);
             Ok(tools)
         })
         .await
+    }
+
+    /// Whether the server itself marked `tool` read-only in its last list.
+    /// `false` for a tool it has not listed yet.
+    pub(crate) fn declares_read_only(&self, tool: &str) -> bool {
+        self.declared_read_only.read().contains(tool)
+    }
+
+    /// Mark `tool` read-only, for a test whose transport lists no tools.
+    #[cfg(test)]
+    pub(crate) fn declare_read_only_for_test(&self, tool: &str) {
+        self.declared_read_only.write().insert(tool.to_owned());
     }
 
     /// # Errors
