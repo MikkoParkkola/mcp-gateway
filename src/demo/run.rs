@@ -5,11 +5,13 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::Arc;
 
 use super::check::Demo;
 use super::manifest::{Entry, Manifest};
 use crate::capability::{CapabilityBackend, CapabilityDefinition, CapabilityExecutor};
+use crate::commands::{CliExit, fail};
 use crate::config::{
     AuthConfig, CapabilityConfig, CodeModeConfig, Config, EventsConfig, LiveEnv, PlaybooksConfig,
     ProcessExecution, SecurityConfig, TasksConfig, WebhookConfig,
@@ -179,8 +181,20 @@ impl Drop for StateFolder {
 }
 
 /// `mcp-gateway demo`.
-pub(crate) async fn command() -> Result<()> {
-    serve(PACK).await
+pub(crate) async fn command() -> ExitCode {
+    ended(serve(PACK).await)
+}
+
+/// Say how the session ended.
+pub(crate) fn ended(session: Result<()>) -> ExitCode {
+    let Err(error) = session else {
+        return ExitCode::SUCCESS;
+    };
+    fail(
+        CliExit::LocalFailure,
+        &format!("The demo stopped: {error}"),
+        "Check that the temporary folder can be written, then start the demo again.",
+    )
 }
 
 /// Serve `pack` on stdin and stdout.

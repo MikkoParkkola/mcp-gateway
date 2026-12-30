@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use super::run::{seams, serve};
+use super::run::{ended, seams, serve};
 use super::small_pack::{TOOL, changed, executor, manifest_of, tool};
 use crate::capability::maps_harness::{Reply, Stub};
 use crate::test_wait::HANG_BOUND;
@@ -97,7 +97,7 @@ fn demo_child() {
     // Ends the line the test runner has begun.
     println!();
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
-    let ended = runtime.block_on(async {
+    let session = runtime.block_on(async {
         if let Some(answer) = &case.answer {
             let (stub, ca) = Stub::start_tls(Reply::json(answer), &[HOST]).await;
             *seams::EXECUTOR.lock() = Some(executor(&[(HOST, stub.port)], &ca));
@@ -112,13 +112,9 @@ fn demo_child() {
         seams::HOLD.store(case.hold, Ordering::SeqCst);
         serve(&case.pack).await
     });
-    let code = match ended {
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("{error}");
-            3
-        }
-    };
+    let code = i32::from(session.is_err());
+    // What the command tells its user.
+    let _ = ended(session);
     // The runtime may still wait for a line on stdin.
     std::process::exit(code);
 }
