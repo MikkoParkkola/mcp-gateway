@@ -232,6 +232,13 @@ impl CapabilityExecutor {
         }
     }
 
+    /// This executor with `client`, for a test that serves its own answers.
+    #[cfg(test)]
+    pub(crate) fn with_test_http_client(mut self, client: Client) -> Self {
+        self.client = client;
+        self
+    }
+
     /// Store an OAuth token for a provider.
     pub fn set_oauth_token(&self, provider: &str, token: TokenInfo) {
         let tokens = self.oauth_tokens.read();

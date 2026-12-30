@@ -1401,5 +1401,9 @@ mod tests;
 mod authz_tests;
 
 #[cfg(test)]
+#[path = "cache_read_only_tests.rs"]
+mod cache_read_only_tests;
+
+#[cfg(test)]
 #[path = "search_disclosure_e2e.rs"]
 mod search_disclosure_e2e;
