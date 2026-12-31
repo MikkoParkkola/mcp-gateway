@@ -11,8 +11,22 @@ use mcp_gateway::config::SecretStoreChoice;
 
 use super::CheckResult;
 
-pub(super) fn check_secret_store(config_path: &Path, choice: SecretStoreChoice) -> CheckResult {
-    row(&mcp_gateway::doctor_report(config_path, choice))
+pub(super) fn check_secret_store(
+    config_path: &Path,
+    choice: SecretStoreChoice,
+) -> [CheckResult; 2] {
+    let report = mcp_gateway::doctor_report(config_path, choice);
+    [row(&report), sign_ins_row(&report)]
+}
+
+/// The `saved-sign-ins` row. The library words it, and has a hint only when
+/// something is wrong.
+fn sign_ins_row(report: &SecretStoreReport) -> CheckResult {
+    let row = match &report.sign_ins_hint {
+        Some(hint) => CheckResult::warn("saved-sign-ins", &report.sign_ins).with_hint(hint),
+        None => CheckResult::pass("saved-sign-ins", &report.sign_ins),
+    };
+    row.with_category("secrets")
 }
 
 /// Pass when saves land where the setting asks; warn on a fallback to files,

@@ -185,6 +185,68 @@ async fn a3_t10_an_unreplayable_failure_is_not_replayed() {
     );
 }
 
+/// The two kinds of sign-in refusal: a blocked address, a moved sign-in.
+fn sign_in_refusals() -> [crate::Error; 2] {
+    let blocked = crate::security::ssrf::validate_url_not_ssrf("http://127.0.0.1/token");
+    [
+        blocked.expect_err("a blocked address"),
+        crate::Error::SignInMoved("backend 'f13' moved".into()),
+    ]
+}
+
+/// A backend whose last list failed with `refusal` and is still cooling down.
+fn cooling(mode: InputSchemaEnforcement, refusal: &crate::Error) -> Arc<Backend> {
+    let backend = backend(mode, &no_breaker(), &Lister::new(Mode::Serve));
+    let replay = crate::backend::fill_check::Replay::of(refusal);
+    let failed = Some((tokio::time::Instant::now(), replay));
+    *backend.shared_entry().tools_fill_failed_at.lock() = failed;
+    backend
+}
+
+/// What `step` answers, and the `response_effect` it leaves on its delivery.
+async fn recorded<T>(step: impl std::future::Future<Output = T>) -> (T, Option<Value>) {
+    use crate::gateway::delivery_facts;
+    let (answer, facts) =
+        delivery_facts::scope(async { (step.await, delivery_facts::snapshot()) }).await;
+    let mut fields = serde_json::Map::new();
+    delivery_facts::record_fields(facts.as_ref(), false, &mut fields);
+    (answer, fields.get("response_effect").cloned())
+}
+
+/// A sign-in refusal replayed inside the cooldown is recorded as refused when
+/// it answers the call. Under `standard` the call goes on to its dispatch, so
+/// nothing is recorded.
+#[tokio::test(start_paused = true)]
+async fn a_replayed_sign_in_refusal_is_recorded_when_it_answers() {
+    for refusal in sign_in_refusals() {
+        let args = undeclared();
+        let closed = cooling(InputSchemaEnforcement::Closed, &refusal);
+        let (answer, effect) = recorded(check(&closed, "edit", &args)).await;
+        let error = answer.expect_err("the refusal answers the call");
+        assert_eq!(error.to_string(), refusal.to_string());
+        assert_eq!(effect, Some("refused".into()), "{refusal}");
+
+        let standard = cooling(InputSchemaEnforcement::Standard, &refusal);
+        let (answer, effect) = recorded(check(&standard, "edit", &args)).await;
+        assert!(matches!(answer, Ok(None)), "{answer:?}");
+        assert_eq!(effect, Some("delivered".into()), "{refusal}");
+    }
+}
+
+/// The shared slot's verdict meets the same replay, but its caller reads any
+/// error as "unproven" and goes on, so the verdict itself records nothing.
+#[tokio::test(start_paused = true)]
+async fn a_replayed_sign_in_refusal_is_not_recorded_by_the_verdict() {
+    for refusal in sign_in_refusals() {
+        let backend = cooling(InputSchemaEnforcement::Closed, &refusal);
+        let headers = crate::transport::LentCredential::default();
+        let (verdict, effect) = recorded(backend.catalogue_verdict(None, headers, "edit")).await;
+        let error = verdict.expect_err("the verdict carries the refusal");
+        assert_eq!(error.to_string(), refusal.to_string());
+        assert_eq!(effect, Some("delivered".into()), "{refusal}");
+    }
+}
+
 /// A backend on the `Shared` slot with a 50 ms cache TTL (A4 cells).
 fn short_ttl(lister: &Arc<Lister>) -> Arc<Backend> {
     let backend = Arc::new(Backend::new(

@@ -304,16 +304,22 @@ async fn the_proxied_client_refuses_a_hop_to_cleartext_loopback() {
 
 /// The send-time backstop, driven directly because every caller checks the
 /// destination first: whatever checked a URL before, `client_for` refuses
-/// cleartext off this machine. Under `Configured` a loopback `http://` URL
-/// takes the unproxied client, and with none it fails closed rather than
-/// falling back to the proxied one.
+/// cleartext off this machine. No request goes through the client a caller of
+/// `OAuthClient::new` handed in, here one with a proxy: it would go around the
+/// address checks.
 #[tokio::test]
 async fn client_for_refuses_cleartext_and_never_proxies_loopback() {
+    use super::tests::counting_listener;
+    use std::sync::atomic::Ordering;
+    let (proxy, seen) = counting_listener().await;
+    let proxied = reqwest::Client::builder()
+        .proxy(reqwest::Proxy::all(format!("http://127.0.0.1:{proxy}")).unwrap())
+        .build()
+        .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let storage = Arc::new(TokenStorage::new(dir.path().to_path_buf()).unwrap());
-    let mut client = OAuthClient::with_destination(
-        DestinationPolicy::Configured,
-        reqwest::Client::new(),
+    let client = OAuthClient::new(
+        proxied,
         "backstop-backend".to_string(),
         "https://resource.example/mcp".to_string(),
         vec![],
@@ -329,24 +335,18 @@ async fn client_for_refuses_cleartext_and_never_proxies_loopback() {
     assert!(text.contains("endpoint"), "{text}");
     assert!(!text.contains("off-machine.invalid"), "URL echoed: {text}");
 
-    let tls = client.client_for("https://auth.example/token").unwrap();
-    assert!(
-        std::ptr::eq(tls, &raw const client.http_client),
-        "https uses the configured client"
-    );
-    let loopback = client.client_for("http://127.0.0.1:9/token").unwrap();
-    assert!(
-        !std::ptr::eq(loopback, &raw const client.http_client),
-        "loopback http must not take the proxied client"
-    );
-
-    client.loopback_client = None;
-    let error = client
-        .client_for("http://127.0.0.1:9/token")
-        .expect_err("no unproxied client: fail closed");
-    assert!(error.to_string().contains("unavailable"), "{error}");
-    assert!(
-        client.client_for("https://auth.example/token").is_ok(),
-        "control: https is unaffected"
+    // Neither request is answered; what counts is whether the proxy saw it.
+    let (direct, reached) = counting_listener().await;
+    let loopback = format!("http://127.0.0.1:{direct}/token");
+    let sent = client.client_for(&loopback).unwrap().get(&loopback).send();
+    assert!(sent.await.is_err());
+    assert!(reached.load(Ordering::SeqCst) > 0, "loopback goes direct");
+    let tls = "https://auth.invalid/token";
+    let sent = client.client_for(tls).unwrap().get(tls).send();
+    assert!(sent.await.is_err());
+    assert_eq!(
+        seen.load(Ordering::SeqCst),
+        0,
+        "the caller's client was used"
     );
 }

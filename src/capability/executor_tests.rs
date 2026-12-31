@@ -28,6 +28,8 @@ mod cache_partitioning;
 mod form_body;
 #[path = "executor_tests/null_body.rs"]
 mod null_body;
+#[path = "executor_tests/path_values.rs"]
+mod path_values;
 #[path = "executor_tests/rate_limit_errors.rs"]
 mod rate_limit_errors;
 #[path = "executor_tests/request_params.rs"]

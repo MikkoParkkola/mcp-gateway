@@ -32,8 +32,8 @@ pub(crate) use inflight::expected_owner;
 pub(crate) use pending::{NewSecretOwned, PendingSecrets, create_secrets};
 pub use report::{SecretStoreReport, doctor_report};
 pub(crate) use save::{
-    LOCK_WAIT, NewSecret, PendingEntry, SaveError, UnusedEntry, Vault, save_secrets,
-    unused_and_pending_until, unused_entries,
+    LOCK_WAIT, NewSecret, PendingEntry, SaveError, UnusedEntry, VAULT_LOCK_FILE, Vault,
+    save_secrets, unused_and_pending_until, unused_entries,
 };
 pub(crate) use secret_plan::PlannedBackend;
 pub use secret_plan::SecretPlan;

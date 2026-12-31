@@ -212,7 +212,9 @@ Changes not yet numbered wait in `upgrading.d/` at the repository root, one file
 Tokens stored by 3.x are **not migrated**. Nothing is lost and nothing is silently reused
 under a new key: every OAuth backend re-authenticates once, on its next use.
 
-Expect one authorization prompt per OAuth backend, once. No config change is needed. If your
+Expect one authorization prompt per OAuth backend, once. On a desktop no config change is needed. A
+gateway without a system password store, as on most servers and in containers, needs
+`secrets.sign_in_key` before the first sign-in; `docs/OAUTH_CONFIG.md` shows how to set it. If your
 deployment is unattended, trigger each backend deliberately rather than discovering the prompt
 on a user's first call.
 
@@ -224,6 +226,34 @@ ordinary backend. To keep one, bind that backend to a personal account (an `acco
 descriptor in place of its `oauth` block) and run the command.
 
 Your 3.x token files are left untouched in `~/.mcp-gateway/oauth/` at mode 0600.
+
+A `client_id` or `client_secret` in a backend's `oauth` block now stays with one sign-in server: the
+first one the gateway finds for it, after an upgrade the first one found then. If the backend later
+names another, sign-in is refused and the message says what to do: set the client id and secret of
+the new provider. If the provider only changed its name, or the new provider gave you the same client
+id, check that the new address is right, then delete the file the message names and sign in again.
+Removing and adding the backend does not lift this.
+
+Every OAuth sign-in also stays with the first host its provider names for token requests. If that
+host changes later, sign-in and token refresh are refused, and the message names the old host, the
+new host and the files to delete. If the provider really moved, stop the gateway, delete those files
+and sign in again. The first host is trusted as it is found. A move to another path on the same host
+is not noticed. Both rules also hold if the server named a wrong address before anyone signed in: the
+gateway's log names the file to delete.
+
+The gateway writes both records so that only its own user can change them. If other users of the
+machine can change one, sign-in is refused, and the message names the file and the repair.
+
+When you remove a server, the gateway asks its provider to end the access only if the provider's
+address for that has the same scheme, host and port as its address for token requests. Otherwise the
+saved sign-in is deleted here, the message says
+the provider was not asked, and the access may still be active there: end it on the provider's own
+page. After a removal, no gateway on the same folder asks for a new token until someone signs in
+again. A client secret in the config keeps working until you remove it or revoke it at the provider.
+
+If you set no client id or secret and the server names another provider than when you signed in, the
+gateway cannot find the old sign-in and says that none was found: end that access at the earlier
+provider.
 
 ## 2. A malformed line in an `env_files` file now fails startup
 
@@ -2568,9 +2598,9 @@ capabilities:
 - The value must be an `http://` or `https://` URL with a host; anything else fails the
   config load. It applies at restart. Startup logs a warning naming the proxy (without
   credentials).
-- Imports and discovery have no proxy setting and always connect directly. So do one-shot
-  capability calls from the CLI (`mcp-gateway cap test`, `mcp-gateway tool invoke`); the key
-  applies to the gateway's own capability calls.
+- Importing an API and searching for APIs to import have no proxy setting and always
+  connect directly. Capability calls from the CLI (`mcp-gateway cap test`,
+  `mcp-gateway tool invoke`) follow the key as the gateway's own do.
 - Unchanged: backend connections still follow the environment proxy.
 
 **Action:** if capability calls must leave through a proxy, set `capabilities.egress_proxy`.
@@ -3500,8 +3530,8 @@ if that delivery then fails.
 
 **Startup:** refuses to start, only under `security.posture: hardened` and only when `security.hardened.private_backends` names a backend that is not configured
 
-New key `security.hardened.private_backends: [backend names]`, default empty, read only under
-`security.posture: hardened` (under `standard` it is accepted and has no effect).
+New key `security.hardened.private_backends: [backend names]`, default empty. Under
+`security.posture: standard` it changes only where a backend's sign-in may lead (last points).
 
 - A listed backend may reach loopback (127.0.0.0/8, ::1), RFC 1918 (10/8, 172.16/12,
   192.168/16) and unique-local (fc00::/7) addresses, by literal or by name: names are still
@@ -3513,9 +3543,29 @@ New key `security.hardened.private_backends: [backend names]`, default empty, re
 - A listed name that is not under `backends` refuses start, naming it.
 - `security.hardened` is restart-only: a reload that changes it is refused with
   `config reload refused: security.hardened requires restart`.
+- Under `standard`, the sign-in information a server publishes may point to an internal address
+  only if it was itself served from that kind of internal network. A local server may point to
+  this machine and the private network, a server on the private network to that network, and a
+  public server to public addresses only. Link-local addresses are always refused. A backend
+  listed here may point to this machine and the private network from anywhere.
+- An internal relay you configured counts as internal, whatever server it forwards to. For a
+  request that goes through `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`, the proxy resolves the
+  name, so only addresses written as numbers are checked, and the answer counts as public.
+- Known limit: a sign-in address with the same host name as that proxy is refused, also for a
+  listed backend. Write the proxy by its IP address or by another host name.
+- Known limit: if that proxy is given by name, an internal `https` server on the same port number
+  counts as reached through it, also with `NO_PROXY`, and so as public. If its sign-in is refused
+  for that reason, list the backend here.
+- The sign-in page opens in your browser. If its address is a name, the gateway does not look up
+  where that name leads.
+- On an IPv6-only network that reaches IPv4 servers through NAT64, `standard` checks a sign-in
+  address in `64:ff9b::/96` by the IPv4 address in it and refuses one that is not public.
+  `hardened` refuses every address in that range, so backends with only an IPv4 address do not work
+  there.
 
 **Action:** to adopt `hardened` with a local or in-cluster HTTP backend, add its name to
-`security.hardened.private_backends`. List only the backends that need it.
+`security.hardened.private_backends`. List only the backends that need it. Under `standard`, do
+the same for a public server whose sign-in server is on your own network.
 
 ## 115. Sessions expire when idle, and their state goes with them
 
@@ -4884,6 +4934,8 @@ wrote under the per-issuer key is simply not read by 3.x.
 
 Within 4.0, a rollback to an earlier beta is unsupported once a managed account has had a
 forced refresh (item 61): that beta cannot open the account store and refuses to start.
+A beta before beta 6 cannot read encrypted sign-ins: after a rollback to one, sign in to each OAuth
+backend again.
 
 <!-- surface-appendix:start -->
 ## Appendix: hidden, derived and removed surface (generated)

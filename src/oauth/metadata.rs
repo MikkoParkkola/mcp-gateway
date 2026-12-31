@@ -6,6 +6,7 @@
 //! RFC 9728 (OAuth Protected Resource Metadata). The related resource
 //! indicator this metadata feeds (RFC 8707) is applied in the OAuth client.
 
+#[cfg(test)]
 use reqwest::Client;
 use serde::{Deserialize, Deserializer, Serialize};
 use tracing::info;
@@ -104,7 +105,7 @@ where
     }
 }
 
-/// Where the issuer string handed to [`AuthorizationServerMetadata::discover`]
+/// Where the issuer string handed to [`AuthorizationServerMetadata::read`]
 /// came from, which decides how exactly the response is held to it.
 ///
 /// The distinction is the whole point: one of these strings is the server's
@@ -125,23 +126,38 @@ pub enum IssuerSource {
 }
 
 impl AuthorizationServerMetadata {
-    /// Discover authorization server metadata from a base URL
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the metadata endpoint is unreachable or returns invalid data.
-    pub async fn discover(client: &Client, base_url: &str, source: IssuerSource) -> Result<Self> {
-        let url = well_known_url(base_url, "oauth-authorization-server")?;
-        let host = redact_url_for_diagnostics(&url);
-        info!(url = %host, "Discovering OAuth authorization server metadata");
-
+    /// Discovery through one plain client, for the tests of [`Self::read`].
+    /// The OAuth client judges where each answer came from as well.
+    #[cfg(test)]
+    pub(crate) async fn discover(
+        client: &Client,
+        base_url: &str,
+        source: IssuerSource,
+    ) -> Result<Self> {
+        let url = Self::url(base_url)?;
         let response = client.get(&url).send().await.map_err(|e| {
             crate::security::http_diagnostics::oauth_request_error(
                 "Failed to fetch OAuth metadata",
                 &e,
             )
         })?;
+        Self::read(response, base_url, source).await
+    }
 
+    /// The document's address for the server at `base_url`.
+    pub(crate) fn url(base_url: &str) -> Result<String> {
+        let url = well_known_url(base_url, "oauth-authorization-server")?;
+        let host = redact_url_for_diagnostics(&url);
+        info!(url = %host, "Discovering OAuth authorization server metadata");
+        Ok(url)
+    }
+
+    /// The document in `response`, held to the issuer `base_url`.
+    pub(crate) async fn read(
+        response: reqwest::Response,
+        base_url: &str,
+        source: IssuerSource,
+    ) -> Result<Self> {
         if !response.status().is_success() {
             return Err(Error::OAuth(format!(
                 "OAuth metadata discovery failed: HTTP {}",
@@ -239,7 +255,7 @@ impl ProtectedResourceMetadata {
 /// control character anywhere, and a scheme in RFC 3986's grammar; the two must
 /// then be byte-identical. No case folding, default-port folding or
 /// percent-decoding: any other difference is a mismatch.
-fn same_origin_issuer(a: &str, b: &str) -> bool {
+pub(super) fn same_origin_issuer(a: &str, b: &str) -> bool {
     fn origin_only(s: &str) -> Option<&str> {
         let s = s.strip_suffix('/').unwrap_or(s);
         let (scheme, authority) = s.split_once("://")?;

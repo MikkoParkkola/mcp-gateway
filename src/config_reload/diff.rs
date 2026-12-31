@@ -187,6 +187,15 @@ pub(super) fn pending_restart_fields(running: &Config, wanted: &Config) -> Vec<&
     if running.default_routing_profile != wanted.default_routing_profile {
         pending.push("default_routing_profile");
     }
+    if running.secrets.sign_in_key != wanted.secrets.sign_in_key {
+        pending.push("secrets.sign_in_key");
+    }
+    // `store` is read at each save of a secret. Only whether the gateway may
+    // make a key for sign-ins, which `files` forbids, is settled at the start.
+    let files = |c: &Config| c.secrets.store == crate::config::SecretStoreChoice::Files;
+    if files(running) != files(wanted) {
+        pending.push("secrets.store");
+    }
 
     // Everything else is compared WHOLESALE and reported by name. An earlier
     // version listed the sections it knew about, which is the hand-list this

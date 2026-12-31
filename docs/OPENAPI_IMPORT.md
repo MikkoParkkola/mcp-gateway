@@ -205,7 +205,9 @@ This generates names like `stripe_listcharges`, `stripe_createpayment`, etc.
 
 ### With Authentication
 
-When the spec declares security schemes, the importer marks capabilities as requiring auth. You can supply a default credential reference:
+When the spec declares security schemes, the importer marks capabilities as requiring auth and names the credential after the host and the scheme, for example `env:API_GITHUB_COM__BEARERAUTH_TOKEN`. The name gets 16 more characters at the end when the host alone does not tell the address apart: a port, plain `http`, an IP address, a hyphen in the host, or a document without an address, which is named after its title. Two such documents with the same title share a name, and so do two APIs on one host whose documents use the same scheme name: give each its own with `--auth-key`.
+
+The import is refused when a path would send calls to another host than the server address, or when the address leaves the host open (`https://{domain}`) and a key would be sent there, a key you supply included. The message then says "the document's server address names no single host, so no key can be sent there safely": put the real address in `servers` in the document and import it again. It is also refused when the first `servers` entry is neither a whole address nor a path that starts with `/`. You can supply the credential reference yourself:
 
 ```bash
 mcp-gateway cap import api.yaml --auth-key env:MY_API_TOKEN

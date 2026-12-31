@@ -127,6 +127,9 @@ impl Config {
         self.validate_backend_urls()?;
         self.validate_remote_backend_provenance()?;
         self.validate_required_env_references(overlay)?;
+        if let Some(reference) = &self.secrets.sign_in_key {
+            crate::oauth::ConfiguredKey::check(reference, overlay)?;
+        }
         self.runtime.validate()?;
         self.idempotency.validate()?;
         self.validate_backend_runtime_profiles()?;

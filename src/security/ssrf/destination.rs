@@ -16,7 +16,7 @@
 //! RFC 1918 and unique-local addresses are reachable. Link-local, and
 //! [`ALWAYS_DENIED`], never are. Every check asks [`DestinationPolicy::denies`].
 
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use super::SSRF_BLOCKED;
 use crate::security::posture::SecurityPosture;
@@ -38,9 +38,47 @@ pub(crate) enum DestinationPolicy {
     /// As `Public`, plus loopback, RFC 1918 and unique-local (`hardened`, a
     /// backend listed in `security.hardened.private_backends`).
     Private,
+    /// As `Public`, plus one kind of internal network: what a document served
+    /// from that network may name ([`Self::of_source`]).
+    Near(Network),
+}
+
+/// A kind of internal network other than this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Network {
+    /// RFC 1918 and unique-local.
+    Private,
+    /// `100.64.0.0/10`, which overlay networks hand out.
+    Shared,
+    /// `198.18.0.0/15`, which some proxy tools answer for every name.
+    StandIn,
 }
 
 impl DestinationPolicy {
+    /// What a document served from `peer` may name: public addresses, and the
+    /// kind of internal network it came from. This machine may also name the
+    /// private network. An unknown peer counts as public.
+    pub(crate) fn of_source(peer: Option<IpAddr>) -> Self {
+        match peer.map(|addr| (addr, network_of(addr))) {
+            Some((addr, _)) if ALWAYS_DENIED.contains(&addr) => Self::Public,
+            Some((_, Some(network))) => Self::Near(network),
+            Some((addr, None)) if private_reachable(addr) => Self::Private,
+            _ => Self::Public,
+        }
+    }
+
+    /// The addresses both policies reach. `Configured` is no judgement yet,
+    /// so the other one stands.
+    pub(crate) fn narrowed_to(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Configured, only) | (only, Self::Configured) => only,
+            (a, b) if a == b => a,
+            (Self::Private, near @ Self::Near(Network::Private))
+            | (near @ Self::Near(Network::Private), Self::Private) => near,
+            _ => Self::Public,
+        }
+    }
+
     /// The policy a posture puts on configured backends.
     pub(crate) fn for_posture(posture: SecurityPosture) -> Self {
         match posture {
@@ -71,6 +109,22 @@ impl DestinationPolicy {
                 ALWAYS_DENIED.contains(&addr)
                     || (super::is_private_or_reserved(addr) && !private_reachable(addr))
             }
+            Self::Near(network) => {
+                ALWAYS_DENIED.contains(&addr)
+                    || (super::is_private_or_reserved(addr) && network_of(addr) != Some(network))
+            }
+        }
+    }
+
+    /// [`Self::denies`] for the requests of a backend's sign-in, which also
+    /// work on a network that reaches IPv4 only through NAT64. There every
+    /// public IPv4 server has an address in `64:ff9b::/96`, so such an address
+    /// is judged by the IPv4 address in it. The prefix may not carry a
+    /// non-public one, so that is refused under every policy.
+    pub(crate) fn denies_sign_in(self, addr: IpAddr) -> bool {
+        match nat64_embedded(addr) {
+            Some(v4) => super::is_private_or_reserved(IpAddr::V4(v4)),
+            None => self.denies(addr),
         }
     }
 
@@ -125,8 +179,43 @@ impl DestinationPolicy {
                 }
                 self.check_literal(&parsed)
             }
-            Self::Configured | Self::Public => super::validate_url_not_ssrf(url),
+            Self::Configured | Self::Public | Self::Near(_) => super::validate_url_not_ssrf(url),
         }
+    }
+}
+
+/// The IPv4 address inside `addr` when it is in NAT64's well-known prefix
+/// `64:ff9b::/96`; the local-use prefix `64:ff9b:1::/48` is not.
+fn nat64_embedded(addr: IpAddr) -> Option<Ipv4Addr> {
+    match addr {
+        IpAddr::V6(v6) => match v6.octets() {
+            [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, a, b, c, d] => {
+                Some(Ipv4Addr::new(a, b, c, d))
+            }
+            _ => None,
+        },
+        IpAddr::V4(_) => None,
+    }
+}
+
+/// The internal network `addr` is on; `None` for this machine and for every
+/// address no document may name. Only an IPv4-mapped address is judged by the
+/// IPv4 it embeds, as in [`private_reachable`].
+fn network_of(addr: IpAddr) -> Option<Network> {
+    let v4 = match addr {
+        IpAddr::V4(v4) => Some(v4),
+        IpAddr::V6(v6) => v6.to_ipv4_mapped(),
+    };
+    if private_reachable(addr) {
+        let loopback = v4.map_or_else(|| addr.is_loopback(), |v4| v4.is_loopback());
+        return (!loopback).then_some(Network::Private);
+    }
+    match v4?.octets() {
+        // A cloud's metadata service, inside the shared range.
+        [100, 100, 100, 200] => None,
+        [100, second, ..] if second & 0xC0 == 64 => Some(Network::Shared),
+        [198, 18 | 19, ..] => Some(Network::StandIn),
+        _ => None,
     }
 }
 

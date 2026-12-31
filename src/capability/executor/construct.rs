@@ -22,9 +22,11 @@ impl CapabilityExecutor {
     /// Panics if the HTTP client cannot be created.
     pub fn new() -> Self {
         // No tool of the demo signs in, so it opens no store of saved sign-ins.
+        // `with_env` brings the keys of the config, where one is read.
         let token_storage = (!crate::config_persistence::keeps_demo_state())
-            .then(|| TokenStorage::default_location().ok().map(Arc::new))
-            .flatten();
+            .then(|| TokenStorage::default_location(crate::oauth::no_config_read()).ok())
+            .flatten()
+            .map(Arc::new);
 
         Self {
             client: client::build(None),

@@ -9,12 +9,13 @@
 use std::sync::Arc;
 
 use super::HttpTransport;
-use super::issuer_change_fixture::{BACKEND_NAME, Disco, cell, client_of, disco, serve};
+use super::issuer_change_fixture::{
+    BACKEND_NAME, CONFIGURED_ID, ClientId, Disco, cell, client_of, disco, serve,
+};
 use crate::Error;
-use crate::oauth::TokenInfo;
 use crate::oauth::client::sign_in::{PendingGrant, SignIn, SignInStatus};
 use crate::oauth::client::storage_key;
-use crate::oauth::{OAuthClient, login_gate};
+use crate::oauth::{OAuthClient, TokenInfo, TokenStorage, login_gate};
 use crate::test_wait::HANG_BOUND;
 
 pub(super) fn a_token(access: &str, refresh: Option<&str>) -> TokenInfo {
@@ -37,7 +38,8 @@ pub(super) enum Caller {
 pub(super) const CALLERS: [Caller; 2] = [Caller::Interactive, Caller::NonInteractive];
 
 /// A serving client on issuer A holding a live "old" token, and a confirming
-/// client that discovered issuer B, sharing one store and one status cell.
+/// client that discovered issuer B, sharing one store and one status cell. The
+/// gateway registered its own client id at each: only such a client may follow.
 pub(super) struct World {
     pub(super) disco: Disco,
     pub(super) cell: Arc<SignInStatus>,
@@ -50,11 +52,11 @@ pub(super) async fn world() -> World {
     let disco = disco().await;
     let dir = tempfile::tempdir().unwrap();
     let cell = cell();
-    let mut serving = client_of(&disco, dir.path(), &cell);
+    let mut serving = client_of(&disco, dir.path(), &cell, ClientId::Registered);
     serving.initialize().await.expect("discovery names A");
     serving.seed_token_for_test(&a_token("old", None));
     disco.name_b();
-    let mut confirming = client_of(&disco, dir.path(), &cell);
+    let mut confirming = client_of(&disco, dir.path(), &cell, ClientId::Registered);
     confirming.initialize().await.expect("discovery names B");
     World {
         disco,
@@ -92,6 +94,46 @@ impl World {
     pub(super) fn serving_client(&self) -> Arc<tokio::sync::Mutex<OAuthClient>> {
         self.serving.oauth_client_for_test().expect("a client")
     }
+}
+
+// The same move with a client id from the config: a new sign-in is refused
+// before anything of B is kept, the error names the file to delete, and the
+// sign-in under A is saved, shown and served as before. Mutant: the recorded
+// issuer is not compared.
+#[tokio::test]
+async fn a_configured_client_id_does_not_follow_a_changed_issuer() {
+    let disco = disco().await;
+    let dir = tempfile::tempdir().unwrap();
+    let cell = cell();
+    let mut serving = client_of(&disco, dir.path(), &cell, ClientId::Configured);
+    serving.initialize().await.expect("discovery names A");
+    serving.seed_token_for_test(&a_token("old", None));
+    let saved = serving.token_path_for_test();
+    let (bytes, shown) = (std::fs::read(&saved).unwrap(), cell.snapshot());
+    disco.name_b();
+
+    let mut again = client_of(&disco, dir.path(), &cell, ClientId::Configured);
+    let refused = again.initialize().await.expect_err("discovery names B");
+
+    let Error::SignInMoved(text) = refused else {
+        panic!("not refused as a move");
+    };
+    let resource = format!("{}/mcp", disco.resource);
+    let store = TokenStorage::new(dir.path().to_path_buf()).unwrap();
+    let record = store.issuer_path(BACKEND_NAME, &resource, CONFIGURED_ID);
+    assert!(record.exists(), "the record was dropped");
+    let repair = format!("delete {}", record.display());
+    assert!(text.contains(&repair), "names no file to delete");
+    assert!(again.issuer_for_test().is_none(), "B was kept");
+    assert!(std::fs::read(&saved).unwrap() == bytes, "A's file changed");
+    assert_eq!(cell.snapshot(), shown);
+    let served = tokio::time::timeout(HANG_BOUND, serve(serving).get_oauth_token())
+        .await
+        .expect("the request path answers within the bound");
+    assert!(
+        served.is_ok_and(|token| token.as_deref() == Some("old")),
+        "A's sign-in is no longer served"
+    );
 }
 
 // The confirm is under B and discovery answers B: the next token is the new

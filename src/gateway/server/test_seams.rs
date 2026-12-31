@@ -435,6 +435,12 @@ impl super::Gateway {
         receiver
     }
 
+    /// The registry the constructor built, with whatever it registered.
+    #[cfg(test)]
+    pub(crate) fn backends_for_test(&self) -> std::sync::Arc<crate::backend::BackendRegistry> {
+        std::sync::Arc::clone(&self.backends)
+    }
+
     /// A trigger that starts `run`'s graceful shutdown, as a signal would.
     /// Sending, or dropping the sender, starts it.
     #[cfg(test)]
@@ -500,3 +506,8 @@ mod gateway_status_start_tests;
 #[cfg(all(test, feature = "webui"))]
 #[path = "health_start_tests.rs"]
 mod health_start_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "sign_in_sweep_start_tests.rs"]
+mod sign_in_sweep_start_tests;

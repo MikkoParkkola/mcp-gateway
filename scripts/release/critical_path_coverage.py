@@ -58,6 +58,8 @@ PATHS = [
         "account paths",
         [
             "src/personal_accounts/",
+            # Its encryption, split out of personal_accounts/storage.rs.
+            "src/sealed.rs",
             "src/gateway/server/account_bindings.rs",
             "src/config/account_bindings.rs",
             "src/identity_propagation/",

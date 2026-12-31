@@ -156,7 +156,11 @@ async fn tool_invoke(
             );
         }
     };
-    match execute_tool(&catalogue, &tool, resolved).await {
+    let executor = match super::cap::config_executor(config) {
+        Ok(executor) => executor,
+        Err(code) => return code,
+    };
+    match execute_tool(&executor, &catalogue, &tool, resolved).await {
         Ok(result) => {
             print_tool_result(&result, format);
             ExitCode::SUCCESS

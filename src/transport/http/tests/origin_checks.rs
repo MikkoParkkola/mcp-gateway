@@ -220,12 +220,22 @@ fn same_origin_truth_table() {
             true,
         ),
         ("http://[::1]:8080/", "http://[::2]:8080/", false),
+        ("http://h.test:8080/", "https://h.test:8080/", false),
+        ("HTTPS://H.Test/", "https://h.test/", true),
+        ("https://h.test./", "https://h.test/", false),
+        ("https://user:pw@h.test/", "https://h.test/", true),
+        ("https://h.test@g.test/", "https://h.test/", false),
     ];
     for (a, b, expected) in cases {
         assert_eq!(
             same_origin(&url(a), &url(b)),
             expected,
             "same_origin({a}, {b})"
+        );
+        assert_eq!(
+            url(a).origin() == url(b).origin(),
+            expected,
+            "Url::origin answers the same: {a}, {b}"
         );
     }
 }

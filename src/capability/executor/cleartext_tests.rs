@@ -232,9 +232,45 @@ async fn a_redirect_from_loopback_to_cleartext_off_machine_is_refused() {
     .await
     .expect("refused before any connection off the machine");
     let error = sent.expect_err("the cleartext hop is refused");
+    // By the origin rule, whose message names where the service went.
     assert!(
-        format!("{error:?}").contains("capability redirect to cleartext"),
+        format!("{error:?}")
+            .contains("refusing a redirect to another origin, http://93.184.215.14:"),
         "{error:?}"
+    );
+}
+
+/// The same from `https://`: the key would go out readable. Nothing resolves
+/// the target, so a hop that got through would fail another way.
+#[tokio::test]
+async fn a_redirect_from_https_to_http_is_refused() {
+    use crate::outgoing_tls::{OutgoingTls, client_builder};
+    use axum::http::{StatusCode, header::LOCATION};
+    let app = axum::Router::new().route(
+        "/v1",
+        axum::routing::get(|| async {
+            (
+                StatusCode::TEMPORARY_REDIRECT,
+                [(LOCATION, "http://second.test:9/v1")],
+            )
+        }),
+    );
+    let (base, ca) = crate::test_tls::https_server(app).await;
+    let client = super::super::client::build_over(|| {
+        client_builder(OutgoingTls::system_plus_pem(&ca))
+            .expect("TLS")
+            .no_proxy()
+    });
+    let sent = tokio::time::timeout(
+        crate::test_wait::HANG_BOUND,
+        client.get(format!("{base}/v1")).send(),
+    )
+    .await
+    .expect("bounded");
+    let error = format!("{:?}", sent.expect_err("refused"));
+    assert!(
+        error.contains("refusing a redirect to another origin, http://second.test:9:"),
+        "{error}"
     );
 }
 

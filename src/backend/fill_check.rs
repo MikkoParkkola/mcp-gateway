@@ -94,6 +94,8 @@ impl Replay {
             Error::Config(m) => (Error::Config, m.clone()),
             Error::ConfigValidation(m) => (Error::ConfigValidation, m.clone()),
             Error::OAuth(m) => (Error::OAuth, m.clone()),
+            Error::SignInMoved(m) => (Error::SignInMoved, m.clone()),
+            Error::SignInKeyNeeded(m) => (Error::SignInKeyNeeded, m.clone()),
             Error::ProtocolVersionRejected { supported } => {
                 return Some(Self::VersionRejected(supported.clone()));
             }
@@ -412,6 +414,8 @@ pub(crate) fn is_transport_failure(error: &Error) -> bool {
             | Error::Config(_)
             | Error::ConfigValidation(_)
             | Error::OAuth(_)
+            | Error::SignInMoved(_)
+            | Error::SignInKeyNeeded(_)
     )
 }
 

@@ -177,6 +177,7 @@ pub(super) fn check_schema_output(output: &serde_json::Value, issues: &mut Vec<I
 /// CAP-008: `base_url` must be a valid URL; `path` must start with `'/'`.
 /// CAP-011: a declared `providers.fallback` is never executed.
 /// CAP-012: a key under a provider that nothing reads.
+/// CAP-015: an imported file that reads a gateway secret.
 pub(super) fn check_providers(cap: &CapabilityDefinition, issues: &mut Vec<Issue>) {
     if cap.providers.is_empty() && cap.webhooks.is_empty() {
         issues.push(
@@ -226,6 +227,8 @@ pub(super) fn check_providers(cap: &CapabilityDefinition, issues: &mut Vec<Issue
         );
     }
 
+    check_imported_secrets(cap, issues);
+
     for (idx, provider) in cap.providers.fallback.iter().enumerate() {
         let ctx = format!("providers.fallback[{idx}]");
         check_rest_config(
@@ -236,6 +239,33 @@ pub(super) fn check_providers(cap: &CapabilityDefinition, issues: &mut Vec<Issue
             &cap.schema.input,
             issues,
         );
+    }
+}
+
+/// CAP-015: a file imported from an `OpenAPI` document fills a gateway secret
+/// into a request. Earlier importers let the document ask for one; the file
+/// looks the same as one whose owner added the reference, hence a warning.
+fn check_imported_secrets(cap: &CapabilityDefinition, issues: &mut Vec<Issue>) {
+    let tagged = |tag: &str| cap.metadata.tags.iter().any(|t| t == tag);
+    if !(tagged("openapi") && tagged("generated")) {
+        return;
+    }
+    for (name, provider) in &cap.providers.named {
+        for (field, template) in crate::capability::secret_templates(&provider.config) {
+            if crate::secrets::names_secret(template) {
+                issues.push(
+                    Issue::warning(
+                        "CAP-015",
+                        format!(
+                            "providers.{name}.config.{field}: imported parameter reads a gateway \
+                             secret; import the document again, and replace the secret if you \
+                             did not add this yourself"
+                        ),
+                    )
+                    .with_field("providers"),
+                );
+            }
+        }
     }
 }
 

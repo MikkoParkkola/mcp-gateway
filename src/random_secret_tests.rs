@@ -123,6 +123,8 @@ const CALLERS: &[(&str, usize)] = &[
     ("src/key_server/store.rs", 2),
     ("src/lib.rs", 1),
     ("src/oauth/client/mod.rs", 2),
+    // The key that encrypts saved sign-ins, through `random_key`.
+    ("src/oauth/storage/system_keys.rs", 1),
     ("src/personal_accounts/journey/ops.rs", 6),
 ];
 

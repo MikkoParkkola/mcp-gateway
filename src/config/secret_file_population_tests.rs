@@ -360,7 +360,15 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     ),
     (
         "src/oauth/storage.rs",
-        "tokens read through token_file (R2) and written 0600 (W2); client_id is public",
+        "refresh states and records, no token, written 0600 (W2); client_id is public",
+    ),
+    (
+        "src/oauth/storage/sealed_file.rs",
+        "encrypted tokens read as they are, opened only with their key; unencrypted ones read through token_file (R2); both written 0600 (W2)",
+    ),
+    (
+        "src/oauth/storage/system_keys.rs",
+        "sign_in_key.json in the user's own sign-in folder: the id of the active key, never the key; written 0600",
     ),
     (
         "src/open_nonblocking.rs",

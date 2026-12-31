@@ -229,7 +229,7 @@ pub async fn run_doctor_command(
         return super::verdict(1);
     };
     if let Some(path) = path {
-        results.push(secret_store::check_secret_store(
+        results.extend(secret_store::check_secret_store(
             &path,
             config.secrets.store,
         ));

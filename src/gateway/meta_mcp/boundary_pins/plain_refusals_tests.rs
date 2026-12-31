@@ -21,7 +21,7 @@ const PENDING: [&str; 0] = [];
 /// Every `crate::Error` variant that is not one of the twelve: covered by
 /// the refusal scan in `delivery_framing.rs` (`Forbidden`, `GatewayRefused`,
 /// `ResponseFirewallRefused`), or not a gateway decision.
-const OTHER_VARIANTS: [&str; 25] = [
+const OTHER_VARIANTS: [&str; 27] = [
     "Forbidden",
     "ResponseFirewallRefused",
     "ResponseTooLarge",
@@ -34,6 +34,8 @@ const OTHER_VARIANTS: [&str; 25] = [
     "TransportPermanent",
     "TransportConnect",
     "OAuth",
+    "SignInMoved",
+    "SignInKeyNeeded",
     "AuthorizationIncomplete",
     "AuthorizationCancelled",
     "AuthorizationPending",

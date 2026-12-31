@@ -86,21 +86,15 @@ impl Backend {
 
         #[cfg(test)]
         let seam = self.oauth_test_seam.lock().clone();
-        #[cfg(test)]
-        let storage = match &seam {
-            Some(seam) => TokenStorage::new(seam.storage_dir.clone()),
-            None => TokenStorage::default_location(),
-        };
-        #[cfg(not(test))]
-        let storage = TokenStorage::default_location();
 
         // Get or create token storage
         let storage = Arc::new(
-            storage.map_err(|e| Error::OAuth(format!("Failed to create token storage: {e}")))?,
+            self.sign_in_storage()
+                .map_err(|e| Error::OAuth(format!("Failed to create token storage: {e}")))?,
         );
 
         // Create OAuth client
-        let oauth = OAuthClient::with_destination(
+        let mut oauth = OAuthClient::with_destination(
             destination,
             http_client,
             self.name.clone(),
@@ -118,6 +112,9 @@ impl Backend {
         )
         .with_login_gate(Arc::clone(&self.login_gate))
         .with_sign_in_status(Arc::clone(&self.sign_in.status));
+        oauth.listed_private = self
+            .listed_private
+            .load(std::sync::atomic::Ordering::SeqCst);
 
         #[cfg(test)]
         let oauth = match seam {
@@ -126,6 +123,32 @@ impl Backend {
         };
 
         Ok(Some(oauth))
+    }
+
+    /// Test-only: encrypt this backend's sign-ins with `keys`.
+    #[cfg(all(test, feature = "webui"))]
+    pub(crate) fn seal_with_for_test(&self, keys: Arc<dyn crate::oauth::SignInKeys>) {
+        if let Some(seam) = &mut *self.oauth_test_seam.lock() {
+            seam.keys = Some(keys);
+        }
+    }
+
+    /// Where this backend's sign-in is saved, encrypted with a key of the
+    /// gateway's config.
+    pub(super) fn sign_in_storage(&self) -> Result<TokenStorage> {
+        let resolver = self.secret_resolver.get();
+        #[cfg(test)]
+        if let Some(seam) = &*self.oauth_test_seam.lock() {
+            let folder = seam.storage_dir.clone();
+            let chosen = resolver.and_then(|resolver| resolver.chosen_sign_in_keys());
+            return match chosen.or_else(|| seam.keys.clone()) {
+                Some(keys) => TokenStorage::with_keys(folder, keys),
+                None => TokenStorage::new(folder),
+            };
+        }
+        TokenStorage::default_location(
+            resolver.map_or_else(crate::oauth::no_config_read, |r| r.sign_in_keys()),
+        )
     }
 }
 
@@ -189,25 +212,27 @@ impl Backend {
         if let Some(client) = CLIENT_BY_NAME.lock().get(&self.name).cloned() {
             return Ok(client);
         }
+        let mut client = self.undiscovered_client()?;
+        client.initialize().await?;
+        Ok(Arc::new(client))
+    }
+
+    /// This backend's OAuth client before any discovery.
+    fn undiscovered_client(&self) -> Result<OAuthClient> {
         let crate::config::TransportConfig::Http { http_url, .. } = &self.config.transport else {
             return Err(Error::Config(format!(
                 "backend '{}' has no HTTP endpoint to sign in to",
                 self.name
             )));
         };
-        let Some(mut client) = self.create_oauth_client(http_url, self.destination())? else {
-            return Err(Error::Config(format!(
-                "backend '{}' has no oauth block",
-                self.name
-            )));
-        };
-        client.initialize().await?;
-        Ok(Arc::new(client))
+        self.create_oauth_client(http_url, self.destination())?
+            .ok_or_else(|| Error::Config(format!("backend '{}' has no oauth block", self.name)))
     }
 
     /// End the sign-in of this server, which was just removed from the
     /// config: delete its saved token, then ask its provider to end the
-    /// access. `None` when it had no saved sign-in to end. Needs no running
+    /// access. `None` when it had no saved sign-in to end, or
+    /// [`SignInEnd::NoneHere`] if one may be left elsewhere. Needs no running
     /// backend: a disabled or removed one is built from its config entry.
     pub(crate) async fn end_sign_in(&self, google: GoogleElsewhere) -> Option<SignInEnd> {
         if !self.has_oauth() {
@@ -217,7 +242,12 @@ impl Backend {
         let client = tokio::time::timeout(DISCOVERY_LIMIT, self.sign_in_client()).await;
         let end = match client {
             Ok(Ok(client)) => client.end_sign_in(google).await?,
-            _ => SignInEnd::NotFound,
+            // The backend no longer leads to its sign-in server: look the
+            // saved sign-in up by the server recorded for its client id.
+            _ => match self.undiscovered_client() {
+                Ok(mut client) => client.end_recorded_sign_in(DISCOVERY_LIMIT, google).await?,
+                Err(_) => SignInEnd::NotFound,
+            },
         };
         // The one line for the log; the sentence names no secret.
         let (backend, said) = (self.name.as_str(), end.user_note());
@@ -242,6 +272,13 @@ impl Backend {
         ruled.ok()?;
         let cache_ttl = config.meta_mcp.cache_ttl;
         let backend = Arc::new(Self::new(name, entry, &config.failsafe, cache_ttl));
+        // Without the config's key an encrypted sign-in could not be opened,
+        // and its provider would never be asked to end it.
+        let overlay = Arc::new(config.env_overlay());
+        let env = crate::config::LiveEnv::new(overlay, crate::config::ResolvedEnvFiles::default());
+        env.use_sign_in_key(config);
+        let resolver = crate::secrets::SecretResolver::new().with_env(Arc::new(env));
+        backend.stamp_secret_resolver(Arc::new(resolver));
         #[allow(
             clippy::disallowed_methods,
             reason = "Lifecycle: a registry private to this call; nobody reads from it"

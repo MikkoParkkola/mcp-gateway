@@ -109,9 +109,7 @@ pub(super) async fn connect(
             let upgrading = target.upgrade(tcp, address, request);
             upgrading.await.map_err(|e| failed(&e))
         }
-        DestinationPolicy::Public | DestinationPolicy::Private => {
-            connect_pinned(request, destination, resolver).await
-        }
+        _ => connect_pinned(request, destination, resolver).await,
     }
 }
 

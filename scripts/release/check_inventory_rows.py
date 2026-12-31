@@ -71,6 +71,8 @@ PREFIXES = (
     "src/gateway/meta_mcp/task_confirmation.rs",
     "src/gateway/meta_mcp/task_confirmation/",
     "src/personal_accounts/",
+    # Its encryption, split out of personal_accounts/storage.rs.
+    "src/sealed.rs",
     "src/config/account_bindings.rs",
     "src/identity_propagation/",
     # The outbound read judge and its delivery (MIK-8195 W8 took stdio.rs,

@@ -92,8 +92,8 @@ pub(crate) use secret_ref::{is_keychain_name, is_reference, is_template_syntax};
 pub(crate) use secret_file::Protects;
 pub(crate) use secret_file::read_recovery_journal_v2;
 pub(crate) use secret_file::{
-    CheckedFile, UnreadConfig, read_checked_bytes, read_checked_file, read_checked_text,
-    read_config_text, read_recovery_text,
+    CheckedFile, UnreadConfig, canonical_or_parent, read_checked_bytes, read_checked_file,
+    read_checked_text, read_config_text, read_recovery_text,
 };
 
 // Re-export all feature config types so external code needs only `crate::config::Foo`.
@@ -170,7 +170,7 @@ pub struct Config {
     pub security: SecurityConfig,
     /// Where secrets saved through the gateway are written (ADR-028).
     #[serde(skip_serializing_if = "SecretsConfig::is_default")]
-    pub secrets: SecretsConfig, // ci-allow-secret-debug: the store choice only, never a value
+    pub secrets: SecretsConfig, // ci-allow-secret-debug: its Debug shows no value
     /// Webhook receiver configuration.
     pub webhooks: WebhookConfig,
     /// Routing profiles for session-scoped tool access control.

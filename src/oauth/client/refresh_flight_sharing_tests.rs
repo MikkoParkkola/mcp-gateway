@@ -9,12 +9,11 @@ use std::time::Duration;
 
 use super::*;
 
-/// A client supplied to `OAuthClient::new` carries the refresh, standing in
-/// for one built with the caller's own roots, proxy or identity. `Private`
-/// keeps this loopback endpoint off the unproxied loopback route `Configured`
-/// would take.
+/// A client supplied to `OAuthClient::new` carries no refresh: it would go
+/// around the address checks and may follow redirects. Under `Private`, where
+/// `http://` on this machine has no route of its own.
 #[tokio::test]
-async fn a_supplied_client_carries_its_refreshes() {
+async fn a_supplied_client_carries_no_refresh() {
     let server = TokenServer::start(&[]).await;
     let dir = tempfile::tempdir().unwrap();
     let mut supplied = supplied_client(dir.path(), &server);
@@ -22,25 +21,26 @@ async fn a_supplied_client_carries_its_refreshes() {
     hold(&supplied, &token("a1", Some("r1"), true));
 
     headless(&supplied).await.expect("refreshed");
-    assert_eq!(*server.agents.lock().unwrap(), [SUPPLIED_AGENT]);
+    let agents = server.agents.lock().unwrap();
+    assert_eq!(agents.len(), 1, "one refresh was sent");
+    assert_ne!(agents[0], SUPPLIED_AGENT);
 }
 
-/// A supplied client may have no timeout of its own. An exchange whose server
-/// takes the request and never answers still ends at the exchange bound, as
-/// possibly consumed, and frees the credential for the next refresh.
+/// An exchange whose server takes the request and never answers ends at the
+/// exchange bound, as possibly consumed, and frees the credential for the next
+/// refresh.
 #[tokio::test]
-async fn an_unanswered_refresh_through_a_supplied_client_ends_at_its_bound() {
+async fn an_unanswered_refresh_ends_at_its_bound() {
     let server = TokenServer::start(&[Answer::HoldThenRotate]).await;
     let dir = tempfile::tempdir().unwrap();
-    let mut supplied = supplied_client(dir.path(), &server);
-    supplied.destination = DestinationPolicy::Private;
-    hold(&supplied, &token("a1", Some("r1"), true));
-    let key = supplied.credential_key().unwrap();
+    let client = client(dir.path(), &server);
+    hold(&client, &token("a1", Some("r1"), true));
+    let key = client.credential_key().unwrap();
     let flight =
-        super::super::refresh_flight::Flight::of(&supplied.storage.token_path(&key, RESOURCE));
+        super::super::refresh_flight::Flight::of(&client.storage.token_path(&key, RESOURCE));
     *flight.exchange_limit.lock() = Some(Duration::from_millis(300));
 
-    let outcome = tokio::time::timeout(Duration::from_secs(10), headless(&supplied)).await;
+    let outcome = tokio::time::timeout(Duration::from_secs(10), headless(&client)).await;
 
     outcome
         .expect("an unanswered refresh must end at the exchange bound")

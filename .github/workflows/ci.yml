@@ -2185,7 +2185,7 @@ jobs:
   # (start, inspect, logs, restart, rm, and the restart policy); a missing daemon fails it, never skips.
   linux-keychain:
     name: Linux keychain against gnome-keyring
-    needs: [scope, linux-lib-build]
+    needs: [scope, linux-lib-build, linux-gateway-bin]
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -2241,6 +2241,26 @@ jobs:
             "$LIB_TEST_BIN" --ignored --exact config::keychain_linux::writer_tests::b18_the_real_secret_service_round_trips_then_refuses_locked 2>&1 | tee "$RUNNER_TEMP/b18.log"
             grep -Eq "^test result: ok\. 1 passed" "$RUNNER_TEMP/b18.log"
           '
+      # The real program, in a home of its own: the key for saved sign-ins goes into the keyring, and a new process
+      # opens the sign-in with it. Both steps also run after a red row above, so one cannot hide the other; without
+      # the binary the download fails the job.
+      - name: Fetch the gateway binary
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-gateway-bin
+          path: ${{ runner.temp }}/gateway-bin
+        id: gateway_bin
+      - name: The program keeps its sign-in key in the keyring
+        if: ${{ !cancelled() && steps.gateway_bin.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          MCP_GW_CI_KEYRING_ROW: "1"
+        run: |
+          set -euo pipefail
+          # The artifact round trip drops the exec bit.
+          chmod +x "$RUNNER_TEMP/gateway-bin/mcp-gateway"
+          scripts/ci/sign_in_keyring_row.sh "$RUNNER_TEMP/gateway-bin/mcp-gateway"
       # Runs after a red keychain step too, so one cannot hide the other; skipped only when the part binaries never
       # arrived, and then the shared-build gate above has already failed the job.
       - name: "Docker runtime provider: both rows pass against the runner's daemon"

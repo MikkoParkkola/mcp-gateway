@@ -106,6 +106,23 @@ pub(super) fn build_input_schema(
     Ok(Value::Object(schema))
 }
 
+/// Removes an empty default from every input that `address` names. It would let
+/// a call leave that piece of the address empty, and so reach another path with
+/// the operator's key; only a tool file's own author may allow that.
+pub(super) fn drop_empty_address_defaults(input_schema: &mut Value, address: &str) {
+    let Some(Value::Object(properties)) = input_schema.get_mut("properties") else {
+        return;
+    };
+    for (name, property) in properties {
+        if let Value::Object(property) = property
+            && property.get("default").is_some_and(|default| default == "")
+            && address.contains(&format!("{{{name}}}"))
+        {
+            property.remove("default");
+        }
+    }
+}
+
 /// Build output schema from responses
 pub(super) fn build_output_schema(
     responses: &HashMap<String, OpenApiResponse>,

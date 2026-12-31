@@ -5,7 +5,7 @@
 #![deny(clippy::print_stdout)]
 
 use super::super::metadata::AuthorizationServerMetadata;
-use super::super::storage::TokenInfo;
+use super::super::storage::{SaveFor, TokenInfo};
 use super::super::{answer, callback};
 use crate::oauth::login_gate::FlightWait;
 use crate::security::http_diagnostics::oauth_request_error;
@@ -24,7 +24,7 @@ pub(crate) const OAUTH_AUTHORIZATION_WINDOW: std::time::Duration =
 mod authorize;
 pub(super) use authorize::Adopt;
 mod removal;
-use removal::Saved;
+use removal::{Began, Saved};
 
 /// Build a token from a token endpoint's answer, first refusing an
 /// oversized `expires_in` (MIK-8207).
@@ -77,6 +77,10 @@ impl OAuthClient {
         // The registration as stored now, as a refresh reads it: a sign-in
         // under this issuer may have re-registered the client since.
         let key = self.credential_key()?;
+        // Nothing is sent for a token that could not be saved.
+        self.storage
+            .settle(&key, &self.resource_url, SaveFor::Renewal)?;
+        let began = self.grant_may_begin(&key)?;
         self.reload_registered_client_id(&key);
         let client_id = self
             .client_id
@@ -94,7 +98,7 @@ impl OAuthClient {
         let now = super::issuance_clock()?;
 
         let response = self
-            .client_for(&auth_meta.token_endpoint)?
+            .refresh_client_for(&auth_meta.token_endpoint)?
             .post(&auth_meta.token_endpoint)
             .form(&params)
             .send()
@@ -103,7 +107,7 @@ impl OAuthClient {
 
         if !response.status().is_success() {
             let status = response.status();
-            let body = answer::error_text("Client credentials failed", response).await?;
+            let body = self.refusal("Client credentials failed", response).await?;
             // Mirror the exchange_code/refresh_token paths: a rejected dynamic registration must be
             // purged so the next attempt re-registers. Fix 1's guard makes this a no-op for
             // configured-secret (static) clients.
@@ -120,7 +124,10 @@ impl OAuthClient {
 
         let token = token_from_answer(&auth_meta.token_endpoint, token_response, now)?;
 
-        self.save_issued(&token).await?;
+        let saved = self.save_issued(&token, &began).await?;
+        if saved != Saved::Stored {
+            return self.after_unsaved_grant(saved, token).await;
+        }
         // A sign-in confirmed under another issuer while this grant was in
         // flight: its answer is not this backend's credential any more, so
         // nothing is cached and nothing renewed is reported.
@@ -243,8 +250,10 @@ impl OAuthClient {
         // (MIK-8202).
         let now = super::issuance_clock()?;
 
+        // Follows no redirect: one would carry the code and the client secret
+        // to whatever address it names.
         let response = self
-            .client_for(&auth_meta.token_endpoint)?
+            .refresh_client_for(&auth_meta.token_endpoint)?
             .post(&auth_meta.token_endpoint)
             .form(&params)
             .send()
@@ -253,7 +262,7 @@ impl OAuthClient {
 
         if !response.status().is_success() {
             let status = response.status();
-            let body = answer::error_text("Token exchange failed", response).await;
+            let body = self.refusal("Token exchange failed", response).await;
             // #143 — structured telemetry: token exchange failure event.
             warn!(
                 event = "oauth.token_exchange.failure",
@@ -344,7 +353,10 @@ impl OAuthClient {
     /// reaches the lease wait without a real socket (MIK-8619 T2).
     #[cfg(test)]
     pub(crate) async fn save_issued_for_test(&self, token: &TokenInfo) -> Result<()> {
-        self.save_issued(token).await
+        let began = self.stored_now(&self.credential_key()?);
+        let saved = self.save_issued(token, &began).await?;
+        assert_eq!(saved, Saved::Stored, "no row changes the sign-in");
+        Ok(())
     }
 
     /// Test-only: [`save_issued_until`](Self::save_issued_until) without the
@@ -371,13 +383,14 @@ impl OAuthClient {
             token.expires_at = Some(now);
             token.clone()
         };
-        self.save_issued(&aged).await.expect("the aged token saves");
+        self.save_issued_for_test(&aged).await.expect("it saves");
     }
 
-    /// Save a token a login or a client-credentials grant issued, under the
-    /// credential's refresh flight (MIK-8018 FU-A.1): never interleaved with
-    /// an exchange's save or compare-and-clear of the same record.
-    async fn save_issued(&self, token: &TokenInfo) -> Result<()> {
+    /// Save a token a client-credentials grant issued, under the credential's
+    /// refresh flight: never interleaved with an exchange's
+    /// save or compare-and-clear of the same record. `began` is what was stored
+    /// before the grant was sent.
+    async fn save_issued(&self, token: &TokenInfo, began: &Began) -> Result<Saved> {
         let key = self.credential_key()?;
         let token_path = self.storage.token_path(&key, &self.resource_url);
         let flight = super::refresh_flight::Flight::of(&token_path);
@@ -389,8 +402,7 @@ impl OAuthClient {
         let deadline = super::refresh_flight::contention_deadline();
         let _guard = super::refresh_flight::lock_flight_until(&flight, deadline).await?;
         let _across = super::refresh_flight::hold_across_processes(&token_path, deadline).await?;
-        let state = self.storage.load_refresh_state(&key, &self.resource_url);
-        self.store_issued_locked(&key, token, state)
+        self.store_unless_changed(&key, token, began)
     }
 
     /// [`save_issued`](Self::save_issued) for a login's Lead stage
@@ -631,6 +643,7 @@ impl OAuthClient {
         ui: Option<super::sign_in::Hook>,
     ) -> Result<TokenInfo> {
         let auth_meta = self.auth_meta()?.require_s256(self.backend_name())?;
+        self.result_can_be_saved()?;
         // A UI sign-in's link goes to its route; nothing else sees it.
         let held_for_ui = ui.is_some();
         let confirm_window = super::sign_in::confirm_window_of(ui.as_ref());
@@ -778,8 +791,7 @@ impl super::refresh_flight::RefreshCaller for OAuthClient {
             params: self.refresh_params(proof, sent, &client_id),
             http: self.refresh_client_for(&auth_meta.token_endpoint)?,
             endpoint: auth_meta.token_endpoint.clone(),
-            destination: self.destination,
-            route: self.refresh_route,
+            destination: self.named,
             finish: Box::new(std::convert::identity),
             settled: self.settled_publisher(&key),
         })

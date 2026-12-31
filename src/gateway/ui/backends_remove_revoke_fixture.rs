@@ -17,14 +17,15 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use crate::backend::Backend;
-use crate::config::{ApiKeyConfig, AuthConfig, Config, FailsafeConfig};
+use crate::config::{ApiKeyConfig, AuthConfig, Config, FailsafeConfig, LiveEnv};
 use crate::config_reload::{LiveConfig, ReloadContext};
 use crate::fs_lock::ExclusiveFileLock;
 use crate::gateway::router::AppState;
 use crate::gateway::test_helpers::write_owner_only;
 use crate::oauth::client::storage_key;
 use crate::oauth::client::token_server_fixture::client_with_metadata;
-use crate::oauth::{OAuthClient, OAuthClientConfig, TokenInfo, TokenStorage};
+use crate::oauth::{MemoryKeys, OAuthClient, OAuthClientConfig, TokenInfo, TokenStorage};
+use crate::secrets::SecretResolver;
 
 const ADMIN_KEY: &str = "remove-revoke-admin-key";
 pub(super) const CLIENT: &str = "configured-client";
@@ -269,8 +270,13 @@ impl Server {
         store().token_path(&self.key(), &self.resource())
     }
 
+    /// The saved sign-in, encrypted or not. Read with the key of the gateway
+    /// under test, or an encrypted one left behind would look like none.
     pub(super) fn stored(&self) -> Option<TokenInfo> {
-        store().load(&self.key(), &self.resource())
+        let folder = TokenStorage::default_folder().expect("a home");
+        TokenStorage::with_keys(folder, MemoryKeys::ready())
+            .expect("a token store")
+            .load(&self.key(), &self.resource())
     }
 
     /// Save a live grant, as an earlier sign-in would have.
@@ -317,9 +323,11 @@ impl Server {
     }
 }
 
-/// The store the gateway uses: the test process's private home.
+/// The folder the gateway uses, in the test process's private home. What is
+/// saved through this one is not encrypted.
 pub(super) fn store() -> TokenStorage {
-    TokenStorage::default_location().expect("a token store")
+    let folder = TokenStorage::default_folder().expect("a home");
+    TokenStorage::new(folder).expect("a token store")
 }
 
 /// `client` with its browser replaced: each link it would open is sent.
@@ -411,6 +419,12 @@ impl Rig {
         }
         write_owner_only(&path, &text).expect("write config");
         let config = Config::load(Some(&path)).expect("config loads");
+        // As a started gateway has it: one env gives the sign-in key to every
+        // backend and to the reload.
+        let env = Arc::new(LiveEnv::default());
+        env.set_sign_in_keys(MemoryKeys::ready());
+        let resolver = SecretResolver::new().with_env(Arc::clone(&env));
+        let resolver = Arc::new(resolver);
         for server in servers.iter().filter(|server| server.enabled) {
             let backend = Arc::new(Backend::new(
                 server.name,
@@ -418,6 +432,8 @@ impl Rig {
                 &FailsafeConfig::default(),
                 Duration::from_secs(60),
             ));
+            // Before the registry's own, which has no key: the first one counts.
+            backend.stamp_secret_resolver(Arc::clone(&resolver));
             if server.google {
                 let client = server
                     .client()
@@ -441,7 +457,8 @@ impl Rig {
                 FailsafeConfig::default(),
                 Duration::from_secs(60),
             )
-            .expect("the registry pairs with the config"),
+            .expect("the registry pairs with the config")
+            .with_env(env),
         );
         state.meta_mcp.set_reload_context(Arc::clone(&ctx));
         let router =

@@ -101,7 +101,7 @@ pub(super) async fn remove(
     if let Some(server) = server {
         let google = google_elsewhere(&state, &name).await;
         if let Some(end) = server.end_sign_in(google).await {
-            notes.push(end.user_note().to_owned());
+            notes.push(end.user_note());
         }
     }
     // A cohort is replaced when a login ends without a token, so a new one

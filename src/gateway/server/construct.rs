@@ -111,6 +111,7 @@ impl Gateway {
             let chain = &mut config.security.signature_chain; // key identity, as at load
             crate::config::SignatureChainConfig::resolve_section(chain, &overlay)?;
         }
+        env.use_sign_in_key(&config);
         posture::log_startup(&config);
 
         // The record key and the serving log, opened once for the life of this gateway (WIRE.4).

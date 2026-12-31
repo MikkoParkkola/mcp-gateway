@@ -413,16 +413,19 @@ async fn redirect_to(target: &str) -> Stub {
     Stub::start(Reply::Redirect(target.to_owned())).await
 }
 
+/// On the same origin: a hop to another one is refused for every capability,
+/// paced or not (`cross_origin_redirect_tests`). The stub redirects every
+/// path, so the call never ends well.
 #[tokio::test]
 async fn rl12_control_an_unpaced_redirect_is_followed() {
-    let target = Stub::start(Reply::json("{}")).await;
-    let from = redirect_to(&target.url("rl12t.test", "/t")).await;
+    let from = redirect_to("/t").await;
     let b = backend(
         Names::default(),
         vec![cap("rl12u", &from.url("rl12u.test", "/s"), None, false)],
     );
-    call(&b, "rl12u", "a").await.expect("followed");
-    assert_eq!(target.count(), 1);
+    let _ = call(&b, "rl12u", "a").await;
+    let landed = from.seen().iter().any(|request| request.path == "/t");
+    assert!(landed, "the redirect was not followed");
 }
 
 #[tokio::test]
@@ -452,10 +455,11 @@ async fn rl12_a_paced_provider_does_not_follow_a_redirect() {
     assert_eq!(target.count(), 0);
 }
 
+/// On the same origin, so the origin rule lets it pass. The refusal is the
+/// paced client's: the redirect policy's own would read differently.
 #[tokio::test]
 async fn rl12b_an_undeclared_provider_on_a_paced_host_does_not_follow() {
-    let target = Stub::start(Reply::json("{}")).await;
-    let from = redirect_to(&target.url("rl12bt.test", "/t")).await;
+    let from = redirect_to("/t").await;
     let b = backend(
         Names::default(),
         vec![
@@ -463,20 +467,27 @@ async fn rl12b_an_undeclared_provider_on_a_paced_host_does_not_follow() {
             cap("rl12bu", &from.url("rl12b.test", "/u"), None, false),
         ],
     );
-    assert!(call(&b, "rl12bu", "a").await.is_err());
-    assert_eq!(target.count(), 0);
+    let err = call(&b, "rl12bu", "a").await.expect_err("not followed");
+    assert!(
+        err.to_string()
+            .contains("a paced provider does not follow redirects"),
+        "{err}"
+    );
+    assert_eq!(from.count(), 1);
 }
 
+/// On the same origin, named in full, for the reason `rl12_control` gives:
+/// another host is refused before its pacing matters.
 #[tokio::test]
 async fn rl13_control_a_redirect_into_an_unpaced_host_is_followed() {
-    let target = Stub::start(Reply::json("{}")).await;
-    let from = redirect_to(&target.url("rl13u.test", "/t")).await;
+    let from = Stub::start(Reply::RedirectSelf("rl13c.test".to_owned())).await;
     let b = backend(
         Names::default(),
         vec![cap("rl13c", &from.url("rl13c.test", "/s"), None, false)],
     );
-    call(&b, "rl13c", "a").await.expect("followed");
-    assert_eq!(target.count(), 1);
+    let _ = call(&b, "rl13c", "a").await;
+    let landed = from.seen().iter().any(|request| request.path == "/t");
+    assert!(landed, "the redirect was not followed");
 }
 
 #[tokio::test]
@@ -492,7 +503,15 @@ async fn rl13_a_redirect_into_a_paced_host_is_refused() {
             cap("rl13r", &from.url("rl13r.test", "/s"), None, false),
         ],
     );
-    assert!(call(&b, "rl13r", "a").await.is_err(), "refused at the hop");
+    let err = call(&b, "rl13r", "a")
+        .await
+        .expect_err("refused at the hop");
+    // The pacing refusal is a transport error; the origin rule's, which would
+    // refuse this hop next, is a protocol error.
+    assert!(
+        matches!(&err, crate::Error::Transport(text) if text.contains("redirect")),
+        "{err:?}"
+    );
     assert_eq!(target.count(), 0);
 }
 

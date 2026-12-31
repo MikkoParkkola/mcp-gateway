@@ -245,7 +245,7 @@ fn seal_authority(config: &StoreConfig, next: &Authority) -> Result<String, Mani
         .map_err(|_| ManifestRefusal::Staged(AccountError::StorageUnavailable))?;
     let aad = authority_aad(key_id, &config.instance_id).map_err(ManifestRefusal::Staged)?;
     let envelope = seal_bytes(AUTHORITY_SCHEMA, key_id, key, &aad, plaintext)
-        .map_err(ManifestRefusal::Staged)?;
+        .map_err(|error| ManifestRefusal::Staged(error.into()))?;
     let encoded = serde_json::to_string(&envelope)
         .map_err(|_| ManifestRefusal::Staged(AccountError::StorageUnavailable))?;
     if encoded.len() > config.max_authority_bytes {

@@ -74,7 +74,13 @@ impl Routes {
         Self::build(Setup::default()).await
     }
 
+    /// On the heap: the state of a whole gateway start is too large to await
+    /// in place.
     pub(super) async fn build(setup: Setup) -> Self {
+        Box::pin(Self::boot(setup)).await
+    }
+
+    async fn boot(setup: Setup) -> Self {
         let dir = crate::test_dir_keep::kept_tempdir();
         for sub in ["safe", "outside"] {
             std::fs::create_dir(dir.path().join(sub)).expect("mkdir");

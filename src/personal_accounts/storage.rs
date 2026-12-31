@@ -4,9 +4,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use ring::rand::{SecureRandom as _, SystemRandom};
-use serde::{Deserialize, Serialize};
 
 use super::{
     AccountError, AccountKey, AccountLookup, Authority, GrantRecord, PersonalAccountStore,
@@ -14,6 +12,8 @@ use super::{
 };
 use super::{AuthorityEntry, GrantState, GrantVersion};
 use crate::private_read::{not_private, open_nofollow};
+pub(super) use crate::sealed::TokenEnvelope;
+use crate::sealed::{SealedError, open_bytes, seal_bytes};
 use std::fs;
 #[cfg(unix)]
 use std::fs::File;
@@ -58,16 +58,6 @@ const RECORD_BYTES: usize = 262_144;
 const AUTHORITY_SCHEMA: &str = "personal_accounts.authority.v1";
 const AUTHORITY_FILE: &str = "authority.json";
 const LOCK_FILE: &str = ".personal-accounts.lock";
-
-/// Versioned ciphertext envelope; no credential appears in outer JSON fields.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct TokenEnvelope {
-    pub(super) schema_version: String,
-    pub(super) key_id: String,
-    pub(super) nonce: String,
-    pub(super) ciphertext: String,
-}
 
 pub(super) fn encode_fields(domain: &[u8], fields: &[&str]) -> Result<Vec<u8>, AccountError> {
     let mut encoded = domain.to_vec();
@@ -119,7 +109,7 @@ pub(super) fn seal_token(
     if plaintext.len() > RECORD_BYTES {
         return Err(AccountError::NotAuthentic);
     }
-    seal_bytes(TOKEN_SCHEMA, key_id, key, aad, plaintext)
+    Ok(seal_bytes(TOKEN_SCHEMA, key_id, key, aad, plaintext)?)
 }
 
 /// Authenticate the full envelope and associated data before returning a record.
@@ -172,80 +162,14 @@ fn lower_hex(value: &str, length: usize) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn seal_bytes(
-    schema: &str,
-    key_id: &str,
-    key: &[u8],
-    aad: &[u8],
-    mut plaintext: Vec<u8>,
-) -> Result<TokenEnvelope, AccountError> {
-    let key = UnboundKey::new(&AES_256_GCM, key).map_err(|_| AccountError::InvalidConfiguration)?;
-    let key = LessSafeKey::new(key);
-    let mut nonce = [0_u8; 12];
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "nonce: the AEAD nonce of one sealed value"
-    )]
-    SystemRandom::new()
-        .fill(&mut nonce)
-        .map_err(|_| AccountError::StorageUnavailable)?;
-    key.seal_in_place_append_tag(
-        Nonce::assume_unique_for_key(nonce),
-        Aad::from(aad),
-        &mut plaintext,
-    )
-    .map_err(|_| AccountError::StorageUnavailable)?;
-    Ok(TokenEnvelope {
-        schema_version: schema.into(),
-        key_id: key_id.into(),
-        nonce: STANDARD.encode(nonce),
-        ciphertext: STANDARD.encode(plaintext),
-    })
-}
-
-fn open_bytes(
-    schema: &str,
-    key: &[u8],
-    aad: &[u8],
-    envelope: &TokenEnvelope,
-    plaintext_limit: usize,
-) -> Result<Vec<u8>, AccountError> {
-    let ciphertext_limit = plaintext_limit
-        .checked_add(16)
-        .ok_or(AccountError::InvalidConfiguration)?;
-    let encoded_limit = ciphertext_limit
-        .checked_add(2)
-        .and_then(|size| (size / 3).checked_mul(4))
-        .ok_or(AccountError::InvalidConfiguration)?;
-    if envelope.schema_version != schema
-        || envelope.key_id.is_empty()
-        || envelope.nonce.len() != 16
-        || envelope.ciphertext.len() > encoded_limit
-    {
-        return Err(AccountError::NotAuthentic);
+impl From<SealedError> for AccountError {
+    fn from(error: SealedError) -> Self {
+        match error {
+            SealedError::InvalidConfiguration => Self::InvalidConfiguration,
+            SealedError::Unavailable => Self::StorageUnavailable,
+            SealedError::NotAuthentic => Self::NotAuthentic,
+        }
     }
-    let nonce: [u8; 12] = STANDARD
-        .decode(&envelope.nonce)
-        .map_err(|_| AccountError::NotAuthentic)?
-        .try_into()
-        .map_err(|_| AccountError::NotAuthentic)?;
-    let mut ciphertext = STANDARD
-        .decode(&envelope.ciphertext)
-        .map_err(|_| AccountError::NotAuthentic)?;
-    if ciphertext.len() < 16 || ciphertext.len() > ciphertext_limit {
-        return Err(AccountError::NotAuthentic);
-    }
-    let key = LessSafeKey::new(
-        UnboundKey::new(&AES_256_GCM, key).map_err(|_| AccountError::NotAuthentic)?,
-    );
-    let opened = key
-        .open_in_place(
-            Nonce::assume_unique_for_key(nonce),
-            Aad::from(aad),
-            &mut ciphertext,
-        )
-        .map_err(|_| AccountError::NotAuthentic)?;
-    Ok(opened.to_vec())
 }
 
 fn validate_config(config: &StoreConfig) -> Result<(), AccountError> {

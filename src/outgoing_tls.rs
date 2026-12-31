@@ -87,6 +87,9 @@ pub(crate) fn client_builder_with(
     let config = client_config(tls, hosts)?;
     Ok(reqwest::Client::builder()
         .http1_only()
+        // A redirect target is never told the previous URL: its query can
+        // carry a key or a token.
+        .referer(false)
         .connector_layer(strict_first::Watch(Arc::clone(hosts)))
         .retry(strict_first::repeat())
         .tls_backend_preconfigured(config))

@@ -4,10 +4,10 @@
 //! JWKS alike: no hop off the fetched URL's origin (MIK-8281).
 
 /// A redirect may only stay on the origin (scheme, host, port) of the URL
-/// first fetched. `Url::origin` fills in the scheme's default port, so
+/// first fetched. The rule fills in the scheme's default port, so
 /// `https://idp` and `https://idp:443` count as one origin.
 pub(super) fn remote_hop_allowed(fetched: &url::Url, next: &url::Url) -> bool {
-    fetched.origin() == next.origin()
+    crate::transport::same_origin(fetched, next)
 }
 
 /// The redirect policy of every remote (`https://`) OIDC fetch; one value,

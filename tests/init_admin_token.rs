@@ -234,17 +234,7 @@ fn admintok_2_doctor_does_not_read_a_config_the_mode_check_refuses() {
 fn admintok_1_the_harness_pin_keeps_init_off_the_os_keychain() {
     let root = tempfile::tempdir().expect("isolated init");
     std::fs::create_dir(root.path().join("home")).expect("home");
-    let bin = root.path().join("fake-bin");
-    std::fs::create_dir(&bin).expect("fake bin");
-    let mark = root.path().join("keychain-touched");
-    for tool in ["gdbus", "secret-tool"] {
-        let path = bin.join(tool);
-        test_stub::write_executable(
-            &path,
-            // A shell redirect, not `touch`: the shim's PATH holds only this directory.
-            &format!("#!/bin/sh\n: > '{}'\nexit 1\n", mark.display()),
-        );
-    }
+    let (bin, mark) = fake_keychain(root.path());
     let run = |name: &str, pinned: bool| {
         let out_dir = root.path().join(name);
         std::fs::create_dir(&out_dir).expect("output directory");
@@ -266,6 +256,74 @@ fn admintok_1_the_harness_pin_keeps_init_off_the_os_keychain() {
     run("pinned", true);
     assert!(!mark.exists(), "the pinned init reached the OS keychain");
     run("control", false);
+    assert!(
+        mark.exists(),
+        "the control must reach the fake keychain, or this row proves nothing"
+    );
+}
+
+/// A folder with a fake `gdbus` and `secret-tool`, and the mark either leaves.
+fn fake_keychain(root: &Path) -> (PathBuf, PathBuf) {
+    let bin = root.join("fake-bin");
+    std::fs::create_dir(&bin).expect("fake bin");
+    let mark = root.join("keychain-touched");
+    for tool in ["gdbus", "secret-tool"] {
+        test_stub::write_executable(
+            &bin.join(tool),
+            // A shell redirect, not `touch`: the shim's PATH holds only this directory.
+            &format!("#!/bin/sh\n: > '{}'\nexit 1\n", mark.display()),
+        );
+    }
+    (bin, mark)
+}
+
+/// Under a test's home a debug build looks for no sign-in key in the OS
+/// keychain, even with `store: auto`. `init` with the same settings does reach
+/// the fake, so the row proves the check and not an idle fake.
+#[cfg(debug_assertions)]
+#[test]
+fn a_sign_in_under_a_test_home_stays_off_the_os_keychain() {
+    use sha2::Digest as _;
+
+    let root = tempfile::tempdir().expect("a root");
+    let (bin, mark) = fake_keychain(root.path());
+    let folder = root.path().join("home/.mcp-gateway/oauth");
+    std::fs::create_dir_all(&folder).expect("the sign-in folder");
+    let hash = sha2::Sha256::digest("probe:probe");
+    let saved = folder.join(format!("{}_tokens.json", hex::encode(&hash[..8])));
+    write_owner_only(&saved, r#"{"access_token":"a","expires_at":1}"#).expect("a sign-in");
+    let config = root.path().join("gateway.yaml");
+    write_owner_only(&config, "secrets:\n  store: auto\n").expect("a config");
+    let capability = root.path().join("probe.yaml");
+    let text = "name: probe\ndescription: probe\nschema:\n  input:\n    type: object\n    \
+                properties: {}\nauth:\n  required: true\n  type: bearer\n  key: oauth:probe\n\
+                providers:\n  primary:\n    service: rest\n    config:\n      \
+                base_url: https://capability.invalid\n      path: /items\n      method: GET\n";
+    std::fs::write(&capability, text).expect("a capability");
+    let run = |args: &[&std::ffi::OsStr]| {
+        let mut cmd = command(root.path());
+        cmd.env("PATH", &bin)
+            .env_remove("MCP_GATEWAY_SECRETS__STORE")
+            .args(args);
+        let out = cmd.output().expect("it runs");
+        String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()
+    };
+
+    let said = run(&[
+        "--config".as_ref(),
+        config.as_ref(),
+        "cap".as_ref(),
+        "test".as_ref(),
+        capability.as_ref(),
+        "--args".as_ref(),
+        "{}".as_ref(),
+    ]);
+    assert!(said.contains("is expired"), "the sign-in was not reached");
+    assert!(saved.exists(), "the sign-in was encrypted");
+    assert!(!mark.exists(), "it reached the OS keychain");
+
+    let made = root.path().join("made.yaml");
+    run(&["init".as_ref(), "--output".as_ref(), made.as_ref()]);
     assert!(
         mark.exists(),
         "the control must reach the fake keychain, or this row proves nothing"

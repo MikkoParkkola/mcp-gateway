@@ -209,6 +209,7 @@ function signInCard(s, ctx, again) {
     const attempt = answer?.attempt_id;
     const href = providerUrl(answer?.authorization_url);
     const until = utc(answer?.expires_at);
+    const lost = Number(answer?.other_sign_ins_lost) || 0;
     const decide = (decision) => async () => {
       if (finish.disabled) return; // one decision at a time: a late answer cannot undo a newer one
       finish.disabled = true;
@@ -237,6 +238,7 @@ function signInCard(s, ctx, again) {
     flow.replaceChildren(
       ...(href ? [el('p', {}, el('a', { class: 'lnk', href, target: '_blank', rel: 'noopener noreferrer' }, 'Open the sign-in page'))] : []),
       ...(until ? [el('p', {}, `The sign-in link expires at ${until}.`)] : []),
+      ...(lost ? [el('p', {}, `The key that encrypted saved sign-ins is gone. Other saved sign-ins that must be made again too: ${lost}.`)] : []),
       el('p', { class: 'acts' }, finish, cancel));
     ctx.announce('Sign-in started.');
   });

@@ -384,7 +384,7 @@ every tool: read the rollback note in UPGRADING-4.0 before you roll back.
 The first time an OAuth backend is exercised, the gateway opens a browser tab
 for the user. As of v2.12.0 this handshake runs on a detached `tokio::spawn`
 task that survives MCP-client request cancellation — the token persists to
-`~/.mcp-gateway/oauth/<sha8>_tokens.json` even if the calling `tools/call`
+`~/.mcp-gateway/oauth/` even if the calling `tools/call`
 times out. The second call from the client then proceeds with the cached
 token.
 

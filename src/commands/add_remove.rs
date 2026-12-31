@@ -268,7 +268,7 @@ pub async fn run_remove_command(
 
 /// End the sign-in of `name`, which `before` still holds. No gateway runs in this process, so every other server or
 /// account that could be Google's counts as one that is.
-async fn end_sign_in(before: &mcp_gateway::config::Config, name: &str) -> Option<&'static str> {
+async fn end_sign_in(before: &mcp_gateway::config::Config, name: &str) -> Option<String> {
     let server = Backend::unstarted(before, name)?;
     let google = if google_account_configured(before) {
         GoogleElsewhere::Possible

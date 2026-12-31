@@ -115,6 +115,45 @@ async fn the_json_rpc_example_answers_as_it_describes() {
     assert_eq!(answer(example, json!({}), router).await, json!("0x4b7"));
 }
 
+/// A tool whose path holds `word`, declared as `input`, between other text.
+fn path_tool(input: &str) -> CapabilityDefinition {
+    parse_capability(&format!(
+        "name: own_tool\ndescription: probe\n\
+         schema:\n  input:\n    type: object\n    properties: {{word: {input}}}\n\
+         providers:\n  primary:\n    service: rest\n    config:\n\
+         \x20     base_url: https://api.example.com\n      path: /find/a.{{word}}.b\n"
+    ))
+    .expect("parses")
+}
+
+/// An empty default is how a tool's author says that the path works without
+/// the value, as in the ECB's `D..EUR.SP00.A` for every currency.
+#[tokio::test]
+async fn a_path_value_may_be_empty_when_its_default_is() {
+    let echo = |uri: axum::http::Uri| async move { Json(json!({ "path": uri.path() })) };
+    for args in [json!({}), json!({ "word": "" })] {
+        let tool = path_tool("{type: string, default: ''}");
+        let answer = answer(tool, args.clone(), Router::new().fallback(echo)).await;
+        assert_eq!(answer, json!({ "path": "/find/a..b" }), "{args}");
+    }
+}
+
+#[tokio::test]
+async fn an_empty_path_value_is_refused_without_an_empty_default() {
+    for input in [
+        "{type: string}",
+        "{type: string, default: null}",
+        "{type: string, default: x}",
+    ] {
+        let refusal = CapabilityExecutor::new()
+            .execute(&path_tool(input), json!({ "word": "" }))
+            .await
+            .expect_err(input)
+            .to_string();
+        assert!(refusal.contains("{word} is empty"), "{input}: {refusal}");
+    }
+}
+
 /// The Archive documents `POST /save` with the address in a form field.
 #[tokio::test]
 async fn wayback_save_sends_the_address_as_a_form_field() {
