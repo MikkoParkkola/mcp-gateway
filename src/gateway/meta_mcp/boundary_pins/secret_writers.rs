@@ -286,11 +286,15 @@ fn differences(found: &Counts, table: &Table) -> Vec<String> {
     wrong
 }
 
-/// Every write path the walk counts, by (file, function, kind).
+/// Every write path the walk counts, by (file, function, kind). The crate is
+/// walked once; each caller gets its own copy.
 fn counted() -> Counts {
-    let mut sites = Sites::default();
-    walk(crate_root(), &ROOTS, &mut sites).expect("the walk reads every module");
-    sites.counts
+    static SCAN: std::sync::LazyLock<Counts> = std::sync::LazyLock::new(|| {
+        let mut sites = Sites::default();
+        walk(crate_root(), &ROOTS, &mut sites).expect("the walk reads every module");
+        sites.counts
+    });
+    SCAN.clone()
 }
 
 /// W1 (CLIADD.7): every config write and backend insert in production code

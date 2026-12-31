@@ -334,7 +334,7 @@ impl<'ast> Visit<'ast> for Body {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Sites {
     counts: Counts,
     /// Every function that calls a scrub anywhere in its body.
@@ -449,10 +449,15 @@ impl Sink for Sites {
 /// The reviewed list: file, function, kind, count, class, reason.
 const LISTED: &str = include_str!("inbound_parse_sites.tsv");
 
+/// The crate's parse sites. The crate is walked once; each caller gets its own
+/// copy, so a row that plants a fault changes no other row's.
 fn scanned() -> Sites {
-    let mut sites = Sites::default();
-    walk(crate_root(), &ROOTS, &mut sites).expect("the walk reads every module");
-    sites
+    static SCAN: std::sync::LazyLock<Sites> = std::sync::LazyLock::new(|| {
+        let mut sites = Sites::default();
+        walk(crate_root(), &ROOTS, &mut sites).expect("the walk reads every module");
+        sites
+    });
+    SCAN.clone()
 }
 
 /// Every inbound parse in the three trees is a reviewed row, and every
