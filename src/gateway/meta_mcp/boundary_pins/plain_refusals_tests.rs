@@ -62,10 +62,14 @@ const ALIAS_ALLOW: [(&str, &str); 1] = [(
     "use crate::Error as E (in fn scrub_error)",
 )];
 
-fn crate_collect() -> (Collect, Derived) {
-    let collect = collect(crate_root(), &ROOTS);
-    let derived = collect.derive();
-    (collect, derived)
+/// The crate, walked once for every row here.
+fn crate_collect() -> &'static (Collect, Derived) {
+    static SCAN: std::sync::LazyLock<(Collect, Derived)> = std::sync::LazyLock::new(|| {
+        let collect = collect(crate_root(), &ROOTS);
+        let derived = collect.derive();
+        (collect, derived)
+    });
+    &SCAN
 }
 
 fn rows(text: &str) -> Vec<&str> {
@@ -165,7 +169,7 @@ fn the_raise_helpers_are_listed() {
 #[test]
 fn no_raise_is_imported_aliased_or_globbed() {
     let (collect, derived) = crate_collect();
-    let found = collect.raise_imports(&derived);
+    let found = collect.raise_imports(derived);
     assert!(
         found.is_empty(),
         "write raises as delivery_facts::<name>: {found:?}"
@@ -181,7 +185,7 @@ fn no_monitored_variant_is_imported_aliased_or_globbed() {
         .filter(|(file, text)| !ALIAS_ALLOW.contains(&(file.as_str(), text.as_str())))
         .map(|(file, text)| format!("{file}: {text}"))
         .collect();
-    found.extend(collect.helper_renames(&derived));
+    found.extend(collect.helper_renames(derived));
     found.extend(
         collect
             .error_impls
