@@ -95,6 +95,15 @@ impl Events {
     }
 }
 
+/// Both listeners' counts, watched at the same time: each window starts when
+/// this is called, so after the action the caller took, and runs its full time.
+async fn count_both(modern: &mut Events, legacy: &mut Events, expected: usize) -> (usize, usize) {
+    tokio::join!(
+        modern.count_list_changed(expected),
+        legacy.count_list_changed(expected),
+    )
+}
+
 async fn modern_listen(gateway: &HttpGateway) -> Events {
     let body = json!({
         "jsonrpc": "2.0", "id": "f24-listen", "method": "subscriptions/listen",
@@ -175,10 +184,7 @@ async fn listeners_after_boot(gateway: &HttpGateway) -> (Events, Events) {
     }
     let mut modern = modern_listen(gateway).await;
     let mut legacy = legacy_stream(gateway).await;
-    let _ = (
-        modern.count_list_changed(0).await,
-        legacy.count_list_changed(0).await,
-    );
+    count_both(&mut modern, &mut legacy, 0).await;
     (modern, legacy)
 }
 
@@ -227,10 +233,7 @@ async fn every_tool_set_change_reaches_both_eras_once() {
     // MIK-8127: one announcement per change of the tool set discovery shows,
     // never per backend event, so a step that leaves it unchanged expects none.
     let mut expect = async |action: &str, expected: usize| {
-        let (m, l) = (
-            modern.count_list_changed(expected).await,
-            legacy.count_list_changed(expected).await,
-        );
+        let (m, l) = count_both(&mut modern, &mut legacy, expected).await;
         assert_eq!(
             (m, l),
             (expected, expected),
