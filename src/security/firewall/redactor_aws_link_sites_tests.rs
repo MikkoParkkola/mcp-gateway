@@ -9,13 +9,14 @@
 
 use serde_json::{Value, json};
 
+use super::REDACTED;
 use super::aws_link_fixtures::{ID_RULE, both_ids, id, link};
-use super::{REDACTED, Redactor};
+use super::awssk_fixtures::redactor;
 use crate::security::response_inspect::inspect_response;
 
 fn scan(value: &Value) -> (Vec<String>, Value) {
     let mut out = value.clone();
-    let found = Redactor::new().scan_and_redact(&mut out);
+    let found = redactor().scan_and_redact(&mut out);
     (found.into_iter().map(|f| f.description).collect(), out)
 }
 
@@ -81,7 +82,7 @@ fn the_raw_matchers_for_logs_still_mask_the_id_inside_a_link() {
         let l = link(&akia);
         let start = l.find(&akia).expect("id in link");
         for (name, spans) in [
-            ("redactor", Redactor::new().credential_spans(&l)),
+            ("redactor", redactor().credential_spans(&l)),
             (
                 "secret_redaction",
                 crate::security::secret_redaction::credential_spans(&l),
