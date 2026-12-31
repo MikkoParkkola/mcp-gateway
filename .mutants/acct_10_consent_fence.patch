@@ -1,0 +1,13 @@
+diff --git a/src/personal_accounts/consent.rs b/src/personal_accounts/consent.rs
+index 5206e735f..ae2c8b765 100644
+--- a/src/personal_accounts/consent.rs
++++ b/src/personal_accounts/consent.rs
+@@ -107,7 +107,7 @@ pub(super) fn commit_if_unchanged_locked(
+         super::storage::lookup(config, held, digest, account)?
+     };
+     let captured = ConsentExpectation::captured(&current);
+-    if captured != *expected {
++    if false && captured != *expected {
+         // Nothing written, nothing removed: the journey lost a race it was
+         // meant to lose, and the winner keeps the account.
+         let cause = match captured {

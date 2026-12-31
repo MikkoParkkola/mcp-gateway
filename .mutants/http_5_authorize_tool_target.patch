@@ -1,0 +1,23 @@
+diff --git a/src/gateway/router/authorization.rs b/src/gateway/router/authorization.rs
+index b53414e13..458ef5f15 100644
+--- a/src/gateway/router/authorization.rs
++++ b/src/gateway/router/authorization.rs
+@@ -341,7 +341,7 @@ pub(super) fn authorize_tool_target(
+     cert_identity: Option<&CertIdentity>,
+     target: ToolTarget<'_>,
+ ) -> Result<(), AuthorizationError> {
+-    decide_tool_target(
++    let _ = decide_tool_target(
+         state,
+         generation,
+         client,
+@@ -349,7 +349,8 @@ pub(super) fn authorize_tool_target(
+         cert_identity,
+         target,
+     )
+-    .emit(Emit::Audit)
++    .emit(Emit::Audit);
++    Ok(())
+ }
+ 
+ /// A -32600 refusal by `kind`, the shape every `decide_tool_target` gate uses.
