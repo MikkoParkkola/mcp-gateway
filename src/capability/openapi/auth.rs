@@ -85,6 +85,38 @@ impl ResolvedAuth {
             prefix: Some("Basic".to_string()),
         }
     }
+
+    /// Name the credential after the API's `owner`, so a key set for one API
+    /// is never sent to another whose document names its scheme the same.
+    pub(crate) fn owned_by(mut self, owner: &str) -> Self {
+        let owner = slugify_lowercase(owner);
+        let owner = owner.trim_matches('_');
+        if owner.is_empty() {
+            return self;
+        }
+        // A shell cannot set a variable whose name starts with a digit.
+        let owner = if owner.starts_with(|c: char| c.is_ascii_digit()) {
+            format!("api_{owner}")
+        } else {
+            owner.to_string()
+        };
+        if let Some(name) = self.key.strip_prefix("env:") {
+            self.key = format!("env:{}_{name}", owner.to_ascii_uppercase());
+        } else if let Some(name) = self.key.strip_prefix("oauth:") {
+            self.key = format!("oauth:{owner}_{name}");
+        }
+        self
+    }
+}
+
+/// The host of an address, without a user, port or path; `None` when it names
+/// none or leaves part of it to be filled in.
+pub(crate) fn host_of(address: &str) -> Option<&str> {
+    let (_, rest) = address.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit('@').next()?;
+    let host = host.split(':').next()?;
+    (host.contains('.') && !host.contains(['{', '}'])).then_some(host)
 }
 
 /// Convert an `OpenAPI` security scheme name into a conventional environment

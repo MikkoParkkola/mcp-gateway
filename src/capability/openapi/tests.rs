@@ -629,7 +629,7 @@ fn assert_every_run_picks(schemes: &str, key: &str) {
 fn impbind6_two_bearer_schemes_name_the_first_by_name() {
     assert_every_run_picks(
         "    zeta:\n      type: http\n      scheme: bearer\n    alpha:\n      type: http\n      scheme: bearer\n",
-        "env:ALPHA_TOKEN",
+        "env:T_ALPHA_TOKEN",
     );
 }
 
@@ -638,7 +638,7 @@ fn impbind6_two_bearer_schemes_name_the_first_by_name() {
 fn impbind6_two_api_key_schemes_name_the_first_by_name() {
     assert_every_run_picks(
         "    zeta:\n      type: apiKey\n      in: header\n      name: X-Zeta\n    alpha:\n      type: apiKey\n      in: header\n      name: X-Alpha\n",
-        "env:ALPHA_TOKEN",
+        "env:T_ALPHA_TOKEN",
     );
 }
 
@@ -647,7 +647,7 @@ fn impbind6_two_api_key_schemes_name_the_first_by_name() {
 fn impbind6_the_fallback_names_the_first_by_name() {
     assert_every_run_picks(
         "    zeta:\n      type: openIdConnect\n      openIdConnectUrl: https://id.example/zeta\n    alpha:\n      type: openIdConnect\n      openIdConnectUrl: https://id.example/alpha\n",
-        "env:ALPHA_TOKEN",
+        "env:T_ALPHA_TOKEN",
     );
 }
 
@@ -656,7 +656,7 @@ fn impbind6_the_fallback_names_the_first_by_name() {
 fn impbind6_two_oauth2_schemes_name_the_first_by_name() {
     assert_every_run_picks(
         "    zeta:\n      type: oauth2\n      flows: {}\n    alpha:\n      type: oauth2\n      flows: {}\n",
-        "oauth:alpha",
+        "oauth:t_alpha",
     );
 }
 
@@ -665,7 +665,7 @@ fn impbind6_two_oauth2_schemes_name_the_first_by_name() {
 fn impbind6_two_basic_schemes_name_the_first_by_name() {
     assert_every_run_picks(
         "    zeta:\n      type: http\n      scheme: basic\n    alpha:\n      type: http\n      scheme: basic\n",
-        "env:ALPHA_TOKEN",
+        "env:T_ALPHA_TOKEN",
     );
 }
 
