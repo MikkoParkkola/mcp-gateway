@@ -275,6 +275,12 @@ async fn revive_backend(
     // No announcement: a restart keeps the stored tool list, so what discovery
     // shows is unchanged; a list the new transport stores later is announced by
     // the change drain if it differs (`MIK-8127`).
+    let late = Arc::clone(&state);
+    let told = name.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        late.proxy_manager.broadcast_tools_list_changed(&told).await;
+    });
     let status = if rebuilt { "revived" } else { "not_revived" };
 
     (
