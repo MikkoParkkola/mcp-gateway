@@ -411,6 +411,7 @@ async fn check_http_backend(name: &str, transport: &TransportConfig) -> Option<C
 
     let label = format!("{name}: HTTP");
     let client = reqwest::Client::builder()
+        .referer(false)
         .timeout(std::time::Duration::from_secs(5))
         .build()
         .ok()?;

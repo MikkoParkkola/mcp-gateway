@@ -24,6 +24,7 @@ pub(super) async fn check_port_and_gateway_runtime(config: &Config) -> Vec<Check
     }
 
     let client = match reqwest::Client::builder()
+        .referer(false)
         .timeout(RUNTIME_PROBE_TIMEOUT)
         .build()
     {

@@ -4,6 +4,8 @@
 //!
 //! Persists OAuth tokens to disk for reuse across gateway restarts.
 
+mod issuer_record;
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -185,7 +187,7 @@ impl TokenStorage {
     }
 
     /// Get the file path for a backend's tokens
-    fn token_path(&self, backend_name: &str, resource_url: &str) -> PathBuf {
+    pub(crate) fn token_path(&self, backend_name: &str, resource_url: &str) -> PathBuf {
         let key = Self::storage_key(backend_name, resource_url);
         self.base_dir.join(format!("{key}_tokens.json"))
     }

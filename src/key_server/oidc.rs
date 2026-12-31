@@ -527,6 +527,7 @@ impl JwksCache {
             inner: DashMap::new(),
             discovery: DashMap::new(),
             http: reqwest::Client::builder()
+                .referer(false)
                 .https_only(true)
                 .timeout(Duration::from_secs(10))
                 .build()

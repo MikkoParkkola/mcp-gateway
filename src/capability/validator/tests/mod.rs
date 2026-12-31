@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+mod imported_secrets;
 mod yaml_roundtrip;
 
 use super::checks::extract_placeholders;

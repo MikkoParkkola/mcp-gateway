@@ -264,6 +264,7 @@ async fn fetch_spec(url: &str, ssrf_protection: bool) -> Result<String, (StatusC
     // guards stay gated on `ssrf_protection` so an operator may deliberately
     // disable them for trusted internal specs.
     let mut builder = reqwest::Client::builder()
+        .referer(false)
         .timeout(std::time::Duration::from_secs(30))
         .user_agent("mcp-gateway/openapi-importer");
     if ssrf_protection {

@@ -141,6 +141,7 @@ pub(super) fn check_schema_output(output: &serde_json::Value, issues: &mut Vec<I
 /// CAP-006: All `{param}` placeholders in URL/path must exist in `schema.input.properties`.
 /// CAP-007: `static_params` keys must not overlap with `params` keys.
 /// CAP-008: `base_url` must be a valid URL; `path` must start with `'/'`.
+/// CAP-015: an imported file that reads a gateway secret.
 pub(super) fn check_providers(cap: &CapabilityDefinition, issues: &mut Vec<Issue>) {
     if cap.providers.is_empty() && cap.webhooks.is_empty() {
         issues.push(
@@ -149,6 +150,8 @@ pub(super) fn check_providers(cap: &CapabilityDefinition, issues: &mut Vec<Issue
         );
         return;
     }
+
+    check_imported_secrets(cap, issues);
 
     let schema_props = schema_helpers::input_property_names(&cap.schema.input);
 
@@ -174,6 +177,35 @@ pub(super) fn check_providers(cap: &CapabilityDefinition, issues: &mut Vec<Issue
             &cap.schema.input,
             issues,
         );
+    }
+}
+
+/// CAP-015: a file imported from an `OpenAPI` document fills a gateway secret
+/// into a request. Earlier importers let the document ask for one; the file
+/// looks the same as one whose owner added the reference, hence a warning.
+fn check_imported_secrets(cap: &CapabilityDefinition, issues: &mut Vec<Issue>) {
+    let tagged = |tag: &str| cap.metadata.tags.iter().any(|t| t == tag);
+    if !(tagged("openapi") && tagged("generated")) {
+        return;
+    }
+    for (name, provider) in &cap.providers.named {
+        let headers = provider.config.headers.iter().map(|h| ("headers", h));
+        let params = provider.config.params.iter().map(|p| ("params", p));
+        for (map, (field, template)) in headers.chain(params) {
+            if crate::secrets::names_secret(template) {
+                issues.push(
+                    Issue::warning(
+                        "CAP-015",
+                        format!(
+                            "providers.{name}.config.{map}.{field}: imported parameter reads a \
+                             gateway secret; import the document again, and replace the secret \
+                             if you did not add this yourself"
+                        ),
+                    )
+                    .with_field("providers"),
+                );
+            }
+        }
     }
 }
 

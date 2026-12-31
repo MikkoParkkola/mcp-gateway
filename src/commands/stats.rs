@@ -42,7 +42,13 @@ fn is_wildcard_bind(host: &str) -> bool {
 pub async fn run_stats_command(url: &str, price: f64) -> ExitCode {
     use serde_json::json;
 
-    let client = reqwest::Client::new();
+    let client = match reqwest::Client::builder().referer(false).build() {
+        Ok(client) => client,
+        Err(e) => {
+            eprintln!("❌ Failed to create HTTP client: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let request_body = json!({
         "jsonrpc": "2.0",
         "id": 1,

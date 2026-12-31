@@ -180,6 +180,7 @@ impl MarketplaceClient {
             ));
         }
         let client = reqwest::Client::builder()
+            .referer(false)
             .user_agent(concat!("mcp-gateway/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| Error::Config(format!("failed to build HTTP client: {e}")))?;

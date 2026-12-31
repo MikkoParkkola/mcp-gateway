@@ -8,9 +8,29 @@
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::process::Command;
 
+use std::sync::LazyLock;
+
 use dashmap::DashMap;
+use regex::Regex;
 
 use crate::{Error, Result};
+
+/// A `{name}` in a template; `name` holds no brace.
+pub(crate) static PLACEHOLDER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\{[^{}]+\}").expect("the placeholder pattern compiles"));
+
+/// Whether the placeholder `{name}` is filled from the gateway's secrets.
+pub(crate) fn is_secret_name(name: &str) -> bool {
+    name.starts_with("env.") || name.starts_with("keychain.")
+}
+
+/// Whether filling `template` would read a secret. It finds and classifies
+/// placeholders as the request builder does.
+pub(crate) fn names_secret(template: &str) -> bool {
+    PLACEHOLDER
+        .find_iter(template)
+        .any(|found| is_secret_name(found.as_str().trim_matches(['{', '}'])))
+}
 
 /// Secret resolver with caching
 pub struct SecretResolver {

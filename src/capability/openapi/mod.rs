@@ -35,4 +35,6 @@ pub use generated::{AuthTemplate, CacheTemplate, GeneratedCapability};
 pub(crate) use sanitize::sanitize_description;
 
 #[cfg(test)]
+mod key_name_tests;
+#[cfg(test)]
 mod tests;

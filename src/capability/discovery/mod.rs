@@ -145,6 +145,7 @@ impl DiscoveryEngine {
     #[must_use]
     pub fn new(options: DiscoveryOptions) -> Self {
         let client = reqwest::Client::builder()
+            .referer(false)
             .timeout(options.timeout)
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 let ssrf_blocked = validate_url_not_ssrf(attempt.url().as_str()).is_err();

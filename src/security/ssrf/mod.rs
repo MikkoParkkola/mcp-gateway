@@ -93,6 +93,8 @@
 //! - [`resolver`] — DNS-pinning resolver (MIK-4019): `HostResolver`, `SystemResolver`, `PinningResolver`
 //! - [`redirect`] — redirect-chain SSRF re-validation policy
 
+mod destination;
+pub(crate) mod env_proxy;
 mod ranges;
 mod redirect;
 mod resolver;
@@ -105,6 +107,9 @@ use ranges::{is_private_ipv4, is_private_ipv6};
 use crate::{Error, Result};
 use std::net::IpAddr;
 
+#[cfg(test)]
+pub(crate) use destination::METADATA;
+pub(crate) use destination::Reach;
 pub use resolver::{HostResolver, PinningResolver, SystemResolver, resolve_and_validate_host};
 
 pub use redirect::validate_redirect_chain;

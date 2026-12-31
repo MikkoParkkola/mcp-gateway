@@ -10,20 +10,23 @@ use std::fmt::Write;
 use std::fs;
 
 use serde_json::Value;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 use crate::security::ssrf::{PinningResolver, RedirectDecision, SystemResolver, redirect_decision};
 use crate::security::validate_url_not_ssrf;
 use crate::{Error, Result};
 
-use super::auth::{ResolvedAuth, host_of};
+use super::auth::{KeyOwner, ResolvedAuth, fixed_address, is_absolute};
 use super::generated::{AuthTemplate, CacheTemplate, GeneratedCapability};
 use super::model::{
     OpenApiComponents, OpenApiOperation, OpenApiParameter, OpenApiRequestBody, OpenApiResponse,
     OpenApiSpec,
 };
 use super::refs::{resolve_parameter, resolve_request_body, resolve_schema_refs};
-use super::sanitize::{sanitize_description, yaml_scalar};
+use super::sanitize::{
+    double_quoted, filled_by_caller, refuse_secret_name, sanitize_description, schema_block,
+    yaml_scalar,
+};
 
 /// Address given to tools whose document names none; the operator edits it.
 const PLACEHOLDER_ADDRESS: &str = "https://api.example.com";
@@ -65,7 +68,8 @@ impl OpenApiConverter {
     /// valid absolute `base_url`.
     #[must_use]
     pub fn with_host_override(mut self, host: &str) -> Self {
-        self.host_override = Some(host.to_string());
+        // An empty one would leave `base_url` empty, which no path is checked against.
+        self.host_override = (!host.is_empty()).then(|| host.to_string());
         self
     }
 
@@ -156,6 +160,7 @@ impl OpenApiConverter {
         }
 
         let response = reqwest::Client::builder()
+            .referer(false)
             .user_agent(format!("mcp-gateway/{}", env!("CARGO_PKG_VERSION")))
             .dns_resolver(PinningResolver::new(SystemResolver))
             .redirect(reqwest::redirect::Policy::custom(
@@ -189,7 +194,6 @@ impl OpenApiConverter {
     }
 
     /// Convert a parsed `OpenAPI` spec to capabilities
-    #[allow(clippy::unnecessary_wraps)]
     fn convert_spec(&self, spec: &OpenApiSpec) -> Result<Vec<GeneratedCapability>> {
         let version = spec
             .openapi
@@ -210,16 +214,59 @@ impl OpenApiConverter {
             .as_ref()
             .and_then(|s| s.first())
             .map(|s| s.url.clone());
+        // It is appended to the host as text: `@…` or `.…` would change the host.
+        if let Some(raw) = raw_base.as_deref()
+            && !(raw.is_empty() || raw.starts_with('/') || is_absolute(raw))
+        {
+            return Err(Error::Config(format!(
+                "the server address {raw:?} is neither a whole address nor a path that starts \
+                 with `/`; write one of the two in `servers`; nothing was imported"
+            )));
+        }
         let base_url = Self::resolve_base_url(raw_base.as_deref(), self.host_override.as_deref());
 
+        // A path is appended to the address as text, so one that starts with
+        // `@` or `.` would send the calls, and the key, to another host.
+        let address = fixed_address(&base_url);
+        if let Some(address) = &address {
+            for (path, methods) in &spec.paths {
+                let called = fixed_address(&format!("{base_url}{path}"));
+                if methods.keys().any(|method| Self::is_http_method(method))
+                    && called.is_none_or(|url| url.origin() != address.origin())
+                {
+                    return Err(Error::Config(format!(
+                        "the path {path:?} would send calls to another host than the document's \
+                         server address, {}; nothing was imported",
+                        address.origin().ascii_serialization()
+                    )));
+                }
+            }
+        }
+
         // Detect the best-match security scheme.
-        // Its credential is named after the host the tools call, or after the
-        // document's title when the address is only the placeholder.
-        let host = host_of(&base_url).filter(|_| !base_url.starts_with(PLACEHOLDER_ADDRESS));
-        let owner = host.unwrap_or(&spec.info.title);
-        let auth_scheme = self
-            .pick_security_scheme(components)
-            .map(|auth| auth.owned_by(owner));
+        // Its credential is named after the address the tools call, or after
+        // the document's title when that address is only the placeholder.
+        // Without one fixed host the caller would choose where the key goes,
+        // so a given key is refused there too.
+        let mut auth_scheme = self.pick_security_scheme(components);
+        if auth_scheme.is_some() || self.default_auth.is_some() {
+            let address = address.ok_or_else(|| {
+                Error::Config(
+                    "the document's server address names no single host, so no key can be sent \
+                     there safely; put the real address in `servers`; nothing was imported"
+                        .to_string(),
+                )
+            })?;
+            let given = self.host_override.is_some()
+                || raw_base.as_deref().is_some_and(is_absolute)
+                || Some(address.origin()) != fixed_address(PLACEHOLDER_ADDRESS).map(|u| u.origin());
+            let owner = if given {
+                KeyOwner::Address(&address)
+            } else {
+                KeyOwner::Title(&spec.info.title)
+            };
+            auth_scheme = auth_scheme.map(|auth| auth.owned_by(&owner));
+        }
         let auth_required = auth_scheme.is_some();
 
         let mut capabilities = Vec::new();
@@ -229,19 +276,14 @@ impl OpenApiConverter {
                 if !Self::is_http_method(method) {
                     continue;
                 }
-                match self.convert_operation(
+                capabilities.push(self.convert_operation(
                     &base_url,
                     path,
                     method,
                     operation,
                     components,
                     auth_scheme.as_ref(),
-                ) {
-                    Ok(cap) => capabilities.push(cap),
-                    Err(e) => {
-                        warn!(path = %path, method = %method, error = %e, "Skipping operation");
-                    }
-                }
+                )?);
             }
         }
 
@@ -315,7 +357,7 @@ impl OpenApiConverter {
             return host_override.unwrap_or(PLACEHOLDER_ADDRESS).to_string();
         }
         // Absolute URL — use as-is.
-        if raw.starts_with("http://") || raw.starts_with("https://") {
+        if is_absolute(raw) {
             return raw.to_string();
         }
         // Relative path (e.g. "/api/v3"). Combine with host override or emit
@@ -328,7 +370,6 @@ impl OpenApiConverter {
     }
 
     /// Convert a single operation to a capability
-    #[allow(clippy::unnecessary_wraps)]
     fn convert_operation(
         &self,
         base_url: &str,
@@ -366,6 +407,9 @@ impl OpenApiConverter {
             .iter()
             .filter_map(|p| resolve_parameter(p, components))
             .collect();
+        for param in &resolved_params {
+            refuse_secret_name(&param.name, path)?;
+        }
 
         // Resolve $ref on the request body (if any).
         let resolved_body = op
@@ -583,30 +627,21 @@ impl OpenApiConverter {
             .filter(|s| !s.is_empty())
             .unwrap_or(name);
         let _ = writeln!(yaml, "# Auto-generated from OpenAPI spec");
-        let _ = writeln!(yaml, "# {first_line}");
+        // YAML ends a comment at more line breaks than `lines` splits on.
+        let _ = writeln!(yaml, "# {}", yaml_scalar(first_line));
         yaml.push('\n');
 
         // Basic info
         yaml.push_str("fulcrum: \"1.0\"\n");
-        let _ = writeln!(yaml, "name: {name}");
+        let _ = writeln!(yaml, "name: {}", yaml_scalar(name));
         let _ = writeln!(yaml, "description: {}", yaml_scalar(description));
         yaml.push('\n');
 
         // Schema
         yaml.push_str("schema:\n  input:\n");
-        for line in serde_yaml::to_string(input_schema)
-            .unwrap_or_default()
-            .lines()
-        {
-            let _ = writeln!(yaml, "    {line}");
-        }
+        yaml.push_str(&schema_block(input_schema));
         yaml.push_str("  output:\n");
-        for line in serde_yaml::to_string(output_schema)
-            .unwrap_or_default()
-            .lines()
-        {
-            let _ = writeln!(yaml, "    {line}");
-        }
+        yaml.push_str(&schema_block(output_schema));
         yaml.push('\n');
 
         // Provider
@@ -619,7 +654,7 @@ impl OpenApiConverter {
         if !header_params.is_empty() {
             yaml.push_str("      headers:\n");
             for param in &header_params {
-                let _ = writeln!(yaml, "        {}: \"{{{}}}\"", param.name, param.name);
+                let _ = writeln!(yaml, "        {}", filled_by_caller(&param.name));
             }
         }
 
@@ -627,7 +662,7 @@ impl OpenApiConverter {
         if !query_params.is_empty() {
             yaml.push_str("      params:\n");
             for param in &query_params {
-                let _ = writeln!(yaml, "        {}: \"{{{}}}\"", param.name, param.name);
+                let _ = writeln!(yaml, "        {}", filled_by_caller(&param.name));
             }
         }
 
@@ -669,10 +704,10 @@ impl OpenApiConverter {
             let _ = writeln!(yaml, "  key: {key}");
             let _ = writeln!(yaml, "  description: {}", yaml_scalar(&description));
             if let Some(h) = header {
-                let _ = writeln!(yaml, "  header: {h}");
+                let _ = writeln!(yaml, "  header: {}", double_quoted(&h));
             }
             if let Some(q) = &auth.query_param {
-                let _ = writeln!(yaml, "  param: {q}");
+                let _ = writeln!(yaml, "  param: {}", double_quoted(q));
             }
             if let Some(p) = prefix {
                 let _ = writeln!(yaml, "  prefix: {p}");

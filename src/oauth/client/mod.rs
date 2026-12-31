@@ -4,6 +4,9 @@
 //!
 //! Main OAuth client implementation with PKCE support.
 
+mod binding;
+mod judged;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,7 +23,8 @@ use url::Url;
 use super::callback;
 use super::metadata::{self, AuthorizationServerMetadata, ProtectedResourceMetadata};
 use super::storage::{TokenInfo, TokenStorage};
-use crate::security::{request_error_category, safe_oauth_http_error, safe_reqwest_message};
+use crate::security::ssrf::{Reach, SystemResolver};
+use crate::security::{safe_oauth_http_error, safe_reqwest_message};
 use crate::{Error, Result};
 
 /// Provenance of a `client_id` (MIK-6750 r7, Defect 2).
@@ -43,8 +47,8 @@ enum ClientIdSource {
 
 /// OAuth client for a specific backend
 pub struct OAuthClient {
-    /// HTTP client for token requests
-    http_client: Client,
+    /// What the addresses in `auth_metadata` may reach.
+    reach: Reach,
 
     /// Backend name (for storage key)
     backend_name: String,
@@ -180,11 +184,25 @@ impl std::fmt::Debug for OAuthClientConfig {
     }
 }
 
+/// What discovery found, before any of it is kept.
+struct Discovered {
+    /// The address the sign-in server was found at.
+    server: String,
+    resource: Option<ProtectedResourceMetadata>,
+    auth: AuthorizationServerMetadata,
+    reach: Reach,
+}
+
 impl OAuthClient {
     /// Create a new OAuth client for a backend
+    ///
+    /// The HTTP client is not used: each request goes through one that checks
+    /// the address it connects to, with the environment's proxy and the
+    /// system's certificates. The argument stays so that this signature does
+    /// not change within 3.5.
     #[must_use]
     pub fn new(
-        http_client: Client,
+        _: Client,
         backend_name: String,
         resource_url: String,
         scopes: Vec<String>,
@@ -199,7 +217,7 @@ impl OAuthClient {
             .is_some()
             .then_some(ClientIdSource::Configured);
         Self {
-            http_client,
+            reach: Reach::Public,
             backend_name,
             resource_url,
             oauth_base_url: None,
@@ -222,45 +240,24 @@ impl OAuthClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if authorization server metadata discovery fails.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `oauth_base_url` is `None` after metadata discovery, which
-    /// should not occur since both success and error paths set it.
+    /// Returns an error if authorization server metadata discovery fails, if a
+    /// document names an address it may not, or if the sign-in belongs to
+    /// another server. The client then keeps what it had.
     pub async fn initialize(&mut self) -> Result<()> {
-        let base_url = metadata::base_url(&self.resource_url)?;
+        let found = self.discover().await?;
+        self.hold_to_records(&found.server, &found.auth)?;
+        self.warn_of_cleartext(&found.server, &found.auth);
 
-        // Try to discover protected resource metadata first
-        match ProtectedResourceMetadata::discover(&self.http_client, &base_url).await {
-            Ok(meta) => {
-                debug!(resource = %meta.resource, "Found protected resource metadata");
-
-                // Get authorization server from metadata
-                if let Some(auth_server) = meta.authorization_server() {
-                    self.oauth_base_url = Some(auth_server.to_string());
-                } else {
-                    // Fallback to same base URL
-                    self.oauth_base_url = Some(base_url.clone());
-                }
-
-                // Use scopes from metadata if not specified
-                if self.scopes.is_empty() && !meta.scopes_supported.is_empty() {
-                    self.scopes.clone_from(&meta.scopes_supported);
-                }
-
-                self.resource_metadata = Some(meta);
+        if let Some(meta) = found.resource {
+            // Use scopes from metadata if not specified
+            if self.scopes.is_empty() && !meta.scopes_supported.is_empty() {
+                self.scopes.clone_from(&meta.scopes_supported);
             }
-            Err(e) => {
-                debug!(error = %e, "No protected resource metadata, using base URL");
-                self.oauth_base_url = Some(base_url.clone());
-            }
+            self.resource_metadata = Some(meta);
         }
-
-        // Discover authorization server metadata
-        let auth_base = self.oauth_base_url.as_ref().unwrap();
-        self.auth_metadata =
-            Some(AuthorizationServerMetadata::discover(&self.http_client, auth_base).await?);
+        self.oauth_base_url = Some(found.server);
+        self.auth_metadata = Some(found.auth);
+        self.reach = found.reach;
 
         // Load any cached token
         if let Some(token) = self.storage.load(&self.backend_name, &self.resource_url) {
@@ -274,6 +271,55 @@ impl OAuthClient {
 
         info!(backend = %self.backend_name, "OAuth client initialized");
         Ok(())
+    }
+
+    /// Fetch both documents and judge every address in them. Nothing is kept.
+    async fn discover(&self) -> Result<Discovered> {
+        let mut server = metadata::base_url(&self.resource_url)?;
+        let mut reach = Reach::Configured;
+
+        // Try to discover protected resource metadata first
+        let resource = match self.discover_resource(&server).await {
+            Ok((meta, named)) => {
+                debug!(resource = %meta.resource, "Found protected resource metadata");
+                // Without a named server, the backend's own address is one.
+                if let Some(auth_server) = meta.authorization_server() {
+                    server = auth_server.to_string();
+                    reach = named;
+                }
+                Some(meta)
+            }
+            // A refused address is an answer, not a missing document.
+            Err(e) if judged::is_refusal(&e) => return Err(e),
+            Err(e) => {
+                debug!(error = %e, "No protected resource metadata, using base URL");
+                None
+            }
+        };
+
+        // Discover authorization server metadata
+        let url = AuthorizationServerMetadata::url(&server)?;
+        let labels = ("sign-in server", "Failed to fetch OAuth metadata");
+        let (response, reach) = self.fetch_document(reach, &url, labels).await?;
+        let auth = AuthorizationServerMetadata::read(response).await?;
+        self.check_endpoints(reach, &auth)?;
+        Ok(Discovered {
+            server,
+            resource,
+            auth,
+            reach,
+        })
+    }
+
+    /// The backend's protected resource document, and what it may name.
+    async fn discover_resource(
+        &self,
+        base_url: &str,
+    ) -> Result<(ProtectedResourceMetadata, Reach)> {
+        let url = ProtectedResourceMetadata::url(base_url)?;
+        let labels = ("address", "Failed to fetch protected resource metadata");
+        let (response, reach) = self.fetch_document(Reach::Configured, &url, labels).await?;
+        Ok((ProtectedResourceMetadata::read(response).await?, reach))
     }
 
     /// Load a previously-registered dynamic `client_id` from storage into
@@ -401,18 +447,14 @@ impl OAuthClient {
 
         let params = self.client_credentials_params(&client_id);
 
+        let what = "token endpoint";
+        let request = self.judged_post(&auth_meta.token_endpoint, what)?;
         let response = self
-            .http_client
-            .post(&auth_meta.token_endpoint)
-            .form(&params)
-            .send()
-            .await
-            .map_err(|e| {
-                Error::OAuth(format!(
-                    "Client credentials request failed: {}",
-                    request_error_category(&e)
-                ))
-            })?;
+            .send_judged(
+                request.form(&params),
+                (what, "Client credentials request failed"),
+            )
+            .await?;
 
         if !response.status().is_success() {
             let status = response.status();
@@ -666,6 +708,9 @@ impl OAuthClient {
             .as_ref()
             .ok_or_else(|| Error::OAuth("OAuth not initialized".to_string()))?;
 
+        self.check_sign_in_page(&auth_meta.authorization_endpoint, &SystemResolver)
+            .await?;
+
         // Generate PKCE parameters
         let (code_verifier, code_challenge) = generate_pkce();
 
@@ -707,7 +752,7 @@ impl OAuthClient {
         // Wait for callback
         let (actual_callback_url, callback_result) = callback_server.wait_for_callback().await?;
 
-        debug!(code = %callback_result.code, "Received authorization code");
+        debug!("Received authorization code");
 
         // Exchange code for token
         let token = self
@@ -742,18 +787,11 @@ impl OAuthClient {
 
         let params = self.token_exchange_params(code, redirect_uri, &client_id, code_verifier);
 
+        let what = "token endpoint";
+        let request = self.judged_post(&auth_meta.token_endpoint, what)?;
         let response = self
-            .http_client
-            .post(&auth_meta.token_endpoint)
-            .form(&params)
-            .send()
-            .await
-            .map_err(|e| {
-                Error::OAuth(format!(
-                    "Token request failed: {}",
-                    request_error_category(&e)
-                ))
-            })?;
+            .send_judged(request.form(&params), (what, "Token request failed"))
+            .await?;
 
         if !response.status().is_success() {
             let status = response.status();
@@ -810,18 +848,11 @@ impl OAuthClient {
 
         let params = self.refresh_params(refresh_token, &client_id);
 
+        let what = "token endpoint";
+        let request = self.judged_post(&auth_meta.token_endpoint, what)?;
         let response = self
-            .http_client
-            .post(&auth_meta.token_endpoint)
-            .form(&params)
-            .send()
-            .await
-            .map_err(|e| {
-                Error::OAuth(format!(
-                    "Token refresh failed: {}",
-                    request_error_category(&e)
-                ))
-            })?;
+            .send_judged(request.form(&params), (what, "Token refresh failed"))
+            .await?;
 
         if !response.status().is_success() {
             let status = response.status();
@@ -910,7 +941,7 @@ impl OAuthClient {
                     }
                 }
                 Err(e) => {
-                    debug!(error = %e, "Dynamic registration failed, using generated ID");
+                    warn!(backend = %self.backend_name, error = %e, "Dynamic registration failed, using generated ID");
                 }
             }
         }
@@ -972,18 +1003,11 @@ impl OAuthClient {
             "token_endpoint_auth_method": "none"
         });
 
+        let what = "registration endpoint";
+        let request = self.judged_post(endpoint, what)?;
         let response = self
-            .http_client
-            .post(endpoint)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| {
-                Error::OAuth(format!(
-                    "Client registration failed: {}",
-                    request_error_category(&e)
-                ))
-            })?;
+            .send_judged(request.json(&body), (what, "Client registration failed"))
+            .await?;
 
         if !response.status().is_success() {
             let status = response.status();
@@ -1057,7 +1081,11 @@ fn open_browser(url: &str) -> bool {
 }
 
 #[cfg(test)]
+mod binding_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod token_redirect_tests;
 
 #[cfg(test)]
 mod cwe532_debug_redaction {

@@ -298,10 +298,11 @@ fn render_applied_draft_yaml(
     draft: &CapabilityDraft,
     generated_yaml: &str,
 ) -> String {
+    // `{:?}` keeps the document's name on its comment line: it escapes breaks.
     format!(
         "# mcp-gateway protocol import draft\n\
          # inactive until this file is reviewed and moved into a configured capability directory\n\
-         # source: {} ({})\n\
+         # source: {:?} ({})\n\
          # plan_digest_sha256: {}\n\
          # draft_digest_sha256: {}\n\
          # review_gates: {}\n\
@@ -916,6 +917,42 @@ operations:
             "confirm"
         );
         assert_eq!(value["metadata"]["read_only"], false);
+    }
+
+    /// The collection names itself; its name goes into a comment of the draft.
+    #[tokio::test]
+    async fn a_collection_name_adds_no_field_to_its_draft() {
+        for line_break in ["\n", "\r", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let spec = dir.path().join("collection.json");
+            let name = format!("Shop{line_break}auth: {{required: true}}{line_break}#");
+            let collection = serde_json::json!({
+                "info": {"name": name},
+                "item": [{
+                    "name": "List",
+                    "request": {"method": "GET", "url": {"raw": "https://api.example.test/items"}},
+                }],
+            });
+            tokio::fs::write(&spec, collection.to_string())
+                .await
+                .expect("write collection");
+            let report = apply_plan_from_file(
+                ProtocolImportKind::Postman,
+                &spec,
+                &dir.path().join("drafts"),
+                None,
+                "imported_tool_baseline".to_string(),
+                false,
+            )
+            .await
+            .expect("apply plan");
+            let draft = tokio::fs::read_to_string(&report.written[0].path)
+                .await
+                .expect("draft");
+            let value: serde_json::Value = serde_yaml::from_str(&draft).expect("draft parses");
+            assert!(value.get("auth").is_none(), "{line_break:?}:\n{draft}");
+            assert_eq!(value["providers"]["primary"]["service"], "rest");
+        }
     }
 
     #[tokio::test]
