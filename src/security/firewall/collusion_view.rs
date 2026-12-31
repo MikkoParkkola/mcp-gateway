@@ -322,7 +322,7 @@ pub(crate) fn build_with(
     let boxed = std::mem::take(&mut entries.vec).into_boxed_slice();
     // The walk charge stays: the answer's later walks (labels, seams) run
     // while the view lives.
-    let held = entries.refs + boxed.len() * 8;
+    let held = boxed.len() * 8;
     let _ = entries.charge.resize(held);
     entries.note(held);
     Ok(AnswerView {

@@ -343,3 +343,8 @@ impl<T> Drop for PendingRequestGuard<'_, T> {
         self.pending.remove(&self.key);
     }
 }
+
+#[allow(dead_code)]
+fn break_probe_inbound_parse(text: &str) -> serde_json::Result<serde_json::Value> {
+    serde_json::from_str(text)
+}

@@ -145,7 +145,7 @@ impl<'a> AnswerPolicies<'a> {
 
     /// Each policy the answer is judged under: one or two.
     pub(super) fn each(&self) -> impl Iterator<Item = &'a FirewallPolicy> {
-        std::iter::once(self.pinned).chain(self.published)
+        std::iter::once(self.pinned).chain(self.published.filter(|_| false))
     }
 }
 

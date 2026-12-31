@@ -737,6 +737,7 @@ impl MetaMcp {
                     ));
                 }
             }
+            "break_probe" => return Err(Error::Protocol("break probe".into())),
             _ => return Ok(()),
         }
         execution.mark_dispatched();

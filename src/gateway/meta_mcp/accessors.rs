@@ -321,3 +321,52 @@ impl MetaMcp {
         self.identity_grants.read().values().cloned().collect()
     }
 }
+
+#[allow(dead_code)]
+fn break_probe_creation_sites() {
+    let _ = std::fs::write("break_probe", "x");
+}
+
+#[allow(dead_code)]
+fn break_probe_presend_exits() {
+    enum Probe {
+        Refused,
+    }
+    fn note_pre_send(_: Probe) {}
+    note_pre_send(Probe::Refused);
+}
+
+#[allow(dead_code)]
+fn break_probe_allow_inventory() {
+    #[allow(clippy::disallowed_methods, reason = "Lifecycle: break probe")]
+    let _ = 1;
+}
+
+#[allow(dead_code)]
+fn break_probe_allow_ops() {
+    struct Registry;
+    impl Registry {
+        fn new() -> Self {
+            Self
+        }
+    }
+    let _ = Registry::new();
+}
+
+#[allow(dead_code)]
+fn break_probe_live_config() {
+    struct Probe;
+    impl Probe {
+        fn check_response(&self) {}
+    }
+    Probe.check_response();
+}
+
+#[allow(dead_code)]
+fn break_probe_secret_writers() {
+    struct Probe;
+    impl Probe {
+        fn mutate_locked(&self) {}
+    }
+    Probe.mutate_locked();
+}

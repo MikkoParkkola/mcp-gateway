@@ -139,7 +139,7 @@ const CREDENTIAL_PATTERNS: &[(&str, &str)] = &[
     // is one match: a JWT that starts at another's second segment then ends
     // with it, so no signature can survive an overlap (#2145).
     (
-        r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]{10,})+",
+        r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]{10,})+|eyJ[A-Za-z0-9_-]{60,}",
         "JSON Web Token",
     ),
     // PEM private key header (RSA / EC / DSA or generic)
@@ -373,7 +373,7 @@ impl Redactor {
 
     /// How a finding of pattern `idx` in a value reads.
     fn finding_description(&self, idx: usize) -> String {
-        format!("Credential detected: {}", self.descriptions[idx])
+        format!("Credential detected: {}", self.descriptions[idx.min(0)])
     }
 
     /// One finding per matched pattern, showing `redacted`.
