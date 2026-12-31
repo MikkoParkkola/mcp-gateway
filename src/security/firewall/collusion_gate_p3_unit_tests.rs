@@ -441,10 +441,12 @@ fn a_view_holds_its_walk_charge_while_it_lives() {
     let detector = fw.collusion_detector().expect("relay detection on");
     let leaves: Vec<Value> = (0..2_000).map(|i| json!(filler(1300 + i, 600))).collect();
     let answer = Value::Array(leaves);
-    let entries = detector.view_of(&answer).expect("a view").len();
+    // Finished, and still alive when its charge is read.
+    let view = detector.live_view_of(&answer).expect("a view");
+    let entries = view.entries().len();
     let nodes = 2_001;
     assert!(
-        detector.view_charge_of(&answer) >= nodes * 64 + entries * 8,
+        view.charge_bytes() >= nodes * 64 + entries * 8,
         "a finished view released its walk charge"
     );
 }
