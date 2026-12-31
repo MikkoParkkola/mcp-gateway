@@ -47,7 +47,8 @@ fn cut_fault(what: &str, line: &str, credits: &[&str]) -> Option<String> {
     let fault = if line.len() > LIMIT {
         format!("{} bytes", line.len())
     } else if !text.contains(CUT) {
-        "no notice".to_owned()
+        let start: String = line.chars().take(300).collect();
+        format!("no notice, but: {start}")
     } else if credits.iter().any(|credit| !text.contains(credit)) {
         "a credit is missing".to_owned()
     } else if answer["result"].get("structuredContent").is_some() {
@@ -75,9 +76,12 @@ async fn edge(host: &str, len: usize) -> String {
 async fn a_long_answer_is_cut_on_the_wire() {
     let mut wrong = Vec::new();
 
-    // Alone, and again from the gateway's cache.
+    // Alone, and again from the gateway's cache. Both caches key on the
+    // protocol version. A handshake's is kept under the one stdio session id
+    // of the whole program, where another test's handshake replaces it, so
+    // these sessions name theirs in every request.
     let long = body(200 * 1024);
-    let (mut session, stub) = serve(Kind::Demo, Era::Handshake, "long.demo.test", &long).await;
+    let (mut session, stub) = serve(Kind::Demo, Era::Modern, "long.demo.test", &long).await;
     for what in ["alone", "from the gateway's cache"] {
         let line = session
             .ask_line("tools/call", execute(&step(TOOL, "a")))
@@ -92,7 +96,7 @@ async fn a_long_answer_is_cut_on_the_wire() {
     let cache = "cache:\n  strategy: exact\n  ttl: 600\nmetadata:";
     let items: [Item<'_>; 1] = [(TOOL, host, tool(host).replacen("metadata:", cache, 1))];
     let servers = [(host, stub.port)];
-    let mut session = start(Kind::Demo, Era::Handshake, &items, &servers, &ca).await;
+    let mut session = start(Kind::Demo, Era::Modern, &items, &servers, &ca).await;
     let chain = execute(&json!({ "chain": [step(TOOL, "a")] }));
     for what in ["a chain step", "from the executor's cache"] {
         let line = session.ask_line("tools/call", chain.clone()).await;
