@@ -8,7 +8,6 @@
 //! its spans redacts something.
 
 use super::awssk_fixtures::redactor;
-use super::*;
 use serde_json::json;
 
 const MARK: &str = "[REDACTED:credential]";
