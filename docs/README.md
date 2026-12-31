@@ -7,6 +7,7 @@ Start with the [README](../README.md); this directory is the depth behind it.
 | Document | Covers |
 | --- | --- |
 | [QUICKSTART](QUICKSTART.md) | First run, first backend, first tool call |
+| [DEMO](DEMO.md) | Trying the gateway without setup: what it calls and what it keeps |
 | [ARCHITECTURE](ARCHITECTURE.md) | How a request reaches a backend and comes back |
 | [CLI](CLI.md) | What commands print, their exit codes, and which commands have a JSON form |
 | [DEPLOYMENT](DEPLOYMENT.md) | Containers, Kubernetes, and the production posture |
