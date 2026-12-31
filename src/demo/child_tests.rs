@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use super::run::{seams, serve};
+use super::run::{Stopped, ended, seams, serve};
 use super::small_pack::{TOOL, changed, executor, manifest_of, tool};
 use crate::capability::maps_harness::{Reply, Stub};
 use crate::test_wait::HANG_BOUND;
@@ -32,10 +32,17 @@ const PROXIES: [&str; 6] = [
     "all_proxy",
 ];
 
+/// The advice when the pack itself is refused.
+const NOT_YOURS: &str = "The fault is in this version of mcp-gateway, not on your computer. \
+    Update mcp-gateway; if it stays, report it at \
+    https://github.com/MikkoParkkola/mcp-gateway/issues.";
+
 /// What the child does besides starting the demo.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Case {
     pack: String,
+    /// Read the pack from here instead: a large one fits into no variable.
+    file: Option<PathBuf>,
     /// Serve [`HOST`] locally with this answer.
     answer: Option<String>,
     hold: bool,
@@ -47,6 +54,7 @@ impl Case {
     fn of(pack: String) -> Self {
         Self {
             pack,
+            file: None,
             answer: None,
             hold: false,
             try_proxy: false,
@@ -60,6 +68,24 @@ fn pack(host: &str, text: &str) -> String {
     json!({ "entries": { TOOL: entry }, "files": { TOOL: text } }).to_string()
 }
 
+/// `count` tools on up to twelve hosts, each reviewed as it is. Only the last
+/// is about herons.
+fn many(count: usize) -> Value {
+    let mut pack = json!({ "entries": {}, "files": {} });
+    for n in 0..count {
+        let host = format!("many{}.demo.test", n % 12);
+        let name = format!("{TOOL}_{n:04}");
+        let mut text = changed(&host, TOOL, &name);
+        if n + 1 == count {
+            text = text.replace("Reads one item", "Reads one heron");
+        }
+        let entry = &manifest_of(&host, &text).entries[TOOL];
+        pack["entries"][&name] = serde_json::to_value(entry).expect("an entry is JSON");
+        pack["files"][&name] = json!(text);
+    }
+    pack
+}
+
 /// The child: the demo's own start on this process's stdin and stdout.
 #[test]
 #[ignore = "run by the rows below, as a child process"]
@@ -69,11 +95,14 @@ fn demo_child() {
     let Ok(case) = std::env::var(CASE) else {
         return;
     };
-    let case: Case = serde_json::from_str(&case).expect("the row's case");
+    let mut case: Case = serde_json::from_str(&case).expect("the row's case");
+    if let Some(file) = &case.file {
+        case.pack = std::fs::read_to_string(file).expect("the row's pack");
+    }
     // Ends the line the test runner has begun.
     println!();
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
-    let ended = runtime.block_on(async {
+    let session = runtime.block_on(async {
         if let Some(answer) = &case.answer {
             let (stub, ca) = Stub::start_tls(Reply::json(answer), &[HOST]).await;
             *seams::EXECUTOR.lock() = Some(executor(&[(HOST, stub.port)], &ca));
@@ -88,13 +117,9 @@ fn demo_child() {
         seams::HOLD.store(case.hold, Ordering::SeqCst);
         serve(&case.pack).await
     });
-    let code = match ended {
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("{error}");
-            3
-        }
-    };
+    let code = i32::from(session.is_err());
+    // What the command tells its user.
+    let _ = ended(session);
     // The runtime may still wait for a line on stdin.
     std::process::exit(code);
 }
@@ -124,6 +149,15 @@ impl Folders {
 
     fn tmp(&self) -> PathBuf {
         self.root.path().join("tmp")
+    }
+
+    /// The case for a large `pack`.
+    fn large(&self, pack: &Value) -> Case {
+        let file = self.root.path().join("pack.json");
+        std::fs::write(&file, pack.to_string()).expect("the pack is written");
+        let mut case = Case::of(String::new());
+        case.file = Some(file);
+        case
     }
 
     /// Every file and folder with its content.
@@ -267,6 +301,14 @@ impl Running {
             "tools/call",
             &json!({ "name": "gateway_execute", "arguments": call }),
         )
+    }
+
+    /// The most memory the child has held, where the system says.
+    fn peak_memory(&self) -> String {
+        let status = format!("/proc/{}/status", self.child.id());
+        let status = std::fs::read_to_string(status).unwrap_or_default();
+        let peak = status.lines().find(|line| line.starts_with("VmHWM:"));
+        peak.unwrap_or("memory not measured").to_owned()
     }
 
     /// Ask the process to stop, as a client or the system does.
@@ -447,6 +489,71 @@ fn an_early_stop_leaves_nothing() {
     assert_eq!(folders.states(), no_paths(), "the state folder is left");
 }
 
+/// Row R2. The numbers are printed for a reader, never judged: this is an
+/// unoptimised build. One tool alone shows what the others cost.
+#[test]
+fn a_thousand_tools_are_served_and_found() {
+    for count in [1, 1024] {
+        let folders = Folders::new();
+        let command = folders.command(&folders.large(&many(count)));
+        let begun = Instant::now();
+        let mut running = Running::start(command);
+        running.hello();
+        println!("{count} tools: ready in {:?}", begun.elapsed());
+        let search = json!({ "name": "gateway_search", "arguments": { "query": "heron" } });
+        let begun = Instant::now();
+        let found = running.ask("tools/call", &search).to_string();
+        let searched = begun.elapsed();
+        let last = format!("{TOOL}_{:04}", count - 1);
+        assert!(found.contains(&last), "{count} tools: {found}");
+        // A word every tool has: the answer lists a few and counts them all.
+        let search = json!({ "name": "gateway_search", "arguments": { "query": "catalogue" } });
+        let all = running.ask("tools/call", &search);
+        let text = all["result"]["content"][0]["text"].as_str().expect("text");
+        let all: Value = serde_json::from_str(text).expect("the text is JSON");
+        assert_eq!(all["total_available"], count, "not all are served");
+        let peak = running.peak_memory();
+        println!("{count} tools: search in {searched:?}, {peak}");
+        let (well, _, errors) = running.end();
+        assert!(well, "{errors}");
+    }
+}
+
+/// Row R3. The user reads which tool, why, and whose fault it is.
+#[test]
+fn one_bad_tool_among_a_thousand_is_named() {
+    let (host, bad) = ("many8.demo.test", format!("{TOOL}_0500"));
+    let unpaced = changed(host, "    rate_limit:\n      interval_ms: 60000\n", "");
+    let unpaced = unpaced.replacen(TOOL, &bad, 1);
+    let mut pack = many(1024);
+    assert!(
+        pack["files"][&bad].is_string(),
+        "premise: it is one of them"
+    );
+    let entry = &manifest_of(host, &unpaced).entries[TOOL];
+    pack["entries"][&bad] = serde_json::to_value(entry).expect("an entry is JSON");
+    pack["files"][&bad] = json!(unpaced);
+    let folders = Folders::new();
+    let command = folders.command(&folders.large(&pack));
+    let (well, messages, errors) = Running::start(command).end();
+    assert!(!well, "it started");
+    assert_eq!(messages, Vec::<Value>::new());
+    assert_eq!(folders.states(), no_paths(), "the state folder is left");
+    let told = format!(
+        "error: The demo stopped: Configuration error: {bad}: it has no rate limit\n{NOT_YOURS}\n"
+    );
+    assert!(errors.contains(&told), "{errors}");
+}
+
+/// Neither the pack nor the folder: no blame, and somewhere to turn.
+#[test]
+fn any_other_fault_has_its_own_advice() {
+    let stopped = Stopped::from(crate::Error::Internal("x".to_owned()));
+    let advice = "Start the demo again; if it stays, report it at \
+        https://github.com/MikkoParkkola/mcp-gateway/issues.";
+    assert_eq!(stopped.told().1, advice);
+}
+
 /// Row 22.
 #[test]
 fn one_bad_tool_stops_the_start() {
@@ -502,6 +609,9 @@ fn one_bad_tool_stops_the_start() {
         }
         if !errors.contains(named) || !errors.contains(reason) {
             wrong.push(format!("{reason}: not said: {errors}"));
+        }
+        if !errors.contains(NOT_YOURS) {
+            wrong.push(format!("{reason}: other advice: {errors}"));
         }
         if !left.is_empty() {
             wrong.push(format!("{reason}: the state folder is left"));

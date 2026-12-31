@@ -419,6 +419,53 @@ fn ld8c_a_host_another_backend_paces_refuses_a_graphql_registration() {
     assert!(!other.has_capability("ld8cgql"));
 }
 
+/// The paced provider comes last, so only the whole list shows that the
+/// GraphQL one before it may not stay.
+#[test]
+fn ld8d_one_refused_definition_of_a_list_registers_none() {
+    let url = "http://ld8d.test:9/g";
+    let free = "http://ld8d-free.test:9/g";
+    let backend = CapabilityBackend::new("ld8d", Arc::new(executor(Names::default())));
+    let gql =
+        crate::capability::parse_capability(&rpc_yaml("ld8dgql", "graphql", url)).expect("cap");
+    let first = cap("ld8dfree", free, None, false);
+    let paced = cap("ld8drest", url, Some(30_000), false);
+    let no_rate = cap("ld8dzero", free, Some(0), false);
+    for (list, named) in [
+        (
+            vec![first.clone(), gql.clone(), paced.clone()],
+            "ld8dgql: ld8d.test is paced by a rate_limit",
+        ),
+        (vec![first, paced, no_rate], "ld8dzero"),
+    ] {
+        let err = backend.register_capabilities(list).expect_err("refused");
+        assert!(err.to_string().contains(named), "names it: {err}");
+        assert!(backend.is_empty(), "{named}: a definition was registered");
+        assert!(!crate::capability::pacing::is_paced(url), "{named}: paced");
+    }
+    backend
+        .register_capability(gql)
+        .expect("control: alone it registers");
+}
+
+/// Two definitions of one name: the last is served and paced, and it replaces
+/// the first as a later registration would.
+#[test]
+fn ld8e_the_last_of_one_name_in_a_list_wins() {
+    let (old, new) = ("http://ld8e-old.test:9/g", "http://ld8e-new.test:9/g");
+    let epoch = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let executor = executor(Names::default()).with_policy_epoch(Arc::clone(&epoch));
+    let backend = CapabilityBackend::new("ld8e", Arc::new(executor));
+    let list = [old, new].map(|url| cap("ld8erest", url, Some(30_000), false));
+    backend
+        .register_capabilities(list.to_vec())
+        .expect("registers");
+    assert_eq!(backend.len(), 1);
+    assert!(crate::capability::pacing::is_paced(new));
+    assert!(!crate::capability::pacing::is_paced(old));
+    assert_eq!(epoch.load(std::sync::atomic::Ordering::Acquire), 1);
+}
+
 // ── RL19b: a withdrawn declaration ───────────────────────────────────
 
 #[tokio::test]

@@ -153,6 +153,25 @@ fn demo_takes_no_argument() {
     }
 }
 
+/// Without a place for its state the demo says what the user can do about it.
+#[test]
+fn a_blocked_temporary_folder_is_named() {
+    let root = folders();
+    let blocked = root.path().join("a-file");
+    std::fs::write(&blocked, "").expect("a file");
+    let mut command = program(root.path(), &["demo"]);
+    for name in ["TMPDIR", "TMP", "TEMP"] {
+        command.env(name, &blocked);
+    }
+    let output = talk(command, &hello());
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{err}");
+    assert!(output.stdout.is_empty(), "it started something");
+    assert!(err.contains("a-file"), "the folder is not named: {err}");
+    let advice = "Check that the temporary folder can be written, then start the demo again.";
+    assert_eq!(err.lines().last(), Some(advice), "{err}");
+}
+
 /// Row 13c, control: the same surroundings do reach an ordinary start.
 #[test]
 fn serve_still_honours_them() {

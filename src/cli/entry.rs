@@ -654,14 +654,7 @@ async fn run_demo() -> ExitCode {
     if std::env::args_os().len() != 2 {
         return commands::usage("demo", "the demo takes no options");
     }
-    match crate::demo::run::command().await {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => commands::fail(
-            CliExit::LocalFailure,
-            &format!("The demo stopped: {e}"),
-            "Check that the temporary folder can be written, then start the demo again.",
-        ),
-    }
+    crate::demo::run::command().await
 }
 
 async fn run_stdio_server(cli: Cli) -> ExitCode {

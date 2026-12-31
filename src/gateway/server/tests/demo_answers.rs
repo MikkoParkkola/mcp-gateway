@@ -47,7 +47,8 @@ fn cut_fault(what: &str, line: &str, credits: &[&str]) -> Option<String> {
     let fault = if line.len() > LIMIT {
         format!("{} bytes", line.len())
     } else if !text.contains(CUT) {
-        "no notice".to_owned()
+        let start: String = line.chars().take(300).collect();
+        format!("no notice, but: {start}")
     } else if credits.iter().any(|credit| !text.contains(credit)) {
         "a credit is missing".to_owned()
     } else if answer["result"].get("structuredContent").is_some() {
@@ -75,9 +76,12 @@ async fn edge(host: &str, len: usize) -> String {
 async fn a_long_answer_is_cut_on_the_wire() {
     let mut wrong = Vec::new();
 
-    // Alone, and again from the gateway's cache.
+    // Alone, and again from the gateway's cache. Both caches key on the
+    // protocol version. A handshake's is kept under the one stdio session id
+    // of the whole program, where another test's handshake replaces it, so
+    // these sessions name theirs in every request.
     let long = body(200 * 1024);
-    let (mut session, stub) = serve(Kind::Demo, Era::Handshake, "long.demo.test", &long).await;
+    let (mut session, stub) = serve(Kind::Demo, Era::Modern, "long.demo.test", &long).await;
     for what in ["alone", "from the gateway's cache"] {
         let line = session
             .ask_line("tools/call", execute(&step(TOOL, "a")))
@@ -92,7 +96,7 @@ async fn a_long_answer_is_cut_on_the_wire() {
     let cache = "cache:\n  strategy: exact\n  ttl: 600\nmetadata:";
     let items: [Item<'_>; 1] = [(TOOL, host, tool(host).replacen("metadata:", cache, 1))];
     let servers = [(host, stub.port)];
-    let mut session = start(Kind::Demo, Era::Handshake, &items, &servers, &ca).await;
+    let mut session = start(Kind::Demo, Era::Modern, &items, &servers, &ca).await;
     let chain = execute(&json!({ "chain": [step(TOOL, "a")] }));
     for what in ["a chain step", "from the executor's cache"] {
         let line = session.ask_line("tools/call", chain.clone()).await;
@@ -127,14 +131,48 @@ async fn a_long_answer_is_cut_on_the_wire() {
     let answers = messages(&session.line().await);
     assert_eq!(answers.len(), 2, "premise: both are answered");
     wrong.extend(cut_fault("in a batch", &answers[0].to_string(), &[CREDIT]));
+    assert_eq!(wrong, Vec::<String>::new());
+}
 
-    // An error that repeats what the client sent.
-    let missing = execute(&json!({ "tool": format!("demo:{}", "m".repeat(100 * 1024)) }));
-    let line = session.ask_line("tools/call", missing).await;
-    let answer: Value = serde_json::from_str(&line).expect("a line is JSON");
-    let failed = answer["error"].is_object() || answer["result"]["isError"] == true;
-    if line.len() > LIMIT || !failed {
-        wrong.push(format!("an error: {} bytes, failed {failed}", line.len()));
+/// Row 32, an error: it repeats the protocol version it does not know. The
+/// ordinary gateway shows that such an answer is too long.
+#[tokio::test]
+async fn a_long_error_is_cut_on_the_wire() {
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "v".repeat(100 * 1024),
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { "name": "row", "version": "0" },
+    });
+    let mut wrong = Vec::new();
+    for (kind, host) in [
+        (Kind::Ordinary, "error-any.demo.test"),
+        (Kind::Demo, "error-own.demo.test"),
+    ] {
+        let (mut session, stub) = serve(kind, Era::Handshake, host, "{}").await;
+        for arguments in [step(TOOL, "a"), json!({ "chain": [step(TOOL, "a")] })] {
+            let mut call = execute(&arguments);
+            call["_meta"] = meta.clone();
+            let alone = session.ask("tools/call", call.clone()).await;
+            let first = session.request("tools/call", call);
+            let second = session.request("ping", json!({}));
+            session.send(&json!([first, second])).await;
+            let batch = messages(&session.line().await);
+            assert_eq!(batch.len(), 2, "premise: both are answered");
+            for (way, answer) in [("alone", &alone), ("in a batch", &batch[0])] {
+                let size = answer.to_string().len();
+                let error = &answer["error"];
+                let cut = error["message"].to_string().contains(CUT);
+                let demo = kind == Kind::Demo;
+                let code = crate::protocol::era::UNSUPPORTED_PROTOCOL_VERSION;
+                if error["code"] != code || (size <= LIMIT) != demo || cut != demo {
+                    let code = &error["code"];
+                    wrong.push(format!(
+                        "{kind:?}, {arguments}, {way}: {code}, {size} bytes"
+                    ));
+                }
+            }
+        }
+        assert_eq!(stub.count(), 0, "a refused call reached the service");
     }
     assert_eq!(wrong, Vec::<String>::new());
 }

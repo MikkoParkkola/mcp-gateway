@@ -92,6 +92,11 @@ async fn only_two_tools_can_be_called() {
                 json!({ "chain": [nested] }),
             ),
             ("in a chain beside a listed tool", "gateway_execute", mixed),
+            (
+                "in a chain after a listed step",
+                "gateway_execute",
+                json!({ "chain": [step(TOOL, "a"), nested] }),
+            ),
         ] {
             if !is_refused(&session.call(call, arguments).await) {
                 let_through.push(format!("{name} {way}"));

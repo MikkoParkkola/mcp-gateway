@@ -19,7 +19,7 @@
 //! representation is pre-built once and cached so `get_tools()` is a cheap
 //! `Vec::clone()` rather than N calls to `to_mcp_tool()`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use parking_lot::RwLock;
@@ -559,38 +559,59 @@ impl CapabilityBackend {
     /// still holds the child; that call fails, uncertain if it was already
     /// sent (MIK-7923).
     pub fn register_capability(&self, capability: CapabilityDefinition) -> Result<()> {
-        validate_capability_account_binding(&capability, self.executor.account_strategies())?;
-        validate_cli_templates(&capability)?;
-        // The loader's rules for rate_limit and attribution hold for a
-        // definition registered directly too, before the catalogue changes.
-        super::definition::maps_rules::check_parsed(
-            std::path::Path::new(&capability.name),
-            &capability,
-        )?;
-        let name = capability.name.clone();
+        self.register_capabilities(vec![capability])
+    }
+
+    /// [`Self::register_capability`] for a whole list, as one change: when one
+    /// is refused, none is registered. Of two with one name the last wins, and
+    /// it replaces the first as a later registration would.
+    pub(crate) fn register_capabilities(
+        &self,
+        capabilities: Vec<CapabilityDefinition>,
+    ) -> Result<()> {
+        for capability in &capabilities {
+            validate_capability_account_binding(capability, self.executor.account_strategies())?;
+            validate_cli_templates(capability)?;
+            // The loader's rules for rate_limit and attribution hold for a
+            // definition registered directly too, before the catalogue changes.
+            super::definition::maps_rules::check_parsed(
+                std::path::Path::new(&capability.name),
+                capability,
+            )?;
+        }
         let mut caps = self.capabilities.write();
-        // A GraphQL or JSON-RPC provider on a host this catalogue, with this
-        // definition, or the process paces is refused, as the loader refuses it.
-        let intervals = crate::capability::pacing::declared_intervals(
-            caps.entries
-                .iter()
-                .filter(|c| c.name != name)
-                .chain([&capability]),
-        );
-        if let Some(reason) =
-            crate::capability::pacing::unpaced_protocol_refusal(&capability, &intervals)
-        {
-            return Err(crate::Error::Config(format!("{name}: {reason}")));
+        // A GraphQL or JSON-RPC provider on a host this catalogue, with these
+        // definitions, or the process paces is refused, as the loader refuses it.
+        let intervals = {
+            let names: HashSet<&str> = capabilities.iter().map(|c| c.name.as_str()).collect();
+            let kept = caps.entries.iter();
+            let kept = kept.filter(|c| !names.contains(c.name.as_str()));
+            crate::capability::pacing::declared_intervals(kept.chain(&capabilities))
+        };
+        for capability in &capabilities {
+            if let Some(reason) =
+                crate::capability::pacing::unpaced_protocol_refusal(capability, &intervals)
+            {
+                let name = &capability.name;
+                return Err(crate::Error::Config(format!("{name}: {reason}")));
+            }
         }
         // Only a definition that paces a host can put others on a paced one.
-        let paces = !crate::capability::pacing::declared_intervals([&capability]).is_empty();
-        let replaced = caps.contains(&name);
-        caps.upsert(capability);
-        caps.unloaded.remove(&name);
+        let paces = !crate::capability::pacing::declared_intervals(&capabilities).is_empty();
+        let mut replaced = Vec::new();
+        for capability in capabilities {
+            let name = capability.name.clone();
+            let known = caps.contains(&name);
+            caps.upsert(capability);
+            caps.unloaded.remove(&name);
+            if known {
+                replaced.push(name);
+            }
+        }
         // The host policy is the whole catalogue's.
         crate::capability::pacing::seed_from(self.pacing_owner, &caps.entries);
         self.bump_catalogue_generation(&caps);
-        if replaced {
+        for name in replaced {
             // A replacement is a live-policy change (MIK-7814): children
             // started under the old definition stop, and its cached answers
             // are stranded. The cache key also carries the definition's
