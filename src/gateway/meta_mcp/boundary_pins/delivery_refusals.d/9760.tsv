@@ -1,5 +1,5 @@
 # file	fn	callee	count	class	note (classes: see delivery_framing.rs)
-src/capability/backend.rs	register_capability	unpaced_protocol_refusal	1	no-record	a direct registration of a GraphQL or JSON-RPC provider on a paced host is refused before the catalogue changes; no call delivery
+src/capability/backend.rs	register_capabilities	unpaced_protocol_refusal	1	no-record	a direct registration of a GraphQL or JSON-RPC provider on a paced host is refused before the catalogue changes; no call delivery
 src/capability/backend_loading.rs	drop_unpaced_protocols	unpaced_protocol_refusal	1	no-record	a reload refuses a GraphQL or JSON-RPC file on a paced host at load; no call delivery
 src/capability/backend_loading.rs	load_from_directory_reporting	unpaced_protocol_refusal	1	no-record	a directory load refuses a GraphQL or JSON-RPC file on a paced host; no call delivery
 src/capability/backend_loading.rs	unload_unpaced_protocols	unpaced_protocol_refusal	1	no-record	the sweep unloads a GraphQL or JSON-RPC provider on a newly paced host, logged at WARN; no call delivery
