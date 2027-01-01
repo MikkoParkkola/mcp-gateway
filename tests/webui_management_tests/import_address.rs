@@ -109,6 +109,25 @@ async fn sending_to(target: String) -> String {
     format!("http://{address}/spec.yaml")
 }
 
+/// One server that sends `/old` on to `/spec.yaml`, where it has `text`: the
+/// address typed and the last one.
+async fn moved_within_one_server(text: String) -> (String, String) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = format!("http://{}", listener.local_addr().unwrap());
+    let on = [(axum::http::header::LOCATION, "/spec.yaml")];
+    let app = axum::Router::new()
+        .route(
+            "/old",
+            axum::routing::get(move || async move { (StatusCode::FOUND, on) }),
+        )
+        .route(
+            "/spec.yaml",
+            axum::routing::get(move || async move { text }),
+        );
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (format!("{host}/old"), format!("{host}/spec.yaml"))
+}
+
 /// The same host at its final address is what the user meant. Another host is
 /// neither called unseen nor mixed up with the typed one: the refusal names it.
 #[tokio::test]
@@ -116,9 +135,9 @@ async fn a_redirect_decides_which_host_a_path_is_joined_to() {
     let dir = TempDir::new().unwrap();
     let (router, _store) = fetching_router(dir.path()).await;
     let needs_host = document(&json!([{ "url": "/v1" }])).to_string();
-    let (last, _hits) = serving(vec![needs_host.into_bytes()]).await;
+    let (typed, last) = moved_within_one_server(needs_host).await;
 
-    let body = json!({ "url": sending_to(last.clone()).await });
+    let body = json!({ "url": typed });
     let (status, answer) = send_json(&router, Method::POST, PREVIEW, Some(body)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let host = last.trim_end_matches("/spec.yaml");

@@ -450,36 +450,35 @@ mod tests {
 
     /// A document whose server is `/v1`, found through a redirect to `host`.
     async fn discover_through(host: &str) -> (crate::Result<Vec<String>>, String) {
-        async fn serve(app: axum::Router) -> std::net::SocketAddr {
-            // port-check: the listener serves on in the spawned task
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let address = listener.local_addr().unwrap();
-            tokio::spawn(async move { axum::serve(listener, app).await });
-            address
-        }
+        // port-check: the listener serves on in the spawned task
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        // One port for both, so that only the host can differ.
+        let served = listener.local_addr().unwrap();
         let spec = r#"{"openapi":"3.0.0","info":{"title":"t","version":"1"},"servers":[{"url":"/v1"}],"paths":{"/x":{"get":{"operationId":"x"}}}}"#;
         let answer = axum::routing::get(move || async move { spec });
-        let last = serve(axum::Router::new().route("/spec.json", answer)).await;
-        let last_host = format!("{host}:{}", last.port());
+        let last_host = format!("{host}:{}", served.port());
         let target = format!("http://me:word@{last_host}/spec.json");
         let away = axum::routing::get(move || async move {
             let to = [(axum::http::header::LOCATION, target)];
             (axum::http::StatusCode::FOUND, to)
         });
-        let typed = serve(axum::Router::new().route("/openapi.json", away)).await;
+        let app = axum::Router::new()
+            .route("/spec.json", answer)
+            .route("/openapi.json", away);
+        tokio::spawn(async move { axum::serve(listener, app).await });
         let engine = DiscoveryEngine {
             client: discovery_client(
                 crate::security::ssrf::pinned_client_builder()
                     .unwrap()
-                    .resolve("typed.discovery-fixture.test", typed)
-                    .resolve("other.discovery-fixture.test", last),
+                    .resolve("typed.discovery-fixture.test", served)
+                    .resolve("other.discovery-fixture.test", served),
                 crate::test_wait::HANG_BOUND,
             ),
             options: DiscoveryOptions::default(),
         };
         let url = format!(
             "http://me:word@typed.discovery-fixture.test:{}",
-            typed.port()
+            served.port()
         );
         let found = engine.discover(&url).await;
         let files = found.map(|made| made.into_iter().map(|cap| cap.yaml).collect());
