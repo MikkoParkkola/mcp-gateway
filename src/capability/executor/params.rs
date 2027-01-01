@@ -49,7 +49,9 @@ fn graphql_error_message(body: &Value) -> Option<String> {
 /// an operator acts on; the bytes are what would leak.
 ///
 /// Where the text is shown, `keys`, those of this call, are taken out of it
-/// before it is cut: half a key would not be found any more.
+/// before it is cut: half a key would not be found any more. They go in as
+/// values of the caller, as those have a shortest length: a key of one letter
+/// would take the whole message with it.
 pub(super) async fn status_error(response: Response, endpoint: &str, keys: &[String]) -> Error {
     let status = response.status();
     let typed = response
@@ -60,7 +62,7 @@ pub(super) async fn status_error(response: Response, endpoint: &str, keys: &[Str
         .text()
         .await
         .unwrap_or_else(|_| "Unknown error".to_string());
-    let body = redact_untruncated(&body, keys, &[]);
+    let body = redact_untruncated(&body, &[], keys);
     let body = body.chars().take(500).collect::<String>();
 
     match typed {

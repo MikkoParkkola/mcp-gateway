@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 use serde_json::{Value, json};
 
-use crate::capability::{Entry, OpenApiConverter, is_safe_method};
+use crate::capability::{Entry, OpenApiConverter, ServerAndKey, is_safe_method};
 use crate::{Error, Result, hashing::sha256_hex};
 
 use super::{
@@ -76,6 +76,7 @@ impl ProtocolImportPlanner {
 
         let plan = self.finalize_plan(source, source_digest, drafts);
         Ok(ImportPlan {
+            called: ServerAndKey::new(&converted.servers, &converted.sign_in),
             not_imported: converted.not_imported,
             ..plan
         })
@@ -525,6 +526,7 @@ impl ProtocolImportPlanner {
             review_gates,
             safe_defaults: self.safe_defaults.clone(),
             reversible: true,
+            called: ServerAndKey::default(),
             not_imported: crate::capability::NotImported::default(),
         }
     }

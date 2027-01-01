@@ -14,7 +14,7 @@ mod planner;
 
 pub use planner::ProtocolImportPlanner;
 
-use crate::capability::NotImported;
+use crate::capability::{NotImported, ServerAndKey};
 use helpers::empty_object_schema;
 
 /// External source format handled by the protocol import planner.
@@ -66,6 +66,9 @@ pub struct ImportPlan {
     pub safe_defaults: ImportSafeDefaults,
     /// Whether the plan can be discarded before active routing changes.
     pub reversible: bool,
+    /// What the importer chose of an API document: servers and sign-ins.
+    #[serde(flatten)]
+    pub(crate) called: ServerAndKey,
     /// The operations that gave no draft. Not there when there are none, as
     /// in plans of earlier versions.
     #[serde(default, skip_serializing_if = "NotImported::is_empty")]

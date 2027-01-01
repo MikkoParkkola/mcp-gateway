@@ -39,7 +39,7 @@ pub(crate) struct Converted {
 
 /// The servers that are not word for word in the document, one line each. A
 /// default may be a stand-in, and only the user can know.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct Servers(Vec<String>);
 
@@ -71,9 +71,36 @@ impl Servers {
         Self(lines)
     }
 
-    #[cfg(feature = "webui")]
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+}
+
+/// Where the tools call and with which sign-in, for whoever approves them
+/// before there is a file to read.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ServerAndKey {
+    #[serde(default, skip_serializing_if = "Servers::is_empty")]
+    servers: Servers,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sign_in: Vec<String>,
+}
+
+impl ServerAndKey {
+    pub(crate) fn new(servers: &Servers, sign_in: &SignInNotes) -> Self {
+        Self {
+            servers: servers.clone(),
+            sign_in: sign_in.lines("the output folder"),
+        }
+    }
+}
+
+impl fmt::Display for ServerAndKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.servers)?;
+        self.sign_in
+            .iter()
+            .try_for_each(|line| writeln!(f, "{line}"))
     }
 }
 

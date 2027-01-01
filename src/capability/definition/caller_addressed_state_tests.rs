@@ -173,9 +173,17 @@ fn named_fields_do_not_close_an_input_that_takes_more() {
         list,
         serde_json::json!({"type": "array", "items": [object], "additionalItems": false}),
         serde_json::json!({"type": "array", "items": [text]}),
+        serde_json::json!({"prefixItems": [text]}),
+        // A place for schemas that nothing here knows counts as open.
+        with("dependentSchemas", serde_json::json!({"title": named})),
+        with("one day", serde_json::json!([named])),
     ] {
         assert!(flags(&serde_json::json!({ "body": schema })), "{schema}");
     }
+    // What only describes the input holds no schema.
+    let described = with("x-note", serde_json::json!({"a": 1}));
+    let described = serde_json::json!({"body": described, "kind": {"enum": [{"b": 1}]}});
+    assert!(!flags(&described), "{described}");
 }
 
 /// A call may put any field into an input whose fields are not named.

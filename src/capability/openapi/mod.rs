@@ -66,7 +66,7 @@ pub(crate) use report::Converted;
 pub(crate) use report::Servers;
 #[cfg(feature = "discovery")]
 pub(crate) use report::left_out;
-pub(crate) use report::{NotImported, counted, some_names};
+pub(crate) use report::{NotImported, ServerAndKey, counted, some_names};
 
 #[cfg(test)]
 pub(crate) use sanitize::sanitize_description;

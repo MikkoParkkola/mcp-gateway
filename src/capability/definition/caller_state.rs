@@ -105,45 +105,73 @@ fn sends_unnamed_inputs(provider: &ProviderConfig) -> bool {
 
 /// Whether any input, also one inside another, is or can hold a destination.
 /// APIs often keep it one level down, as in `config: {url: ...}`. Looks at each
-/// value of the schema and keeps its own list, so depth costs no stack.
+/// schema inside this one and keeps its own list, so depth costs no stack.
 fn takes_a_destination(input: &Value) -> bool {
-    let mut left = vec![input];
-    while let Some(value) = left.pop() {
-        match value {
-            Value::Object(map) => {
-                let declared_uri = map.get("format").and_then(Value::as_str) == Some("uri");
-                let fields = map.get("properties").and_then(Value::as_object);
-                if declared_uri || fields.is_some_and(|all| all.keys().any(|name| names_one(name)))
-                {
-                    return true;
+    // With each: whether it says by itself which fields it takes. The caller
+    // has asked that of the whole input.
+    let mut left = vec![(input, false)];
+    while let Some((schema, by_itself)) = left.pop() {
+        if by_itself && takes_unnamed_fields(schema) {
+            return true;
+        }
+        let Value::Object(map) = schema else {
+            continue;
+        };
+        if takes_any_item(map) || map.get("format").and_then(Value::as_str) == Some("uri") {
+            return true;
+        }
+        for (key, value) in map {
+            match (key.as_str(), value) {
+                ("properties", Value::Object(fields)) => {
+                    if fields.keys().any(|name| names_one(name)) {
+                        return true;
+                    }
+                    left.extend(fields.values().map(|field| (field, true)));
                 }
-                let named = ["properties", "patternProperties", "$defs", "definitions"]
-                    .iter()
-                    .filter_map(|key| map.get(*key)?.as_object())
-                    .flat_map(Map::values);
-                let listed = |key: &str| map.get(key)?.as_array();
-                // A choice without a type is a rule about this whole object,
-                // and is looked at with it.
-                let either = ["anyOf", "oneOf"].into_iter().filter_map(listed);
-                let either = either.flatten().filter(|one| one.get("type").is_some());
+                ("patternProperties" | "$defs" | "definitions", Value::Object(parts)) => {
+                    left.extend(parts.values().map(|part| (part, true)));
+                }
                 // `items` is one schema for all, or a list with one for each.
-                let first = ["prefixItems", "items"].into_iter().filter_map(listed);
-                let first = first.flatten();
-                let each = ["items", "additionalItems"].into_iter();
-                let each = each
-                    .filter_map(|key| map.get(key))
-                    .filter(|one| !one.is_array());
-                let mut parts = named.chain(either).chain(first).chain(each);
-                if takes_any_item(map) || parts.any(takes_unnamed_fields) {
-                    return true;
+                ("prefixItems" | "items", Value::Array(parts)) => {
+                    left.extend(parts.iter().map(|part| (part, true)));
                 }
-                left.extend(map.values());
+                ("items" | "additionalItems", part) => left.push((part, true)),
+                // These are rules about the whole object and were looked at
+                // with it; only a choice with a type stands for itself.
+                ("anyOf" | "oneOf", Value::Array(parts)) => {
+                    let parts = parts.iter();
+                    left.extend(parts.map(|part| (part, part.get("type").is_some())));
+                }
+                ("allOf", Value::Array(parts)) => {
+                    left.extend(parts.iter().map(|part| (part, false)));
+                }
+                ("additionalProperties", part) => left.push((part, false)),
+                // Whatever else holds a schema could hold any field.
+                (key, Value::Object(_) | Value::Array(_)) if !holds_no_schema(key) => return true,
+                _ => {}
             }
-            Value::Array(items) => left.extend(items),
-            _ => {}
         }
     }
     false
+}
+
+/// Whether `keyword` can have an object or a list as its value, and that says
+/// nothing about fields.
+fn holds_no_schema(keyword: &str) -> bool {
+    const NONE: [&str; 11] = [
+        "type",
+        "required",
+        "dependentRequired",
+        "enum",
+        "const",
+        "default",
+        "example",
+        "examples",
+        "xml",
+        "discriminator",
+        "externalDocs",
+    ];
+    NONE.contains(&keyword) || keyword.starts_with("x-")
 }
 
 /// Whether `schema` says that it is a `wanted`; `None` when it gives no type.
@@ -162,7 +190,9 @@ fn takes_any_item(schema: &Map<String, Value>) -> bool {
         None => true,
         Some(items) => items.is_array() && !schema.contains_key("additionalItems"),
     };
-    says_it_is(schema, "array") == Some(true) && leaves_open
+    // One that only says what its first items are is a list as well.
+    let first = schema.contains_key("prefixItems") || schema.contains_key("items");
+    says_it_is(schema, "array").unwrap_or(first) && leaves_open
 }
 
 /// Whether the caller can put fields into this input that the schema does not

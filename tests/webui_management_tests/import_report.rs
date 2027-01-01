@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::process::Output;
 
+use super::import_access::text;
 use super::*;
 
 /// One good operation, seven whose parameters are no list, and one with a
@@ -367,6 +368,49 @@ fn manifest(folder: &Path, names: &[String]) -> Value {
     let name = names.iter().find(|name| name.ends_with(".manifest.json"));
     let path = folder.join(name.expect("a manifest"));
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// Whoever approves an import sees where its tools call, and with which key.
+#[test]
+fn an_import_plan_names_the_server_and_the_sign_in() {
+    let document = json!({
+        "openapi": "3.0.0",
+        "info": { "title": "t", "version": "1" },
+        "servers": [{
+            "url": "https://{region}.own.test",
+            "variables": { "region": { "default": "eu" } },
+        }],
+        "components": { "securitySchemes": {
+            "one": { "type": "http", "scheme": "bearer" },
+        } },
+        "paths": { "/good": { "get": { "operationId": "good" } } },
+    });
+    let work = TempDir::new().unwrap();
+    let out = import_apply(&document, work.path());
+    let (said, names) = said_and_wrote(&out, &work.path().join("drafts"));
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    let spec = work.path().join("api.json");
+    let args = ["import", "preview", "--kind", "openapi", text(&spec)];
+    let preview = |more: &[&str]| {
+        let args = [&args[..], more].concat();
+        let out = crate::gateway_bin::run_cli(&args, &[("NO_COLOR", "1")], None);
+        String::from_utf8(out.stdout).unwrap()
+    };
+    for said in [said, preview(&["--format", "table"])] {
+        for line in [
+            "Server: https://eu.own.test (region = eu)\n",
+            "The document never says which calls need its sign-in one, ",
+        ] {
+            assert!(said.contains(line), "{line:?} is not in\n{said}");
+        }
+    }
+    let plan: Value = serde_json::from_str(&preview(&["--format", "json"])).unwrap();
+    let manifest = manifest(&work.path().join("drafts"), &names);
+    for answer in [plan, manifest] {
+        let server = &answer["servers"][0];
+        assert_eq!(server, "https://eu.own.test (region = eu)", "{answer}");
+        assert!(answer["sign_in"][0].is_string(), "{answer}");
+    }
 }
 
 #[test]

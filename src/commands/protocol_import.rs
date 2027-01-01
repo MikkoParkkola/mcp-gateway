@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use mcp_gateway::{
-    capability::NotImported,
+    capability::{NotImported, ServerAndKey},
     cli::{ProtocolImportCommand, ProtocolImportKind, output::OutputFormat},
     protocol_imports::{
         CapabilityDraft, GraphqlImportSpec, ImportPlan, ImportRiskLevel, ImportSourceKind,
@@ -100,6 +100,8 @@ struct ImportApplyReport {
     setting: String,
     written: Vec<AppliedDraft>,
     skipped: Vec<SkippedDraft>,
+    #[serde(flatten)]
+    called: ServerAndKey,
     #[serde(skip_serializing_if = "NotImported::is_empty")]
     not_imported: NotImported,
     rollback: ImportApplyRollback,
@@ -384,6 +386,7 @@ fn build_apply_report(
         setting: import.text(&super::cap_access::folder_option(output)),
         written,
         skipped,
+        called: plan.called.clone(),
         not_imported: plan.not_imported.clone(),
         rollback,
         next_steps: vec![
@@ -527,7 +530,7 @@ fn print_apply_plain(report: &ImportApplyReport) {
     println!("rollback={}", report.rollback.command);
     println!("access={}", report.access.value());
     println!("off={}", report.off.join(","));
-    print!("{}", report.not_imported);
+    print!("{}{}", report.called, report.not_imported);
 }
 
 fn print_apply_table(report: &ImportApplyReport) {
@@ -564,7 +567,7 @@ fn print_apply_table(report: &ImportApplyReport) {
             println!("  {}: {}", draft.name, draft.reason);
         }
     }
-    print!("{}", report.not_imported);
+    print!("{}{}", report.called, report.not_imported);
 }
 
 fn print_plain(plan: &ImportPlan) {
@@ -583,7 +586,7 @@ fn print_plain(plan: &ImportPlan) {
             draft.review_gates.len()
         );
     }
-    print!("{}", plan.not_imported);
+    print!("{}{}", plan.called, plan.not_imported);
 }
 
 fn print_table(plan: &ImportPlan) {
@@ -596,7 +599,7 @@ fn print_table(plan: &ImportPlan) {
         plan.reversible
     );
     println!("PLAN DIGEST: {}", plan.plan_digest_sha256);
-    print!("{}", plan.not_imported);
+    print!("{}{}", plan.called, plan.not_imported);
 
     if plan.drafts.is_empty() {
         println!("No import drafts generated.");

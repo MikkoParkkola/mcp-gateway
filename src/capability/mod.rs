@@ -212,7 +212,7 @@ pub(crate) use openapi::{
 pub use openapi::{AuthTemplate, CacheTemplate, GeneratedCapability, OpenApiConverter};
 #[cfg(any(feature = "discovery", feature = "webui"))]
 pub(crate) use openapi::{Converted, Source};
-pub(crate) use openapi::{NotImported, counted};
+pub(crate) use openapi::{NotImported, ServerAndKey, counted};
 pub(crate) use parser::validate_cli_templates;
 pub use parser::{parse_capability, parse_capability_file, validate_capability};
 pub use pin_file::pin_file;

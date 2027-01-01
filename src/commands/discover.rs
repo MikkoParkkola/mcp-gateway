@@ -16,7 +16,7 @@ use super::{CliExit, fail};
 use tracing::info;
 
 use mcp_gateway::capability::discovery::{DiscoveryEngine, DiscoveryOptions};
-use mcp_gateway::capability::{Access, CapabilityLoader, Converted, Folder, Import};
+use mcp_gateway::capability::{Access, CapabilityLoader, Converted, Folder, Import, ServerAndKey};
 
 /// Run `cap import-url`.
 ///
@@ -126,8 +126,7 @@ pub async fn cap_import_url(
     }
 }
 
-/// What a real run says before it writes. A dry run shows no server: the line
-/// can hold the host of the URL given.
+/// What a real run says before it writes.
 fn generated(converted: &Converted) -> String {
     let count = converted.tools.len();
     format!(
@@ -162,7 +161,9 @@ fn save(converted: &Converted, output: &Path, access: Access) -> (String, usize)
     (said, failed)
 }
 
-/// The files a dry run would write, one line each, and what gives none.
+/// The files a dry run would write, one line each, what gives none, and where a
+/// key would go. That server can be the one of the URL given; what stands before
+/// its host is never shown.
 fn planned(converted: &Converted, access: Access) -> String {
     let mut import = Import::new(Folder::default(), None, access);
     let lines = converted.tools.iter().map(|cap| {
@@ -173,7 +174,8 @@ fn planned(converted: &Converted, access: Access) -> String {
     let lines = lines.collect::<Vec<_>>().concat();
     let setting = import.planned();
     let (none, left) = (&converted.not_imported, &converted.left_out);
-    format!("{lines}{setting}{none}{left}")
+    let called = ServerAndKey::new(&converted.servers, &converted.sign_in);
+    format!("{lines}{setting}{called}{none}{left}")
 }
 
 /// Why there is no file to write. An error when an operation gave no tool, as
@@ -236,13 +238,13 @@ mod tests {
         let says = |url: &str| {
             let importer = mcp_gateway::capability::OpenApiConverter::new();
             let converted = importer.report_string(&spec(url).to_string());
-            super::generated(&converted.expect("converts"))
+            let converted = converted.expect("converts");
+            let dry_run = super::planned(&converted, super::Access::ReadOnly);
+            [super::generated(&converted), dry_run].join("---\n")
         };
         let text = says("https://{region}.own.test");
-        assert!(
-            text.contains("Server: https://eu.own.test (region = eu)\n"),
-            "{text}"
-        );
+        let line = "Server: https://eu.own.test (region = eu)\n";
+        assert_eq!(text.matches(line).count(), 2, "{text}");
         assert!(!says("https://own.test").contains("Server:"));
     }
 

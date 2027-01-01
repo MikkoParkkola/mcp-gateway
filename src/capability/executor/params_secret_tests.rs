@@ -98,6 +98,18 @@ async fn an_answer_that_repeats_the_request_shows_no_key() {
     }
 }
 
+/// A key of no or hardly any letters leaves the message readable.
+#[tokio::test]
+async fn a_very_short_key_does_not_hide_the_message() {
+    let answer = axum::http::Response::builder().status(403);
+    let answer = answer.body("no right to send: 4711").unwrap();
+    let keys = ["", "n", "to", "4711"].map(str::to_string);
+    let error = super::status_error(answer.into(), "API", &keys).await;
+    let error = error.to_string();
+    assert!(error.contains("no right to send: "), "{error}");
+    assert!(!error.contains("4711"), "{error}");
+}
+
 #[test]
 fn a_secret_reference_in_the_template_still_resolves() {
     let (_dir, executor) = executor_holding("MIK7787_TEST_SECRET=gateway-owned\n");
