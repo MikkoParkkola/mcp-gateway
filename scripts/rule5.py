@@ -16,10 +16,8 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-PROVE = ["alertersystem.com", "anchore.io"]
-LOOK = ["surevoip.co.uk", "pay1.de:link", "faretrotter.com", "googleapis.com:playcustomapp", "mastercard.com:Repower",
-        "rapidapi.com:dynamicdocs", "twilio.com:twilio_lookups_v1", "microsoft.com:graph", "microsoft.com:graph-beta",
-        "amazonaws.com:chime", "amazonaws.com:s3control"]
+PROVE = ["alertersystem.com", "anchore.io", "autodealerdata.com", "amentum.space:atmosphere"]
+LOOK = ["microsoft.com:graph"]
 NAMED = "http://service.example.net/base"
 new, before = sys.argv[1:]
 work = Path(tempfile.mkdtemp())
@@ -66,7 +64,8 @@ def call(program, label, folder, port):
     config = work / f"{label}.yaml"
     config.write_text(f'server: {{host: "127.0.0.1", port: {port}}}\n'
                       f'capabilities: {{enabled: true, name: imported, directories: ["{folder}"], '
-                      f'egress_proxy: "http://127.0.0.1:{proxy.server_port}"}}\n')
+                      f'egress_proxy: "http://127.0.0.1:{proxy.server_port}"}}\n'
+                      'error_budget: {min_samples: 5000, window_size: 5000, capability: {min_samples: 5000, window_size: 5000}}\n')
     config.chmod(0o600)
     log = open(work / f"{label}.log", "w+")
     gateway = subprocess.Popen([program, "-c", str(config)], env=env, cwd=work, stdout=log, stderr=log)
@@ -94,12 +93,14 @@ def call(program, label, folder, port):
             except OSError:
                 continue
         ask({"jsonrpc": "2.0", "method": "notifications/initialized"}, session)
-        time.sleep(3)
+        time.sleep(8)
         reads = [p for p in sorted(folder.glob("*.yaml")) if re.search(r"method: *['\"]?GET", p.read_text())]
         reads.sort(key=lambda p: "required:\n" in p.read_text())
         for path in reads[:12]:
             args = {"server": "imported", "tool": path.stem, "arguments": {}}
             last = ask({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "gateway_invoke", "arguments": args}}, session)[0]
+            if path == reads[0] and not asked:
+                print(f"  {label}: first call, {path.stem}, sent nothing:", last[:420].replace("\n", " "))
             if asked:
                 print(f"  {label}: tool {path.stem} asked for: {asked[0]}")
                 print("    answer:", last[:200].replace("\n", " "))
@@ -152,6 +153,6 @@ for api in [*PROVE, *LOOK]:
         code, text = run(new, "cap", "import", named.name, "-o", f"{name}-named")
         print(f" way out 1, the server named in a copy, exit {code}, they call", dict(addresses(work / f"{name}-named")))
         call(new, f"{name}-named", work / f"{name}-named", port + 1)
-        code, text = run(new, "cap", "import-url", url, "-o", f"{name}-url")
-        print(f" way out 2, by web address, exit {code}:",
+        code, text = run(new, "cap", "import", url, "-o", f"{name}-url")
+        print(f" way out 2, by its web address, exit {code}, they call", dict(addresses(work / f"{name}-url")),
               *[x for x in text.splitlines() if x.strip() and not x.strip().startswith("✅")][:8], sep="\n    ")
