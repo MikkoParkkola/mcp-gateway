@@ -53,6 +53,8 @@ pub(crate) fn resolve_schema_refs(
         if !keeps_required {
             walk.required = least;
         }
+        // The least form is taken even if too large: no reference is left to cut,
+        // and cutting more would take the tool's inputs. `spent` still limits it.
         // Ends: with `MOST_LEVELS` for both it is known not to fit.
         loop {
             let known = (walk.optional, walk.required);
@@ -188,7 +190,9 @@ impl<'a> Walk<'a> {
         let name = reference
             .strip_prefix("#/components/schemas/")
             .or_else(|| reference.strip_prefix("#/definitions/"))?;
-        let (name, target) = self.components.schemas.get_key_value(name)?;
+        // A reference writes `/` and `~` in a name this way.
+        let name = name.replace("~1", "/").replace("~0", "~");
+        let (name, target) = self.components.schemas.get_key_value(&name)?;
         Some((name.as_str(), target))
     }
 }
@@ -204,10 +208,19 @@ fn requires(schema: &Map<String, Value>, name: &str) -> bool {
 }
 
 /// What stands for a definition that is left out: it takes any value of its type.
+///
+/// Only a text, or a list of types, is taken over: anything else there could be
+/// as large as what is left out, and hold references.
 fn any(target: Option<&Value>, spent: &mut Meter) -> Result<Value, Error> {
+    let short = |said: &&Value| match said {
+        Value::String(_) => true,
+        // JSON Schema has seven types.
+        Value::Array(all) => all.len() <= 7 && all.iter().all(Value::is_string),
+        _ => false,
+    };
     let mut out = Map::new();
     for key in ["type", "description"] {
-        if let Some(said) = target.and_then(|target| target.get(key)) {
+        if let Some(said) = target.and_then(|target| target.get(key)).filter(short) {
             spent.charge_tree(said)?;
             out.insert(key.to_string(), said.clone());
         }

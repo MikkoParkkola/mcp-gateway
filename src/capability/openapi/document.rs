@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tracing::warn;
 
 use super::convert::{OpenApiConverter, over_budget};
@@ -57,11 +57,12 @@ pub(super) fn read(
         .ok_or_else(|| refused("it has no `paths`"))?;
     let openapi = document.get("openapi").and_then(text);
     let swagger = document.get("swagger").and_then(text);
-    if swagger.as_deref().is_some_and(|v| v.starts_with("1.")) {
-        return Err(refused(
-            "Swagger 1 is not supported; convert the document to OpenAPI 3 first",
-        ));
-    }
+    let is_swagger = is_swagger(openapi.as_deref(), swagger.as_deref())?;
+    let server = if is_swagger {
+        servers::swagger(&document, None).map(Some)
+    } else {
+        document.get("servers").map_or(Ok(None), servers::choose)
+    };
 
     let mut operations = BTreeMap::new();
     let mut unread = Vec::new();
@@ -69,12 +70,23 @@ pub(super) fn read(
         if path.starts_with("x-") {
             continue;
         }
-        let referenced = item.get("$ref").is_some();
-        let Some(item) = follow(&document, item).and_then(Value::as_object) else {
+        let referenced = item.get("$ref").is_some_and(|other| !other.is_null());
+        let own = item.as_object().filter(|_| referenced);
+        // One that still has a reference has one that is no text.
+        let item = follow(&document, item)
+            .and_then(Value::as_object)
+            .filter(|item| item.get("$ref").is_none_or(Value::is_null));
+        let Some(item) = item else {
             warn!(path = ?path, "Skipped a path: it is not a path item, or its reference leads nowhere");
             not_imported.skip_path(path);
             continue;
         };
+        // The standard leaves open what these mean beside a reference.
+        for method in own.into_iter().flat_map(Map::keys) {
+            if OpenApiConverter::is_http_method(method) {
+                not_imported.skip("its path also names another path item", method, path);
+            }
+        }
         let shared = item.get("parameters");
         let servers = item.get("servers");
         let mut methods = BTreeMap::new();
@@ -92,8 +104,12 @@ pub(super) fn read(
                 if has_undeclared_name(path, &read.parameters) {
                     return Err(Fault::Skip(UNDECLARED));
                 }
-                let lists = [operation.get("servers"), servers];
-                read.server = servers::nearest(lists).map_err(Fault::Skip)?;
+                read.server = if is_swagger {
+                    servers::with_own_schemes(&document, operation, &server)
+                } else {
+                    servers::nearest([operation.get("servers"), servers])
+                }
+                .map_err(Fault::Skip)?;
                 if let Some(own) = &read.server {
                     spent.charge_text(own.size())?;
                 }
@@ -114,11 +130,6 @@ pub(super) fn read(
         operations.insert(path.clone(), methods);
     }
 
-    let server = if swagger.is_some() {
-        servers::swagger(&document).map(Some)
-    } else {
-        document.get("servers").map_or(Ok(None), servers::choose)
-    };
     // Read past it, a call could go to another server. An address that is read
     // but of no use matters only to an operation that needs it.
     if let Err(why @ servers::UNREADABLE) = server {
@@ -127,10 +138,10 @@ pub(super) fn read(
     // Read past it, every tool could go out without its key.
     let security = read_or_default(document.get("security"))
         .ok_or_else(|| refused("its `security` cannot be read"))?;
-    let schemes = if swagger.is_some() {
-        "/securityDefinitions"
+    let places = if is_swagger {
+        ["/securityDefinitions", "/definitions"]
     } else {
-        "/components/securitySchemes"
+        ["/components/securitySchemes", "/components/schemas"]
     };
     Ok(OpenApiSpec {
         openapi,
@@ -146,32 +157,57 @@ pub(super) fn read(
         server,
         security,
         paths: operations,
-        components: Some(read_components(&mut document, schemes)?),
+        components: Some(read_components(&mut document, places, spent)?),
         unread,
     })
 }
 
-/// The schemas, and the sign-ins at `sign_ins`. Parameters and bodies are
-/// already in place.
-fn read_components(document: &mut Value, sign_ins: &str) -> Result<OpenApiComponents> {
+/// Whether the document is Swagger 2, and not `OpenAPI` 3. Asked once: read as
+/// one here and as the other there, it would lose its server or its schemas.
+fn is_swagger(openapi: Option<&str>, swagger: Option<&str>) -> Result<bool> {
+    let is = |version: &str, major: &str| version.split('.').next() == Some(major);
+    match (openapi, swagger) {
+        (Some(version), None) if is(version, "3") => Ok(false),
+        (None, Some(version)) if is(version, "2") => Ok(true),
+        (None, Some(version)) if is(version, "1") => Err(refused(
+            "Swagger 1 is not supported; convert the document to OpenAPI 3 first",
+        )),
+        (Some(_), Some(_)) => Err(refused("it has both an `openapi` and a `swagger` version")),
+        _ => Err(refused(
+            "its version is not supported; it needs `openapi: 3.x` or `swagger: \"2.0\"`",
+        )),
+    }
+}
+
+/// The sign-ins and the schemas, each at its one of `places`. Parameters and
+/// bodies are already in place.
+fn read_components(
+    document: &mut Value,
+    [sign_ins, schemas]: [&str; 2],
+    spent: &mut Meter,
+) -> Result<OpenApiComponents> {
     let mut components = OpenApiComponents::default();
-    if let Some(Value::Object(declared)) = document.pointer(sign_ins) {
-        for (name, scheme) in declared {
-            let scheme = follow(document, scheme).and_then(read_as).ok_or_else(|| {
-                let field = sign_ins.rsplit('/').next().unwrap_or(sign_ins);
-                refused(&format!("one of its `{field}` cannot be read"))
-            })?;
-            components.security_schemes.insert(name.clone(), scheme);
+    let field = sign_ins.rsplit('/').next().unwrap_or(sign_ins);
+    match document.pointer(sign_ins) {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(declared)) => {
+            for (name, raw) in declared {
+                let fault = || refused(&format!("one of its `{field}` cannot be read"));
+                let scheme = follow(document, raw).ok_or_else(fault)?;
+                // Many names can point at one large sign-in.
+                if !std::ptr::eq(raw, scheme) {
+                    spent.charge_tree(scheme).map_err(|e| over_budget(&e))?;
+                }
+                let scheme = read_followed(scheme).ok_or_else(fault)?;
+                components.security_schemes.insert(name.clone(), scheme);
+            }
         }
+        // Taken for "none declared", every tool could go out without its key.
+        Some(_) => return Err(refused(&format!("its `{field}` cannot be read"))),
     }
     // Last, because it takes them out: the schemas are most of a large document,
     // and a copy would count against what it may cost.
-    let place = if document.get("swagger").is_some() {
-        "/definitions"
-    } else {
-        "/components/schemas"
-    };
-    let schemas = document.pointer_mut(place).map(Value::take);
+    let schemas = document.pointer_mut(schemas).map(Value::take);
     if let Some(Value::Object(schemas)) = schemas {
         components.schemas = schemas.into_iter().collect();
     }
@@ -200,7 +236,8 @@ fn read_operation(
     drop(replaced);
     parameters.extend(own);
 
-    let mut request_body = swagger::take_body(document, operation, &mut parameters);
+    let mut request_body =
+        swagger::take_body(document, operation, &mut parameters).map_err(Fault::Skip)?;
     if let Some(raw) = operation.get("requestBody").filter(|raw| !raw.is_null()) {
         let body = follow(document, raw).ok_or(Fault::Skip(
             "the reference of its request body leads nowhere",
@@ -229,12 +266,16 @@ fn read_operation(
 
 /// Whether `path` holds a `{name}` that no parameter has, wherever it is sent.
 /// The address would keep it, and the loader refuses such a tool.
+///
+/// On purpose not only `in: path`: one declared for the query fills the address
+/// too, and a test of the importer's key rules expects that tool.
 fn has_undeclared_name(path: &str, parameters: &[OpenApiParameter]) -> bool {
+    let declared: HashSet<_> = parameters.iter().map(|p| p.name.as_str()).collect();
     let mut names = path
         .split('{')
         .skip(1)
         .filter_map(|rest| rest.split_once('}'));
-    names.any(|(name, _)| !parameters.iter().any(|p| p.name == name))
+    names.any(|(name, _)| !declared.contains(name))
 }
 
 fn read_parameters(

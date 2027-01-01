@@ -237,6 +237,27 @@ fn the_sign_in_lines_name_no_tool_that_is_not_there() {
     assert!(lines[0].starts_with(start), "{lines:?}");
 }
 
+/// The marks can be worked out from the document, so it can take them all. Two
+/// tools of one name would be one file.
+#[test]
+fn an_operation_without_a_free_name_gives_no_tool() {
+    let digest = crate::hashing::sha256_hex(b"get /a");
+    let mut paths = json!({
+        "/a": { "get": { "operationId": "x" } },
+        "/b": { "get": { "operationId": "x" } },
+    });
+    for length in [8, 16, 32, 64] {
+        let id = format!("x_{}", &digest[..length]);
+        paths[format!("/taken{length}")] = json!({ "get": { "operationId": id } });
+    }
+    let converted = OpenApiConverter::new().report_string(&document(&paths));
+    let converted = converted.expect("converts");
+    let names: std::collections::HashSet<_> = converted.tools.iter().map(|t| &t.name).collect();
+    assert_eq!((converted.tools.len(), names.len()), (5, 5), "{names:?}");
+    let said = converted.not_imported.to_string();
+    assert!(said.contains("took all its names (GET /a)"), "{said}");
+}
+
 /// Guard: a reference is text. Anything else there cannot be followed, and a
 /// call that ignores it could be wrong.
 #[test]

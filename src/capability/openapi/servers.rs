@@ -190,8 +190,25 @@ fn same_place(a: &Url, b: &Url) -> bool {
     a.port().is_none() && b.port().is_none() && rest(a) == rest(b)
 }
 
-/// The three fields of a Swagger 2 document as one entry.
-pub(super) fn swagger(document: &Value) -> Found<Entry> {
+/// The server of a Swagger 2 `operation` that lists `schemes` of its own, when
+/// they lead to another address than the document's `shared` one.
+pub(super) fn with_own_schemes(
+    document: &Value,
+    operation: &Value,
+    shared: &Found<Option<Entry>>,
+) -> Found<Option<Entry>> {
+    let listed = |own: &&Value| own.as_array().is_some_and(|all| !all.is_empty());
+    let Some(own) = operation.get("schemes").filter(listed) else {
+        return Ok(None);
+    };
+    let entry = swagger(document, Some(own))?;
+    let same = matches!(shared, Ok(Some(shared)) if shared.url == entry.url);
+    Ok((!same).then_some(entry))
+}
+
+/// The three fields of a Swagger 2 document as one entry, with an operation's
+/// own `schemes` in place of the document's.
+pub(super) fn swagger(document: &Value, own: Option<&Value>) -> Found<Entry> {
     let text = |name: &str| match document.get(name) {
         None | Some(Value::Null) => Ok(""),
         Some(value) => value.as_str().ok_or(UNREADABLE),
@@ -201,7 +218,8 @@ pub(super) fn swagger(document: &Value) -> Found<Entry> {
         return Err(NO_FIXED_ADDRESS);
     }
     let slash = if base.starts_with('/') { "" } else { "/" };
-    let schemes = document.get("schemes").and_then(Value::as_array);
+    let schemes = own.or_else(|| document.get("schemes"));
+    let schemes = schemes.and_then(Value::as_array);
     let offers = |name: &str| schemes.is_some_and(|all| all.iter().any(|s| s == name));
     let scheme = if offers("https") {
         "https:"

@@ -25,7 +25,8 @@ pub(super) fn clean(raw: &str) -> String {
     words.join("_").to_ascii_lowercase()
 }
 
-/// A name for each of the operations, which come with their plain names.
+/// A name for each of the operations, which come with their plain names. One
+/// without a free name is not in the answer.
 ///
 /// A plain name that several want goes to none of them: each gets a mark made
 /// from its place. So the next operation that wants it renames nobody. A name
@@ -44,29 +45,26 @@ pub(super) fn assign(mut wanted: Vec<(Place<'_>, String)>) -> HashMap<Place<'_>,
     let kept = taken.clone();
     // Two marks can be alike, so who comes first must not depend on the document.
     wanted.sort();
-    let named = wanted.into_iter().map(|(place, plain)| {
+    let named = wanted.into_iter().filter_map(|(place, plain)| {
         let name = if kept.contains(&plain) {
             plain.clone()
         } else {
-            marked(&plain, place, &mut taken)
+            marked(&plain, place, &mut taken)?
         };
-        (place, Named { plain, name })
+        Some((place, Named { plain, name }))
     });
     named.collect()
 }
 
-/// `plain` with the shortest mark of `place` that makes a name not in `taken`.
-fn marked(plain: &str, (path, method): Place<'_>, taken: &mut HashSet<String>) -> String {
+/// `plain` with the shortest mark of `place` that makes a name not in `taken`,
+/// where it then is. `None` when a document took them all on purpose.
+fn marked(plain: &str, (path, method): Place<'_>, taken: &mut HashSet<String>) -> Option<String> {
     let digest = crate::hashing::sha256_hex(format!("{method} {path}").as_bytes());
-    let mut name = String::new();
-    for length in [8, 16, 32, digest.len()] {
+    let mut names = [8, 16, 32, digest.len()].into_iter().map(|length| {
         // Only ASCII is left in it, so any place is one between characters.
         let room = plain.len().min(LONGEST - 1 - length);
         let start = plain[..room].trim_end_matches('_');
-        name = format!("{start}_{}", &digest[..length]);
-        if taken.insert(name.clone()) {
-            break;
-        }
-    }
-    name
+        format!("{start}_{}", &digest[..length])
+    });
+    names.find(|name| taken.insert(name.clone()))
 }

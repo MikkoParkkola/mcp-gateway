@@ -53,18 +53,19 @@ pub(super) fn read_type(
     Ok(())
 }
 
-/// Takes the body, or the form fields, out of `parameters`.
+/// Takes the body, or the form fields, out of `parameters`. The error says why
+/// the operation can have no tool.
 pub(super) fn take_body(
     document: &Value,
     operation: &Value,
     parameters: &mut Vec<OpenApiParameter>,
-) -> Option<OpenApiRequestBody> {
+) -> Result<Option<OpenApiRequestBody>, &'static str> {
     let (mut fields, others): (Vec<_>, Vec<_>) = std::mem::take(parameters)
         .into_iter()
         .partition(|p| matches!(p.location.as_str(), "body" | "formData"));
     *parameters = others;
     if fields.is_empty() {
-        return None;
+        return Ok(None);
     }
     let consumes = operation
         .get("consumes")
@@ -73,8 +74,11 @@ pub(super) fn take_body(
         let list = consumes.and_then(Value::as_array).into_iter().flatten();
         list.filter_map(Value::as_str)
     };
-    // The standard allows one or the other, not both.
     if let Some(at) = fields.iter().position(|p| p.location == "body") {
+        // The standard allows one body, or form fields, never more.
+        if fields.len() > 1 {
+            return Err("it has more than one body, or a body and form fields");
+        }
         let whole = fields.swap_remove(at);
         let json = named().find(|media| media.contains("json"));
         let media = json.or_else(|| named().next());
@@ -82,11 +86,8 @@ pub(super) fn take_body(
             schema: whole.schema,
             encoding: HashMap::new(),
         };
-        return Some(body(
-            media.unwrap_or("application/json"),
-            content,
-            whole.required,
-        ));
+        let media = media.unwrap_or("application/json");
+        return Ok(Some(body(media, content, whole.required)));
     }
     let mut properties = Map::new();
     let mut required = Vec::new();
@@ -118,7 +119,8 @@ pub(super) fn take_body(
         schema: Some(json!({ "type": "object", "properties": properties, "required": required })),
         encoding,
     };
-    Some(body(if upload { UPLOAD } else { FORM }, content, needed))
+    let media = if upload { UPLOAD } else { FORM };
+    Ok(Some(body(media, content, needed)))
 }
 
 fn body(media: &str, content: OpenApiMediaType, required: bool) -> OpenApiRequestBody {

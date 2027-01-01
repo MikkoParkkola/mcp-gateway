@@ -167,6 +167,18 @@ fn a_large_input_keeps_its_required_fields() {
     assert_eq!(once, &converted(&text).tools[0].yaml, "two imports differ");
 }
 
+#[test]
+fn a_definition_with_a_slash_in_its_name_is_found() {
+    let deep = json!({ "type": "object", "properties": { "deep": { "type": "string" } } });
+    let found = converted(&document(
+        false,
+        &to(false, "A~1B~0C"),
+        &json!({ "A/B~C": deep }),
+    ));
+    let file = &found.tools[0].yaml;
+    assert!(file.contains("deep"), "{file}");
+}
+
 /// Such a name leads nowhere once the file stands alone.
 #[test]
 fn no_tool_file_names_a_definition() {
@@ -176,6 +188,15 @@ fn no_tool_file_names_a_definition() {
     for (row, body, definitions) in [
         ("too large", to(false, "Many"), Value::Object(too_much())),
         ("inside itself", to(false, "Many"), itself),
+        (
+            "a reference for a description",
+            to(false, "Many"),
+            json!({ "Many": {
+                "type": "object",
+                "description": { "$ref": "#/x" },
+                "properties": { "x": to(false, "Many") },
+            } }),
+        ),
         ("unknown", field(to(false, "Nowhere")), json!({})),
         (
             "in another file",
