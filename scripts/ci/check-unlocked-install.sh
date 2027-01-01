@@ -4,7 +4,8 @@
 #
 # check-unlocked-install.sh BINARY
 #
-# Starts BINARY with the key server enabled and passes only when it serves.
+# Starts BINARY with the key server enabled and passes only when it serves and
+# a client that connects sees at least one tool.
 # The key server's startup runs the email-hash self-check before any key is
 # read, and refuses to start when normalization no longer gives its known
 # answers. Run on a binary from `cargo install` without the lock file, this is
@@ -64,7 +65,7 @@ chmod 600 "$config"
 # runner's own; RUST_LOG keeps the info-level banner the wait reads.
 HOME="$home" USERPROFILE="$home" MCP_GATEWAY_TEST_HOME_DIR="$home" \
   XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
-  XDG_STATE_HOME="$home/.local/state" MCP_GATEWAY_CONFIG_DIR="$dir/state" \
+  XDG_STATE_HOME="$home/.local/state" MCP_GATEWAY_CONFIG_DIR="$dir/state" DO_NOT_TRACK=1 \
   RUST_LOG=info "$bin" --config "$config" < /dev/null > "$log" 2>&1 &
 pid=$!
 
@@ -113,4 +114,41 @@ while :; do
   sleep 1
 done
 
-echo "ok: the installed gateway started its key server (email-hash self-check passed) and answered /livez on port $port"
+# Serving is not enough: a client must be let in and see tools. One session, each answer a JSON-RPC result.
+tools=$(python3 - "$port" 2>&1 <<'PY'
+import http.client, json, sys
+
+session = {}
+
+
+def call(method, params, id=None):
+    message = {"jsonrpc": "2.0", "method": method, "params": params} | ({} if id is None else {"id": id})
+    connection = http.client.HTTPConnection("127.0.0.1", int(sys.argv[1]), timeout=30)
+    connection.request("POST", "/mcp", json.dumps(message), {
+        "Content-Type": "application/json", "Accept": "application/json, text/event-stream", **session})
+    response = connection.getresponse()
+    if response.getheader("Mcp-Session-Id"):
+        session["Mcp-Session-Id"] = response.getheader("Mcp-Session-Id")
+    raw = response.read().decode()
+    if id is None:
+        return None
+    # Plain JSON, or an event stream with the answer on a `data:` line.
+    for line in raw.splitlines():
+        line = line.removeprefix("data:").strip()
+        answer = json.loads(line) if line.startswith("{") else {}
+        if answer.get("id") == id and isinstance(answer.get("result"), dict):
+            return answer["result"]
+    sys.exit(f"{method} answered with an error (HTTP {response.status}): {raw[:600]}")
+
+
+client = {"name": "packaged-crate-check", "version": "0"}
+call("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client}, 1)
+call("notifications/initialized", {})
+tools = call("tools/list", {}, 2).get("tools")
+if not tools:
+    sys.exit("tools/list named no tool")
+print(len(tools))
+PY
+) || fail "the installed gateway serves, but not a client: $tools"
+
+echo "ok: the installed gateway started its key server (email-hash self-check passed), answered /livez on port $port and listed $tools tools"

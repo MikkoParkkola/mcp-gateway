@@ -2,13 +2,14 @@
 # SPDX-FileCopyrightText: 2026 Mikko Parkkola
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #
-# Build, or run, the test suite from the packaged crate (#1812).
+# Prove the packaged crate, and run the test suite after a merge (#1812).
 #
-# A test that reads a repository file compiles and passes in the checkout even
-# when Cargo.toml `include` leaves that file out of the published crate; only a
-# build from the packaged crate sees the gap. `build` compiles every test
-# target there and runs on every pull request; `run` also executes them, with
-# the same skip list as ci.yml's `test` job, after a merge.
+# The published crate holds the product and no tests. `build`, on every pull
+# request, checks its size and that no product file is missing
+# (check_crate_contents.py), then compiles the unpacked crate and starts it.
+# `run` is the one full Linux run of the suite after a merge. It uses the
+# checkout, which has the tests, with the same skip list as ci.yml's `test`
+# job, and as an official release build, which no other test run is.
 # `install-unlocked` installs the packaged crate the way `cargo install
 # mcp-gateway` does (dependencies resolved today, not from the shipped lock) and
 # starts it with the key server, whose startup runs the email-hash self-check
@@ -30,6 +31,17 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 target="${CARGO_TARGET_DIR:-$root/target}"
 export CARGO_TARGET_DIR="$target"
+
+if [ "$mode" = run ]; then
+  # The two skips are ci.yml `test`'s: each has a dedicated job that
+  # provisions what it needs. The wiring test holds those lists equal.
+  # The lib test binary one part at a time, then the other targets, then the doctests, through the shared helper.
+  export MCP_GATEWAY_OFFICIAL_RELEASE=1
+  "$root/scripts/ci/lib-parts.sh" run --all-features --locked -- \
+    --skip a_real_sdk_job_outlives_the_gateway_and_its_owner_reads_the_result \
+    --skip mik_7479_full_burst
+  exit
+fi
 
 cargo package --locked --no-verify
 version="$(cargo metadata --format-version 1 --no-deps --locked \
@@ -85,27 +97,14 @@ if [ "$mode" = install-unlocked ]; then
   UNLOCKED_INSTALL_LOG="$out/gateway.log" \
     bash "$root/scripts/ci/check-unlocked-install.sh" "$out/root/bin/mcp-gateway"
 elif [ "$mode" = build ]; then
-  # The lib test binary one part at a time, as the Linux part legs build it (the whole one swaps the 16 GB runner
-  # past its own step timeouts), N from the packaged build script; then every other test target, named by kind,
-  # since `--tests` would select the lib again (scripts/ci/check_swap_jobs.py holds this shape).
-  n="$(sed -nE 's/.*const[[:space:]]+N[[:space:]]*:[[:space:]]*u32[[:space:]]*=[[:space:]]*([0-9]+)[[:space:]]*;.*/\1/p' \
-    scripts/dev/test-parts-build.rs)"
-  if [ -z "$n" ]; then
-    echo "::error::the packaged crate's build script declares no const N: u32" >&2
+  python3 "$root/scripts/ci/check_crate_contents.py" "$crate" "$root"
+  # Cargo drops the test targets from the published manifest; one left behind would warn on every install.
+  if ! noise="$(cargo metadata --no-deps --locked --format-version 1 2>&1 >/dev/null)" || grep -qi warning <<<"$noise"; then
+    echo "::error::reading the unpacked crate fails or warns: $noise" >&2
     exit 1
   fi
-  for k in $(seq 1 "$n"); do
-    MCP_GATEWAY_TEST_PART="$k" cargo test --all-features --locked --lib --no-run
-  done
-  cargo test --all-features --locked --no-run --test '*' --bins --examples
-else
-  # The first two skips are ci.yml `test`'s: each has a dedicated job that
-  # provisions what it needs. The wiring test holds those lists equal.
-  # (mik_5843_ is no longer skipped: docs/SHADOW_SCAN.md and README.md ship in
-  # the crate, and packaged-suite is the post-merge run of ci.yml `test`, MIK-8163.)
-  # The lib test binary one part at a time, then the other targets, then the doctests, through the shared helper
-  # (the crate does not ship scripts/ci, so it runs from the checkout with the unpacked crate as its directory).
-  "$root/scripts/ci/lib-parts.sh" run --all-features --locked -- \
-    --skip a_real_sdk_job_outlives_the_gateway_and_its_owner_reads_the_result \
-    --skip mik_7479_full_burst
+  # Every optional feature compiles, then what `cargo install --locked` builds, which must serve a client.
+  cargo check --locked --all-features --examples
+  cargo build --locked --release
+  bash "$root/scripts/ci/check-unlocked-install.sh" "$target/release/mcp-gateway"
 fi
