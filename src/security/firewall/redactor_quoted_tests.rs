@@ -7,8 +7,8 @@
 
 use serde_json::{Value, json};
 
-use super::awssk_fixtures::{RULE, scan};
-use super::{API_KEY_DESCRIPTION, B2_MAX_LEAF_BYTES, REDACTED, Redactor};
+use super::awssk_fixtures::{RULE, redactor, scan};
+use super::{API_KEY_DESCRIPTION, B2_MAX_LEAF_BYTES, REDACTED};
 
 /// How the finding of a label in quotes ends.
 const QUOTED: &str = "quoted name";
@@ -325,7 +325,7 @@ fn text_around_the_secret_keeps_its_escapes() {
 fn assert_exempt_kept(log: &str) {
     for text in documents(&format!(r#""log":"{}","n":1"#, raw(log))) {
         let mut leaf = json!(text);
-        let found = Redactor::new().scan_and_redact_unless(&mut leaf, &|s| s == log);
+        let found = redactor().scan_and_redact_unless(&mut leaf, &|s| s == log);
         assert_eq!(found.len(), 0, "an exempt value was reported");
         assert!(leaf == json!(text), "the exemption was ignored");
     }
@@ -421,7 +421,7 @@ fn assert_linear(before: &str, after: &str) {
     let work = |unit: &str, bytes: usize| {
         let text = format!("{before}{}{after}", unit.repeat(bytes / unit.len()));
         let mut leaf = json!(text);
-        let redactor = Redactor::new();
+        let redactor = redactor();
         let done = super::quoted::work::counted(|| {
             redactor.scan_and_redact(&mut leaf);
         });
@@ -457,7 +457,7 @@ fn strings_with_no_backslash_or_single_quote_cost_no_scan() {
     let scanned = |text: String| {
         let mut leaf = json!(text);
         super::quoted::work::counted(|| {
-            Redactor::new().scan_and_redact(&mut leaf);
+            redactor().scan_and_redact(&mut leaf);
         })
     };
     assert_eq!(scanned(format!("[{words}]")), (0, 0));
@@ -471,7 +471,7 @@ fn strings_with_a_close_tag_are_scanned_once() {
     let markup = vec![r#""<b>bold</b>""#; 1000].join(",");
     let mut leaf = json!(format!(r#"["plain",{markup}]"#));
     let done = super::quoted::work::counted(|| {
-        Redactor::new().scan_and_redact(&mut leaf);
+        redactor().scan_and_redact(&mut leaf);
     });
     assert_eq!(done, (0, 1000 * "<b>bold</b>".len()));
 }
@@ -506,7 +506,7 @@ fn a_secret_found_raw_and_decoded_in_plain_text_is_replaced_once() {
     let second = sent.rfind("api_key").expect("just written");
     let end = sent.len() - " end".len();
     let first = sent.find(" then").expect("just written");
-    let spans = Redactor::new().credential_spans(&sent);
+    let spans = redactor().credential_spans(&sent);
     assert_eq!(spans, [(0, first), (second, end)]);
 }
 
@@ -529,7 +529,7 @@ fn an_escaped_assignment_is_found_on_every_plain_text_route() {
     let want = json!({ format!("at {REDACTED} end"): 1 });
     assert!(out == want, "the key is not as wanted");
     assert_eq!(found.len(), 1);
-    let spans = Redactor::new().credential_spans(&format!("at {secret} end"));
+    let spans = redactor().credential_spans(&format!("at {secret} end"));
     assert_eq!(spans, [(3, 3 + secret.len())]);
 }
 
@@ -658,7 +658,7 @@ fn plain_text_routes_get_the_value_alone() {
     let text = format!(r#"{{"api_key":"{value}","n":1}}"#);
     let start = text.find(&value).expect("just written");
     let spans = [(start, start + value.len())];
-    assert_eq!(Redactor::new().credential_spans(&text), spans);
+    assert_eq!(redactor().credential_spans(&text), spans);
     assert_eq!(
         crate::security::secret_redaction::credential_spans(&text),
         spans

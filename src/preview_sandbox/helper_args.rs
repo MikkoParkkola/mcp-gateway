@@ -127,7 +127,7 @@ pub(crate) fn check_descriptors(listing: &str, exempt: Option<u32>) -> Result<()
     }
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "helper_args_tests.rs"]
 mod tests;

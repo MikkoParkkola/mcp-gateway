@@ -728,7 +728,7 @@ fn isolation(
 #[path = "launch_fixture_tests.rs"]
 pub(crate) mod fixture;
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "launch_tests.rs"]
 mod tests;

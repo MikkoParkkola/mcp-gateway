@@ -52,6 +52,55 @@ pub fn lock_directory_finding(_dir: &Path) -> Option<String> {
     None
 }
 
+/// Why a lock directory that Everyone may change is refused. Nobody takes such
+/// rights away while a caller waits, so [`ExclusiveFileLock::lease`] does not.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+#[cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        reason = "only Windows judges a directory; elsewhere one test part makes it"
+    )
+)]
+pub(crate) struct OpenToEveryone(pub(crate) String);
+
+/// Whether `error` refuses a lock directory because Everyone may change it.
+pub(crate) fn open_to_everyone(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(<dyn std::error::Error + Send + Sync + 'static>::is::<OpenToEveryone>)
+}
+
+/// The refusal a lock at `lock_path` would meet because Everyone may change
+/// its directory, told in the log too. `None` for any other state of it, also
+/// one that cannot be judged.
+#[cfg(windows)]
+pub(crate) fn directory_open_to_everyone(lock_path: &Path) -> Option<String> {
+    let refusal = windows::lock_dir(lock_path)
+        .err()
+        .filter(open_to_everyone)?
+        .to_string();
+    warn_once(&refusal);
+    Some(refusal)
+}
+
+/// See the Windows [`directory_open_to_everyone`]: no directory is judged here.
+#[cfg(not(windows))]
+pub(crate) fn directory_open_to_everyone(_lock_path: &Path) -> Option<String> {
+    None
+}
+
+/// One warning per finding about a lock directory and process. A directory
+/// whose finding changes is told again.
+fn warn_once(finding: &str) {
+    static WARNED: parking_lot::Mutex<std::collections::BTreeSet<String>> =
+        parking_lot::Mutex::new(std::collections::BTreeSet::new());
+    if WARNED.lock().insert(finding.to_owned()) {
+        tracing::warn!("{finding}");
+    }
+}
+
 /// One [`ExclusiveFileLock::try_lease`] attempt.
 pub(crate) enum Attempt {
     /// The lock is this caller's.
@@ -226,7 +275,8 @@ impl ExclusiveFileLock {
     /// timed-out) caller leaves no thread waiting behind it. At the deadline
     /// a sidecar last refused returns that refusal (`PermissionDenied`), a
     /// held one `TimedOut`; the probe runs before every sleep, so a lock
-    /// released just before the deadline is still taken.
+    /// released just before the deadline is still taken. A directory that
+    /// Everyone may change ends the wait at once.
     pub(crate) async fn lease(
         lock_path: &Path,
         poll: std::time::Duration,
@@ -236,6 +286,10 @@ impl ExclusiveFileLock {
             let refused = match Self::try_lease(lock_path)? {
                 Attempt::Taken(lock) => return Ok(lock),
                 Attempt::Held => None,
+                Attempt::Refused(error) if open_to_everyone(&error) => {
+                    warn_once(&error.to_string());
+                    return Err(error);
+                }
                 Attempt::Refused(error) => Some(error),
             };
             // The bound: past it, the wait ends rather than holding forever.

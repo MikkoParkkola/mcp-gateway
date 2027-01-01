@@ -145,7 +145,7 @@ pub(super) fn plan_processes(limit: Option<u64>) -> Result<u64, Refusal> {
     }
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "probe_tests.rs"]
 mod tests;

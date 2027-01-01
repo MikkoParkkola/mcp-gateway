@@ -39,14 +39,20 @@ pub(crate) fn saved_sign_ins_row(
         folder,
         vault_lock,
     } = at;
-    match try_saved_sign_ins(configured, config.secrets.store, os, &folder, vault_lock) {
-        Ok(found) => found.shown(),
-        // Never a row of zeros for a folder nobody has seen.
-        Err(e) => (
-            format!("{} cannot be read: {e}", folder.display()),
-            Some("run doctor as the user the gateway runs as".to_owned()),
-        ),
-    }
+    let finding = crate::fs_lock::lock_directory_finding(&folder);
+    let finding = finding.map(|finding| format!("{finding}."));
+    let (detail, hint) =
+        match try_saved_sign_ins(configured, config.secrets.store, os, &folder, vault_lock) {
+            Ok(found) => found.shown(),
+            // Never a row of zeros for a folder nobody has seen.
+            Err(e) => (
+                format!("{} cannot be read: {e}", folder.display()),
+                Some("run doctor as the user the gateway runs as".to_owned()),
+            ),
+        };
+    // The folder first: with a key alone there is still no sign-in.
+    let hints: Vec<_> = finding.into_iter().chain(hint).collect();
+    (detail, (!hints.is_empty()).then(|| hints.join(" ")))
 }
 
 /// Look at the key and at the files in `folder`; the error is why the folder

@@ -165,14 +165,33 @@ fn killing_124(mut guard: Guard, leader: Leader) -> Preview {
     Preview::guarded(guard)
 }
 
-/// Detach a kept home by its mount point: a row's own cleanup, once the
-/// guard that held the image is gone.
-#[cfg(feature = "webui")]
-pub(crate) fn detach_kept(home: &std::path::Path) {
-    let status = std::process::Command::new("/usr/bin/hdiutil")
-        .args(["detach", "-quiet", "-force"])
-        .arg(home)
-        .status()
-        .expect("hdiutil runs");
-    assert!(status.success(), "the kept home detaches: {status}");
+/// Detach a kept home: a row's own cleanup, once the guard that held the
+/// image is gone. A try that is refused as busy may have unmounted the home
+/// all the same, so every try names the image's disk, read before the first.
+pub(crate) fn detach_kept(home: &Path) {
+    /// How `hdiutil` exits for "Resource busy".
+    const BUSY: i32 = 16;
+    let hdiutil = || std::process::Command::new("/usr/bin/hdiutil");
+    let listed = hdiutil()
+        .args(["info", "-plist"])
+        .output()
+        .expect("hdiutil lists the images");
+    let image = home.with_file_name("home.sparseimage");
+    let disk = super::super::home_info::binding(&listed.stdout, &image)
+        .only_at(home)
+        .map(|one| one.disk.clone())
+        .expect("the listing names the kept home's disk");
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let tried = hdiutil()
+            .args(["detach", "-force"])
+            .arg(&disk)
+            .output()
+            .expect("hdiutil runs");
+        if tried.status.code() != Some(BUSY) || Instant::now() >= end {
+            assert!(tried.status.success(), "the kept home detaches: {tried:?}");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
 }

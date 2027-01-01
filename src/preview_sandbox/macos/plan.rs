@@ -200,7 +200,7 @@ fn check(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "plan_tests.rs"]
 mod tests;

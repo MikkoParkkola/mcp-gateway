@@ -151,6 +151,82 @@ async fn new_sign_in_without_a_key_is_refused_before_a_link_exists() {
     assert!(matches!(stored(&login), Stored::Missing), "one was saved");
 }
 
+/// Let Everyone change what is in `folder`: nothing is saved there.
+#[cfg(windows)]
+fn open_to_everyone(folder: &Path) {
+    use crate::private_fs::test_support::{plant_any, user_sid};
+    let user = user_sid();
+    let rights = format!("O:{user}D:P(A;OICI;FA;;;{user})(A;OICI;0x1301bf;;;WD)");
+    plant_any("sign-ins", folder, &rights);
+}
+
+/// Refused for the folder, also where the key is missing too. The path is for
+/// administrators only.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_new_sign_in_is_refused_before_a_link_where_everyone_may_change_the_folder() {
+    for keys in [MemoryKeys::ready(), away()] {
+        let dir = tempfile::tempdir().unwrap();
+        let (issuer, _forms) = token_endpoint(Some("access-new")).await;
+        let mut login = on(dir.path(), &issuer, keys);
+        open_to_everyone(dir.path());
+        let folder = dir.path().display().to_string();
+
+        let why = refused_sign_in(&mut login).await;
+        assert!(why.contains("saved sign-in files"), "another reason: {why}");
+        assert!(!why.contains(&folder), "a caller learns the folder");
+
+        let Err(crate::Error::SignInMoved(repair)) = login.result_can_be_saved() else {
+            panic!("no text for administrators");
+        };
+        assert!(repair.contains(&folder), "the folder is not named");
+        assert!(repair.contains("Security settings"), "no way out");
+    }
+}
+
+/// The provider issues no token that could not be saved.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_grant_is_not_sent_where_everyone_may_change_the_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (issuer, forms) = token_endpoint(Some("access-new")).await;
+    let login = on(dir.path(), &issuer, MemoryKeys::ready());
+    open_to_everyone(dir.path());
+
+    let allowed = login.issuer_current().unwrap();
+    let grant = soon("the refusal", login.try_client_credentials(allowed)).await;
+
+    assert!(matches!(grant, Err(crate::Error::SignInMoved(_))));
+    // The log does not ask for a new sign-in, which would be refused too.
+    let renewal = login.attempt_background_renewal().await;
+    assert_eq!(renewal, Renewal::Deferred);
+    assert!(forms.lock().unwrap().is_empty(), "a token was asked for");
+}
+
+/// It ends at once and counts as busy, so that it starts no sign-in.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_renewal_ends_at_once_where_everyone_may_change_the_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (issuer, forms) = token_endpoint(Some("access-new")).await;
+    let login = on(dir.path(), &issuer, MemoryKeys::ready());
+    hold_encrypted(&login, &lapsed());
+    open_to_everyone(dir.path());
+
+    let Err(error) = soon("the refusal", headless(&login)).await else {
+        panic!("it was renewed");
+    };
+
+    assert!(super::super::refresh_flight::is_credential_lock_busy(
+        &error
+    ));
+    let told = error.to_string();
+    assert!(told.contains("the folder of its saved sign-ins"), "{told}");
+    let folder = dir.path().display().to_string();
+    assert!(!told.contains(&folder), "a caller learns the folder");
+    assert!(forms.lock().unwrap().is_empty(), "something was sent");
+}
+
 /// The refused sign-in leaves the old one as it was, and it still renews.
 #[tokio::test]
 async fn new_sign_in_beside_an_old_unencrypted_file_is_refused_and_the_file_stays_usable() {

@@ -122,9 +122,19 @@ impl OAuthClient {
     /// opens.
     pub(in crate::oauth::client) fn result_can_be_saved(&self) -> crate::Result<()> {
         let key = self.credential_key()?;
+        self.folder_can_be_used(&key)?;
         self.storage
             .settle(&key, &self.resource_url, SaveFor::NewSignIn)
             .map(drop)
+    }
+
+    /// Refuse what would end in a save while Everyone may change the sign-in
+    /// folder: no lock is taken there.
+    pub(in crate::oauth::client) fn folder_can_be_used(&self, key: &str) -> crate::Result<()> {
+        let sign_in = self.storage.token_path(key, &self.resource_url);
+        crate::fs_lock::directory_open_to_everyone(&sign_in)
+            .map(crate::Error::SignInMoved)
+            .map_or(Ok(()), Err)
     }
 
     /// Seal this client's saved sign-in if an earlier version left it
