@@ -131,7 +131,7 @@ fn block_tail(block: &syn::Block) -> String {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Found {
     /// Files that construct a `MetaMcp`.
     constructions: BTreeSet<String>,
@@ -243,10 +243,14 @@ impl Sink for Found {
     }
 }
 
+/// What the walk finds. The crate is walked once; each caller gets its own copy.
 fn found() -> Found {
-    let mut found = Found::default();
-    walk(crate_root(), &ROOTS, &mut found).expect("the walk reads every module");
-    found
+    static SCAN: std::sync::LazyLock<Found> = std::sync::LazyLock::new(|| {
+        let mut found = Found::default();
+        walk(crate_root(), &ROOTS, &mut found).expect("the walk reads every module");
+        found
+    });
+    SCAN.clone()
 }
 
 fn listed(rows: &[(&str, &str)]) -> BTreeSet<(String, String)> {
