@@ -328,64 +328,6 @@ def test_plan() -> None:
         raise AssertionError("\n".join(problems))
 
 
-def gh_script() -> str:
-    return """#!/bin/sh
-printf '%s\\n' "$*" >> "$GH_FAKE_LOG"
-found=
-for a in "$@"; do
-  case "$a" in
-    *workflows/ci.yml/runs*) found=1 ;;
-  esac
-done
-if [ -n "$found" ]; then
-  if [ -n "$GH_FAKE_LIST_FAIL" ]; then
-    echo "run list failed" >&2
-    exit 1
-  fi
-  cat "$GH_FAKE_RUNS"
-  exit 0
-fi
-if [ "$1" = "run" ] && [ "$2" = "download" ]; then
-  shift 2
-  run_id=
-  dest=
-  name=
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      -D|--dir) dest=$2; shift 2 ;;
-      -p|--pattern) name=$2; shift 2 ;;
-      *) run_id=$1; shift ;;
-    esac
-  done
-  if [ "$name" != "linux-lib-tests-p*" ]; then
-    echo "download must request --pattern linux-lib-tests-p*" >&2
-    exit 1
-  fi
-  printf '%s\\n' "$run_id" >> "$GH_FAKE_IDS"
-  if [ -n "$GH_FAKE_DOWNLOAD_FAIL" ]; then
-    echo "artifact expired" >&2
-    exit 1
-  fi
-  mkdir -p "$dest"
-  if [ -n "$GH_FAKE_DOWNLOAD_EMPTY" ]; then
-    exit 0
-  fi
-  # As gh lays a pattern out: one folder per artifact, each with its part's binary and list.
-  for k in 1 2; do
-    part="$dest/linux-lib-tests-p$k/p$k"
-    mkdir -p "$part"
-    printf '%s\\n' "REPEAT-ARTIFACT-P$k" > "$part/lib-tests-p$k"
-    chmod 644 "$part/lib-tests-p$k"
-  done
-  printf '%s\\n' 'gateway::foo_10: test' "$GH_FAKE_P1_TEST" > "$dest/linux-lib-tests-p1/p1/list.txt"
-  printf '%s\\n' "${GH_FAKE_P2_TEST:-gateway::foo_1: test}" > "$dest/linux-lib-tests-p2/p2/list.txt"
-  exit 0
-fi
-echo "unexpected gh invocation: $*" >&2
-exit 99
-"""
-
-
 def test_fetch() -> None:
     if not SCRIPT.is_file():
         raise AssertionError(ABSENT)
@@ -399,7 +341,7 @@ def test_fetch() -> None:
         bindir = tmp / "bin"
         marker = tmp / "compiled"
         compiler_fakes(bindir, marker)
-        write_exe(bindir / "gh", gh_script())
+        write_exe(bindir / "gh", (SCRIPT.parent / "fixtures" / "fake-gh.txt").read_text())
         repo = tmp / "repo"
         sha = init_repo(repo, env, hooks)
         spec = base_spec(sha)
