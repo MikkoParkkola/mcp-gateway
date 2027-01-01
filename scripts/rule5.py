@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -75,8 +76,11 @@ def call(program, label, folder, port):
         if session:
             headers["Mcp-Session-Id"] = session
         request = urllib.request.Request(f"http://127.0.0.1:{port}/mcp", json.dumps(body).encode(), headers)
-        with urllib.request.urlopen(request, timeout=30) as answer:
-            return answer.read().decode(), answer.headers.get("Mcp-Session-Id")
+        try:
+            with urllib.request.urlopen(request, timeout=30) as answer:
+                return answer.read().decode(), answer.headers.get("Mcp-Session-Id")
+        except urllib.error.HTTPError as refused:
+            return f"HTTP {refused.code} " + refused.read().decode(), None
 
     asked.clear()
     last = ""
@@ -89,6 +93,7 @@ def call(program, label, folder, port):
                 break
             except OSError:
                 continue
+        ask({"jsonrpc": "2.0", "method": "notifications/initialized"}, session)
         time.sleep(3)
         reads = [p for p in sorted(folder.glob("*.yaml")) if re.search(r"method: *['\"]?GET", p.read_text())]
         reads.sort(key=lambda p: "required:\n" in p.read_text())
