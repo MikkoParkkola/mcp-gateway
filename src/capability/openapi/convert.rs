@@ -279,7 +279,10 @@ impl OpenApiConverter {
         let mut calls = Vec::new();
         for (path, methods) in &spec.paths {
             for (method, operation) in methods {
-                let named = &tool_names[&(path.as_str(), method.as_str())];
+                let Some(named) = tool_names.get(&(path.as_str(), method.as_str())) else {
+                    not_imported.skip("other operations took all its names", method, path);
+                    continue;
+                };
                 let found =
                     self.server_and_keys(&shared, operation, path, &named.name, &mut sign_in);
                 let (server, auth) = match found {
@@ -507,7 +510,7 @@ impl OpenApiConverter {
             path,
             method,
             &inputs,
-            &output_schema,
+            output_schema.as_ref(),
             auth,
         );
         spent.charge_text(yaml.len())?;
@@ -560,7 +563,7 @@ impl OpenApiConverter {
         path: &str,
         method: &str,
         inputs: &Inputs,
-        output_schema: &Value,
+        output_schema: Option<&Value>,
         auth: &Carried,
     ) -> String {
         let mut yaml = String::new();
@@ -586,8 +589,10 @@ impl OpenApiConverter {
         // Schema
         yaml.push_str("schema:\n  input:\n");
         yaml.push_str(&schema_block(&inputs.schema));
-        yaml.push_str("  output:\n");
-        yaml.push_str(&schema_block(output_schema));
+        if let Some(output_schema) = output_schema {
+            yaml.push_str("  output:\n");
+            yaml.push_str(&schema_block(output_schema));
+        }
         yaml.push('\n');
 
         // Provider

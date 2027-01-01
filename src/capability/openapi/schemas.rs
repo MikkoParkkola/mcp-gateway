@@ -45,11 +45,13 @@ pub(super) fn require_address_inputs(input_schema: &mut Value, address: &str) {
     }
 }
 
-/// Build output schema from responses
+/// The schema of a good answer, or `None` where it is not known: a client may
+/// refuse an answer that does not fit what the tool declares. One with a
+/// reference counts as unknown, because the tool file lacks what it names.
 pub(super) fn build_output_schema(
     responses: &HashMap<String, OpenApiResponse>,
     spent: &mut Meter,
-) -> Result<Value, Error> {
+) -> Result<Option<Value>, Error> {
     // Look for 200 or 2xx response
     let response = responses
         .get("200")
@@ -60,11 +62,18 @@ pub(super) fn build_output_schema(
         && let Some(ref content) = resp.content
         && let Some(media) = content.get("application/json")
         && let Some(ref schema) = media.schema
+        && !has_reference(schema)
     {
         spent.charge_tree(schema)?;
-        return Ok(schema.clone());
+        return Ok(Some(schema.clone()));
     }
+    Ok(None)
+}
 
-    // Default: any object
-    Ok(serde_json::json!({"type": "object"}))
+fn has_reference(schema: &Value) -> bool {
+    match schema {
+        Value::Object(map) => map.contains_key("$ref") || map.values().any(has_reference),
+        Value::Array(items) => items.iter().any(has_reference),
+        _ => false,
+    }
 }

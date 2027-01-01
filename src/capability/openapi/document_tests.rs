@@ -180,3 +180,146 @@ fn a_large_text_named_by_every_path_is_charged_every_time() {
     let refusal = refusal(&document);
     assert!(refusal.contains("640 MiB"), "{refusal}");
 }
+
+/// A small document that stands for gigabytes: it is refused before the copies
+/// are made, not after.
+#[test]
+fn a_large_sign_in_under_many_names_is_charged_every_time() {
+    let mut schemes = serde_json::Map::new();
+    for n in 0..400 {
+        schemes.insert(format!("s{n}"), json!({ "$ref": "#/x-shared" }));
+    }
+    let mut document = with_paths(&json!({ "/a": { "get": { "operationId": "a" } } }));
+    document["components"] = json!({ "securitySchemes": schemes });
+    document["x-shared"] = json!({ "type": "oauth2", "flows": vec![json!({}); 5_000] });
+    let refusal = refusal(&document);
+    assert!(refusal.contains("640 MiB"), "{refusal}");
+}
+
+/// Taken for "none declared", it would let every tool go out without its key.
+#[test]
+fn sign_ins_that_cannot_be_read_refuse_the_document() {
+    let no_text = json!({ "key": { "$ref": 5, "type": "http", "scheme": "bearer" } });
+    for schemes in [json!([]), json!("none"), no_text] {
+        let mut document = with_paths(&json!({ "/a": { "get": { "operationId": "a" } } }));
+        document["components"] = json!({ "securitySchemes": schemes });
+        assert!(refusal(&document).contains("securitySchemes"), "{schemes}");
+    }
+}
+
+#[test]
+fn a_document_is_read_by_one_version_only() {
+    let paths = json!({ "/a": { "get": { "operationId": "a" } } });
+    for versions in [
+        json!({ "openapi": "3.0.0", "swagger": "2.0" }),
+        json!({ "openapi": "4.0.0" }),
+        json!({ "openapi": "30.0" }),
+        json!({ "swagger": "3.0" }),
+        json!({}),
+    ] {
+        let mut document = versions.clone();
+        document["host"] = json!("api.example.com");
+        document["paths"] = paths.clone();
+        assert!(refusal(&document).contains("version"), "{versions}");
+    }
+    // An empty line says nothing, so the schemas are where OpenAPI 3 has them.
+    let mut document = with_paths(
+        &json!({ "/a": { "get": { "operationId": "a", "parameters": [
+        { "name": "q", "in": "query", "schema": { "$ref": "#/components/schemas/Q" } },
+    ] } } }),
+    );
+    document["swagger"] = Value::Null;
+    document["components"] = json!({ "schemas": { "Q": { "type": "integer" } } });
+    assert_eq!(only_input(&document)["properties"]["q"]["type"], "integer");
+}
+
+/// The tools' names, and the text on what gave none.
+fn outcome(document: &Value) -> (Vec<String>, String) {
+    let converted = OpenApiConverter::new().report_string(&document.to_string());
+    let converted = converted.expect("converts");
+    let names = converted.tools.into_iter().map(|tool| tool.name);
+    (names.collect(), converted.not_imported.to_string())
+}
+
+#[test]
+fn what_stands_beside_the_reference_of_a_path_is_named() {
+    let (names, said) = outcome(&with_paths(&json!({
+        "/shared": { "$ref": "#/paths/~1good", "post": { "operationId": "own" } },
+        "/number": { "$ref": 5, "get": { "operationId": "number" } },
+        "/good": { "get": { "operationId": "good" } },
+    })));
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(
+        names.iter().all(|name| name.starts_with("good")),
+        "{names:?}"
+    );
+    assert!(
+        said.contains("names another path item (POST /shared)"),
+        "{said}"
+    );
+    assert!(said.contains("/number"), "{said}");
+}
+
+#[test]
+fn a_second_body_of_swagger_2_costs_the_operation() {
+    let body = |name: &str| json!({ "name": name, "in": "body", "schema": { "type": "object" } });
+    let form = json!({ "name": "f", "in": "formData", "type": "string" });
+    let (names, said) = outcome(&json!({
+        "swagger": "2.0", "host": "api.example.com", "schemes": ["https"],
+        "paths": {
+            "/two": { "post": { "parameters": [body("a"), body("b")] } },
+            "/form": { "post": { "parameters": [body("a"), form] } },
+            "/one": { "post": { "operationId": "one", "parameters": [body("a")] } },
+        },
+    }));
+    assert_eq!(names, ["one"]);
+    assert!(said.contains("2: it has more than one body"), "{said}");
+}
+
+/// The document's `http` would send such a call unprotected.
+#[test]
+fn an_operation_of_swagger_2_keeps_to_its_own_schemes() {
+    let document = json!({
+        "swagger": "2.0", "host": "api.example.com", "schemes": ["http"],
+        "paths": {
+            "/own": { "get": { "operationId": "own", "schemes": ["https"] } },
+            "/shared": { "get": { "operationId": "shared" } },
+            "/socket": { "get": { "operationId": "socket", "schemes": ["wss"] } },
+        },
+    });
+    let made = convert(&document).expect("converts");
+    assert_eq!(names(&made), ["own", "shared"]);
+    let address = |tool: &GeneratedCapability| {
+        let tool: Value = crate::yaml::from_str(&tool.yaml).expect("generated YAML");
+        let address = &tool["providers"]["primary"]["config"]["base_url"];
+        address
+            .as_str()
+            .expect("an address")
+            .trim_end_matches('/')
+            .to_string()
+    };
+    assert_eq!(address(&made[0]), "https://api.example.com");
+    assert_eq!(address(&made[1]), "http://api.example.com");
+    assert!(outcome(&document).1.contains("/socket"));
+}
+
+/// A client checks an answer against what its tool declares, and the protocol
+/// allows an object only. Nothing declared is right for every answer.
+#[test]
+fn an_answer_is_declared_only_where_it_is_known() {
+    let answer = |schema: &Value| json!({ "200": { "content": { "application/json": { "schema": schema } } } });
+    let known = json!({ "type": "object", "properties": { "id": { "type": "string" } } });
+    let unknown = json!({ "type": "array", "items": { "$ref": "#/components/schemas/Pet" } });
+    let mut document = with_paths(&json!({
+        "/a": { "get": { "operationId": "a", "responses": answer(&known) } },
+        "/b": { "get": { "operationId": "b", "responses": answer(&unknown) } },
+        "/c": { "get": { "operationId": "c", "responses": { "200": { "schema": unknown } } } },
+    }));
+    document["components"] = json!({ "schemas": { "Pet": { "type": "object" } } });
+    let made = convert(&document).expect("converts");
+    let declared = made.iter().map(|tool| {
+        let tool: Value = crate::yaml::from_str(&tool.yaml).expect("generated YAML");
+        tool["schema"].get("output").cloned()
+    });
+    assert_eq!(declared.collect::<Vec<_>>(), [Some(known), None, None]);
+}
