@@ -43,6 +43,22 @@ fn sent(config: &RestConfig, args: &Value) -> crate::Result<(String, Vec<u8>)> {
     Ok((boundary, body.to_vec()))
 }
 
+/// Without its type a server takes the part for plain text.
+#[test]
+fn a_part_written_as_json_says_so() {
+    let args = json!({ "data": { "a": 1 }, "note": "x" });
+    let (boundary, body) = sent(&upload(&json!({ "data": "json" })), &args).unwrap();
+    let typed: Vec<_> = parts(&boundary, &body)
+        .into_iter()
+        .map(|(head, text)| (head.contains("\r\nContent-Type: application/json"), text))
+        .collect();
+    assert!(
+        typed.contains(&(true, r#"{"a":1}"#.to_string())),
+        "{typed:?}"
+    );
+    assert!(typed.contains(&(false, "x".to_string())), "{typed:?}");
+}
+
 /// Each part as (header lines, content), split the way a server does.
 fn parts(boundary: &str, body: &[u8]) -> Vec<(String, String)> {
     let text = String::from_utf8(body.to_vec()).unwrap();

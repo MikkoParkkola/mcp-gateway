@@ -79,7 +79,7 @@ The name comes from the document's title, or else from its host. In the web UI y
 - **`read-write` switches on every tool of that API that is off**, also one that only reads and that you had turned off by hand.
 - **Files from before this setting** name no import and stay as they are. `cap access` counts them, and says how many can change data and are on. It cannot switch them: to make such an API read only, delete its files and import the document again. Keep a copy of files you edited; the import does not know your changes.
 - **Two imports with one name:** when the addresses differ, nothing is switched, and you see the folder of each. Name one with `--directory`. When one import is in `capabilities` and the other in a folder below it, that reaches only the lower one: import the upper one again with `--prefix`, or move the files.
-- **Two documents without a server address and with the same title** count as one import. `--prefix` keeps their tools apart.
+- **Two documents with the same title and the same server**, or with no server address, count as one import. `--prefix` keeps their tools apart.
 - **Folders that are not looked into:** a hidden one that a link leads to, one more than 16 levels down, and one that cannot be read. `cap access` names them. A switch to read only then exits with 1, because a tool in there may still be on.
 - **A file that is not valid YAML:** nobody can tell which API it belongs to, so each switch names it and exits with 1. Repair or remove it, and run the switch again.
 - **Another gateway:** `cap import` to a gateway from before this setting imports nothing and says so.
@@ -167,6 +167,9 @@ Also refused are an address with a query or a fragment, and a path that would se
 - **One name in two places** gives two inputs. The plain name goes to the first of path, query, header, cookie and body; the other is called `id_body`, for example.
 - **A required value with only one choice** is not an input. The tool file holds it in `static_params`. An optional one stays an input and is sent only when the caller gives it.
 - **An optional body** keeps its required fields required, so such a tool cannot be called without a body.
+- **A field the document describes twice** takes the first description, and a rule about which fields go together (`oneOf`, `anyOf`) is not checked. The service still checks both.
+- **A field that only the answer has** (`readOnly`) is not an input.
+- **A part of an upload** that holds JSON goes out as `application/json`. Another type that `encoding` names for a part is not sent.
 - **A parameter in the path** is always required, unless it has a default.
 - **The headers `Accept`, `Content-Type`, `Authorization` and `Host`** are never inputs. The import names the tools that leave out a `Host` header. A sign-in that wants its key in `Host` counts as not supported.
 - **`$ref` definitions** are written into the tool file. A definition inside itself and an unknown `$ref` take any value, and the import names these tools.

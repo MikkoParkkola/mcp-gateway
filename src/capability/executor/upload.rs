@@ -40,7 +40,11 @@ pub(super) fn encode(
         } else {
             for (name, text) in written(field, name, value, style)? {
                 let name = escaped(&name);
-                let head = format!("Content-Disposition: form-data; name=\"{name}\"");
+                let mut head = format!("Content-Disposition: form-data; name=\"{name}\"");
+                if style == FieldStyle::Json {
+                    // Without it a part is plain text.
+                    head.push_str("\r\nContent-Type: application/json");
+                }
                 parts.push((head, text.into_bytes()));
             }
         }

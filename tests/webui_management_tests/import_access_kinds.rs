@@ -9,6 +9,22 @@ use super::import_access::{ADDRESS, OFF, ON, access, api, entry, import, pet_sto
 use super::import_access::{text, tools};
 use super::*;
 
+/// A tool counts as there under either name, and only `--force` removes one.
+#[tokio::test]
+async fn an_import_without_force_leaves_the_other_name_alone() {
+    let folder = TempDir::new().unwrap();
+    let folder = folder.path();
+    std::fs::write(folder.join(ON), "name: mine\n").unwrap();
+    let (code, said) = apply("openapi", &pet_store(), folder, &[]);
+    assert_ne!(code, Some(0), "{said}");
+    assert_eq!(tools(folder), [ON], "{said}");
+    let mine = std::fs::read_to_string(folder.join(ON)).unwrap();
+    assert_eq!(mine, "name: mine\n");
+    let (code, said) = apply("openapi", &pet_store(), folder, &["--force"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(tools(folder), [OFF, "good.yaml"], "{said}");
+}
+
 /// The undo is for the files of one import, as it wrote them.
 #[cfg(unix)]
 #[tokio::test]
