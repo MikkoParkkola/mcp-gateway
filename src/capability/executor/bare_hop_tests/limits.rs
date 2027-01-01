@@ -197,6 +197,7 @@ async fn half_an_answer_at_home_after_a_hop_counts() {
 #[tokio::test]
 async fn a_body_without_an_end_is_not_waited_for() {
     const LIMIT: u64 = 20;
+    const WITHIN: Duration = Duration::from_secs(10);
     for status in [404, 500] {
         let row = status.to_string();
         let second = Site::start(move |_, _| Say::Endless(status, None)).await;
@@ -216,6 +217,6 @@ async fn a_body_without_an_end_is_not_waited_for() {
             answered(&origin, status)
         };
         is_protocol(&error, &says, &row);
-        assert!(took < Duration::from_secs(LIMIT / 2), "{row}: {took:?}");
+        assert!(took < WITHIN, "{row}: {took:?}");
     }
 }
