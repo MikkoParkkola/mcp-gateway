@@ -106,7 +106,8 @@ async fn a_refusal_in_a_good_answer_shows_nothing_that_was_sent() {
     const SENT: &str = "placeholder";
     let repeat = |headers: axum::http::HeaderMap| async move {
         let sent = headers["x-sent"].to_str().unwrap();
-        let error = json!({ "code": 1, "message": format!("no right: {sent}"), "data": [sent] });
+        let data = [sent, headers["authorization"].to_str().unwrap()];
+        let error = json!({ "code": 1, "message": format!("no right: {sent}"), "data": data });
         axum::Json(json!({ "errors": [error], "error": error }))
     };
     let port = serve_https(axum::Router::new().fallback(repeat)).await;
@@ -122,7 +123,8 @@ async fn a_refusal_in_a_good_answer_shows_nothing_that_was_sent() {
             json!({ "base_url": url, "path": "/x", "method": "GET", "response_path": "data.me" }),
         ),
     ] {
-        config["headers"] = json!({ "X-Sent": "{env.SENT}" });
+        // In `data` the quote comes back as JSON writes it.
+        config["headers"] = json!({ "X-Sent": "{env.SENT}", "Authorization": "qu\"ote-mark" });
         let tool = json!({
             "name": "refused",
             "description": "d",
@@ -133,6 +135,7 @@ async fn a_refusal_in_a_good_answer_shows_nothing_that_was_sent() {
         let error = error.expect_err(service).to_string();
         assert!(error.contains("no right"), "{service}: {error}");
         assert!(!error.contains(SENT), "{service}: {error}");
+        assert!(!error.contains("ote-mark"), "{service}: {error}");
     }
     // JSON text and a query write a quote in their own ways.
     for sent in ["a\"b", "Bearer a\"b"] {

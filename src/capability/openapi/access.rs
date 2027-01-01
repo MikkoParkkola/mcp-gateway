@@ -309,7 +309,9 @@ impl Folder {
     /// into these folders or below them, and no other switch renames a tool
     /// there. It waits for one that does.
     pub(crate) fn held<D: AsRef<Path>>(dirs: &[D]) -> Self {
-        // Each once and in one order, so that no two wait for each other.
+        // Each once and in one order, so that no two wait for each other. None
+        // above `dirs`: a new folder that a switch did not see is as if imported
+        // after it.
         let mut wanted = BTreeSet::<PathBuf>::new();
         loop {
             let (mut locks, mut not_locked) = (Vec::new(), None);
