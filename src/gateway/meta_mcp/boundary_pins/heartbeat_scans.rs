@@ -10,7 +10,7 @@
 //! modules, for one reason: D12 reads repository files the published crate
 //! leaves out (`scripts/`, the workflows, the root `Makefile`), so it needs
 //! the packaged-crate helper here, and it names those files through
-//! [`PinnedFile`] (PACKED.2).
+//! [`PinnedFile`].
 
 use super::packaged::{PinnedFile, is_packaged_crate, repo_file};
 
@@ -491,8 +491,8 @@ fn every_image_launch_sets_dnt() {
     // The planted launch forms read no repository file, so they run in the
     // packaged crate too.
     assert_planted_launch_forms();
-    // Checkout-only, as PACKED.2: the unpacked crate ships `tests/` but not
-    // `scripts/` or the workflows, so its walk would see a partial tree.
+    // Checkout-only: an unpacked crate has no `scripts/` and no workflows, so
+    // its walk would see a partial tree.
     // The detector's own answer, not a literal: a dropped guard fails in required mode instead of skipping.
     let packaged = is_packaged_crate();
     if packaged {

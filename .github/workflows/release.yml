@@ -273,8 +273,8 @@ jobs:
         run: scripts/ci/with-memory-log.sh cargo publish --locked --dry-run --registry crates-io
 
       - name: Check the crate's size and contents
-        # A dry run does not notice a crate above the registry's limit: 4.0.0-beta.6 was refused only after the
-        # GitHub release and the npm package were out. This reads the crate the dry run has just made.
+        # A dry run does not notice a crate above the registry's limit: one pre-release was refused only after its
+        # GitHub release and npm package were out. This reads the crate the dry run has just made.
         run: python3 scripts/ci/check_crate_contents.py target/package/tmp-crate/mcp-gateway-*.crate
 
       # The job's last step, so it counts every compile above, the dry-run's

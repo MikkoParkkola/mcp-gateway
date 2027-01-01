@@ -3,9 +3,10 @@ name: Packaged test suite
 # The full Linux test suite after a merge, built as an official release. ci.yml
 # skips its own `test` on that push because this runs. It uses the checkout:
 # the published crate has no tests, and ci.yml `package-tests` proves the crate
-# itself. The names date from when the suite ran inside the crate. On a tag it runs inside release.yml, which publishes nothing
-# until it passes. ci.yml calls it on a dispatch with `rehearse_packaged_suite`,
-# so the path can be exercised before it is merged.
+# itself. The names date from when the suite ran inside the crate. On a tag it
+# runs inside release.yml, which publishes nothing until it passes. ci.yml calls
+# it on a dispatch with `rehearse_packaged_suite`, so the path can be exercised
+# before it is merged.
 on:
   push:
     branches: [main, docs/ranking-1-release-line]

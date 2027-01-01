@@ -95,6 +95,16 @@ class CrateContents(unittest.TestCase):
         self.assert_only(self.judge(left_out=shipped_helper), "src/helper.rs")
         self.assertEqual(self.judge(left_out=shipped_helper, leftovers=1), [])
 
+    def test_a_glob_that_names_no_file_or_several_is_refused_in_words(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            one, two = Path(tmp) / "x-1.0.0.crate", Path(tmp) / "x-1.0.1.crate"
+            one.touch()
+            two.touch()
+            for args in ([f"{tmp}/none-*.crate"], [str(one), str(two)], []):
+                with self.subTest(args), contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(check.main(args), 2)
+                    self.assertIn("::error::expected exactly one existing .crate file", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -32,7 +32,7 @@ from pathlib import Path
 
 LIMIT = 8_000_000
 # Test-only modules the name patterns leave in the crate. Lower it when it falls.
-LEFTOVERS = 86
+LEFTOVERS = 80
 UI_FOLDER = "src/gateway/ui/shell"
 
 _WALK = Path(__file__).resolve().parents[1] / "release" / "check_identity_sources.py"
@@ -113,11 +113,14 @@ def problems(crate: Path, root: Path, limit: int = LIMIT, leftovers: int = LEFTO
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) not in (1, 2):
-        print(__doc__, file=sys.stderr)
+    # A workflow names the file with a glob: no match arrives as the pattern itself, several as several files.
+    crates = [Path(a) for a in argv if a.endswith(".crate")]
+    roots = [Path(a) for a in argv if not a.endswith(".crate")]
+    if len(crates) != 1 or not crates[0].is_file() or len(roots) > 1:
+        print(f"::error::expected exactly one existing .crate file and at most one folder, got: {' '.join(argv) or 'nothing'}")
         return 2
-    root = Path(argv[1]) if len(argv) == 2 else Path(__file__).resolve().parents[2]
-    found = problems(Path(argv[0]), root)
+    root = roots[0] if roots else Path(__file__).resolve().parents[2]
+    found = problems(crates[0], root)
     for problem in found:
         print(f"::error::{problem}")
     return 1 if found else 0
