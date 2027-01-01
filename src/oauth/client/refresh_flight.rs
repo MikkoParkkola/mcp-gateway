@@ -165,14 +165,18 @@ pub(super) async fn hold_across_processes(
 
 /// What a caller reads when the lock was not taken; only the log names a path.
 /// A login cannot fix any of these, so each carries the busy marker.
-fn not_taken(_lock_path: &Path, error: &std::io::Error) -> crate::Error {
+fn not_taken(lock_path: &Path, error: &std::io::Error) -> crate::Error {
     if crate::fs_lock::open_to_everyone(error) {
         busy_error("the gateway cannot use the folder of its saved sign-ins; its log says why")
     } else if error.kind() == std::io::ErrorKind::TimedOut {
         // A spent contention budget, not proof the holder stalled: try again later.
         busy_error("the refresh lock stayed held past the contention budget")
     } else {
-        warn!(%error, "could not take the refresh lock of a saved sign-in");
+        warn!(
+            lock_path = %lock_path.display(),
+            %error,
+            "could not take the refresh lock of a saved sign-in"
+        );
         busy_error("could not take the refresh lock; the gateway's log says why")
     }
 }
