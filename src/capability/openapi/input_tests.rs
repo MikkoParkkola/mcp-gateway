@@ -348,14 +348,19 @@ fn a_declared_authorization_header_is_named() {
             &json!({ "operationId": "a", "parameters": [header] }),
         )
     };
+    let optional = |name: &str| {
+        let mut document = header(name);
+        document["paths"]["/a"]["get"]["parameters"][0]["required"] = json!(false);
+        document
+    };
     let mut signed = header("Authorization");
     signed["components"] = json!({ "securitySchemes": {
         "key": { "type": "http", "scheme": "bearer" },
     } });
     let mut wrong = Vec::new();
     for (row, document, given, wanted) in [
-        ("declared", header("Authorization"), None, true),
-        ("in small letters", header("authorization"), None, true),
+        ("declared", optional("Authorization"), None, true),
+        ("in small letters", optional("authorization"), None, true),
         ("a given key", header("Authorization"), Some("MINE"), false),
         ("with a sign-in", signed, None, false),
         ("another header", header("X-Trace"), None, false),
@@ -370,6 +375,43 @@ fn a_declared_authorization_header_is_named() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The document requires the header and defines no sign-in, so its kind is not
+/// known: the user gives all of it, and it goes only to the document's server.
+#[test]
+fn a_required_authorization_header_without_a_sign_in_takes_its_whole_value() {
+    for name in ["Authorization", "authorization"] {
+        let header = json!({
+            "name": name, "in": "header", "required": true, "schema": { "type": "string" },
+        });
+        let operation = json!({ "operationId": "a", "parameters": [header] });
+        let document = open_api("get", &operation);
+
+        let without = converted(&document, None);
+        let file: Value = crate::yaml::from_str(&without.tools[0].yaml).expect("YAML");
+        let auth = &file["auth"];
+        assert_eq!(auth["type"], "api_key", "{file}");
+        assert_eq!(auth["header"], "Authorization", "{file}");
+        assert!(auth.get("prefix").is_none(), "{file}");
+        assert_eq!(
+            auth["key"], "env:API_EXAMPLE_COM__AUTHORIZATION_TOKEN",
+            "{file}"
+        );
+        let hint = auth["description"].as_str().expect("a hint");
+        assert!(hint.contains("the whole value"), "{hint}");
+        let inputs = file["schema"]["input"]["properties"].as_object();
+        assert!(inputs.is_none_or(serde_json::Map::is_empty), "{file}");
+
+        let said = without.sign_in.lines("out").join("\n");
+        for part in ["API_EXAMPLE_COM__AUTHORIZATION_TOKEN", "Bearer in front"] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+
+        let given = converted(&document, Some("MINE"));
+        let file: Value = crate::yaml::from_str(&given.tools[0].yaml).expect("YAML");
+        assert_eq!(file["auth"]["key"], "env:MINE", "{file}");
+    }
 }
 
 /// Any tool that sends no such header fails when the document is right about it,
