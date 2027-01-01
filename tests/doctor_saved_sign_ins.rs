@@ -71,6 +71,9 @@ fn doctor_never_counts_zero_where_it_could_not_look() {
     assert!(!detail.contains("encrypted="), "{detail}");
     let hint = row["hint"].as_str().expect("a hint");
     assert!(hint.contains("run doctor as the user"), "{hint}");
+    // What Windows finds wrong with the place itself comes first.
+    #[cfg(windows)]
+    assert!(hint.starts_with("lock directory "), "{hint}");
 }
 
 /// Only Windows judges the folder. Its repair comes before the missing key:

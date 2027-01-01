@@ -149,24 +149,30 @@ fn a_lookup_that_had_to_wait_uses_the_key_already_found() {
     let place = Place::new();
     let path = place.file("key", &text_of(&KEY));
     let key = &place.key(&file_ref(&path), EnvOverlay::none());
+    let Ok(found) = read(&key.reference, &key.env, &key.folder) else {
+        panic!("the first finds none");
+    };
     let first = key.lookup.lock();
-    let later = std::thread::scope(|sign_ins| {
+    // Judged only after the lock is free: a panic before that would leave the
+    // later one waiting for ever.
+    let (asked, kept, gone, later) = std::thread::scope(|sign_ins| {
         let (asks, asked) = std::sync::mpsc::channel();
         let later = sign_ins.spawn(move || {
-            asks.send(()).expect("the first listens");
+            let _ = asks.send(());
             key.look_up()
         });
-        asked.recv().expect("the later one asks");
+        let asked = asked.recv();
         // Time to reach the lock; too little of it fails no correct lookup.
         std::thread::sleep(std::time::Duration::from_millis(50)); // timing: precondition
-        let Ok(found) = read(&key.reference, &key.env, &key.folder) else {
-            panic!("the first finds none");
-        };
-        assert!(key.ready.set(Arc::new(found)).is_ok(), "nobody was first");
-        std::fs::remove_file(&path).expect("the file goes");
+        let kept = key.ready.set(Arc::new(found)).is_ok();
+        let gone = std::fs::remove_file(&path);
         drop(first);
-        later.join().expect("the later one is answered")
+        (asked, kept, gone, later.join())
     });
+    asked.expect("the later one asked");
+    assert!(kept, "another key was there first");
+    gone.expect("the file goes");
+    let later = later.expect("the later one is answered");
     assert!(is_ready(&later), "the later one looked again");
 }
 

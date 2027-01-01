@@ -412,7 +412,8 @@ async fn a_wait_ends_when_everyone_may_change_the_folder() {
     assert!(first.is_pending(), "premise: it waits");
     share(&dir, EVERYONE_MAY_CHANGE);
     let (refused, took) = wait.await;
-    let refused = refused.expect_err("open to Everyone");
+    let refused = refused.err().expect("open to Everyone");
+    assert!(super::open_to_everyone(&refused), "{refused}");
     assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
     assert!(refused.to_string().contains(&dir.display().to_string()));
     assert!(took < Duration::from_secs(30), "waited {took:?}");
@@ -425,7 +426,8 @@ async fn a_repaired_folder_can_be_locked_without_a_restart() {
     let dir = parent.path().join("oauth");
     std::fs::create_dir(&dir).expect("sign-in folder");
     share(&dir, EVERYONE_MAY_CHANGE);
-    assert!(take("lease", &dir.join("one.refresh.lock")).is_err());
+    let refused = wait_for(&dir).await.0.err().expect("open to Everyone");
+    assert!(super::open_to_everyone(&refused), "{refused}");
     share(&dir, "");
     wait_for(&dir).await.0.expect("repaired");
 }
