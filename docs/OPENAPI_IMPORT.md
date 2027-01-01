@@ -172,7 +172,7 @@ Also refused are an address with a query or a fragment, and a path that would se
 - **A field that only the answer has** (`readOnly`) is not an input.
 - **A part of an upload** that holds JSON goes out as `application/json`. Another type that `encoding` names for a part is not sent.
 - **A parameter in the path** is always required, unless it has a default.
-- **The headers `Accept`, `Content-Type`, `Authorization` and `Host`** are never inputs. The import names the tools that leave out a `Host` header. A sign-in that wants its key in `Host` counts as not supported.
+- **The headers `Accept`, `Content-Type`, `Authorization` and `Host`** are never inputs. Where a document requires `Authorization` and defines no sign-in, the import names a variable for it: put in the whole value, with a word such as `Bearer` in front if the service wants one. The import names the tools that leave out a `Host` header. A sign-in that wants its key in `Host` counts as not supported.
 - **`$ref` definitions** are written into the tool file. A definition inside itself and an unknown `$ref` take any value, and the import names these tools.
 
 ## The Tool File

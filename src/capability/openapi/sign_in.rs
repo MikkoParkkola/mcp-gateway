@@ -9,9 +9,9 @@ use reqwest::header::{HOST, HeaderName};
 use serde_json::Value;
 use url::Url;
 
-use super::auth::ResolvedAuth;
+use super::auth::{ResolvedAuth, WHOLE_VALUE};
 use super::generated::AuthTemplate;
-use super::model::{OpenApiSecurityScheme, OpenApiSpec};
+use super::model::{OpenApiOperation, OpenApiSecurityScheme, OpenApiSpec};
 use super::report::SignInNotes;
 use super::servers::Address;
 use crate::capability::amazon;
@@ -128,24 +128,39 @@ impl<'a> SignIns<'a> {
     }
 
     /// The keys of the tool `name`, which calls `server` with them, for an operation with
-    /// `own` as its `security`; `given` is the user's key. What the user should
-    /// know goes to `notes`.
+    /// its own `security`; `given` is the user's key. What the user should know
+    /// goes to `notes`.
     ///
     /// # Errors
     ///
     /// The reason, when it needs a sign-in and the gateway can do none of them.
     pub(super) fn carry(
         &self,
-        own: Option<&Ways>,
+        operation: &OpenApiOperation,
         server: &Address,
         given: Option<&AuthTemplate>,
         name: &str,
         notes: &mut SignInNotes,
     ) -> Result<Carried, &'static str> {
+        let own = operation.security.as_ref();
+        let wants_header = operation.parameters.iter().any(|parameter| {
+            parameter.required
+                && parameter.location == "header"
+                && parameter.name.eq_ignore_ascii_case("authorization")
+        });
         let SignIn { mut keys, reason } = match own {
             Some(own) => choose(self.declared, own)?,
             None => self.shared.clone()?,
         };
+        if reason == Reason::Undeclared && given.is_none() && wants_header {
+            let auth = ResolvedAuth::whole_header().owned_by(&server.url);
+            let set = format!("{} ({WHOLE_VALUE})", auth.to_set());
+            notes.needed("Authorization", &[set]);
+            return Ok(Carried {
+                block: Some(auth),
+                ..Carried::default()
+            });
+        }
         if reason == Reason::Undeclared {
             // The user knows what the document does not say.
             if given.is_some() {

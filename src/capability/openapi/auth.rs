@@ -38,6 +38,10 @@ pub(crate) struct ResolvedAuth {
     pub(crate) scopes: Vec<String>,
 }
 
+/// What the user has to know of [`ResolvedAuth::whole_header`].
+pub(super) const WHOLE_VALUE: &str =
+    "put in the whole value, with a word such as Bearer in front if the service wants one";
+
 impl ResolvedAuth {
     pub(crate) fn bearer(scheme_name: &str) -> Self {
         Self {
@@ -68,6 +72,20 @@ impl ResolvedAuth {
             description: format!("API key from OpenAPI security scheme '{scheme_name}'"),
             header: header_name,
             query_param: query_name,
+            prefix: None,
+            scopes: Vec::new(),
+        }
+    }
+
+    /// For a document that wants an `Authorization` header and does not say of
+    /// which kind: the key is all of the header, sent as it is.
+    pub(super) fn whole_header() -> Self {
+        Self {
+            auth_type: "api_key".to_string(),
+            key: format!("env:{}", env_var_from_scheme("Authorization")),
+            description: format!("The Authorization header: {WHOLE_VALUE}"),
+            header: Some("Authorization".to_string()),
+            query_param: None,
             prefix: None,
             scopes: Vec::new(),
         }

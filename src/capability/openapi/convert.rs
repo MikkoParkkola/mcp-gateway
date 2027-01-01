@@ -386,8 +386,8 @@ impl OpenApiConverter {
         let called = with_key.as_ref().unwrap_or(&server);
         // `:80` names the same server behind http, and another one behind https.
         refuse_other_host(called, path)?;
-        let (own, given) = (operation.security.as_ref(), self.default_auth.as_ref());
-        let keys = shared.sign_ins.carry(own, called, given, name, notes);
+        let given = self.default_auth.as_ref();
+        let keys = shared.sign_ins.carry(operation, called, given, name, notes);
         let keys = keys.map_err(Fault::Skip)?;
         let server = with_key.filter(|_| keys.has_key()).unwrap_or(server);
         Ok((server, keys))
