@@ -416,6 +416,61 @@ fn at_most_five_servers_of_single_operations_are_named() {
     assert!(lines.ends_with("and 2 more\n"), "{lines}");
 }
 
+/// Between two variables a name is as fixed as at the end, and the key of a
+/// tool goes to the host that comes out.
+#[test]
+fn a_default_cannot_drop_a_name_between_two_variables() {
+    let called = |tenant: &str, url: &str| {
+        let variables = json!({
+            "tenant": { "default": tenant }, "port": { "default": "443" },
+        });
+        address(&served_by(&json!([{ "url": url, "variables": variables }])))
+    };
+    let url = "https://{tenant}.own.test:{port}/v1";
+    for tenant in ["evil.test/", "evil.test:80/", "evil.test#"] {
+        let got = called(tenant, url);
+        assert!(got.is_err(), "{tenant} gives {got:?}");
+    }
+    for url in [url, "https://{tenant}.{tenant}.own.test:{port}/v1"] {
+        let got = called("blue", url).expect("the name is kept");
+        assert!(got.contains(".own.test"), "{got}");
+    }
+}
+
+/// Another port can be another service, and the user only named the first.
+#[test]
+fn a_redirect_to_another_port_counts_as_another_address() {
+    for (typed, last, joined) in [
+        ("https://docs.test/a", "https://docs.test:8443/a", false),
+        ("https://docs.test:8443/a", "https://docs.test/a", false),
+        ("http://docs.test:8080/a", "https://docs.test:8443/a", false),
+        ("https://docs.test:8443/a", "https://docs.test:8443/b", true),
+        ("http://docs.test/a", "https://docs.test/a", true),
+        ("http://docs.test:80/a", "https://docs.test:443/a", true),
+    ] {
+        let described = served_by(&json!([{ "url": "/v1" }])).to_string();
+        let source = Source::fetched(typed, last);
+        let read = OpenApiConverter::new().report_from(&described, &source);
+        assert_eq!(read.is_ok(), joined, "{typed} to {last}");
+    }
+}
+
+/// The document asks for https, also where it leaves the host open.
+#[test]
+fn a_swagger_2_document_without_a_host_keeps_its_https() {
+    let described = document(&json!({
+        "swagger": "2.0", "basePath": "/v1", "schemes": ["https"],
+    }));
+    let joined = address_from("http://docs.test", &described);
+    assert_eq!(joined, "https://docs.test/v1");
+    // Never the other way round: that would be a step down.
+    let plain = document(&json!({
+        "swagger": "2.0", "basePath": "/v1", "schemes": ["http"],
+    }));
+    let joined = address_from("https://docs.test", &plain);
+    assert_eq!(joined, "https://docs.test/v1");
+}
+
 /// Tools joined to the plain address would send every call in clear text.
 #[test]
 fn a_redirect_from_https_to_http_counts_as_another_address() {

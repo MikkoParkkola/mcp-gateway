@@ -163,6 +163,44 @@ fn a_path_cannot_change_the_host_of_an_operations_own_server() {
     assert!(import(&json!([{ "url": "https://own.test" }])).is_err());
 }
 
+/// Port 80 is the usual one for http only. A tool with a key calls https, and
+/// there the same text names another port.
+#[test]
+fn a_path_cannot_change_the_port_that_gets_the_key() {
+    let import = |security: Value| {
+        let bearer = json!({ "auth": { "type": "http", "scheme": "bearer" } });
+        let operation = json!({ "operationId": "a", "security": security });
+        let text = document(&json!({ ":80/x": { "get": operation } }), &bearer);
+        let mut document: Value = serde_json::from_str(&text).unwrap();
+        document["servers"] = json!([{ "url": "http://main.test" }]);
+        OpenApiConverter::new().convert_string(&document.to_string())
+    };
+    assert!(import(json!([{ "auth": [] }])).is_err());
+}
+
+/// An empty list says that the call needs no sign-in. The user's key would go
+/// to an operation that does not ask for it.
+#[test]
+fn a_given_key_stays_away_from_an_operation_without_a_sign_in() {
+    let given = OpenApiConverter::new().with_default_auth(AuthTemplate {
+        auth_type: "bearer".to_string(),
+        key: "env:MY_KEY".to_string(),
+        description: "mine".to_string(),
+    });
+    let paths = json!({
+        "/open": { "get": { "operationId": "open", "security": [] } },
+        "/silent": { "get": { "operationId": "silent" } },
+    });
+    let mut document: Value = serde_json::from_str(&document(&paths, &json!({}))).unwrap();
+    let made = given.convert_string(&document.to_string()).unwrap();
+    assert!(!yaml_of(&made, "open").contains("MY_KEY"));
+    assert!(yaml_of(&made, "silent").contains("MY_KEY"));
+
+    document["security"] = json!([]);
+    let made = given.convert_string(&document.to_string()).unwrap();
+    assert!(!yaml_of(&made, "silent").contains("MY_KEY"));
+}
+
 /// The address would keep its `{id}`, and the loader refuses such a tool.
 #[test]
 fn a_path_name_no_parameter_declares_costs_the_operation() {
