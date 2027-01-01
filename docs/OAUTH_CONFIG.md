@@ -146,7 +146,8 @@ Without a password store, as on most servers and in containers, or with
 
 ### Your own key
 
-Set `secrets.sign_in_key`. It is always used instead of the gateway's own key:
+Set `secrets.sign_in_key`. Every new sign-in uses it instead of the gateway's own
+key:
 
 ```yaml
 secrets:
@@ -160,7 +161,8 @@ The gateway does not start with a key it cannot accept, or if the variable that
 gateway starts, and only its OAuth backends report it until it is there.
 
 Set your key before the first sign-in. Files already encrypted with the
-gateway's own key stay under that key until their next renewal or sign-in.
+gateway's own key stay under that key until their next renewal or sign-in. While
+your key cannot be read, they are renewed under the gateway's own key.
 
 ### Files, backups and messages
 
@@ -169,9 +171,9 @@ ones are named `<sha8>_tokens.json`:
 
 | Unencrypted file | Does 4.0 read it? | Does putting it back help? | When to delete it |
 |---|---|---|---|
-| Of a backend, saved by an earlier 4.0 beta | Yes. It is encrypted when the gateway starts and has a key, or at its next use | Yes | The gateway does that itself |
+| Of a backend, saved by an earlier 4.0 beta | Yes. It is encrypted when the gateway starts and has a key, or at its next use | Yes, unless an encrypted file for the same sign-in is there: that one is used, even if it cannot be opened | The gateway does that itself |
 | Of a backend, from 3.x | No | Only for going back to 3.x | When you will not go back to 3.x |
-| Of a capability, from any version or put there by hand | Yes. It is encrypted at its next use | Yes | The gateway does that itself |
+| Of a capability, from any version or put there by hand | Yes. It is encrypted at its next use | Yes, unless an encrypted file for the same sign-in is there: that one is used, even if it cannot be opened | The gateway does that itself |
 
 Older backups of the folder still hold sign-ins in plain text. If such a copy may
 be in the wrong hands, first end the access at the provider, then sign in again.
