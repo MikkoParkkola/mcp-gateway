@@ -131,6 +131,26 @@ async fn an_unreadable_record_refuses_the_sign_in() {
     }
 }
 
+/// A link that leads nowhere may come back, so it is not "no record".
+#[cfg(unix)]
+#[tokio::test]
+async fn a_record_that_links_to_nowhere_refuses_the_sign_in() {
+    let (_base, dir, mut client) = shop().await;
+    let path = record(&client);
+    let target = dir.path().join("elsewhere.json");
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+
+    let refused = client.initialize().await.expect_err("a broken link");
+    let text = repair_of(&refused, &path);
+    assert!(text.contains(DAMAGED), "refused for another reason");
+
+    let saved = crate::oauth::TokenStorage::save_first(&path, OLD, "sign-in server").await;
+    assert!(saved.is_ok(), "the lock was free");
+    assert_eq!(std::fs::read_link(&path).unwrap(), target, "replaced");
+    assert!(!target.exists(), "written through the link");
+    assert!(client.auth_metadata.is_none(), "the document was kept");
+}
+
 #[tokio::test]
 async fn only_a_lone_trailing_slash_is_overlooked() {
     for (recorded, named, same) in [

@@ -6,7 +6,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use super::{SAVE_LOCK_BOUND, TokenStorage, lease, save_error, write_locked};
+use super::{SAVE_LOCK_BOUND, TokenStorage, lease, save_error, there, write_locked};
 use crate::config::{CheckedFile, read_checked_bytes};
 
 impl TokenStorage {
@@ -29,7 +29,8 @@ impl TokenStorage {
         self.base_dir.join(format!("{key}_token_host.json"))
     }
 
-    /// Read a record; `None` only when there is no such file.
+    /// Read a record; `None` only when there is no such file. A link that leads
+    /// nowhere is a record that cannot be read.
     ///
     /// # Errors
     ///
@@ -38,7 +39,7 @@ impl TokenStorage {
     /// `client_id` file is: a repair would record whichever server asks next.
     pub(crate) fn load_record(path: &Path) -> std::io::Result<Option<String>> {
         let content = match read_checked_bytes(path, CheckedFile::SignInRecord) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) if e.kind() == ErrorKind::NotFound && !there(path) => return Ok(None),
             read => read?,
         };
         Ok(Some(serde_json::from_slice(&content)?))
