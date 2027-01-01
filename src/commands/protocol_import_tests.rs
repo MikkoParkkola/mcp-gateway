@@ -501,6 +501,12 @@ async fn a_plan_that_left_nothing_out_is_as_before() {
             "source_digest_sha256",
         ]
     );
-    let read: ImportPlan = serde_json::from_value(written).expect("it can be read");
+    let read: ImportPlan = serde_json::from_value(written.clone()).expect("it can be read");
     assert_eq!(read, plan);
+
+    // An earlier version wrote no server.
+    let mut earlier = written;
+    earlier.as_object_mut().unwrap().remove("servers");
+    let read: ImportPlan = serde_json::from_value(earlier.clone()).expect("an earlier plan");
+    assert_eq!(serde_json::to_value(&read).expect("JSON"), earlier);
 }
