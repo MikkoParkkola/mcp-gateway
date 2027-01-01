@@ -122,7 +122,7 @@ def serve(name, program, folder, port, work, check):
         gateway.wait(20)
         log.seek(0)
         text = log.read()
-        if KEY in text or bad:
+        if KEY in text or bad or sys.exc_info()[0]:
             print("        last lines of the log:" if KEY not in text else "        THE LOG HOLDS THE KEY, not shown")
             print("" if KEY in text else text[-3000:])
 
