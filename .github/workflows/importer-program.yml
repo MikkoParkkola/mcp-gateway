@@ -1,0 +1,58 @@
+name: Importer program (Linux ARM)
+
+# Throwaway: builds the program of this branch's parent commit the way
+# release.yml's `build` job builds its aarch64-unknown-linux-musl one, for a
+# measurement against a published release. Never merged, signed or published.
+# MCP_GATEWAY_OFFICIAL_RELEASE stays unset: this is not an official build.
+on:
+  push:
+    branches: ["throwaway/importer-program-2"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (aarch64-unknown-linux-musl)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install system packages
+        run: |
+          bash scripts/ci/apt-drop-microsoft.sh
+          sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          targets: aarch64-unknown-linux-musl
+
+      - name: Install cargo-auditable
+        run: cargo install cargo-auditable --locked --version 0.7.6
+
+      - name: Build
+        run: cargo auditable build --release --target aarch64-unknown-linux-musl
+
+      - name: Check and name the program
+        shell: bash
+        run: |
+          cp target/aarch64-unknown-linux-musl/release/mcp-gateway mcp-gateway-linux-aarch64
+          scripts/release/grep_no_test_hook.sh mcp-gateway-linux-aarch64
+          chmod +x mcp-gateway-linux-aarch64
+          sha256sum mcp-gateway-linux-aarch64 | tee mcp-gateway-linux-aarch64.sha256
+          stat -c '%s bytes' mcp-gateway-linux-aarch64
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: importer-program-linux-aarch64
+          path: |
+            mcp-gateway-linux-aarch64
+            mcp-gateway-linux-aarch64.sha256
+          if-no-files-found: error
+          retention-days: 5
