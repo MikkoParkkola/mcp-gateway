@@ -83,19 +83,10 @@ def git(*args: str) -> str:
 def prebuilt_shape() -> tuple[list[str], str, str]:
     """Linux lib tail of shard_tests.run_prebuilt: skips, BY_BINARY, LIB_TARGET.
 
-    The checkout under test is never searched. shard_tests.py beside this file
-    is tried first: the workflow copies both reviewed files into one directory.
-    The repo-layout path, scripts/ci/shard_tests.py two directories up, is used
-    only when that sibling is absent (local tests).
+    The checkout under test is never searched: the workflow runs this file from
+    a copy of the release line's scripts/ci, and the module is taken from there.
     """
-    here = Path(__file__).resolve()
-    candidates = [
-        here.parent / "shard_tests.py",
-        here.parent.parent / "shard_tests.py",
-    ]
-    path = next((c for c in candidates if c.is_file()), None)
-    if path is None:
-        raise RuntimeError("shard_tests.py is absent")
+    path = Path(__file__).resolve().parents[1] / "shard_tests.py"
     spec = importlib.util.spec_from_file_location("shard_tests_repeat", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {path}")
