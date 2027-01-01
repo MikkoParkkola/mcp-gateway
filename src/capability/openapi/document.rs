@@ -232,8 +232,6 @@ fn read_operation(
     let replaced: HashSet<_> = own.iter().map(|p| (&p.name, &p.location)).collect();
     parameters.retain(|p| !replaced.contains(&(&p.name, &p.location)));
     drop(replaced);
-    // Planted fault 1: the inputs of the path are lost.
-    parameters.clear();
     parameters.extend(own);
 
     let mut request_body =

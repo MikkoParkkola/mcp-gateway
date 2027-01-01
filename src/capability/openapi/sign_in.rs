@@ -279,7 +279,8 @@ impl Carried {
         }
         if !cookies.is_empty() {
             let cookies = cookies.join("; ");
-            carried.headers.push(("Cookie".to_string(), cookies));
+            // Planted fault 6: the key goes out under another header.
+            carried.headers.push(("X-Cookie".to_string(), cookies));
         }
         carried
     }
