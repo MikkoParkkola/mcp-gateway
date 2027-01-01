@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::{CapabilityExecutor, RestConfig};
 use crate::capability::CapabilityExecutionContext;
+use crate::capability::definition::FieldStyle;
 use crate::capability::execution_context::{RefusalTest, record_refusal};
 use crate::{Error, Result};
 
@@ -59,6 +60,38 @@ fn given_cookies(template: &str, params: &Value) -> Result<String> {
         }
     }
     Ok(given.join("; "))
+}
+
+/// `request`, to be sent by `client`, with [`plain_commas`] in its query.
+pub(super) fn with_plain_commas(
+    client: &reqwest::Client,
+    mut request: reqwest::Request,
+    styles: &HashMap<String, FieldStyle>,
+) -> reqwest::RequestBuilder {
+    if !styles.is_empty() {
+        plain_commas(request.url_mut(), styles);
+    }
+    reqwest::RequestBuilder::from_parts(client.clone(), request)
+}
+
+/// Writes the commas between the entries of a list as they are: the standard
+/// encodes only the entries, and none of them holds a comma.
+pub(super) fn plain_commas(url: &mut url::Url, styles: &HashMap<String, FieldStyle>) {
+    let list = |field: &str| {
+        let mut read = url::form_urlencoded::parse(field.as_bytes());
+        let style = read.next().and_then(|(name, _)| styles.get(&*name));
+        style == Some(&FieldStyle::Commas)
+    };
+    let fields = url.query().unwrap_or_default().split('&');
+    let plain = fields.map(|one| {
+        if list(one) {
+            one.replace("%2C", ",")
+        } else {
+            one.into()
+        }
+    });
+    let plain = plain.collect::<Vec<_>>().join("&");
+    url.set_query(Some(&plain).filter(|query| !query.is_empty()).map(|q| &**q));
 }
 
 /// `base_url` says where a call and its credential go. The path is appended

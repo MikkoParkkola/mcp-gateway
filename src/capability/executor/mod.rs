@@ -600,7 +600,7 @@ impl CapabilityExecutor {
         // mutating method may have already been processed upstream.
         let idempotent = matches!(method_upper.as_str(), "GET" | "HEAD" | "OPTIONS" | "TRACE");
         let response = send_attempts(
-            reqwest::RequestBuilder::from_parts(client.clone(), request),
+            request::with_plain_commas(client, request, &config.styles),
             &self.client.redirects,
             "Request",
             idempotent,

@@ -60,6 +60,21 @@ fn a_form_field_is_written_in_its_own_style() {
     }
 }
 
+/// The standard encodes the entries of such a list and not what parts them.
+#[test]
+fn only_a_list_with_commas_keeps_them_plain_in_the_query() {
+    let config = tool("styles: { f: commas, g: json }").unwrap();
+    let plain = |query: &str| {
+        let mut url = url::Url::parse("https://api.invalid/").unwrap();
+        url.set_query(Some(query).filter(|query| !query.is_empty()));
+        super::super::request::plain_commas(&mut url, &config.styles);
+        url.query().unwrap_or_default().to_string()
+    };
+    let sent = "f=x%2Cy+%26&g=%5B1%2C2%5D&h=a%2Cb";
+    assert_eq!(plain(sent), "f=x,y+%26&g=%5B1%2C2%5D&h=a%2Cb");
+    assert_eq!(plain(""), "");
+}
+
 /// One plain value has one spelling, whatever the style.
 #[test]
 fn a_style_leaves_a_single_value_alone() {
