@@ -37,8 +37,8 @@ pub(crate) struct Converted {
     pub(crate) joined_to: Option<String>,
 }
 
-/// The servers that are not word for word in the document, one line each. A
-/// default may be a stand-in, and only the user can know.
+/// The servers the tools call, one line each, with what the importer had to
+/// choose. A default may be a stand-in, and only the user can know.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct Servers(Vec<String>);
@@ -50,12 +50,12 @@ impl Servers {
         document: impl Iterator<Item = &'a Address>,
         own: impl Iterator<Item = &'a Address>,
     ) -> Self {
-        let lines: BTreeSet<_> = document.filter_map(line).collect();
+        let lines: BTreeSet<_> = document.map(line).collect();
         let mut lines: Vec<_> = lines.into_iter().collect();
         let mut seen: HashSet<_> = lines.iter().cloned().collect();
         let most = lines.len() + SHOWN;
         let mut more = 0_usize;
-        for line in own.filter_map(line) {
+        for line in own.map(line) {
             if !seen.insert(line.clone()) {
                 continue;
             }
@@ -104,20 +104,19 @@ impl fmt::Display for ServerAndKey {
     }
 }
 
-fn line(address: &Address) -> Option<String> {
-    if address.choices.is_empty() {
-        return None;
-    }
+fn line(address: &Address) -> String {
     let (base, url) = (address.before("/"), &address.url);
     // A default can be the password.
-    Some(if url.username().is_empty() && url.password().is_none() {
-        let base = base.escape_debug();
-        format!("{base} ({})", address.choices.join("; "))
-    } else {
+    if !url.username().is_empty() || url.password().is_some() {
         let shown = redact_url_keep_path(base);
         let shown = shown.escape_debug();
-        format!("{shown} (user name and password not shown)")
-    })
+        return format!("{shown} (user name and password not shown)");
+    }
+    let base = base.escape_debug();
+    if address.choices.is_empty() {
+        return base.to_string();
+    }
+    format!("{base} ({})", address.choices.join("; "))
 }
 
 impl fmt::Display for Servers {
@@ -138,7 +137,8 @@ pub(crate) struct SignInNotes {
     variables: BTreeSet<String>,
     /// The schemes of such a document, when the gateway can do none of them.
     unsupported: BTreeSet<String>,
-    chosen: BTreeSet<String>,
+    /// The sign-ins the document asks for, each with what the user should know.
+    asked: BTreeSet<String>,
     optional: BTreeSet<String>,
     keyless: BTreeSet<String>,
     own_keys: BTreeSet<String>,
@@ -170,7 +170,14 @@ impl SignInNotes {
     }
 
     pub(super) fn chosen(&mut self, schemes: &str) {
-        self.chosen.insert(schemes.to_string());
+        self.asked
+            .insert(format!("{schemes:?} (the document offers several)"));
+    }
+
+    /// The one way a document leaves, without a key from the user.
+    pub(super) fn needed(&mut self, schemes: &str, variables: &[String]) {
+        let set = variables.join(" and ");
+        self.asked.insert(format!("{schemes:?}; set {set}"));
     }
 
     pub(super) fn optional(&mut self, tool: &str) {
@@ -332,12 +339,10 @@ impl SignInNotes {
                 some_names(&names, self.unsupported.len())
             ));
         }
-        let shown = self.chosen.iter().take(SHOWN);
-        lines.extend(
-            shown.map(|schemes| format!("Sign-in: {schemes:?} (the document offers several)")),
-        );
-        if self.chosen.len() > SHOWN {
-            let more = counted(self.chosen.len() - SHOWN, "more sign-in");
+        let shown = self.asked.iter().take(SHOWN);
+        lines.extend(shown.map(|line| format!("Sign-in: {line}")));
+        if self.asked.len() > SHOWN {
+            let more = counted(self.asked.len() - SHOWN, "more sign-in");
             lines.push(format!("and {more}"));
         }
         if !self.optional.is_empty() {

@@ -81,7 +81,7 @@ The name comes from the document's title, or else from its host. In the web UI y
 - **Two imports with one name:** when the addresses differ, nothing is switched, and you see the folder of each. Name one with `--directory`. When one import is in `capabilities` and the other in a folder below it, that reaches only the lower one: import the upper one again with `--prefix`, or move the files.
 - **Two documents with the same title and the same server**, or with no server address, count as one import. `--prefix` keeps their tools apart.
 - **Folders that are not looked into:** a hidden one that a link leads to, one more than 16 levels down, and one that cannot be read. `cap access` names them. A switch to read only then exits with 1, because a tool in there may still be on.
-- **One account for both:** run the import under the account that the gateway runs as. An import leaves a small file, `.import.lock`, in the folder, which only the account that made it can open. If an import says that this file could not be locked, another account made it: remove it while no import runs, and import again.
+- **One account for both:** run the import under the account that the gateway runs as. An import and a switch leave a small file, `.import.lock`, in the folder and in each folder below it, which only the account that made it can open. They wait there for each other. An import that is refused can leave a new, empty folder with that file. If an import says that this file could not be locked, another account made it: remove it while no import runs, and import again.
 - **A file that is not valid YAML:** nobody can tell which API it belongs to, so each switch names it and exits with 1. Repair or remove it, and run the switch again.
 - **Another gateway:** `cap import` to a gateway from before this setting imports nothing and says so.
 
@@ -123,7 +123,7 @@ Each tool gets the sign-in its operation asks for, or else the document's:
 
 | The document | The tool |
 |--------------|----------|
-| Has a `security` list | Sends that key. Of several ways it takes a bearer token first, then an API key, OAuth, basic, OpenID Connect and last Amazon's signing; the import names the one it took |
+| Has a `security` list | Sends that key. Of several ways it takes a bearer token first, then an API key, OAuth, basic, OpenID Connect and last Amazon's signing; the import names the one it took. Where there is only one, it names the variable to set |
 | Asks for Amazon's request signing (`awsSigv4`) | Signs each call as Amazon's guide asks; this has not been tried against Amazon itself yet. For the variable `NAME` in its file, set `NAME_ACCESS_KEY_ID` and `NAME_SECRET_ACCESS_KEY`, and `NAME_SESSION_TOKEN` for a key that expires |
 | Needs several keys together | Sends all of them, each from its own variable. It is off until all are set |
 | Needs two OAuth sign-ins together that name the same sign-in address, as in Google's documents | Sends one token for both; `scopes` in its file lists what the token must allow |
@@ -152,7 +152,7 @@ The tools call the first server the operation names, or else its path, or else t
 | `//api.example.com` | That host, with the scheme the document was fetched with, otherwise `https` |
 | Swagger 2 `schemes`, `host`, `basePath` | The three put together, with `https` when `schemes` offers it |
 
-When the importer filled in, chose or joined something, it says so. Check that line, because a default can be a stand-in:
+The import names each server its tools call, up to five of single operations. What it filled in, chose or joined stands behind the address. Check that, because a default can be a stand-in:
 
 ```
 Server: https://us-east-1.example.com (region = "us-east-1"; https instead of http)

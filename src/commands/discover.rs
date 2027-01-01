@@ -245,7 +245,8 @@ mod tests {
         let text = says("https://{region}.own.test");
         let line = "Server: https://eu.own.test (region = \"eu\")\n";
         assert_eq!(text.matches(line).count(), 2, "{text}");
-        assert!(!says("https://own.test").contains("Server:"));
+        let plain = says("https://own.test");
+        assert!(plain.contains("Server: https://own.test\n"), "{plain}");
     }
 
     /// The address itself cannot be tried here, as this machine is refused, so

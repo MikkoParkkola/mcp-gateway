@@ -381,7 +381,8 @@ fn a_name_left_open_in_the_path_is_not_shown_as_filled_in() {
     described["paths"]["/x"]["get"]["parameters"] = json!([id]);
     let converted = convert(&described);
     assert_eq!(base_url(&converted.tools[0].yaml), "https://own.test/{id}");
-    assert_eq!(converted.servers.to_string(), "");
+    let shown = converted.servers.to_string();
+    assert_eq!(shown, "Server: https://own.test/{id}\n");
 }
 
 /// The document can choose text that a terminal would obey, or a password.
@@ -415,7 +416,8 @@ fn at_most_five_servers_of_single_operations_are_named() {
     }
     let converted = OpenApiConverter::new().report_string(&described.to_string());
     let lines = converted.expect("converts").servers.to_string();
-    assert_eq!(lines.lines().count(), 6, "{lines}");
+    assert!(lines.starts_with("Server: https://main.test\n"), "{lines}");
+    assert_eq!(lines.lines().count(), 7, "{lines}");
     assert!(lines.ends_with("and 2 more\n"), "{lines}");
 }
 

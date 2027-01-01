@@ -597,6 +597,7 @@ async fn impow3_an_import_with_no_clash_answers_as_before() {
             "errors": [],
             "access": "read-only",
             "off": [],
+            "servers": ["https://api.example.com"],
         })
     );
     for cap in OpenApiConverter::new().convert_string(USERS_SPEC).unwrap() {

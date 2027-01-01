@@ -240,20 +240,3 @@ async fn the_web_preview_and_import_name_a_server_they_had_to_choose() {
         assert_eq!(answer["servers"], json!(lines), "{path}");
     }
 }
-
-/// An address taken word for word needs no line.
-#[tokio::test]
-async fn a_server_written_out_in_the_document_gets_no_line() {
-    let written = document(&json!([{ "url": "https://main.test/v1" }]));
-    let work = TempDir::new().unwrap();
-    let ran = cap_import(&written, &work);
-    assert_eq!(ran.status.code(), Some(0));
-    assert!(!String::from_utf8_lossy(&ran.stdout).contains("Server:"));
-
-    let dir = TempDir::new().unwrap();
-    let (state, _store) = make_app_state(dir.path().to_str(), None).await;
-    let body = json!({ "spec": written.to_string() });
-    let (status, answer) = send_json(&create_router(state), Method::POST, IMPORT, Some(body)).await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
-    assert!(answer.get("servers").is_none(), "{answer}");
-}

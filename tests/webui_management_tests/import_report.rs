@@ -411,6 +411,42 @@ fn an_import_plan_names_the_server_and_the_sign_in() {
     }
 }
 
+/// Also when the document left nothing to choose: one server, one key.
+#[tokio::test]
+async fn a_plain_server_and_its_only_sign_in_are_shown_on_every_route() {
+    const SERVER: &str = "https://plain.test/v1";
+    const SIGN_IN: &str = "Sign-in: \"pass\"; set PLAIN_TEST__PASS_TOKEN";
+    let asking = json!({
+        "openapi": "3.0.0",
+        "info": { "title": "plain", "version": "1" },
+        "servers": [{ "url": SERVER }],
+        "security": [{ "pass": [] }],
+        "components": { "securitySchemes": { "pass": { "type": "http", "scheme": "bearer" } } },
+        "paths": { "/pets": { "get": { "operationId": "pets" } } },
+    });
+    let work = TempDir::new().unwrap();
+    let written = cap_import(&asking, work.path()).stdout;
+    let api = work.path().join("api.json");
+    let plan = ["import", "preview", "--kind", "openapi", text(&api)];
+    let plan = crate::gateway_bin::run_cli(&plan, &[("NO_COLOR", "1")], None).stdout;
+    for (route, said) in [("cap import", written), ("import preview", plan)] {
+        let said = String::from_utf8(said).unwrap();
+        let server = format!("Server: {SERVER}");
+        for line in [server.as_str(), SIGN_IN] {
+            assert!(said.lines().any(|shown| shown == line), "{route}: {said}");
+        }
+    }
+
+    let folder = TempDir::new().unwrap();
+    let (state, _store) = make_app_state(folder.path().to_str(), None).await;
+    let router = create_router(state);
+    for route in ["/ui/api/import/openapi/preview", "/ui/api/import/openapi"] {
+        let answer = post(&router, route, &asking).await;
+        let shown = [&answer["servers"], &answer["sign_in"]];
+        assert_eq!(shown, [&json!([SERVER]), &json!([SIGN_IN])], "{route}");
+    }
+}
+
 #[test]
 fn import_apply_names_what_gave_no_tool() {
     let work = TempDir::new().unwrap();

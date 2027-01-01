@@ -174,9 +174,16 @@ impl<'a> SignIns<'a> {
                 notes.signs(name, region);
             }
         }
-        if reason == (Reason::Needed { chosen: true }) {
+        if let Reason::Needed { chosen } = reason {
             let schemes: Vec<_> = keys.iter().map(|key| key.scheme.as_str()).collect();
-            notes.chosen(&schemes.join(" + "));
+            let schemes = schemes.join(" + ");
+            if chosen {
+                notes.chosen(&schemes);
+            } else if given.is_none() && !keys.iter().any(|key| key.auth.signs()) {
+                // With a given key or a signature another line says more.
+                let set = keys.iter().map(|key| key.auth.to_set());
+                notes.needed(&schemes, &set.collect::<Vec<_>>());
+            }
         }
         let mut uses_given = false;
         if let Some(given) = given {

@@ -235,7 +235,7 @@ fn a_change_to_https_is_told_and_names_the_key() {
         "{said:?}"
     );
     let kept = report(&json!([])).servers.to_string();
-    assert!(!kept.contains("Server:"), "{kept:?}");
+    assert_eq!(kept, "Server: http://api.kivi.test\n");
 }
 
 /// The call stops without any one of its keys, so the listing leaves the tool

@@ -522,7 +522,8 @@ fn an_import_names_the_sign_in_it_chose() {
     let one = serde_json::json!([{ "plain": [] }]);
     let (code, said, _, _) = import_signed(&schemes, &[("a", Some(one))], None);
     assert_eq!(code, Some(0), "{said}");
-    assert!(!said.contains("Sign-in:"), "nothing was chosen: {said}");
+    assert!(said.contains(r#"Sign-in: "plain"; set "#), "{said}");
+    assert!(!said.contains("offers several"), "{said}");
 }
 
 /// A given key stays out of a tool the document wants without one, and the
