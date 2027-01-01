@@ -36,7 +36,8 @@ fn a_fixed_value_of_a_header_reaches_the_query_only_through_params() {
         ))
         .unwrap();
         let executor = CapabilityExecutor::new();
-        let args = config.merge_with_static_params(&serde_json::json!({}));
+        let none = serde_json::json!({});
+        let args = config.merge_with_static_params(&none);
         let mut sent = executor.query_fields(&config, &args).unwrap();
         sent.extend(executor.build_extra_static_params(&config, &args));
         sent.sort();

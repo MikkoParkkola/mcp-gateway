@@ -211,7 +211,9 @@ fn drop_answer_fields(schema: &mut Value) {
                     all.retain(|name| name.as_str().is_none_or(|name| !names.contains(name)));
                 }
                 ("allOf", Value::Array(parts)) => {
-                    parts.iter_mut().for_each(|part| remove(part, names));
+                    for part in parts {
+                        remove(part, names);
+                    }
                 }
                 ("oneOf" | "anyOf", Value::Array(forms)) => {
                     forms.iter_mut().for_each(drop_answer_fields);
