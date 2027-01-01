@@ -57,8 +57,9 @@ def git_env(cfg: Path) -> dict:
 def init_repo(repo: Path, env: dict, hooks: Path) -> str:
     repo.mkdir()
     git(repo, env, hooks, "init", "-q", "-b", "main")
-    (repo / "README").write_text("base\n")
-    git(repo, env, hooks, "add", "README")
+    (repo / "scripts" / "dev").mkdir(parents=True)
+    (repo / "scripts" / "dev" / "test-parts-build.rs").write_text("const N: u32 = 3;\n")
+    git(repo, env, hooks, "add", "scripts")
     git(repo, env, hooks, "commit", "-q", "-m", "base")
     return git(repo, env, hooks, "rev-parse", "HEAD")
 
@@ -435,6 +436,20 @@ def test_fetch() -> None:
         os.environ["GH_FAKE_P2_TEST"] = "gateway::bar: test"
         refused("no-part", one, "no lib test matches")
         del os.environ["GH_FAKE_P1_TEST"], os.environ["GH_FAKE_P2_TEST"]
+        # The chosen test is in part 2, so a set that is not the build's must be refused for its own sake.
+        for name, key, value, phrase in (
+                ("part-absent", "GH_FAKE_PARTS", "1 2", "lacks p3"),
+                ("part-without-binary", "GH_FAKE_NO_BINARY", "3", "lacks p3"),
+                ("part-unknown", "GH_FAKE_PARTS", "1 2 3 4", "does not make p4")):
+            os.environ[key] = value
+            refused(name, one, phrase)
+            del os.environ[key]
+        # Not exact: foo_10 in part 1 and foo_1 in part 2.
+        git(repo, env, hooks, "reset", "-q", "--hard", sha)
+        commit_overlay(repo, env, hooks, json.dumps(spec | {"exact": False}) + "\n")
+        refused("substring-in-two-parts", one, "parts 1, 2")
+        git(repo, env, hooks, "reset", "-q", "--hard", sha)
+        commit_overlay(repo, env, hooks, json.dumps(spec) + "\n")
 
         stale_out = tmp / "out-stale"
         stale_out.mkdir()

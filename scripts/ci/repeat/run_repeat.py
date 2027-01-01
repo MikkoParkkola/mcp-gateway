@@ -64,6 +64,7 @@ COPY_TIMEOUT = 1200
 POST_KILL_READ = 10
 RUN_BUDGET = 300 * 60
 ARTIFACT = "linux-lib-tests-p*"  # one artifact per lib test part, as ci.yml uploads them
+PART_BUILD = "scripts/dev/test-parts-build.rs"  # declares how many parts the commit under test makes
 RUNS_MAX = 50
 PARALLEL_MAX = 4
 
@@ -286,6 +287,19 @@ def _env_int(name: str, default: int) -> int:
     return int(raw)
 
 
+def _parts_wrong(folder: Path) -> str | None:
+    """Why the stored parts under FOLDER are not the whole set, each with list and binary. A red CI run may store some
+    only, and the filter could also match in one that is absent."""
+    count = re.search(r"const N: u32 = (\d+);", git("show", f"HEAD:{PART_BUILD}"))
+    if count is None:
+        raise PlanError(f"{PART_BUILD} declares no `const N: u32`")
+    want = {f"p{k}" for k in range(1, int(count[1]) + 1)}
+    have = {p.name for p in folder.glob("*/p*") if (p / "list.txt").is_file() and (p / f"lib-tests-{p.name}").is_file()}
+    wrong = [f"lacks {', '.join(sorted(want - have))}"] if want - have else []
+    wrong += [f"has parts the commit does not make {', '.join(sorted(have - want))}"] if have - want else []
+    return f"the CI run's set of lib test parts {' and '.join(wrong)}" if wrong else None
+
+
 def _parts_selected(folder: Path, spec: dict) -> dict[int, Path]:
     """The part binaries under FOLDER whose list.txt holds a test the filter selects, by libtest's own rule."""
     found: dict[int, Path] = {}
@@ -335,6 +349,12 @@ def cmd_fetch(out: Path) -> int:
         # Both: gh must exit 0, and the parts must be on disk. Either miss is the 1-day window.
         if downloaded.returncode != 0 or not any(parts.glob("*/p*/list.txt")):
             return _fetch_die("the lib test binaries are kept 1 day and the download failed")
+        try:
+            wrong = _parts_wrong(parts)
+        except PlanError as exc:
+            return _fetch_die(str(exc))
+        if wrong:
+            return _fetch_die(wrong)
         selected = _parts_selected(parts, spec)
         if not selected:
             return _fetch_die("no lib test matches the filter")

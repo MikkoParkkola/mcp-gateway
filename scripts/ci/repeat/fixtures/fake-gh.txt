@@ -40,9 +40,11 @@ if [ "$1" = "run" ] && [ "$2" = "download" ]; then
     exit 0
   fi
   # As gh lays a pattern out: one folder per artifact, each with its part's binary and list.
-  for k in 1 2; do
+  for k in ${GH_FAKE_PARTS:-1 2 3}; do
     part="$dest/linux-lib-tests-p$k/p$k"
     mkdir -p "$part"
+    printf '%s\n' "gateway::other_$k: test" > "$part/list.txt"
+    [ "$k" = "$GH_FAKE_NO_BINARY" ] && continue
     printf '%s\n' "REPEAT-ARTIFACT-P$k" > "$part/lib-tests-p$k"
     chmod 644 "$part/lib-tests-p$k"
   done
