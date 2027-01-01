@@ -204,11 +204,9 @@ fn a_token_is_spent_by_the_page_it_serves_and_not_by_a_throttle() {
     let who = admin("a");
     let body = json!({"cursor": token, "limit": 1}).to_string();
     fx.state.process.lookup_budget().reset_for_test();
-    loop {
+    for _ in 0..2 {
         let (status, _, _) = fx.post(who.clone(), &json!({"email": "x@corp.invalid"}).to_string());
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            break;
-        }
+        assert_ne!(status, StatusCode::TOO_MANY_REQUESTS, "premise");
     }
     let (status, _, throttled) = fx.post(who.clone(), &body);
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{throttled}");

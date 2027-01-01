@@ -12,7 +12,7 @@
 use std::num::NonZeroU32;
 
 use governor::Quota;
-use governor::clock::{Clock, MonotonicClock};
+use governor::clock::Clock;
 
 use crate::failsafe::{Acquire, RateLimiter};
 
@@ -35,8 +35,16 @@ pub(crate) enum Charge {
     Throttled { retry_after_secs: u64 },
 }
 
+/// What a process's own budget runs on.
+#[cfg(not(test))]
+type ProcessClock = governor::clock::MonotonicClock;
+/// In tests a clock that stands still: on a stalled runner the real one gives
+/// a permit back before the row that expects none.
+#[cfg(test)]
+type ProcessClock = governor::clock::FakeRelativeClock;
+
 /// The shared bucket.
-pub(crate) struct LookupBudget<C: Clock + Clone + Send + Sync = MonotonicClock> {
+pub(crate) struct LookupBudget<C: Clock + Clone + Send + Sync = ProcessClock> {
     limiter: RateLimiter<C>,
 }
 
@@ -49,7 +57,11 @@ impl<C: Clock + Clone + Send + Sync> std::fmt::Debug for LookupBudget<C> {
 impl LookupBudget {
     /// The budget a process starts with.
     pub(crate) fn new() -> Self {
-        Self::with_clock(MonotonicClock)
+        #[cfg(not(test))]
+        let clock = governor::clock::MonotonicClock;
+        #[cfg(test)]
+        let clock = ProcessClock::default();
+        Self::with_clock(clock)
     }
 }
 
