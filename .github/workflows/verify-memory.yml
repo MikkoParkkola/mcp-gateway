@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 Mikko Parkkola
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# A trial, never merged: which compile of release.yml's `verify` job writes to swap, and whether one build thread
+# keeps the package check out of it. Each leg runs one of that job's compiles alone, on the same runner label.
+name: Verify memory trial
+
+on:
+  push:
+    branches: ["throwaway/verify-memory"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  measure:
+    name: Measure ${{ matrix.leg }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [clippy, lib-part-1, package-check, package-check-one-job]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      # No build cache, as in `verify`.
+      - name: Compile and measure
+        # Under the job's limit, so a stalled compile still leaves its log.
+        timeout-minutes: 20
+        env:
+          LEG: ${{ matrix.leg }}
+          MEM_LOG_EVERY: "2"
+        run: |
+          set -uo pipefail
+          case "$LEG" in
+            clippy) cmd=(cargo clippy --all-features -- -D warnings) ;;
+            lib-part-1) cmd=(env MCP_GATEWAY_TEST_PART=1 cargo test --all-features --lib --no-run) ;;
+            package-check) cmd=(cargo publish --locked --dry-run --registry crates-io) ;;
+            package-check-one-job) cmd=(cargo publish --locked --dry-run --registry crates-io --jobs 1) ;;
+            *) echo "::error::unknown leg $LEG"; exit 2 ;;
+          esac
+          log="$RUNNER_TEMP/leg.log"
+          # Its own verdict is not used: it also fails on swap, which is the figure wanted here.
+          scripts/ci/compile-cgroup.sh scripts/ci/with-memory-log.sh "${cmd[@]}" 2>&1 | tee "$log" || true
+          record="$(grep '^compile-cgroup: ' "$log" | tail -n 1)"
+          swap="$(sed -nE 's/.* swap_out_mib=([^ ]+) .*/\1/p' <<< "$record")"
+          used="$(sed -nE 's/^memory .*: Mem total [0-9]+ used ([0-9]+) .*/\1/p' "$log" | sort -n | tail -n 1)"
+          echo "RESULT $LEG: swap written ${swap:-unknown} MiB, highest memory in use ${used:-unknown} MiB"
+          # Red only when the command failed or was not measured.
+          grep -qE ' cgroup=own .* swap_out_mib=[0-9]+ .* cmd_status=0 ' <<< "$record"
