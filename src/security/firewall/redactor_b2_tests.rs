@@ -239,10 +239,25 @@ fn expected(text: &str) -> String {
     out.out
 }
 
+/// A text for a failure message: its length and about 100 bytes on each side
+/// of `at`. A page over the cap printed whole can stall a CI log.
+fn brief(text: &str, at: usize) -> String {
+    let from = text.floor_char_boundary(at.saturating_sub(100));
+    let to = text.ceil_char_boundary(at.saturating_add(100));
+    format!("{:?} ({} bytes, from {from})", &text[from..to], text.len())
+}
+
 /// `got` is `want`; `what` says which text of `source` this is.
 #[track_caller]
 fn assert_same_text(got: &str, want: &str, what: &str, source: &str) {
-    assert_eq!(got, want, "{what} {source:?}");
+    let same = got.bytes().zip(want.bytes()).take_while(|(a, b)| a == b);
+    let at = same.count();
+    let (left, right) = (brief(got, at), brief(want, at));
+    let source = brief(source, 0);
+    assert!(
+        got == want,
+        "{what} {source}\n  left: {left}\n right: {right}"
+    );
 }
 
 /// A failure in a page over the cap shows the place, not the page; each cut
@@ -267,12 +282,14 @@ fn a_long_text_that_differs_is_shown_around_the_place() {
 fn assert_projected(text: &str) -> String {
     let (out, findings) = deliver(text);
     assert_same_text(&out, &expected(text), "delivered text for", text);
-    assert_eq!(findings, base_findings(text), "findings for {text:?}");
+    let shown = brief(text, 0);
+    assert_eq!(findings, base_findings(text), "findings for {shown}");
     let (again, refound) = deliver(&out);
-    assert_eq!(again, out, "second pass changed {out:?}");
+    assert_same_text(&again, &out, "second pass changed", &out);
+    let shown = brief(&out, 0);
     assert!(
         refound.is_empty(),
-        "second pass found {refound:?} in {out:?}"
+        "second pass found {refound:?} in {shown}"
     );
     out
 }

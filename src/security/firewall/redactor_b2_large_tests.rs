@@ -316,7 +316,7 @@ const PASS: &str = "hunter2-long-enough";
 fn assert_as_under_cap(doc: &str, exempt: &dyn Fn(&str) -> bool) {
     let (small, small_findings) = deliver_unless(doc, exempt);
     let (large, large_findings) = deliver_unless(&over_cap(doc), exempt);
-    assert_eq!(large, over_cap(&small), "{doc}");
+    assert_same_text(&large, &over_cap(&small), "delivered text for", doc);
     assert_eq!(large_findings, small_findings, "findings for {doc}");
 }
 
