@@ -371,7 +371,10 @@ tools:
     .expect_err("unsupported apply should fail closed");
 
     assert!(err.contains("no reversible capability YAML drafts"));
-    assert!(!dir.path().join("drafts").exists());
+    // The folder is made for the lock, before the plan is judged.
+    let left = std::fs::read_dir(dir.path().join("drafts")).expect("the folder");
+    let left: Vec<_> = left.map(|file| file.unwrap().file_name()).collect();
+    assert_eq!(left, [".import.lock"]);
 }
 
 /// MIK-8639 DEPTH.2: an unread `probe` field nesting 10,000 flow sequences.
@@ -493,6 +496,7 @@ async fn a_plan_that_left_nothing_out_is_as_before() {
             "reversible",
             "review_gates",
             "safe_defaults",
+            "servers",
             "source",
             "source_digest_sha256",
         ]
