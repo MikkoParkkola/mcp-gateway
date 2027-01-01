@@ -173,7 +173,9 @@ fn not_taken(error: &std::io::Error) -> crate::Error {
         // A spent contention budget, not proof the holder stalled: try again later.
         busy_error("the refresh lock stayed held past the contention budget")
     } else {
-        busy_error(&format!("could not take the refresh lock: {error}"))
+        // The reason can hold the folder's path: for the log, not for a caller.
+        warn!(%error, "could not take the refresh lock of a saved sign-in");
+        busy_error("could not take the refresh lock; the gateway's log says why")
     }
 }
 
