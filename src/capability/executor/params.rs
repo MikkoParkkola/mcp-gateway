@@ -11,6 +11,7 @@ use crate::{Error, Result};
 
 use super::cli::redact_untruncated;
 use super::client::redact_url;
+use super::sent_keys::without_keys;
 use super::xml::xml_to_json;
 use super::{super::RestConfig, CapabilityExecutor};
 use super::{form, json_text};
@@ -98,10 +99,12 @@ impl CapabilityExecutor {
     ) -> Result<Value> {
         let status = response.status();
 
-        if !status.is_success() {
+        let every_key = || {
             let templates = crate::capability::secret_templates(config);
-            let keys = self.every_key(keys, templates.into_iter().map(|(_, text)| text));
-            return Err(status_error(response, "API", &keys).await);
+            self.every_key(keys, templates.into_iter().map(|(_, text)| text))
+        };
+        if !status.is_success() {
+            return Err(status_error(response, "API", &every_key()).await);
         }
 
         // The address may hold the capability's key, and this text goes back to
@@ -166,7 +169,8 @@ impl CapabilityExecutor {
             if projected.is_null()
                 && let Some(message) = graphql_error_message(&body)
             {
-                return Err(Error::Protocol(format!("GraphQL error: {message}")));
+                let error = Error::Protocol(format!("GraphQL error: {message}"));
+                return Err(without_keys(error, &every_key()));
             }
             Ok(projected)
         } else {

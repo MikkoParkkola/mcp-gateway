@@ -5,6 +5,8 @@
 use reqwest::header::HeaderMap;
 
 use super::CapabilityExecutor;
+use super::cli::redact_untruncated;
+use crate::Error;
 use crate::secrets::{fill_placeholders, names_secret};
 
 /// What the sign-in of a call put into `headers`.
@@ -13,6 +15,15 @@ pub(super) fn keys_in(headers: &HeaderMap) -> Vec<String> {
     marked
         .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
         .collect()
+}
+
+/// `error`, made of an answer's own text, without the `keys` of this call. A
+/// service can refuse a call with status 200 and repeat the request there too.
+pub(super) fn without_keys(error: Error, keys: &[String]) -> Error {
+    match error {
+        Error::Protocol(text) => Error::Protocol(redact_untruncated(&text, &[], keys)),
+        other => other,
+    }
 }
 
 impl CapabilityExecutor {
@@ -39,7 +50,10 @@ impl CapabilityExecutor {
             // Behind a word such as `Bearer` stands the key itself.
             let bare = key.split_once(' ').map(|(_, bare)| bare.to_string());
             let in_query: String = url::form_urlencoded::byte_serialize(key.as_bytes()).collect();
-            [Some(in_query), bare, Some(key)]
+            // JSON writes some letters in another way, a quote for one.
+            let in_json = serde_json::Value::from(key.as_str()).to_string();
+            let in_json = in_json[1..in_json.len() - 1].to_string();
+            [Some(in_query), bare, Some(in_json), Some(key)]
         };
         sent.into_iter().flat_map(forms).flatten().collect()
     }

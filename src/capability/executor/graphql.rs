@@ -13,7 +13,7 @@ use std::time::Duration;
 use super::CapabilityExecutor;
 use super::params::status_error;
 use super::rest::{ExecutionContext, ProtocolExecutor};
-use super::sent_keys::keys_in;
+use super::sent_keys::{keys_in, without_keys};
 use crate::capability::definition::ProtocolConfig;
 use crate::capability::execution_context::{RefusalTest, record_refusal};
 use crate::capability::validate_personal_capability_identity;
@@ -265,11 +265,13 @@ impl ProtocolExecutor for GraphqlExecutor<'_> {
         )
         .await?;
 
+        let every_key = || {
+            let templates = graphql_config.headers.values().map(String::as_str);
+            self.executor.every_key(keys, templates)
+        };
         let status = response.status();
         if !status.is_success() {
-            let templates = graphql_config.headers.values().map(String::as_str);
-            let keys = self.executor.every_key(keys, templates);
-            return Err(status_error(response, "GraphQL endpoint", &keys).await);
+            return Err(status_error(response, "GraphQL endpoint", &every_key()).await);
         }
 
         let response_body: Value = response.json().await.map_err(|e| {
@@ -278,6 +280,7 @@ impl ProtocolExecutor for GraphqlExecutor<'_> {
         })?;
 
         Self::parse_response(response_body, graphql_config.response_path.as_deref())
+            .map_err(|error| without_keys(error, &every_key()))
     }
 }
 

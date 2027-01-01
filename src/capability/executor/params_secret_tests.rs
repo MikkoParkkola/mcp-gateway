@@ -98,6 +98,47 @@ async fn an_answer_that_repeats_the_request_shows_no_key() {
     }
 }
 
+/// A service can refuse a call with status 200 too. JSON-RPC shows the field
+/// `data` of such a refusal as well.
+#[tokio::test]
+async fn a_refusal_in_a_good_answer_shows_nothing_that_was_sent() {
+    use crate::test_fixture_host::{fixture_client, fixture_https_url, serve_https};
+    const SENT: &str = "placeholder";
+    let repeat = |headers: axum::http::HeaderMap| async move {
+        let sent = headers["x-sent"].to_str().unwrap();
+        let error = json!({ "code": 1, "message": format!("no right: {sent}"), "data": [sent] });
+        axum::Json(json!({ "errors": [error], "error": error }))
+    };
+    let port = serve_https(axum::Router::new().fallback(repeat)).await;
+    let url = fixture_https_url(port);
+
+    let (_dir, mut executor) = executor_holding(&format!("SENT={SENT}\n"));
+    executor.client = fixture_client(crate::test_wait::HANG_BOUND).into();
+    for (service, mut config) in [
+        ("graphql", json!({ "endpoint": url, "query": "{ me }" })),
+        ("jsonrpc", json!({ "endpoint": url, "method": "me" })),
+        (
+            "rest",
+            json!({ "base_url": url, "path": "/x", "method": "GET", "response_path": "data.me" }),
+        ),
+    ] {
+        config["headers"] = json!({ "X-Sent": "{env.SENT}" });
+        let tool = json!({
+            "name": "refused",
+            "description": "d",
+            "providers": { "primary": { "service": service, "config": config } },
+        });
+        let tool = crate::capability::parse_capability(&tool.to_string()).expect(service);
+        let error = executor.execute(&tool, json!({})).await;
+        let error = error.expect_err(service).to_string();
+        assert!(error.contains("no right"), "{service}: {error}");
+        assert!(!error.contains(SENT), "{service}: {error}");
+    }
+    // JSON text writes a quote in its own way.
+    let forms = executor.every_key(vec!["a\"b".to_string()], []);
+    assert!(forms.contains(&"a\\\"b".to_string()), "{forms:?}");
+}
+
 /// A key of no or hardly any letters leaves the message readable.
 #[tokio::test]
 async fn a_very_short_key_does_not_hide_the_message() {
