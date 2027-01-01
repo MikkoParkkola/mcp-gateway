@@ -288,16 +288,19 @@ def _env_int(name: str, default: int) -> int:
 
 
 def _parts_wrong(folder: Path) -> str | None:
-    """Why the stored parts under FOLDER are not the whole set, each with list and binary. A red CI run may store some
-    only, and the filter could also match in one that is absent."""
+    """Why the parts stored under FOLDER are not p1 to pN, one each, with list and binary. A red CI run may store only
+    some, and the filter could also match in one that is absent."""
     count = re.search(r"const N: u32 = (\d+);", git("show", f"HEAD:{PART_BUILD}"))
     if count is None:
         raise PlanError(f"{PART_BUILD} declares no `const N: u32`")
     want = {f"p{k}" for k in range(1, int(count[1]) + 1)}
-    have = {p.name for p in folder.glob("*/p*") if (p / "list.txt").is_file() and (p / f"lib-tests-{p.name}").is_file()}
-    wrong = [f"lacks {', '.join(sorted(want - have))}"] if want - have else []
-    wrong += [f"has parts the commit does not make {', '.join(sorted(have - want))}"] if have - want else []
-    return f"the CI run's set of lib test parts {' and '.join(wrong)}" if wrong else None
+    stored = list(folder.glob("*/p*"))
+    names = [p.name for p in stored]
+    half = {p.name for p in stored if not ((p / "list.txt").is_file() and (p / f"lib-tests-{p.name}").is_file())}
+    wrong = {"lacks": want - set(names), "has unknown": set(names) - want,
+             "has double": {n for n in names if names.count(n) > 1}, "has incomplete": half}
+    said = [f"{what} {', '.join(sorted(bad, key=lambda n: (len(n), n)))}" for what, bad in wrong.items() if bad]
+    return f"the CI run's set of lib test parts {' and '.join(said)}" if said else None
 
 
 def _parts_selected(folder: Path, spec: dict) -> dict[int, Path]:
@@ -346,8 +349,7 @@ def cmd_fetch(out: Path) -> int:
         downloaded = subprocess.run(
             ["gh", "run", "download", str(newest["id"]), "--dir", raw, "--pattern", ARTIFACT],
             capture_output=True, text=True)
-        # Both: gh must exit 0, and the parts must be on disk. Either miss is the 1-day window.
-        if downloaded.returncode != 0 or not any(parts.glob("*/p*/list.txt")):
+        if downloaded.returncode != 0:
             return _fetch_die("the lib test binaries are kept 1 day and the download failed")
         try:
             wrong = _parts_wrong(parts)
