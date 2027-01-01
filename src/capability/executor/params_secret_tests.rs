@@ -135,8 +135,10 @@ async fn a_refusal_in_a_good_answer_shows_nothing_that_was_sent() {
         assert!(!error.contains(SENT), "{service}: {error}");
     }
     // JSON text writes a quote in its own way.
-    let forms = executor.every_key(vec!["a\"b".to_string()], []);
-    assert!(forms.contains(&"a\\\"b".to_string()), "{forms:?}");
+    for sent in ["a\"b", "Bearer a\"b"] {
+        let forms = executor.every_key(vec![sent.to_string()], []);
+        assert!(forms.contains(&"a\\\"b".to_string()), "{forms:?}");
+    }
 }
 
 /// A key of no or hardly any letters leaves the message readable.

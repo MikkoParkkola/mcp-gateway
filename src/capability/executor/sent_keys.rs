@@ -51,9 +51,13 @@ impl CapabilityExecutor {
             let bare = key.split_once(' ').map(|(_, bare)| bare.to_string());
             let in_query: String = url::form_urlencoded::byte_serialize(key.as_bytes()).collect();
             // JSON writes some letters in another way, a quote for one.
-            let in_json = serde_json::Value::from(key.as_str()).to_string();
-            let in_json = in_json[1..in_json.len() - 1].to_string();
-            [Some(in_query), bare, Some(in_json), Some(key)]
+            let in_json = |text: &str| {
+                let quoted = serde_json::Value::from(text).to_string();
+                quoted[1..quoted.len() - 1].to_string()
+            };
+            let bare_in_json = bare.as_deref().map(in_json);
+            let whole_in_json = Some(in_json(&key));
+            [Some(in_query), bare, bare_in_json, whole_in_json, Some(key)]
         };
         sent.into_iter().flat_map(forms).flatten().collect()
     }
