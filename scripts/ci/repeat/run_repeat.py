@@ -15,8 +15,9 @@ than the workflow lacks it, and the push trigger needs it):
   exact     pass --exact to libtest when true
 
 Modes: `plan` (refuse a bad branch, print the spec, write valid=true),
-`fetch --out DIR` (download that sha's linux-lib-tests artifact from the
-newest finished CI run for the sha; the binary is kept 1 day), `run
+`fetch --out DIR` (download that sha's lib test part binaries from the
+newest finished CI run for the sha and keep the one part whose tests the
+filter selects; the binaries are kept 1 day), `run
 --binary BIN --out DIR` (repeat the filter; compiles nothing),
 `--self-test`. Standard library only.
 
@@ -62,7 +63,7 @@ COPY_TIMEOUT = 1200
 # After a timeout kill, the second read. A setsid grandchild can hold the pipes.
 POST_KILL_READ = 10
 RUN_BUDGET = 300 * 60
-ARTIFACT = "linux-lib-tests"
+ARTIFACT = "linux-lib-tests-p*"  # one artifact per lib test part, as ci.yml uploads them
 RUNS_MAX = 50
 PARALLEL_MAX = 4
 
@@ -285,6 +286,18 @@ def _env_int(name: str, default: int) -> int:
     return int(raw)
 
 
+def _parts_selected(folder: Path, spec: dict) -> dict[int, Path]:
+    """The part binaries under FOLDER whose list.txt holds a test the filter selects, by libtest's own rule."""
+    found: dict[int, Path] = {}
+    for listing in folder.glob("*/p*/list.txt"):
+        names = [line[:-len(": test")] for line in listing.read_text(encoding="utf-8").splitlines()
+                 if line.endswith(": test")]
+        if any(name == spec["filter"] if spec["exact"] else spec["filter"] in name for name in names):
+            k = int(listing.parent.name[1:])
+            found[k] = listing.with_name(f"lib-tests-p{k}")
+    return found
+
+
 def cmd_fetch(out: Path) -> int:
     try:
         spec = load_spec()
@@ -314,13 +327,21 @@ def cmd_fetch(out: Path) -> int:
     # failed download cannot leave that stale binary looking new.
     binary = out / "lib-tests"
     binary.unlink(missing_ok=True)
-    downloaded = subprocess.run(
-        ["gh", "run", "download", str(newest["id"]), "--dir", str(out), "--name", ARTIFACT],
-        capture_output=True, text=True)
-    # Both: gh must exit 0, and lib-tests must be on disk. Either miss is the 1-day window.
-    if downloaded.returncode != 0 or not binary.is_file():
-        binary.unlink(missing_ok=True)
-        return _fetch_die("the lib test binary is kept 1 day and the download failed")
+    with tempfile.TemporaryDirectory(dir=out) as raw:
+        parts = Path(raw)
+        downloaded = subprocess.run(
+            ["gh", "run", "download", str(newest["id"]), "--dir", raw, "--pattern", ARTIFACT],
+            capture_output=True, text=True)
+        # Both: gh must exit 0, and the parts must be on disk. Either miss is the 1-day window.
+        if downloaded.returncode != 0 or not any(parts.glob("*/p*/list.txt")):
+            return _fetch_die("the lib test binaries are kept 1 day and the download failed")
+        selected = _parts_selected(parts, spec)
+        if not selected:
+            return _fetch_die("no lib test matches the filter")
+        if len(selected) > 1:
+            return _fetch_die(f"the filter selects tests in parts {', '.join(map(str, sorted(selected)))}; "
+                              "narrow it to one part")
+        next(iter(selected.values())).replace(binary)
     binary.chmod(0o755)  # an artifact round trip drops the exec bit, as run_prebuilt restores
     (out / "source-run-id.txt").write_text(f"{newest['id']}\n", encoding="utf-8")
     return 0

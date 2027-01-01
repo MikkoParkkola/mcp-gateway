@@ -18,6 +18,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import check_shared_lib
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -352,12 +353,12 @@ if [ "$1" = "run" ] && [ "$2" = "download" ]; then
   while [ $# -gt 0 ]; do
     case "$1" in
       -D|--dir) dest=$2; shift 2 ;;
-      -n|--name) name=$2; shift 2 ;;
+      -p|--pattern) name=$2; shift 2 ;;
       *) run_id=$1; shift ;;
     esac
   done
-  if [ "$name" != "linux-lib-tests" ]; then
-    echo "download must request --name linux-lib-tests" >&2
+  if [ "$name" != "linux-lib-tests-p*" ]; then
+    echo "download must request --pattern linux-lib-tests-p*" >&2
     exit 1
   fi
   printf '%s\\n' "$run_id" >> "$GH_FAKE_IDS"
@@ -369,8 +370,15 @@ if [ "$1" = "run" ] && [ "$2" = "download" ]; then
   if [ -n "$GH_FAKE_DOWNLOAD_EMPTY" ]; then
     exit 0
   fi
-  printf '%s\\n' 'REPEAT-ARTIFACT' > "$dest/lib-tests"
-  chmod 644 "$dest/lib-tests"
+  # As gh lays a pattern out: one folder per artifact, each with its part's binary and list.
+  for k in 1 2; do
+    part="$dest/linux-lib-tests-p$k/p$k"
+    mkdir -p "$part"
+    printf '%s\\n' "REPEAT-ARTIFACT-P$k" > "$part/lib-tests-p$k"
+    chmod 644 "$part/lib-tests-p$k"
+  done
+  printf '%s\\n' 'gateway::foo_10: test' "$GH_FAKE_P1_TEST" > "$dest/linux-lib-tests-p1/p1/list.txt"
+  printf '%s\\n' "${GH_FAKE_P2_TEST:-gateway::foo_1: test}" > "$dest/linux-lib-tests-p2/p2/list.txt"
   exit 0
 fi
 echo "unexpected gh invocation: $*" >&2
@@ -434,7 +442,7 @@ def test_fetch() -> None:
         compiled("found")
         binary = out / "lib-tests"
         logged = log.read_text()
-        if proc.returncode != 0 or not binary.is_file() or binary.read_text() != "REPEAT-ARTIFACT\n":
+        if proc.returncode != 0 or not binary.is_file() or binary.read_text() != "REPEAT-ARTIFACT-P2\n":
             problems.append(f"found: rc={proc.returncode} file={binary.is_file()} {combined(proc)[:300]!r}")
         elif not (binary.stat().st_mode & 0o111):
             problems.append("found: lib-tests is not executable")
@@ -444,8 +452,8 @@ def test_fetch() -> None:
             problems.append(f"found: source-run-id.txt {(out / 'source-run-id.txt').read_text()!r}")
         elif "workflows/ci.yml/runs" not in logged or f"head_sha={sha}" not in logged or "per_page=20" not in logged:
             problems.append(f"found: gh was not asked for the ci.yml runs of the sha: {logged!r}")
-        elif "--name" not in logged or "linux-lib-tests" not in logged:
-            problems.append(f"found: download was not asked for --name linux-lib-tests: {logged!r}")
+        elif f"--pattern {check_shared_lib.ARTIFACT}" not in logged:
+            problems.append(f"found: download was not asked for the artifacts ci.yml stores: {logged!r}")
 
         def refused(name: str, payload: dict, phrase: str, *, download_fail: bool = False,
                     list_fail: bool = False, download_empty: bool = False,
@@ -476,6 +484,15 @@ def test_fetch() -> None:
         refused("empty-download", {"total_count": 1, "workflow_runs": [
             {"id": 31, "head_sha": sha, "status": "completed", "conclusion": "success",
              "created_at": "2026-11-16T00:00:00Z"}]}, "1 day", download_empty=True)
+
+        one = {"total_count": 1, "workflow_runs": [
+            {"id": 33, "head_sha": sha, "status": "completed", "created_at": "2026-11-16T00:00:00Z"}]}
+        os.environ["GH_FAKE_P1_TEST"] = "gateway::foo_1: test"
+        refused("two-parts", one, "parts 1, 2")
+        os.environ["GH_FAKE_P1_TEST"] = ""
+        os.environ["GH_FAKE_P2_TEST"] = "gateway::bar: test"
+        refused("no-part", one, "no lib test matches")
+        del os.environ["GH_FAKE_P1_TEST"], os.environ["GH_FAKE_P2_TEST"]
 
         stale_out = tmp / "out-stale"
         stale_out.mkdir()
@@ -589,7 +606,7 @@ exit 0
                     f"pass: incomplete {data.get('incomplete')!r} completed {data.get('completed')!r}")
             if data.get("verdict") != "3/3":
                 problems.append(f"pass: verdict {data.get('verdict')!r}")
-            if data.get("artifact") != "linux-lib-tests" or data.get("runner") != "repeat-runner":
+            if data.get("artifact") != check_shared_lib.ARTIFACT or data.get("runner") != "repeat-runner":
                 problems.append(f"pass: artifact {data.get('artifact')!r} runner {data.get('runner')!r}")
             if data.get("source_run_id") != "4242":
                 problems.append(f"pass: source_run_id {data.get('source_run_id')!r}")
@@ -674,7 +691,7 @@ exit 0
                 problems.append(
                     f"fail: incomplete {data.get('incomplete')!r} completed {data.get('completed')!r} "
                     f"verdict {data.get('verdict')!r}")
-            if data.get("runner") != "" or data.get("artifact") != "linux-lib-tests":
+            if data.get("runner") != "" or data.get("artifact") != check_shared_lib.ARTIFACT:
                 problems.append(f"fail: runner {data.get('runner')!r} artifact {data.get('artifact')!r}")
             tail = data.get("first_failure_tail")
             lines = tail.splitlines() if isinstance(tail, str) else [str(item) for item in tail] if isinstance(tail, list) else []
@@ -909,7 +926,7 @@ exit 0
                     or got.get("total") != 1 or got.get("completed") != 1 or got.get("verdict") != "1/5"
                     or "repeat: 1/5 (INCOMPLETE after 1 runs)" not in budget_stdout
                     or got.get("source_run_id") != "77"
-                    or got.get("artifact") != "linux-lib-tests" or got.get("runner") != "Linux-X64"
+                    or got.get("artifact") != check_shared_lib.ARTIFACT or got.get("runner") != "Linux-X64"
                     or "INCOMPLETE: 1 of 5 runs executed" not in summary_body
                     or "Verdict: 1/5" not in summary_body):
                 problems.append(
