@@ -34,22 +34,22 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      # The runner script and the shard module it reads its skip list from come
-      # from the release line, never from the tree under test: a source head
-      # that edited either could fake its own checks. Nothing from the checkout
-      # runs after this step except the test binary itself.
+      # The runner script and every module it imports come from the release
+      # line, never from the tree under test: a source head that edited one
+      # could fake its own checks. The whole folder, so that a new import needs
+      # no change here. Nothing from the checkout runs after this step except
+      # the test binary itself.
       - name: Fetch the reviewed runner script
         shell: bash
         run: |
           git fetch --quiet --depth=1 origin docs/ranking-1-release-line
-          git show FETCH_HEAD:scripts/ci/repeat/run_repeat.py > "$RUNNER_TEMP/run_repeat.py"
-          git show FETCH_HEAD:scripts/ci/shard_tests.py > "$RUNNER_TEMP/shard_tests.py"
+          git archive FETCH_HEAD scripts/ci | tar -x -C "$RUNNER_TEMP"
       - name: Plan
-        run: python3 "$RUNNER_TEMP/run_repeat.py" plan
+        run: python3 "$RUNNER_TEMP/scripts/ci/repeat/run_repeat.py" plan
       - name: Fetch the CI lib test binary
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 "$RUNNER_TEMP/run_repeat.py" fetch --out "$RUNNER_TEMP/lib-bin"
+        run: python3 "$RUNNER_TEMP/scripts/ci/repeat/run_repeat.py" fetch --out "$RUNNER_TEMP/lib-bin"
       # ADR-027: ubuntu-latest restricts unprivileged user namespaces through
       # AppArmor, which refuses the command preview's sandbox. The same lift
       # the lib shard applies, so a filter that selects a sandbox test can run.
@@ -57,7 +57,7 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Repeat the filtered tests
         # No memory-log wrapper: it would be a script from the tree under test.
-        run: python3 "$RUNNER_TEMP/run_repeat.py" run --binary "$RUNNER_TEMP/lib-bin/lib-tests" --out repeat-out
+        run: python3 "$RUNNER_TEMP/scripts/ci/repeat/run_repeat.py" run --binary "$RUNNER_TEMP/lib-bin/lib-tests" --out repeat-out
       - name: Upload the repeat results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
