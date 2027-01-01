@@ -330,9 +330,10 @@ pub(super) async fn send_with_retry(
     retry_timeouts: bool,
     health: &crate::failsafe::HealthTracker,
 ) -> Result<reqwest::Response> {
+    let _ = redirects;
     send_attempts(
         request,
-        Hops::ByClient(redirects),
+        Hops::Here,
         label,
         retry_timeouts,
         health,

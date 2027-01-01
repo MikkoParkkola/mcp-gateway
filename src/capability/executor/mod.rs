@@ -676,7 +676,10 @@ fn decides_here(
     url: &str,
     request: &reqwest::Request,
 ) -> bool {
-    let reads = matches!(*request.method(), Method::GET | Method::HEAD);
+    let reads = matches!(
+        *request.method(),
+        Method::GET | Method::HEAD | Method::DELETE
+    );
     // The client turns these into a header, so `request` no longer shows them.
     let signs_in = url::Url::parse(url).map_or(true, |url| {
         !url.username().is_empty() || url.password().is_some()
@@ -688,8 +691,7 @@ fn decides_here(
                 || ["key", "appid"].contains(&name.to_lowercase().as_str())
         });
     let metadata = &capability.metadata;
-    let changes =
-        metadata.destructive == Some(true) || metadata.registers_external_callback == Some(true);
+    let changes = metadata.registers_external_callback == Some(true);
     reads && request.body().is_none() && !signs_in && !keyed && !changes
 }
 
