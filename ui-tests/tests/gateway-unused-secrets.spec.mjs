@@ -236,8 +236,8 @@ test('G12: after Cancel, and after a refusal\'s Close, focus is on that entry\'s
   await expect(deleteButton(page, NAME_B)).toBeFocused();
 });
 
-test('G13: a flat {error: sentence} refusal shows its sentence; a long one is cut at 500 characters', async ({ page }) => {
-  const long = `${'a'.repeat(499)}bz`;
+test('G13: a flat {error: sentence} refusal shows its sentence; a long one is cut at 2000 characters', async ({ page }) => {
+  const long = `${'a'.repeat(1999)}bz`;
   let body = { error: 'that entry changed while you looked' };
   await unusedScreen(page, { del: () => ({ status: 409, json: body }) });
   await open(page);
@@ -248,7 +248,7 @@ test('G13: a flat {error: sentence} refusal shows its sentence; a long one is cu
   body = { error: 'named', message: long };
   await deleteButton(page, NAME_A).click();
   await act(page, NAME_A).click();
-  await expect(message(page)).toContainText(`${'a'.repeat(499)}b`);
+  await expect(message(page)).toContainText(`${'a'.repeat(1999)}b`);
   await expect(message(page)).not.toContainText('bz');
 });
 
