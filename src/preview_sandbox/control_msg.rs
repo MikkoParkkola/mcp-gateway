@@ -273,7 +273,7 @@ impl SetupStatus {
     }
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "control_status_tests.rs"]
 mod status_tests;

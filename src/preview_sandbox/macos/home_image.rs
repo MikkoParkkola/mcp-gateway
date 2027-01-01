@@ -715,12 +715,12 @@ pub(crate) fn real_tool_rows() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "home_image_tests.rs"]
 mod tests;
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "home_binding_tests.rs"]
 mod binding_tests;

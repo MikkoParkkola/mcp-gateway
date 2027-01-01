@@ -144,7 +144,7 @@ impl HostBundle {
     }
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "ca_bundle_tests.rs"]
 mod tests;

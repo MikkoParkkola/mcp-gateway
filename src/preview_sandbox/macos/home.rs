@@ -627,7 +627,7 @@ impl PreviewHome {
     }
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "home_tests.rs"]
 mod tests;

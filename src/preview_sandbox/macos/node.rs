@@ -218,12 +218,12 @@ impl Node {
     }
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "node_tests.rs"]
 mod tests;
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(all(test, target_os = "macos"))]
 #[path = "node_mac_tests.rs"]
 mod mac_tests;

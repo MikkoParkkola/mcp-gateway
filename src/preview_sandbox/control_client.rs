@@ -201,7 +201,7 @@ fn wait_for_close(stream: &mut UnixStream) {
     }
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[cfg(target_os = "linux")]
 #[path = "control_client_tests.rs"]
