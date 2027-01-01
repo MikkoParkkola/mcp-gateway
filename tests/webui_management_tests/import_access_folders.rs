@@ -47,6 +47,34 @@ async fn a_name_that_stands_for_two_addresses_switches_neither() {
     assert_eq!(tools(root.path()), [OFF, "good.yaml"]);
 }
 
+/// The gateway reads `.yml` too. Two files with one tool would be on.
+#[tokio::test]
+async fn a_tool_that_another_file_has_is_not_switched_on() {
+    for other in ["delete_it.yml", "my_own.yaml"] {
+        let root = TempDir::new().unwrap();
+        shop_in(root.path()).await;
+        let off = root.path().join("delete_it.yaml.off");
+        std::fs::copy(&off, root.path().join(other)).unwrap();
+        let (code, said) = access(root.path(), &["pet_store", "read-write"]);
+        assert_eq!(code, Some(1), "{other}: {said}");
+        assert!(off.exists() && said.contains(other), "{said}");
+    }
+}
+
+/// Nobody can say which import such a file belongs to.
+#[tokio::test]
+async fn a_switch_beside_a_file_nobody_can_read_is_not_called_complete() {
+    for value in ["read-only", "read-write"] {
+        let root = TempDir::new().unwrap();
+        shop_in(root.path()).await;
+        std::fs::write(root.path().join("broken.yaml"), "a: [").unwrap();
+        let (code, said) = access(root.path(), &["pet_store", value]);
+        assert_eq!(code, Some(1), "{value}: {said}");
+        assert!(said.contains("broken.yaml"), "{value}: {said}");
+        assert!(!said.contains("is now"), "{value}: {said}");
+    }
+}
+
 #[tokio::test]
 async fn a_tool_nine_folders_down_is_switched() {
     let root = TempDir::new().unwrap();

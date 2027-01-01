@@ -37,8 +37,9 @@ async function capabilitiesPage(page, opts = {}) {
       if (!ok) return json({ error: 'fetch failed' }, 502);
       return json({ tools: [{ name: 'list_pets', description: 'Lists pets' }, { name: 'delete_pet', description: 'Deletes a pet' }], digest: DIGEST, servers: opts.servers, not_imported: opts.notImported });
     }
+    if (path === '/ui/api/imports/pets/access') return json(opts.switched, 409);
     if (path === '/ui/api/imports') {
-      if (req.method() === 'GET') return json({ imports: [], notes: [] });
+      if (req.method() === 'GET') return json({ imports: opts.listed || [], notes: [] });
       seen.imports.push(req.postDataJSON());
       if (opts.importStatus && opts.importStatus !== 200) return json({ error: CHANGED }, opts.importStatus);
       return json({ imported: ['list_pets.yaml'], skipped: [], errors: opts.errors || [], access: 'read-only', off: [] });
@@ -96,6 +97,32 @@ test('the preview says what gave no tool, and the import how many were written',
   await expect(page.locator('#import-preview img')).toHaveCount(0);
   await page.getByRole('button', { name: 'Import Selected' }).click();
   await expect(page.locator('#cap-status')).toHaveText('Imported 1 tool. 1 could not be written.');
+});
+
+test('each import starts read only, whatever the one before was', async ({ page }) => {
+  const seen = await capabilitiesPage(page);
+  for (const access of ['read-write', null]) {
+    await page.locator('#import-url').fill(SPEC_URL);
+    if (access) await page.locator('#import-access').selectOption(access);
+    await page.locator('#preview-btn').click();
+    await page.getByRole('button', { name: 'Import Selected' }).click();
+    await expect(page.locator('#import-modal')).not.toHaveClass(/open/);
+    await page.getByRole('button', { name: 'Import OpenAPI' }).click();
+  }
+  expect(seen.imports.map((one) => one.access)).toEqual(['read-write', 'read-only']);
+});
+
+test('an import that is partly on is shown so, and a partial change is told', async ({ page }) => {
+  const text = '"pets" may not be all read and write. 1 tool switched on: add_pet';
+  await capabilitiesPage(page, {
+    listed: [{ name: 'pets', address: 'https://own.test', access: 'read-write', on: 2, off: 1 }],
+    switched: { error: text, text, switched: ['add_pet'] },
+  });
+  await page.keyboard.press('Escape');
+  const setting = page.locator('select[data-import="pets"]');
+  await expect(setting.locator('option:checked')).toHaveText('Partly on');
+  await setting.selectOption('read-write');
+  await expect(page.locator('#cap-status')).toHaveText(text);
 });
 
 test('the preview names the servers the importer had to choose', async ({ page }) => {
