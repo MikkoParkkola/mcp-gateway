@@ -14,6 +14,7 @@ src/oauth/storage/sealed_file.rs	new	1	critical	b	SignInKey::new	Takes the bytes
 src/oauth/storage/sealed_file.rs	token	1	critical	d	Stored::token	Gives no sign-in for a file that is missing or cannot be opened
 src/oauth/storage/sealed_file.rs	bound_to	1	critical	b	bound_to	Binds a file to its schema, key id and name, so none can stand in for another
 src/oauth/storage/sealed_file.rs	seal	1	critical	b	seal	Encrypts a sign-in and refuses a result that does not open again
+src/oauth/storage/sealed_file.rs	opens_to	1	critical	b	opens_to	Refuses a fresh envelope that does not open to what went in
 src/oauth/storage/sealed_file.rs	same_sign_in	1	critical	d	same_sign_in	Decides whether an unencrypted file is only a copy and may be deleted
 src/oauth/storage/sealed_file.rs	stored	1	critical	d	TokenStorage::stored	Lets the encrypted sign-in alone count once it exists
 src/oauth/storage/sealed_file.rs	open_sealed	1	critical	d	TokenStorage::open_sealed	Reports a file that cannot be read or opened as unreadable, never as missing
