@@ -76,17 +76,18 @@ pub(crate) fn open_to_everyone(error: &io::Error) -> bool {
 /// its directory, told in the log too. `None` for any other state of it, also
 /// one that cannot be judged.
 #[cfg(windows)]
-pub(crate) fn directory_open_to_everyone(lock_path: &Path) -> Option<io::Error> {
-    let error = windows::lock_dir(lock_path)
+pub(crate) fn directory_open_to_everyone(lock_path: &Path) -> Option<String> {
+    let refusal = windows::lock_dir(lock_path)
         .err()
-        .filter(open_to_everyone)?;
-    warn_once(&error.to_string());
-    Some(error)
+        .filter(open_to_everyone)?
+        .to_string();
+    warn_once(&refusal);
+    Some(refusal)
 }
 
 /// See the Windows [`directory_open_to_everyone`]: no directory is judged here.
 #[cfg(not(windows))]
-pub(crate) fn directory_open_to_everyone(_lock_path: &Path) -> Option<io::Error> {
+pub(crate) fn directory_open_to_everyone(_lock_path: &Path) -> Option<String> {
     None
 }
 
