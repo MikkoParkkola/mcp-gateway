@@ -243,7 +243,10 @@ async fn cap_import_matches_the_ui() {
         .await;
     }
     assert!(
-        !cli_gw.caps_files().is_empty(),
+        cli_gw
+            .caps_files()
+            .iter()
+            .any(|(name, _)| name.contains(".yaml")),
         "premise: the import wrote capability files"
     );
 }
@@ -488,6 +491,8 @@ async fn a_change_of_an_imports_access_needs_an_admin_and_is_recorded() {
         gw.caps_files()
             .into_iter()
             .map(|(name, _)| name)
+            // An import leaves it, so that two changes wait for each other.
+            .filter(|name| name != ".import.lock")
             .collect::<Vec<_>>()
     };
     assert_eq!(names(), ["ping.yaml.off"]);
@@ -506,6 +511,15 @@ async fn a_change_of_an_imports_access_needs_an_admin_and_is_recorded() {
     let (status, ..) = ui_raw(&gw, (post, path), json(wanted), None).await;
     assert_eq!(status, 200, "the switch");
     assert_eq!(names(), ["ping.yaml"]);
+    // The web page lists the tool, and not the file that the import locks.
+    assert!(gw.dir.path().join("caps/.import.lock").exists());
+    let list = (reqwest::Method::GET, "/ui/api/capabilities");
+    let (status, _, listed) = ui_raw(&gw, list, None, None).await;
+    let listed = String::from_utf8(listed).expect("text");
+    assert!(
+        status == 200 && listed.contains("ping") && !listed.contains("import.lock"),
+        "{status} {listed}"
+    );
     // The whole record: `events` keeps only the fields two gateways share.
     let log = std::fs::read_to_string(gw.log.path()).expect("the audit log reads");
     let added: Vec<Value> = log

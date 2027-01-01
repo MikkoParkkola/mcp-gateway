@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::Output;
 
 use super::import_access::text;
+use super::openapi_import::names_in;
 use super::*;
 
 /// One good operation, seven whose parameters are no list, and one with a
@@ -262,10 +263,7 @@ async fn an_empty_and_a_refused_document_have_no_report() {
             code == 1,
             "{stderr}"
         );
-        assert_eq!(
-            std::fs::read_dir(work.path().join("out")).unwrap().count(),
-            0
-        );
+        assert!(names_in(&work.path().join("out")).is_empty(), "{stdout}");
 
         let body = json!({ "spec": document.to_string() });
         let (status, answer) =
@@ -278,7 +276,7 @@ async fn an_empty_and_a_refused_document_have_no_report() {
             "{answer}"
         );
     }
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert!(names_in(dir.path()).is_empty());
 }
 
 /// Nobody can see what such a path holds, so this is no success either.

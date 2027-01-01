@@ -281,7 +281,8 @@ mod tests {
             let (said, _) = super::save(&converted, folder.path(), access);
             let files = std::fs::read_dir(folder.path()).expect("it reads");
             let names = files.map(|file| file.expect("a file").file_name());
-            let mut names: Vec<_> = names.collect();
+            // An import leaves it, so that two changes wait for each other.
+            let mut names: Vec<_> = names.filter(|name| name != ".import.lock").collect();
             names.sort();
             if names != [file, "good.yaml"] || !said.contains(words) {
                 wrong.push(format!("{access:?}: {names:?} {said}"));

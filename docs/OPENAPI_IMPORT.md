@@ -81,6 +81,7 @@ The name comes from the document's title, or else from its host. In the web UI y
 - **Two imports with one name:** when the addresses differ, nothing is switched, and you see the folder of each. Name one with `--directory`. When one import is in `capabilities` and the other in a folder below it, that reaches only the lower one: import the upper one again with `--prefix`, or move the files.
 - **Two documents with the same title and the same server**, or with no server address, count as one import. `--prefix` keeps their tools apart.
 - **Folders that are not looked into:** a hidden one that a link leads to, one more than 16 levels down, and one that cannot be read. `cap access` names them. A switch to read only then exits with 1, because a tool in there may still be on.
+- **One account for both:** run the import under the account that the gateway runs as. An import leaves a small file, `.import.lock`, in the folder, which only the account that made it can open. If an import says that this file could not be locked, another account made it: remove it while no import runs, and import again.
 - **A file that is not valid YAML:** nobody can tell which API it belongs to, so each switch names it and exits with 1. Repair or remove it, and run the switch again.
 - **Another gateway:** `cap import` to a gateway from before this setting imports nothing and says so.
 

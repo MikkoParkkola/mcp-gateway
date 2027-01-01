@@ -112,17 +112,13 @@ async fn test_import_inline_spec_creates_yaml_files() {
     assert!(!imported.is_empty(), "At least one file should be imported");
 
     // AND: YAML files exist in the output directory
-    let files: Vec<_> = std::fs::read_dir(&cap_dir)
-        .unwrap()
-        .filter_map(std::result::Result::ok)
-        .filter(|e| {
-            e.path()
-                .extension()
-                .and_then(|x| x.to_str())
-                .is_some_and(|x| x == "yaml")
-        })
-        .collect();
-    assert!(!files.is_empty(), "Import should create YAML files on disk");
+    let files = names_in(tmp.path());
+    let mut kinds = files.iter().filter_map(|name| Path::new(name).extension());
+    let written = kinds.any(|kind| kind == "yaml");
+    assert!(
+        written,
+        "Import should create YAML files on disk: {files:?}"
+    );
 
     // AND: errors list is empty
     let errors = body["errors"].as_array().expect("errors must be array");
@@ -365,11 +361,12 @@ fn dir_with_listusers() -> TempDir {
     dir
 }
 
-/// The file names in `dir`, sorted.
-fn names_in(dir: &Path) -> Vec<String> {
+/// The file names in `dir`, sorted, without the lock that an import leaves.
+pub(super) fn names_in(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name != ".import.lock")
         .collect();
     names.sort();
     names

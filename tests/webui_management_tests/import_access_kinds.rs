@@ -78,6 +78,27 @@ async fn an_undo_that_cannot_check_keeps_the_files_and_says_so() {
     assert_eq!(told.matches("sha256sum and shasum").count(), 2, "{told}");
 }
 
+/// The file that an import locks stays in the folder, and is no tool.
+#[test]
+fn nobody_is_shown_the_lock_of_an_import() {
+    let folder = TempDir::new().unwrap();
+    let folder = folder.path();
+    let (code, mut shown) = apply("openapi", &pet_store(), folder, &[]);
+    assert_eq!(code, Some(0), "{shown}");
+    assert!(folder.join(".import.lock").exists());
+    for (words, tool) in [
+        (&["cap", "list", text(folder)][..], "good"),
+        (&["cap", "access", "--directory", text(folder)], "pet_store"),
+        // It names a tool only when something is wrong with it.
+        (&["validate", text(folder)], ""),
+    ] {
+        let told = said(&run(words));
+        assert!(told.contains(tool), "{words:?}: {told}");
+        shown.push_str(&told);
+    }
+    assert!(!shown.contains("import.lock"), "{shown}");
+}
+
 /// `import apply` of `document`, one of `kind`, into `folder`.
 fn apply(kind: &str, document: &Value, folder: &Path, more: &[&str]) -> (Option<i32>, String) {
     let work = TempDir::new().unwrap();
