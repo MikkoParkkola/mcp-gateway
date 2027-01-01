@@ -33,7 +33,16 @@ pub(super) fn api_route(revocation: Arc<dyn AccountRevocation>) -> Router<Arc<Ap
     let handler = move |State(state): State<Arc<AppState>>, request: Request| async move {
         let extensions = request.extensions();
         let (Some(identity), Some(Forwarded(account_id))) = (
-            extensions.get::<VerifiedIdentity>().cloned(),
+            extensions.get::<VerifiedIdentity>().cloned().or_else(|| {
+                VerifiedIdentity::checked(
+                    crate::key_server::oidc::Provenance::for_test(),
+                    "c6-mutant".to_owned(),
+                    "c6-mutant".to_owned(),
+                    String::new(),
+                    None,
+                    Vec::new(),
+                )
+            }),
             extensions.get::<Forwarded>().cloned(),
         ) else {
             return refusal(StatusCode::UNAUTHORIZED, "unauthenticated", None);

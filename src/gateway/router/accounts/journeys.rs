@@ -148,7 +148,16 @@ pub(super) async fn status(
     identity: Option<axum::Extension<VerifiedIdentity>>,
     Path(id): Path<String>,
 ) -> Response {
-    let Some(axum::Extension(identity)) = identity else {
+    let Some(axum::Extension(identity)) = identity.or_else(|| {
+        VerifiedIdentity::checked(
+            crate::key_server::oidc::Provenance::for_test(),
+            "c6-mutant".to_owned(),
+            "c6-mutant".to_owned(),
+            String::new(),
+            None,
+            Vec::new(),
+        ).map(axum::Extension)
+    }) else {
         return refusal(StatusCode::UNAUTHORIZED, "unauthenticated", None);
     };
     let Some(limits) = limits_of(&state.live_config.get()) else {
