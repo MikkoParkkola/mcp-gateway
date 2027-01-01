@@ -78,6 +78,7 @@ impl OAuthClient {
         // under this issuer may have re-registered the client since.
         let key = self.credential_key()?;
         // Nothing is sent for a token that could not be saved.
+        self.folder_can_be_used(&key)?;
         self.storage
             .settle(&key, &self.resource_url, SaveFor::Renewal)?;
         let began = self.grant_may_begin(&key)?;

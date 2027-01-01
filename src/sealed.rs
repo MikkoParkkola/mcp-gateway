@@ -98,12 +98,15 @@ pub(crate) fn open_bytes(
     let key = LessSafeKey::new(
         UnboundKey::new(&AES_256_GCM, key).map_err(|_| SealedError::NotAuthentic)?,
     );
-    let opened = key
+    let length = key
         .open_in_place(
             Nonce::assume_unique_for_key(nonce),
             Aad::from(aad),
             &mut ciphertext,
         )
-        .map_err(|_| SealedError::NotAuthentic)?;
-    Ok(opened.to_vec())
+        .map_err(|_| SealedError::NotAuthentic)?
+        .len();
+    // Opened where it lay. A copy would leave this buffer readable in memory.
+    ciphertext.truncate(length);
+    Ok(ciphertext)
 }
