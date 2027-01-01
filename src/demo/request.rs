@@ -17,8 +17,8 @@ pub(super) fn difference(entry: &Entry, request: &reqwest::Request) -> Option<&'
     if request.body().is_some() {
         return Some("the request has a body");
     }
-    if !path_matches(&entry.path, url.path()) {
-        return Some("the request has another path");
+    if let Some(why) = path_difference(&entry.path, url.path()) {
+        return Some(why);
     }
     if url.fragment().is_some() || !query_matches(entry, url) {
         return Some("the request has another query");
@@ -29,16 +29,36 @@ pub(super) fn difference(entry: &Entry, request: &reqwest::Request) -> Option<&'
     None
 }
 
-/// Segment by segment: a fixed one is equal, a filled one fits its template.
-fn path_matches(template: &str, path: &str) -> bool {
+/// Segment by segment: a fixed one is equal, a filled one is a plain name that
+/// fits its template.
+fn path_difference(template: &str, path: &str) -> Option<&'static str> {
     let (mut wanted, mut found) = (template.split('/'), path.split('/'));
     loop {
         match (wanted.next(), found.next()) {
-            (None, None) => return true,
+            (None, None) => return None,
+            (Some(want), Some(have)) if want.contains('{') && !is_plain(have) => {
+                return Some(
+                    "the demo takes only plain names in an address: \
+                     this value is empty or has a sign such as a slash in it",
+                );
+            }
             (Some(want), Some(have)) if fills(want, have) => {}
-            _ => return false,
+            _ => return Some("the request has another path"),
         }
     }
+}
+
+/// Whether a segment has text in it and none of its `%` codes stands for a
+/// sign with a meaning in an address, or for no character at all. The address
+/// parser has already resolved `.` and `..`.
+fn is_plain(segment: &str) -> bool {
+    let name_sign = |code: &str| {
+        let byte = code
+            .get(..2)
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        byte.is_some_and(|b| !b.is_ascii_control() && !b"/\\%?#".contains(&b))
+    };
+    !segment.is_empty() && segment.split('%').skip(1).all(name_sign)
 }
 
 /// Whether `segment` is `template` with every `{name}` filled in.
