@@ -1,0 +1,24 @@
+head_sha	1d2fe33b133abf1a2975714b3953943b5690caa9
+HTTP_03	linux	http_3_connections_api_route.patch	--lib gateway::router::tests::openwebui_adapter::start_route::callback::delete::api_delete_without_an_adapter_assertion_is_unauthenticated
+HTTP_12	linux	http_12_same_origin.patch	--lib transport::http::tests::origin_checks::evaluate_redirect_cross_origin_public_host_rejected
+HTTP_14	linux	http_14_notification_key_resolve.patch	--lib gateway::router::direct_notification_refusal_tests::a_required_passthrough_backend_refuses_without_a_credential
+HTTP_16	linux	http_16_journeys_status.patch	--lib gateway::router::tests::openwebui_adapter::hosted_routes::status_with_a_key_but_no_assertion_is_unauthenticated
+ACCT_03	linux	acct_3_scope_missing.patch	--lib gateway::router::tests::openwebui_adapter::start_route::callback::abort::t_c05c_invalid_grants_are_refused_and_dropped
+ACCT_14	linux	acct_14_not_private.patch	--lib personal_accounts::tests::store::s03_record_filesystem_failures_are_not_absence
+ACCT_15	linux	acct_15_external_strategy.patch	--lib personal_accounts::config::config_tests::adapter_tests::descriptor_identity_and_strategy_placement_are_refused
+OAUTH_01	linux	oauth_1_oauth_advertised.patch	--lib oauth::client::destination::tests::hardened_oauth_refuses_private_token_endpoint
+OAUTH_04	linux	oauth_4_validate_issuer.patch	--test mik_7272_oauth_acs issuer::ac_oauth_1_a_different_issuer_is_refused_before_redemption
+OAUTH_06	linux	oauth_6_discover.patch	--lib oauth::metadata::tests::discovery_refuses_metadata_claiming_another_issuer
+OAUTH_08	linux	oauth_8_authorize.patch	--lib oauth::client::authorize_tests::authorize_refuses_a_code_from_another_issuer_without_redeeming_it
+STARTUP_09	linux	startup_9_startup_responsefirewall.patch	--lib gateway::server::signing_allocation_tests::response_firewall_anomaly::anomaly_detection_on_builds_a_firewall_that_blocks_a_never_seen_transition
+STARTUP_03	linux	startup_3_startup_preparesigning.patch	--lib gateway::server::signing_allocation_tests::stdio_chain_nonce_refusal::a_malformed_chain_nonce_on_another_method_is_refused
+STARTUP_08	linux	startup_8_startup_servetls.patch	--lib gateway::server::support::tests::mtls_listener::serve_tls_refuses_a_client_without_a_trusted_certificate
+STDIO_03	linux	stdio_3_stdio_tokencollide.patch	--lib transport::stdio::tests::progress::stdio_refuses_to_reroute_a_progress_token_that_is_already_live
+STDIO_04	linux	stdio_4_stdio_progressonly.patch	--lib transport::stdio::tests::progress::a_message_stamped_with_a_registered_progress_token_is_not_delivered
+STDIO_05	linux	stdio_5_stdio_guardowner.patch	--lib transport::stdio::tests::progress::stdio_refuses_to_reroute_a_progress_token_that_is_already_live
+STDIO_07	linux	stdio_7_stdio_quoting.patch	--lib transport::stdio::start_refusal_tests::an_unterminated_quote_is_a_config_error
+TASKS_01	linux	tasks_1_tasks_ownerfilter.patch	--lib gateway::task_service::store_tests::adapter_marker::boundary::upstream_02_the_descriptor_probe_answers_a_foreign_owner_not_found
+TASKS_04	linux	tasks_4_add_targets.patch	--lib gateway::task_service::store_tests::targets::add_targets_refuses_a_foreign_owner_a_moved_row_a_settled_row_and_a_closed_store
+TASKS_05	linux	tasks_5_owner.patch	--lib gateway::task_service::service_tests::service_07b_an_unattributable_principal_owns_nothing_even_the_empty_set
+TASKS_06	linux	tasks_6_settle_bounded.patch	--lib gateway::task_service::store_tests::targets::settle_bounded_refuses_a_foreign_owner_and_writes_nothing
+TASKS_07	linux	tasks_7_get.patch	--lib gateway::task_service::service_tests::get_without_an_owner_identity_reads_nothing

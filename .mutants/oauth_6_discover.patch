@@ -1,0 +1,13 @@
+diff --git a/src/oauth/metadata.rs b/src/oauth/metadata.rs
+index b32c2f799..b659403de 100644
+--- a/src/oauth/metadata.rs
++++ b/src/oauth/metadata.rs
+@@ -200,7 +200,7 @@ impl AuthorizationServerMetadata {
+             // string as an origin.
+             IssuerSource::Origin => metadata.issuer.trim_end_matches('/') == base_url,
+         };
+-        if !issuer_matches {
++        if false && !issuer_matches {
+             // The paths stay: they can be all that differs.
+             let expected = redact_url_or_hide(base_url);
+             let claimed = redact_url_or_hide(&metadata.issuer);
