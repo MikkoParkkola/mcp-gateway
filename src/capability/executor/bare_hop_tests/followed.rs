@@ -6,6 +6,51 @@ use super::*;
 
 const COOKIE: &str = "Cookie: s=fixture-cookie";
 
+/// Kills "any value the tool sends blocks the hop": only header values do. The
+/// server writes the caller's search back into the new address, its comma plain
+/// or encoded, and the read goes on there.
+#[tokio::test]
+async fn a_search_written_back_into_the_address_is_no_sent_header() {
+    for written in ["/shop?shade=red,blue", "/shop?shade=red%2Cblue"] {
+        let shop = Site::landing().await;
+        let old = Site::to(shop.url("second.test", written)).await;
+        let tool = Tool::get(old.url("first.test", "/old-shop")).config(&[
+            "static_params: { shade: [red, blue] }",
+            "params: { shade: \"{shade}\" }",
+            "styles: { shade: commas }",
+        ]);
+        let answer = tool.call(&plain()).await;
+        old.asked_once_with_the_key(written);
+        let asked = old.got()[0].target().to_owned();
+        assert_eq!(asked, "/old-shop?shade=red,blue", "premise, {written}");
+        let visits = shop.got();
+        let [visit] = visits.as_slice() else {
+            panic!("{written}: {visits:?}, {answer:?}");
+        };
+        assert!(visit.target() == written && visit.is_bare(), "{visit:?}");
+        assert_eq!(answer.expect("the shop's answer"), json!({}));
+    }
+}
+
+/// Kills "a tool file that names a body type is no plain read": a GET whose
+/// file says that there is no body goes on, and says nothing of a body there.
+#[tokio::test]
+async fn a_read_whose_file_says_no_body_goes_on() {
+    let shop = Site::landing().await;
+    let old = Site::to(shop.url("second.test", "/shop")).await;
+    let tool = Tool::get(old.url("first.test", "/old-shop"));
+    let tool = tool.config(&["body_content_type: none"]);
+    let answer = tool.call(&plain()).await;
+    old.asked_once_with_the_key("no body");
+    assert_eq!(shop.count(), 1, "{answer:?}");
+    let visit = &shop.got()[0];
+    let told = visit
+        .header("content-type")
+        .or(visit.header("content-length"));
+    assert!(visit.is_bare() && told.is_none(), "{visit:?}");
+    answer.expect("the shop's answer");
+}
+
 /// The name a request was sent to, over HTTP/1.1 or HTTP/2.
 fn asked_for(got: &Got, host: &str) -> bool {
     got.target().contains(host) || got.header("host").is_some_and(|h| h.starts_with(host))

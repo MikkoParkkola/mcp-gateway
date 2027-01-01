@@ -206,16 +206,34 @@ fn a_read_with_a_body_is_left_to_the_client() {
     assert!(!here(full));
 }
 
-/// Row 10: a blocked address and a name for this machine.
+/// Row 10: a redirect to a place the gateway never asks. A real server listens
+/// on this machine, so a request that did go out is counted. The refusal says
+/// which address was typed, or that a name means this machine, and no more.
 #[tokio::test]
 async fn a_blocked_address_is_not_asked() {
-    for to in ["http://10.255.255.1/", "http://localhost:9/"] {
-        let first = Site::to(to).await;
-        let tool = Tool::get(first.url("first.test", "/start"));
-        let (outcome, effect) = recorded(tool.call(&plain())).await;
-        first.asked_once_with_the_key(to);
-        is_protocol(&outcome.expect_err(to), "SSRF blocked", to);
-        assert!(says_refused(effect.as_ref()), "{to}: {effect:?}");
+    let inner = Site::landing().await;
+    let places = [
+        ("127.0.0.1", "private/reserved address 127.0.0.1"),
+        ("localhost", "host names the loopback interface"),
+        ("10.255.255.1", "private/reserved address 10.255.255.1"),
+    ];
+    for (place, reason) in places {
+        // With a token in the tool's own address the client judges the hop,
+        // without one the send does.
+        for query in ["", "params: { token: fixture-token }"] {
+            let door = Site::to(inner.url(place, "/vault?pin=4711")).await;
+            let tool = Tool::get(door.url("first.test", "/porch")).config(&[query]);
+            let (result, effect) = recorded(tool.call(&plain())).await;
+            let case = format!("{place}, {query:?}");
+            door.asked_once_with_the_key(&case);
+            let tokened = door.got()[0].target().ends_with("?token=fixture-token");
+            assert_ne!(tokened, query.is_empty(), "premise, {case}");
+            assert_eq!(inner.count(), 0, "{case}: {result:?}");
+            let refused = result.expect_err(&case);
+            is_protocol(&refused, reason, &case);
+            shows_none_of(&refused, &["vault", "4711", "porch", "fixture"], &case);
+            assert!(says_refused(effect.as_ref()), "{case}: {effect:?}");
+        }
     }
 }
 
