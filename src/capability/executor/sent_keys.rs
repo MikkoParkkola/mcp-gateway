@@ -7,13 +7,16 @@ use reqwest::header::HeaderMap;
 use super::CapabilityExecutor;
 use super::cli::redact_untruncated;
 use crate::Error;
+use crate::config::secret_values::credential_name;
 use crate::secrets::{fill_placeholders, names_secret};
 
-/// What the sign-in of a call put into `headers`.
+/// The keys in `headers`: what the sign-in of a call put there, and what the
+/// tool file itself has in a header with the name of a credential.
 pub(super) fn keys_in(headers: &HeaderMap) -> Vec<String> {
-    let marked = headers.values().filter(|value| value.is_sensitive());
-    marked
-        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
+    headers
+        .iter()
+        .filter(|(name, value)| value.is_sensitive() || credential_name(name.as_str()))
+        .map(|(_, value)| String::from_utf8_lossy(value.as_bytes()).into_owned())
         .collect()
 }
 
@@ -49,16 +52,15 @@ impl CapabilityExecutor {
         let forms = |key: String| {
             // Behind a word such as `Bearer` stands the key itself.
             let bare = key.split_once(' ').map(|(_, bare)| bare.to_string());
-            let in_query: String = url::form_urlencoded::byte_serialize(key.as_bytes()).collect();
-            // JSON writes some letters in another way, a quote for one.
-            let in_json = |text: &str| {
-                let quoted = serde_json::Value::from(text).to_string();
-                quoted[1..quoted.len() - 1].to_string()
+            // A query and JSON write some letters in another way.
+            let written = |text: String| {
+                let in_query = url::form_urlencoded::byte_serialize(text.as_bytes()).collect();
+                let quoted = serde_json::Value::from(text.as_str()).to_string();
+                let in_json = quoted[1..quoted.len() - 1].to_string();
+                [in_query, in_json, text]
             };
-            let bare_in_json = bare.as_deref().map(in_json);
-            let whole_in_json = Some(in_json(&key));
-            [Some(in_query), bare, bare_in_json, whole_in_json, Some(key)]
+            [Some(key), bare].into_iter().flatten().flat_map(written)
         };
-        sent.into_iter().flat_map(forms).flatten().collect()
+        sent.into_iter().flat_map(forms).collect()
     }
 }

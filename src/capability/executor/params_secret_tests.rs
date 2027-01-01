@@ -134,11 +134,25 @@ async fn a_refusal_in_a_good_answer_shows_nothing_that_was_sent() {
         assert!(error.contains("no right"), "{service}: {error}");
         assert!(!error.contains(SENT), "{service}: {error}");
     }
-    // JSON text writes a quote in its own way.
+    // JSON text and a query write a quote in their own ways.
     for sent in ["a\"b", "Bearer a\"b"] {
         let forms = executor.every_key(vec![sent.to_string()], []);
-        assert!(forms.contains(&"a\\\"b".to_string()), "{forms:?}");
+        for form in ["a\"b", "a\\\"b", "a%22b"] {
+            assert!(forms.iter().any(|one| one == form), "{form}: {forms:?}");
+        }
     }
+}
+
+/// A tool file can hold its key as plain text, without a placeholder.
+#[test]
+fn a_header_with_the_name_of_a_credential_counts_as_sent() {
+    let mut headers = axum::http::HeaderMap::new();
+    for name in ["authorization", "x-api-key", "accept"] {
+        headers.insert(name, axum::http::HeaderValue::from_static(name));
+    }
+    let mut found = crate::capability::executor::sent_keys::keys_in(&headers);
+    found.sort_unstable();
+    assert_eq!(found, ["authorization", "x-api-key"]);
 }
 
 /// A key of no or hardly any letters leaves the message readable.
