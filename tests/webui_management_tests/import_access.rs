@@ -243,9 +243,9 @@ async fn the_name_of_a_tool_that_is_off_is_taken() {
         let said = import(route, &pet_store(), folder, &["--access", "read-write"]).await;
         let names = tools(folder);
         // One route in full: the taken names are named as not written.
-        let named = route != "cap import"
+        let told = route != "cap import"
             || said.contains("2 tools could not be written") && said.contains("delete_it");
-        if names != [OFF, "good.yaml.off"] || !said.contains("good") || !named {
+        if names != [OFF, "good.yaml.off"] || !said.contains("good") || !told {
             wrong.push(format!("{route}: {names:?}\n{said}"));
         }
     }
@@ -347,15 +347,16 @@ async fn another_address_is_another_import() {
     ] {
         import("cap import", &document, folder, &[]).await;
     }
-    let [a, b, c, d, e] =
+    let [plain, marked, marked_again, third, newer] =
         ["a", "b", "c", "d", "e"].map(|n| entry(&folder.join(format!("{n}.yaml"))));
-    assert_eq!(a, ("pet_store".to_string(), ADDRESS.to_string()));
-    assert_eq!(a, e, "a newer document at one address");
-    assert_eq!(b, c, "the same for a name with a mark");
-    assert!(b.0.starts_with("pet_store_"), "{b:?}");
-    assert_eq!(b.1, other);
-    assert!(d.0.starts_with("pet_store_") && d.0 != b.0, "{d:?}");
-    assert_eq!(d.1, "https://pets.example");
+    assert_eq!(plain, ("pet_store".to_string(), ADDRESS.to_string()));
+    assert_eq!(plain, newer, "a newer document at one address");
+    assert_eq!(marked, marked_again, "the same for a name with a mark");
+    assert!(marked.0.starts_with("pet_store_"), "{marked:?}");
+    assert_eq!(marked.1, other);
+    let own_mark = third.0.starts_with("pet_store_") && third.0 != marked.0;
+    assert!(own_mark, "{third:?}");
+    assert_eq!(third.1, "https://pets.example");
 }
 
 /// Row 18. The list says what is on, not what was once asked for.

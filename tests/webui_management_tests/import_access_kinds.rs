@@ -241,8 +241,8 @@ fn the_other_kinds_name_their_address_without_its_query() {
             .iter()
             .map(|name| entry(&folder.path().join(name)))
             .collect();
-        let named = matches!(entries.as_slice(), [(name, address)] if !name.is_empty() && address == wanted);
-        if !named {
+        let good = matches!(entries.as_slice(), [(name, address)] if !name.is_empty() && address == wanted);
+        if !good {
             wrong.push(format!("{kind}: {code:?} {names:?} {entries:?}\n{said}"));
         }
     }
@@ -262,8 +262,8 @@ fn a_graphql_call_only_reads_when_its_text_says_so_too() {
     let folder = TempDir::new().unwrap();
     let document = graphql("https://api.example.test/graphql", &calls);
     let (_, said) = apply("graphql", &document, folder.path(), &[]);
-    let on: Vec<_> = tools(folder.path());
-    let on: Vec<_> = on.iter().filter(|name| !name.ends_with(".off")).collect();
+    let mut on = tools(folder.path());
+    on.retain(|name| !name.contains(".off"));
     assert_eq!(on, ["plain.yaml"], "{said}");
     assert_eq!(tools(folder.path()).len(), calls.len(), "{said}");
 }
