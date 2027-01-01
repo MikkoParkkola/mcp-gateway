@@ -156,6 +156,16 @@ pub(crate) struct CapabilityClient {
 }
 
 impl CapabilityClient {
+    /// The client of a call, and who decides on its redirects: nobody for a
+    /// `paced` one, whose redirect is the answer; the send itself if `here`.
+    pub(super) fn way(&self, paced: bool, here: bool) -> (&Client, Hops<'_>) {
+        if !paced && here {
+            return (&self.paced, Hops::Here);
+        }
+        let client = if paced { &self.paced } else { &self.http };
+        (client, Hops::ByClient(&self.redirects))
+    }
+
     /// `http`, counting nothing: a test client with its own redirect policy,
     /// serving paced calls too.
     #[cfg(test)]
