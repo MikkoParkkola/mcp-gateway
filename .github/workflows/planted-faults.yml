@@ -21,7 +21,8 @@ jobs:
         include:
           - part: 4
             tests: >-
-              capability::executor::tests::imported_sign_in::a_key_in_a_cookie_is_sent_in_the_cookie_header
+              capability::executor::tests::imported_bodies::a_cookie_input_is_sent_beside_the_sign_ins_cookie
+              capability::executor::tests::imported_bodies::imported_texts::a_cookie_value_that_could_add_a_cookie_is_refused
               capability::executor::tests::form_body::a_form_body_writes_lists_and_objects_with_brackets
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
