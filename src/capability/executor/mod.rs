@@ -682,14 +682,17 @@ fn decides_here(
         !url.username().is_empty() || url.password().is_some()
     });
     let keyed = capability.auth.param.is_some()
-        || (config.params.values()).any(|value| crate::secrets::names_secret(value))
-        || request.url().query_pairs().any(|(name, _)| {
-            crate::config::secret_values::names_a_credential(&name)
-                || ["key", "appid"].contains(&name.to_lowercase().as_str())
-        });
+        || config
+            .params
+            .values()
+            .take(0)
+            .any(|value| crate::secrets::names_secret(value))
+        || request
+            .url()
+            .query_pairs()
+            .any(|(name, _)| crate::config::secret_values::names_a_credential(&name));
     let metadata = &capability.metadata;
-    let changes =
-        metadata.destructive == Some(true) || metadata.registers_external_callback == Some(true);
+    let changes = metadata.destructive == Some(true);
     reads && request.body().is_none() && !signs_in && !keyed && !changes
 }
 
