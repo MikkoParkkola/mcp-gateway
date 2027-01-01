@@ -2,7 +2,8 @@
 # of the file its tag sits in, else the nearest ancestor's row. N is `const N` in scripts/dev/test-parts-build.rs; the checker is
 # scripts/dev/test_parts.py. Rebalance by editing a row and running `scripts/gate-env/.venv/bin/python scripts/dev/test_parts.py apply`.
 # Peak memory of the lib test build per part (the mcp_gateway rustc's resident set, MiB), built as CI builds it:
-# incremental off (CARGO_INCREMENTAL=0), rustc 1.99.1, Linux aarch64 on Spark, commit 1f4ee2dc53, these rows.
+# incremental off (CARGO_INCREMENTAL=0), rustc 1.99.1, Linux aarch64 on Spark, commit 1f4ee2dc53. Three rows moved from
+# part 1 to part 2 since then, because part 1 came close to the coverage build's limit (scripts/ci/compile-cgroup.sh).
 # Floor (part 0) 5868; part 1 10561; part 2 10386; part 3 10177; part 4 10826; part 5 10851. 20998 tests, none twice.
 src	3
 src/a2a	2
@@ -33,7 +34,7 @@ src/cost_accounting	2
 src/cost_accounting/enforcer	3
 src/counters	4
 src/decisions	1
-src/discovery	1
+src/discovery	2
 src/events	5
 src/failsafe	3
 src/gateway	4
@@ -50,7 +51,7 @@ src/gateway/outbound	5
 src/gateway/router	1
 src/gateway/router/accounts	5
 src/gateway/router/backend_handlers	2
-src/gateway/router/direct_audit_tests	1
+src/gateway/router/direct_audit_tests	2
 src/gateway/router/handlers	5
 src/gateway/router/handlers/tasks	4
 src/gateway/router/tests	5
@@ -82,7 +83,7 @@ src/oauth/login_gate	5
 src/personal_accounts	5
 src/personal_accounts/config	4
 src/personal_accounts/journey	1
-src/personal_accounts/provider	1
+src/personal_accounts/provider	2
 src/playbook/engine	3
 src/preview_sandbox	1
 src/preview_sandbox/linux	4
