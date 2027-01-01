@@ -197,6 +197,9 @@ async fn a_grant_is_not_sent_where_everyone_may_change_the_folder() {
     let grant = soon("the refusal", login.try_client_credentials(allowed)).await;
 
     assert!(matches!(grant, Err(crate::Error::SignInMoved(_))));
+    // The log does not ask for a new sign-in, which would be refused too.
+    let renewal = login.attempt_background_renewal().await;
+    assert_eq!(renewal, Renewal::Deferred);
     assert!(forms.lock().unwrap().is_empty(), "a token was asked for");
 }
 

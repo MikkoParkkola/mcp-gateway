@@ -158,16 +158,22 @@ pub(super) async fn hold_across_processes(
     deadline: tokio::time::Instant,
 ) -> crate::Result<ExclusiveFileLock> {
     let lock_path = token_path.with_extension("refresh.lock");
-    match ExclusiveFileLock::lease(&lock_path, LOCK_POLL, deadline).await {
-        Ok(lock) => Ok(lock),
+    ExclusiveFileLock::lease(&lock_path, LOCK_POLL, deadline)
+        .await
+        .map_err(|error| not_taken(&error))
+}
+
+/// What a caller reads when the lock was not taken. A login cannot fix any of
+/// these, so each carries the busy marker.
+fn not_taken(error: &std::io::Error) -> crate::Error {
+    if crate::fs_lock::open_to_everyone(error) {
+        // The log names the folder; a caller does not learn its path.
+        busy_error("the gateway cannot use the folder of its saved sign-ins; its log says why")
+    } else if error.kind() == std::io::ErrorKind::TimedOut {
         // A spent contention budget, not proof the holder stalled: try again later.
-        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => Err(busy_error(
-            "the refresh lock stayed held past the contention budget",
-        )),
-        // A login cannot fix a lock-file failure, so it carries the marker too.
-        Err(error) => Err(busy_error(&format!(
-            "could not take the refresh lock: {error}"
-        ))),
+        busy_error("the refresh lock stayed held past the contention budget")
+    } else {
+        busy_error(&format!("could not take the refresh lock: {error}"))
     }
 }
 
@@ -751,6 +757,31 @@ mod tests {
                 !is_credential_lock_busy(&Error::OAuth(s.to_string())),
                 "{s}"
             );
+        }
+    }
+
+    /// Only the folder that Everyone may change has a text of its own.
+    #[test]
+    fn each_lock_failure_is_busy_and_says_which() {
+        use crate::fs_lock::OpenToEveryone;
+        use std::io::{Error as IoError, ErrorKind};
+        let open = OpenToEveryone("lock directory /secret/path".to_owned());
+        for (error, says) in [
+            (
+                IoError::new(ErrorKind::PermissionDenied, open),
+                "the gateway cannot use the folder of its saved sign-ins; its log says why",
+            ),
+            (
+                IoError::new(ErrorKind::PermissionDenied, "not readable"),
+                "could not take the refresh lock: not readable",
+            ),
+            (
+                IoError::from(ErrorKind::TimedOut),
+                "the refresh lock stayed held past the contention budget",
+            ),
+        ] {
+            let whole = format!("Backend unavailable: {CREDENTIAL_LOCK_BUSY}: {says}");
+            assert_eq!(not_taken(&error).to_string(), whole);
         }
     }
 

@@ -26,7 +26,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_SHARE_WRITE, READ_CONTROL,
 };
 
-use super::{Attempt, DirPin, ExclusiveFileLock};
+use super::{Attempt, DirPin, ExclusiveFileLock, OpenToEveryone};
 use crate::private_fs::{PrivacyRefusal, Share, create_file_private, judge_file, judge_lock_dir};
 
 const ACCESS_DENIED: i32 = 5;
@@ -113,7 +113,7 @@ fn parent_of(lock_path: &Path) -> &Path {
 /// Open and judge the lock's directory. The handle is held while the
 /// sidecar is opened, so the directory judged is the one the sidecar is in.
 /// A directory only broad local groups may write proceeds with one warning.
-fn lock_dir(lock_path: &Path) -> io::Result<DirPin> {
+pub(super) fn lock_dir(lock_path: &Path) -> io::Result<DirPin> {
     let configured = std::path::absolute(parent_of(lock_path))?;
     let dir = crate::private_fs::open_dir(&configured)?;
     let found = judge_lock_dir(&dir, &configured);
@@ -122,7 +122,7 @@ fn lock_dir(lock_path: &Path) -> io::Result<DirPin> {
     }
     match broad_groups(&found) {
         Some(groups) => {
-            warn_once(&configured, &groups);
+            super::warn_once(&broad_warning(&configured, &groups));
             Ok(DirPin(dir))
         }
         None => Err(directory_refusal(&configured, &found)),
@@ -155,21 +155,6 @@ fn broad_groups(found: &[PrivacyRefusal]) -> Option<Vec<&'static str>> {
     groups.sort_unstable();
     groups.dedup();
     (!groups.is_empty()).then_some(groups)
-}
-
-/// One warning per directory per process.
-fn warn_once(dir: &Path, groups: &[&str]) {
-    static WARNED: parking_lot::Mutex<Vec<std::path::PathBuf>> =
-        parking_lot::Mutex::new(Vec::new());
-    {
-        let mut warned = WARNED.lock();
-        if warned.iter().any(|seen| seen == dir) {
-            return;
-        }
-        warned.push(dir.to_path_buf());
-    }
-    let text = broad_warning(dir, groups);
-    tracing::warn!(directory = %dir.display(), "{text}");
 }
 
 /// What `doctor` reports for `dir` as a lock directory: the warning for one
@@ -413,17 +398,20 @@ fn directory_refusal(dir: &Path, found: &[PrivacyRefusal]) -> io::Error {
             other => why.push(format!("fails {other:?}")),
         }
     }
-    io::Error::new(
-        io::ErrorKind::PermissionDenied,
-        format!(
-            "lock directory {} {}. In the folder's Security settings remove other accounts' rights \
-             to add, delete or change anything in it (an inherited entry needs inheritance \
-             disabled first), keeping this account's own access; a link or a network location \
-             needs the data directory moved to a local folder",
-            dir.display(),
-            why.join("; ")
-        ),
-    )
+    let text = format!(
+        "lock directory {} {}. In the folder's Security settings remove other accounts' rights \
+         to add, delete or change anything in it (an inherited entry needs inheritance \
+         disabled first), keeping this account's own access; a link or a network location \
+         needs the data directory moved to a local folder",
+        dir.display(),
+        why.join("; ")
+    );
+    // Everyone by name, or by having no access list at all.
+    if others.contains(&"S-1-1-0") || found.contains(&P::NullDacl) {
+        io::Error::new(io::ErrorKind::PermissionDenied, OpenToEveryone(text))
+    } else {
+        io::Error::new(io::ErrorKind::PermissionDenied, text)
+    }
 }
 
 #[cfg(test)]
@@ -455,5 +443,27 @@ mod tests {
     fn a_bare_file_name_locks_in_the_current_directory() {
         assert_eq!(super::parent_of(Path::new("x.lock")), Path::new("."));
         assert_eq!(super::parent_of(Path::new("d\\x.lock")), Path::new("d"));
+    }
+
+    /// Anything else may heal, or was not seen, so a caller goes on waiting.
+    #[test]
+    fn only_rights_for_everyone_end_a_wait() {
+        use crate::private_fs::PrivacyRefusal as P;
+        let ends = |found: &[P]| {
+            let refusal = super::directory_refusal(Path::new("d"), found);
+            crate::fs_lock::open_to_everyone(&refusal)
+        };
+        let everyone = P::ForeignSid("S-1-1-0".into());
+        let one_account = P::ForeignSid("S-1-5-21-1-2-3-1001".into());
+        assert!(ends(&[P::NullDacl]));
+        assert!(ends(&[one_account, everyone]));
+        for other in [
+            P::ForeignSid("S-1-5-21-1-2-3-1001".into()),
+            P::Unreadable,
+            P::NotLocal,
+            P::ReparsePoint,
+        ] {
+            assert!(!ends(std::slice::from_ref(&other)), "{other:?}");
+        }
     }
 }

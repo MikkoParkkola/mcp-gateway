@@ -89,6 +89,9 @@ impl OAuthClient {
             Err(_) if self.issuer_differs() => Renewal::Deferred,
             // The sign-in was removed while the grant was in flight.
             Err(crate::Error::AuthorizationCancelled { .. }) => Renewal::Deferred,
+            // The sign-in folder cannot be used, and the log has said so. A new
+            // sign-in would be refused too.
+            Err(crate::Error::SignInMoved(_)) => Renewal::Deferred,
             Err(e) if is_ssrf_refusal(&e) => self.refused(&e),
             // Its save met the busy lease: deferred, not exhausted, so no
             // misleading re-authorization warning follows.

@@ -40,7 +40,14 @@ pub(crate) fn saved_sign_ins_row(
         vault_lock,
     } = at;
     match try_saved_sign_ins(configured, config.secrets.store, os, &folder, vault_lock) {
-        Ok(found) => found.shown(),
+        Ok(found) => {
+            let (detail, hint) = found.shown();
+            // The folder first: with a key alone there is still no sign-in.
+            let finding = crate::fs_lock::lock_directory_finding(&folder);
+            let finding = finding.map(|finding| format!("{finding}."));
+            let hints: Vec<_> = finding.into_iter().chain(hint).collect();
+            (detail, (!hints.is_empty()).then(|| hints.join(" ")))
+        }
         // Never a row of zeros for a folder nobody has seen.
         Err(e) => (
             format!("{} cannot be read: {e}", folder.display()),
