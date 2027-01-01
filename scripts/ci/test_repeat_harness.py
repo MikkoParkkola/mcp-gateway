@@ -61,7 +61,7 @@ def init_repo(repo: Path, env: dict, hooks: Path) -> str:
     repo.mkdir()
     git(repo, env, hooks, "init", "-q", "-b", "main")
     (repo / PART_BUILD).parent.mkdir(parents=True)
-    (repo / PART_BUILD).write_text("const N: u32 = 3;\n")
+    (repo / PART_BUILD).write_text("    // const N: u32 = 2;\n    const N: u32 = 3;\n")
     git(repo, env, hooks, "add", "scripts")
     git(repo, env, hooks, "commit", "-q", "-m", "base")
     return git(repo, env, hooks, "rev-parse", "HEAD")
