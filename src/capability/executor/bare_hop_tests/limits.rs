@@ -110,7 +110,7 @@ async fn a_failing_second_server_is_not_held_against_the_first() {
         let origin = format!("http://second.test:{port}");
         let first = Site::to(format!("{origin}/secret-path?sig=fixture-sig")).await;
         let (tool, executor) = (
-            Tool::get(first.url("first.test", "/start")).limit(1),
+            Tool::get(first.url("first.test", "/start")).limit(3),
             plain(),
         );
         for call in 1..=3 {
@@ -165,7 +165,7 @@ async fn silence_at_home_after_a_hop_is_tried_again() {
     })
     .await;
     let executor = plain();
-    let tool = Tool::get(first.url("first.test", "/start")).limit(1);
+    let tool = Tool::get(first.url("first.test", "/start")).limit(3);
     let outcome = tool.call(&executor).await;
     outcome.expect_err("nobody answers");
     let asked = ["/start", "/hop"].repeat(3);

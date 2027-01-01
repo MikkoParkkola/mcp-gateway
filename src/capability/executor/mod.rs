@@ -586,18 +586,8 @@ impl CapabilityExecutor {
         // redirects, no protocol retries) and the attempts together, taken
         // immediately before the send: nothing between can fail or wait.
         let (paced, max_answer) = self.permit(capability, &request, &url, config)?;
-        let here = !paced && decides_here(capability, config, &url, &request);
-        let (client, hops) = if here {
-            (&self.client.paced, client::Hops::Here)
-        } else {
-            let by_client = client::Hops::ByClient(&self.client.redirects);
-            let client = if paced {
-                &self.client.paced
-            } else {
-                &self.client.http
-            };
-            (client, by_client)
-        };
+        let here = decides_here(capability, config, &url, &request);
+        let (client, hops) = self.client.way(paced, here);
         // Retry timeouts only for idempotent HTTP methods; a timeout on a
         // mutating method may have already been processed upstream.
         let idempotent = matches!(method_upper.as_str(), "GET" | "HEAD" | "OPTIONS" | "TRACE");
