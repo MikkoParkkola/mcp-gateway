@@ -326,6 +326,9 @@ const REQUEST_FAULTS: &[RequestFault] = &[
     ),
 ];
 
+const NOT_PLAIN: &str = "the demo takes only plain names in an address: \
+     this value is empty or has a sign such as a slash in it";
+
 const HEADER: &str = "digitraffic-user";
 
 fn goes_to(request: &mut reqwest::Request, address: &str) {
@@ -357,6 +360,78 @@ fn a_finished_request_must_match_its_reviewed_entry() {
     for (row, (change, why)) in REQUEST_FAULTS.iter().enumerate() {
         assert_eq!(verdict(*change).as_deref(), Some(*why), "row {row}");
     }
+}
+
+/// The rule on its own: each text is one piece of the address's path, either
+/// written there as the gateway writes a value, or standing there as it is.
+#[test]
+fn only_a_plain_name_fills_a_place_in_the_address() {
+    let reviewed = manifest("names.demo.test");
+    let asked = |fill: &dyn Fn(&mut url::Url)| {
+        let mut address = url::Url::parse("https://names.demo.test/items?format=json").unwrap();
+        fill(&mut address);
+        let mut request = reqwest::Request::new(reqwest::Method::GET, address);
+        let sender = value("mcp-gateway-demo");
+        request.headers_mut().insert(HEADER, sender);
+        super::request::difference(&reviewed.entries[TOOL], &request)
+    };
+    let written = |text: &str| {
+        asked(&|a| {
+            a.path_segments_mut().unwrap().push(text);
+        })
+    };
+    let as_it_is = |code: &str| asked(&|a| a.set_path(&format!("/items/{code}")));
+    for name in ["helsinki", "60.1,24.9", "a b", "x:1-2", "käsi", "g.1A;2C"] {
+        assert_eq!(written(name), None, "{name}");
+    }
+    let odd = [
+        "",
+        "one/two",
+        "one\\two",
+        "50%",
+        "why?",
+        "#1",
+        "ring\u{7}",
+        "next\u{85}line",
+        "..;x",
+        ".;x",
+        ";x",
+    ];
+    for text in odd {
+        assert_eq!(written(text), Some(NOT_PLAIN), "{text:?}");
+    }
+    // A slash in small letters, a broken code, one that is no text, and dots.
+    for code in ["one%2ftwo", "%zz", "%FF", "%2E%2e;x"] {
+        assert_eq!(as_it_is(code), Some(NOT_PLAIN), "{code}");
+    }
+}
+
+/// What the user reads when a value is no plain name, and that the service
+/// sees nothing of it. Dots, colons, commas, spaces and other letters are plain.
+#[tokio::test]
+async fn a_value_in_the_address_must_be_a_plain_name() {
+    let host = "plain.demo.test";
+    let (stub, ca) = Stub::start_tls(Reply::json("{}"), &[host]).await;
+    let (backend, demo) = running(manifest(host), &[&tool(host)], &[(host, stub.port)], &ca);
+    // Every gateway refuses the last one, before the demo's check is asked.
+    let climbs = "cannot be `.` or `..`: that is another path";
+    let odd = [
+        ("a/b", NOT_PLAIN),
+        ("50%", NOT_PLAIN),
+        ("a\nb", NOT_PLAIN),
+        ("..", climbs),
+    ];
+    for (id, why) in odd {
+        let error = call(&backend, TOOL, id).await.expect_err(id).to_string();
+        assert!(error.contains(why), "{id:?}: {error}");
+    }
+    assert_eq!(*demo.refused.lock(), [Stage::BeforeSend; 3]);
+    assert_eq!(stub.count(), 0, "the service saw a request");
+
+    call(&backend, TOOL, "10.52:1,2 ä")
+        .await
+        .expect("a plain name goes through");
+    assert_eq!(stub.count(), 1);
 }
 
 /// A loaded tool that no longer matches its reviewed entry, one fault each.

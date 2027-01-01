@@ -17,8 +17,8 @@ pub(super) fn difference(entry: &Entry, request: &reqwest::Request) -> Option<&'
     if request.body().is_some() {
         return Some("the request has a body");
     }
-    if !path_matches(&entry.path, url.path()) {
-        return Some("the request has another path");
+    if let Some(why) = path_difference(&entry.path, url.path()) {
+        return Some(why);
     }
     if url.fragment().is_some() || !query_matches(entry, url) {
         return Some("the request has another query");
@@ -29,16 +29,36 @@ pub(super) fn difference(entry: &Entry, request: &reqwest::Request) -> Option<&'
     None
 }
 
-/// Segment by segment: a fixed one is equal, a filled one fits its template.
-fn path_matches(template: &str, path: &str) -> bool {
+/// Segment by segment: a fixed one is equal, a filled one is a plain name that
+/// fits its template.
+fn path_difference(template: &str, path: &str) -> Option<&'static str> {
     let (mut wanted, mut found) = (template.split('/'), path.split('/'));
     loop {
         match (wanted.next(), found.next()) {
-            (None, None) => return true,
+            (None, None) => return None,
+            (Some(want), Some(have)) if want.contains('{') && !is_plain(have) => {
+                return Some(
+                    "the demo takes only plain names in an address: \
+                     this value is empty or has a sign such as a slash in it",
+                );
+            }
             (Some(want), Some(have)) if fills(want, have) => {}
-            _ => return false,
+            _ => return Some("the request has another path"),
         }
     }
+}
+
+/// Whether a segment, read as text, is a name and holds no sign with a meaning
+/// in an address. Some servers drop what follows a `;` and then resolve `.` and
+/// `..`, so the part before it must be a name by itself.
+fn is_plain(segment: &str) -> bool {
+    // A broken code stays as it is, with its `%`.
+    let Ok(text) = percent_encoding::percent_decode_str(segment).decode_utf8() else {
+        return false;
+    };
+    let name = text.split(';').next().unwrap_or_default();
+    let odd = |c: char| c.is_control() || "/\\%?#".contains(c);
+    !matches!(name, "" | "." | "..") && !text.contains(odd)
 }
 
 /// Whether `segment` is `template` with every `{name}` filled in.
