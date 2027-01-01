@@ -11,6 +11,7 @@
 //! that walk lands (see the red record). Findings stay one per matched raw
 //! pattern, plus one per member.
 
+use super::awssk_fixtures::redactor;
 use super::*;
 use serde_json::{Value, json};
 
@@ -18,10 +19,6 @@ const MARK: &str = "[REDACTED:credential]";
 const MEMBER: &str = "Credential detected: Generic API Key in key=value (object member)";
 const AWS: &str = "Credential detected: AWS Access Key ID";
 const PAT: &str = "Credential detected: GitHub Personal Access Token";
-
-fn redactor() -> Redactor {
-    Redactor::new()
-}
 
 /// `n` characters of the rule's value class, built at run time so no
 /// credential-shaped literal sits in source; includes `+`, `/` and `=`.

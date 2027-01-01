@@ -7,9 +7,9 @@
 
 use serde_json::json;
 
+use super::REDACTED;
 use super::aws_link_fixtures::{ID_RULE, both_ids, link};
-use super::awssk_fixtures::{fired, scan, value};
-use super::{REDACTED, Redactor};
+use super::awssk_fixtures::{fired, redactor, scan, value};
 
 /// `text` holds a link and then the labelled secret. The secret is gone, the
 /// marker is there, the link and its key id are as sent, and the key-ID rule
@@ -52,7 +52,7 @@ fn the_raw_spans_cover_a_labelled_secret_beside_a_presigned_link() {
     let secret = value(12);
     for akia in both_ids() {
         let text = format!("{} AWS_SECRET_ACCESS_KEY={secret}", link(&akia));
-        let spans = Redactor::new().credential_spans(&text);
+        let spans = redactor().credential_spans(&text);
         let covers = |needle: &str| {
             let at = text.find(needle).expect("in the text");
             spans
