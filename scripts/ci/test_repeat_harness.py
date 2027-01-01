@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -154,43 +155,41 @@ def test_self_test() -> None:
         raise AssertionError(f"--self-test exited {proc.returncode}: {combined(proc)[-500:]}")
 
 
-def test_sibling_shard() -> None:
-    """With a sibling shard_tests.py and the repo-layout copy both present, the sibling wins."""
-    if not SCRIPT.is_file():
-        raise AssertionError(ABSENT)
-    with tempfile.TemporaryDirectory(prefix="repeat-sibling-") as raw:
-        tmp = Path(raw)
-        repeat = tmp / "scripts" / "ci" / "repeat"
-        repeat.mkdir(parents=True)
-        (tmp / "scripts" / "ci" / "shard_tests.py").write_text(
-            'MARKER = "REPO_LAYOUT"\n'
-            'SKIPS = {"linux": ["--REPO_LAYOUT"]}\n'
-            'BY_BINARY = MARKER\n'
-            'LIB_TARGET = "lib-REPO_LAYOUT"\n'
-        )
-        sibling = repeat / "shard_tests.py"
-        sibling.write_text(
-            'MARKER = "SIBLING_WINS"\n'
-            'SKIPS = {"linux": ["--SIBLING_WINS"]}\n'
-            'BY_BINARY = MARKER\n'
-            'LIB_TARGET = "lib-SIBLING_WINS"\n'
-        )
-        (repeat / "run_repeat.py").write_bytes(SCRIPT.read_bytes())
-        spec = importlib.util.spec_from_file_location("run_repeat_sibling_case", repeat / "run_repeat.py")
-        if spec is None or spec.loader is None:
-            raise AssertionError("cannot load the copied run_repeat.py")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        sib_spec = importlib.util.spec_from_file_location("shard_sibling_marker", sibling)
-        if sib_spec is None or sib_spec.loader is None:
-            raise AssertionError("cannot load the sibling shard_tests.py")
-        sib = importlib.util.module_from_spec(sib_spec)
-        sib_spec.loader.exec_module(sib)
-        skips, by_binary, lib_target = mod.prebuilt_shape()
-        if by_binary != sib.MARKER or lib_target != sib.LIB_TARGET or skips != list(sib.SKIPS["linux"]):
-            raise AssertionError(
-                f"sibling marker {sib.MARKER!r} lost: skips={skips!r} by_binary={by_binary!r} "
-                f"lib_target={lib_target!r}")
+def test_fetched_scripts() -> None:
+    """The workflow's own fetch step brings every repository file the run imports, all from the release line."""
+    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["linux-hosted"]["steps"]
+    fetch = next(s["run"] for s in steps if "git fetch" in s.get("run", ""))
+    script = "scripts/ci/repeat/run_repeat.py"
+    named = [(s.get("name"), word) for s in steps for word in re.findall(r"\S*\.py\b\S*", s.get("run", ""))]
+    if named != [(name, f'"$RUNNER_TEMP/{script}"')
+                 for name in ("Plan", "Fetch the CI lib test binary", "Repeat the filtered tests")]:
+        raise AssertionError(f"each of the three steps runs the fetched {script} and nothing else, got {named}")
+    with tempfile.TemporaryDirectory(prefix="repeat-fetched-") as raw:
+        tmp, hooks, line, tree, fetched = (Path(raw) / n for n in ("", "hooks", "line", "tree", "runner-temp"))
+        hooks.mkdir()
+        fetched.mkdir()
+        (tmp / "gitconfig").write_text("")
+        env = git_env(tmp / "gitconfig") | {"RUNNER_TEMP": str(fetched)}
+        reviewed, skip = ROOT / "scripts" / "ci", shutil.ignore_patterns("__pycache__")
+        shutil.copytree(reviewed, line / "scripts" / "ci", ignore=skip)
+        # The commit under test may not decide its own checks: each of its scripts, in all of its history, stops
+        # whoever loads it. Only the line's newest commit, which the checkout lacks, has the reviewed ones.
+        for path in (line / "scripts" / "ci").rglob("*.py"):
+            path.write_text('raise SystemExit("loaded from the tree under test")\n')
+        git(line, env, hooks, "init", "-q", "-b", "docs/ranking-1-release-line")
+        git(line, env, hooks, "add", "-A")
+        git(line, env, hooks, "commit", "-q", "-m", "under test")
+        git(tmp, env, hooks, "clone", "-q", str(line), str(tree))
+        shutil.copytree(reviewed, line / "scripts" / "ci", ignore=skip, dirs_exist_ok=True)
+        git(line, env, hooks, "commit", "-q", "-a", "-m", "reviewed")
+        proc = subprocess.run(["bash", "-eo", "pipefail", "-c", fetch], cwd=tree, env=env, capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise AssertionError(f"the fetch step exited {proc.returncode}: {combined(proc)[-400:]}")
+        load = "import json, runpy, sys; print(json.dumps(runpy.run_path(sys.argv[1])['prebuilt_shape']()))"
+        proc = subprocess.run([sys.executable, "-c", load, str(fetched / script)], cwd=tree, env=env,
+                              capture_output=True, text=True)
+        if proc.returncode != 0 or json.loads(proc.stdout) != list(linux_shape()):
+            raise AssertionError(f"the fetched scripts do not load (exit {proc.returncode}): {combined(proc)[-400:]}")
 
 
 def test_plan() -> None:
@@ -1067,10 +1066,6 @@ def test_workflow() -> None:
     for word in ("cargo", "rustc", "rust-toolchain", "rust-cache", "add-swap", "swapon", "mkswap"):
         if word in folded:
             problems.append(f"step text contains {word}")
-    for path in ("scripts/ci/repeat/run_repeat.py", "scripts/ci/shard_tests.py"):
-        shown = f"git show FETCH_HEAD:{path}"
-        if shown not in blob or not re.search(re.escape(shown) + r"\s*>\s*[\"']?\$RUNNER_TEMP/", blob):
-            problems.append(f"{path} is not fetched with git show FETCH_HEAD into RUNNER_TEMP")
     if "docs/ranking-1-release-line" not in blob:
         problems.append("release line is not fetched")
     if not has_fetch_depth(job.get("steps") or []):
@@ -1127,7 +1122,7 @@ def test_contributing() -> None:
         raise AssertionError("CONTRIBUTING.md lacks " + ", ".join(missing))
 
 
-CHECKS = [test_self_test, test_sibling_shard, test_plan, test_fetch, test_run,
+CHECKS = [test_self_test, test_fetched_scripts, test_plan, test_fetch, test_run,
           test_workflow, test_swap_jobs, test_contributing]
 
 
