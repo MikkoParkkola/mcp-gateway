@@ -172,7 +172,7 @@ fn many_required_names_are_each_kept_once() {
     let names: BTreeSet<String> = (0..50_000).map(|n| format!("n{n}")).collect();
     let twice: Vec<&String> = names.iter().chain(&names).collect();
     let body = json!({"content": {"application/json": {
-        "schema": {"type": "object", "required": twice}}}});
+        "schema": {"type": "object", "required": twice, "properties": {"n0": {}}}}}});
     let paths = json!({"/a": {"post": {"operationId": "a", "requestBody": body}}});
     let made = convert(&spec(&paths, &json!({}))).expect("inside the budget");
     let required = input_schema(&made[0])["required"].clone();

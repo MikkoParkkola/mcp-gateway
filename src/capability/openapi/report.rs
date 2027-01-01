@@ -110,13 +110,14 @@ fn line(address: &Address) -> Option<String> {
     }
     let (base, url) = (address.before("/"), &address.url);
     // A default can be the password.
-    let line = if url.username().is_empty() && url.password().is_none() {
+    Some(if url.username().is_empty() && url.password().is_none() {
+        let base = base.escape_debug();
         format!("{base} ({})", address.choices.join("; "))
     } else {
         let shown = redact_url_keep_path(base);
+        let shown = shown.escape_debug();
         format!("{shown} (user name and password not shown)")
-    };
-    Some(line.escape_debug().to_string())
+    })
 }
 
 impl fmt::Display for Servers {
@@ -319,22 +320,22 @@ impl SignInNotes {
                 format!("asks for it: set {}", listed(&self.variables))
             };
             lines.push(format!(
-                "The document never says which calls need its sign-in {}, so every tool {key}",
-                scheme.escape_debug()
+                "The document never says which calls need its sign-in {scheme:?}, so every tool {key}"
             ));
         }
         if !self.unsupported.is_empty() {
+            let names = self.unsupported.iter().take(SHOWN);
+            let names: Vec<_> = names.map(|name| format!("{name:?}")).collect();
             lines.push(format!(
                 "The document never says which calls need a sign-in, and what it declares is not \
                  supported ({}): the tools have no key",
-                listed(&self.unsupported)
+                some_names(&names, self.unsupported.len())
             ));
         }
         let shown = self.chosen.iter().take(SHOWN);
-        lines.extend(shown.map(|schemes| {
-            let schemes = schemes.escape_debug();
-            format!("Sign-in: {schemes} (the document offers several)")
-        }));
+        lines.extend(
+            shown.map(|schemes| format!("Sign-in: {schemes:?} (the document offers several)")),
+        );
         if self.chosen.len() > SHOWN {
             let more = counted(self.chosen.len() - SHOWN, "more sign-in");
             lines.push(format!("and {more}"));

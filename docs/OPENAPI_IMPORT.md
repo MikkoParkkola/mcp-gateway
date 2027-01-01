@@ -154,7 +154,7 @@ The tools call the first server the operation names, or else its path, or else t
 When the importer filled in, chose or joined something, it says so. Check that line, because a default can be a stand-in:
 
 ```
-Server: https://us-east-1.example.com (region = us-east-1; https instead of http)
+Server: https://us-east-1.example.com (region = "us-east-1"; https instead of http)
 ```
 
 Also refused are an address with a query or a fragment, and a path that would send calls to another host. When the web address of a document redirects to another host, or from `https` to `http`, a document that needs its host is refused, and the message names the other address. A refused address of one operation or path costs only that operation.

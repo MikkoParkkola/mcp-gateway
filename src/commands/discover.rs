@@ -243,7 +243,7 @@ mod tests {
             [super::generated(&converted), dry_run].join("---\n")
         };
         let text = says("https://{region}.own.test");
-        let line = "Server: https://eu.own.test (region = eu)\n";
+        let line = "Server: https://eu.own.test (region = \"eu\")\n";
         assert_eq!(text.matches(line).count(), 2, "{text}");
         assert!(!says("https://own.test").contains("Server:"));
     }

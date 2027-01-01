@@ -319,14 +319,69 @@ async fn a_body_without_named_fields_is_one_input() {
 /// The tool would refuse a name it does not list, and without a body of its own
 /// it would send the query along.
 #[tokio::test]
-async fn a_body_that_only_names_its_fields_holds_those() {
+async fn a_body_that_describes_no_field_is_one_input() {
     let body = json!({ "type": "object", "required": ["id"] });
     let operation = takes_body(&json!([parameter("q", "query")]), JSON, &body);
-    assert_eq!(inputs("/t", &operation), ["id", "q"]);
-    let arguments = json!({ "id": "1", "q": "2" });
+    assert_eq!(inputs("/t", &operation), ["body", "q"]);
+    let arguments = json!({ "body": { "id": "1" }, "q": "2" });
     let got = sent("/t", &operation, arguments).await.unwrap();
     assert_eq!(got.json(), json!({ "id": "1" }));
     assert_eq!(got.query, [("q".to_string(), "2".to_string())]);
+}
+
+/// A form can ask for a field that nothing describes.
+#[test]
+fn a_field_that_only_one_form_asks_for_is_not_lost() {
+    let fields = json!({ "a": { "type": "string" } });
+    for (asked, expected) in [("a", "a"), ("b", "body")] {
+        let mut body = object(&fields);
+        body["anyOf"] = json!([{ "allOf": [{ "required": [asked] }] }]);
+        let operation = takes_body(&json!([]), JSON, &body);
+        assert_eq!(inputs("/t", &operation), [expected]);
+    }
+}
+
+/// A service can refuse a request that holds what only its answer has.
+#[test]
+fn a_field_of_the_answer_is_no_input() {
+    let id = json!({ "id": { "type": "string", "readOnly": true }, "n": { "type": "string" } });
+    let mut item = object(&id);
+    item["required"] = json!(["id", "n"]);
+    let body = json!({
+        "required": ["id", "item"],
+        "allOf": [item, { "properties": { "item": item, "list": { "items": item } } }],
+    });
+    let operation = takes_body(&json!([]), JSON, &body);
+    assert_eq!(inputs("/t", &operation), ["item", "list", "n"]);
+    let yaml = import("127.0.0.1:9", "/t", &operation).expect("a tool");
+    let schema = parse_capability(&yaml).expect("it parses").schema.input;
+    assert!(!schema.to_string().contains("\"id\""), "{schema}");
+    assert!(!schema.to_string().contains("readOnly"), "{schema}");
+}
+
+/// A type that the gateway does not know is text when its schema says so.
+#[test]
+fn an_unknown_type_is_sent_when_it_is_text() {
+    for (media, schema, sends) in [
+        ("application/jwt", json!({ "type": "string" }), true),
+        ("text/csv", json!({}), true),
+        ("application/jwt", json!({}), false),
+        ("application/x-own", json!({ "type": "integer" }), false),
+        (
+            "application/x-own",
+            json!({ "type": "string", "format": "byte" }),
+            false,
+        ),
+        (
+            "application/x-own",
+            json!({ "type": "string", "format": "binary" }),
+            false,
+        ),
+    ] {
+        let operation = takes_body(&json!([]), media, &schema);
+        let made = import("127.0.0.1:9", "/t", &operation);
+        assert_eq!(made.is_ok(), sends, "{media} {schema}: {made:?}");
+    }
 }
 
 /// JSON is sent for both, so the schema is the one that is named for it.

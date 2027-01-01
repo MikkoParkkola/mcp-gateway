@@ -84,10 +84,11 @@ pub(super) fn read(
     if media != Media::Json && name.contains('*') {
         return Err(Fault::Skip(NO_TEXT));
     }
-    let schema = match &content.schema {
+    let mut schema = match &content.schema {
         Some(schema) => resolve_schema_refs(schema, components, spent, shortened)?,
         None => Value::Object(Map::new()),
     };
+    drop_answer_fields(&mut schema);
     let shape = match media {
         Media::Text if !is_text(name, &schema) => return Err(Fault::Skip(NO_TEXT)),
         Media::Text => Shape::Whole(schema),
@@ -120,17 +121,8 @@ fn shape(
     own_names(&schema, &mut own);
     other_names(&schema, &mut other);
     // As fields, a name that only one of several forms has would be lost.
-    if !own.is_empty() && !other.is_subset(&own) {
+    if own.is_empty() || !other.is_subset(&own) {
         return Ok(Shape::Whole(schema));
-    }
-    if own.is_empty() {
-        let bare = ["oneOf", "anyOf", "allOf"]
-            .iter()
-            .all(|key| schema.get(key).is_none());
-        // An object that only names its required fields has those.
-        if !bare || !list(&schema, "required").any(Value::is_string) {
-            return Ok(Shape::Whole(schema));
-        }
     }
 
     let (mut properties, mut required) = (Map::new(), Vec::new());
@@ -173,15 +165,65 @@ fn own_names<'a>(schema: &'a Value, names: &mut HashSet<&'a str>) {
     }
 }
 
+/// The fields that `schema` asks for, described or not.
+fn required_names<'a>(schema: &'a Value, names: &mut HashSet<&'a str>) {
+    names.extend(list(schema, "required").filter_map(Value::as_str));
+    for part in list(schema, "allOf") {
+        required_names(part, names);
+    }
+}
+
 /// The fields of the forms that `schema` lets the caller choose from.
 fn other_names<'a>(schema: &'a Value, names: &mut HashSet<&'a str>) {
     for form in list(schema, "oneOf").chain(list(schema, "anyOf")) {
         own_names(form, names);
+        required_names(form, names);
         other_names(form, names);
     }
     for part in list(schema, "allOf") {
         other_names(part, names);
     }
+}
+
+/// Takes out the fields that only an answer has, at every level: some services
+/// refuse a request that holds one.
+fn drop_answer_fields(schema: &mut Value) {
+    fn find(schema: &Value, names: &mut HashSet<String>) {
+        let fields = schema.get("properties").and_then(Value::as_object);
+        let fields = fields.into_iter().flatten();
+        let answers = fields.filter(|(_, field)| field.get("readOnly") == Some(&Value::Bool(true)));
+        names.extend(answers.map(|(name, _)| name.clone()));
+        for part in list(schema, "allOf") {
+            find(part, names);
+        }
+    }
+    fn remove(schema: &mut Value, names: &HashSet<String>) {
+        let Value::Object(map) = schema else {
+            return;
+        };
+        for (key, value) in map {
+            match (key.as_str(), value) {
+                ("properties", Value::Object(fields)) => {
+                    fields.retain(|name, _| !names.contains(name));
+                    fields.values_mut().for_each(drop_answer_fields);
+                }
+                ("required", Value::Array(all)) => {
+                    all.retain(|name| name.as_str().is_none_or(|name| !names.contains(name)));
+                }
+                ("allOf", Value::Array(parts)) => {
+                    parts.iter_mut().for_each(|part| remove(part, names));
+                }
+                ("oneOf" | "anyOf", Value::Array(forms)) => {
+                    forms.iter_mut().for_each(drop_answer_fields);
+                }
+                ("items" | "additionalProperties", part) => drop_answer_fields(part),
+                _ => {}
+            }
+        }
+    }
+    let mut names = HashSet::new();
+    find(schema, &mut names);
+    remove(schema, &names);
 }
 
 /// Moves the fields out of the expanded copy, which is charged already. Where
@@ -233,13 +275,17 @@ fn holds_file(value: &Value) -> bool {
 
 /// Whether the text a caller gives can be a body of the type `name`. What the
 /// document describes as an object would go out as JSON, and a file as base64.
+/// A type nobody here knows is sent when its schema says that it is text.
 fn is_text(name: &str, schema: &Value) -> bool {
     let described = ["properties", "allOf", "oneOf", "anyOf", "items"];
+    let known = name.to_ascii_lowercase().starts_with("text/");
     let single = match schema.get("type") {
-        Some(_) => !is_a(schema, "object") && !is_a(schema, "array"),
-        None => name.to_ascii_lowercase().starts_with("text/"),
+        Some(_) if known => !is_a(schema, "object") && !is_a(schema, "array"),
+        Some(_) => is_a(schema, "string"),
+        None => known,
     };
-    single && !is_file(schema) && described.iter().all(|key| schema.get(key).is_none())
+    let bytes = is_file(schema) || schema.get("format").is_some_and(|format| format == "byte");
+    single && !bytes && described.iter().all(|key| schema.get(key).is_none())
 }
 
 /// Whether the gateway can write a parameter of this kind: in the query a list,

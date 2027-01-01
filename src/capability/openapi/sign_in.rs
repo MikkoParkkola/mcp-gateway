@@ -389,7 +389,10 @@ fn together(
         .all(|key| places.insert(&key.place) && variables.insert(&key.auth.key));
     let cookies = keys.iter().any(|key| matches!(key.place, Place::Cookie(_)));
     let whole = cookies && places.contains(&Place::Header("cookie".to_string()));
-    (!keys.is_empty() && apart && !whole).then_some(keys)
+    // The signature would replace such a key, and nobody would see it missing.
+    let replaced = |key: &Key| matches!(&key.place, Place::Header(name) if amazon::fills(name));
+    let lost = keys.iter().any(|key| key.auth.signs()) && keys.iter().any(replaced);
+    (!keys.is_empty() && apart && !whole && !lost).then_some(keys)
 }
 
 /// Leaves one key of several OAuth sign-ins when one token does for all: many
@@ -415,15 +418,17 @@ fn join_oauth(
     });
 }
 
-/// Whether all of `schemes` send the user to one address. Where one of them
-/// names none, the address that hands out the token decides.
+/// Whether all of `schemes` send the user to one address and get the token from
+/// one. Where a scheme leaves one of the two out, the other decides.
 fn one_token<'a>(schemes: impl Iterator<Item = &'a OpenApiSecurityScheme>) -> bool {
     let all: Vec<_> = schemes.map(addresses).collect();
-    let kind = usize::from(all.iter().any(|[sign_in, _]| sign_in.is_empty()));
-    all.split_first().is_some_and(|(first, rest)| {
-        let shared = |address| rest.iter().all(|other| other[kind].contains(address));
-        first[kind].iter().any(shared)
-    })
+    let named = |kind: &usize| all.iter().all(|one| !one[*kind].is_empty());
+    let shared = |kind: usize| {
+        let first = all.first().into_iter().flat_map(|one| &one[kind]);
+        let mut first = first.filter(|address| all.iter().all(|one| one[kind].contains(address)));
+        first.next().is_some()
+    };
+    [0, 1].iter().any(named) && [0, 1].into_iter().filter(named).all(shared)
 }
 
 /// Scheme, host, port and path.

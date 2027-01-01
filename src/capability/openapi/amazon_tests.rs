@@ -427,4 +427,7 @@ fn a_second_key_goes_out_beside_the_signature() {
     assert_eq!(tool.auth.auth_type, "aws_sigv4");
     let headers = &tool.providers.named["primary"].config.headers;
     assert!(headers["x-api-key"].starts_with("{env."), "{headers:?}");
+    // One in a header that the signature fills would never arrive.
+    document["components"]["securitySchemes"]["first"]["name"] = json!("X-Amz-Date");
+    made(&document).expect_err("a tool that loses a key");
 }

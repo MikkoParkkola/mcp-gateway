@@ -398,8 +398,8 @@ fn an_import_plan_names_the_server_and_the_sign_in() {
     };
     for said in [said, preview(&["--format", "table"])] {
         for line in [
-            "Server: https://eu.own.test (region = eu)\n",
-            "The document never says which calls need its sign-in one, ",
+            "Server: https://eu.own.test (region = \"eu\")\n",
+            "The document never says which calls need its sign-in \"one\", ",
         ] {
             assert!(said.contains(line), "{line:?} is not in\n{said}");
         }
@@ -408,7 +408,7 @@ fn an_import_plan_names_the_server_and_the_sign_in() {
     let manifest = manifest(&work.path().join("drafts"), &names);
     for answer in [plan, manifest] {
         let server = &answer["servers"][0];
-        assert_eq!(server, "https://eu.own.test (region = eu)", "{answer}");
+        assert_eq!(server, "https://eu.own.test (region = \"eu\")", "{answer}");
         assert!(answer["sign_in"][0].is_string(), "{answer}");
     }
 }

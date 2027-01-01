@@ -161,6 +161,10 @@ fn two_sign_ins_for_one_header_that_differ_give_no_tool() {
                 "only a token address, another one",
                 first_at(kind, None, Some("https://login.other.test/token")),
             ),
+            (
+                "the token from elsewhere",
+                first_at(kind, Some(SIGN_IN), Some("https://login.other.test/token")),
+            ),
             ("no address", first_at(kind, None, None)),
             ("an API key", mixed(key)),
             ("basic", mixed(basic)),

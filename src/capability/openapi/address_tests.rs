@@ -398,6 +398,9 @@ fn a_server_line_shows_no_password_and_no_control_character() {
         shown,
         "Server: https://own.test/v1 (user name and password not shown)\n"
     );
+    // Nothing the document says can pass for a sentence of ours.
+    let shown = line("https://own.test/{x}", "v\"). Checked (");
+    assert!(shown.ends_with("(x = \"v\\\"). Checked (\")\n"), "{shown}");
     let shown = line("https://own.test/{x}", "a\u{202e}b");
     assert!(!shown.contains('\u{202e}'), "{shown}");
 }

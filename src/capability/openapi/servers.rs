@@ -276,7 +276,9 @@ fn fill(server: &Value) -> Found<Entry> {
             return Err(NO_FIXED_ADDRESS);
         }
         entry.url.push_str(&default);
-        entry.choices.push(format!("{name} = {default}"));
+        // In quotes: a default can read like a sentence of ours.
+        let name_shown = name.escape_debug();
+        entry.choices.push(format!("{name_shown} = {default:?}"));
         entry.filled = true;
         if name == "region" {
             entry.region = Some(default);
