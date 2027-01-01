@@ -13,7 +13,7 @@ use super::{Swept, sweep, use_stored};
 use crate::Error;
 use crate::oauth::TokenInfo;
 use crate::oauth::storage::{
-    KeyAnswer, MemoryKeys, SaveFor, SignInKeys, Step, Stored, TokenStorage, Unreadable,
+    KeyAnswer, MemoryKeys, SignInKeys, Step, Stored, TokenStorage, Unreadable,
 };
 
 const NAME: &str = "calendar";
@@ -369,7 +369,8 @@ async fn a_link_that_leads_nowhere_is_not_a_missing_file() {
 
     // The way out when it is gone for good: a person's new sign-in.
     let storage = &folder.storage;
-    let settled = storage.settle(NAME, URL, SaveFor::NewSignIn).expect("so");
+    let new = crate::oauth::storage::SaveFor::NewSignIn;
+    let settled = storage.settle(NAME, URL, new).expect("so");
     storage
         .save_settled(NAME, URL, &token("again"), &settled)
         .expect("the token is saved");
