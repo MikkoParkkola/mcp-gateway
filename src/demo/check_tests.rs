@@ -326,6 +326,9 @@ const REQUEST_FAULTS: &[RequestFault] = &[
     ),
 ];
 
+const NOT_PLAIN: &str = "the demo takes only plain names in an address: \
+     this value is empty or has a sign such as a slash in it";
+
 const HEADER: &str = "digitraffic-user";
 
 fn goes_to(request: &mut reqwest::Request, address: &str) {
@@ -357,6 +360,52 @@ fn a_finished_request_must_match_its_reviewed_entry() {
     for (row, (change, why)) in REQUEST_FAULTS.iter().enumerate() {
         assert_eq!(verdict(*change).as_deref(), Some(*why), "row {row}");
     }
+}
+
+/// The rule on its own: each text is written into the address as one piece of
+/// its path, in capitals and in small letters, as `%` codes come in both.
+#[test]
+fn only_a_plain_name_fills_a_place_in_the_address() {
+    let reviewed = manifest("names.demo.test");
+    let asked = |piece: &str| {
+        let mut address = url::Url::parse("https://names.demo.test/items?format=json").unwrap();
+        address.path_segments_mut().unwrap().push(piece);
+        let small = address.path().to_lowercase();
+        let mut other = address.clone();
+        other.set_path(&small);
+        [address, other].map(|address| {
+            let mut request = reqwest::Request::new(reqwest::Method::GET, address);
+            let sender = value("mcp-gateway-demo");
+            request.headers_mut().insert(HEADER, sender);
+            super::request::difference(&reviewed.entries[TOOL], &request)
+        })
+    };
+    for name in ["helsinki", "10.52", "60.1,24.9", "a b", "x:1-2", "käsi"] {
+        assert_eq!(asked(name), [None; 2], "{name}");
+    }
+    for odd in ["", "one/two", "one\\two", "50%", "why?", "#1", "ring\u{7}"] {
+        assert_eq!(asked(odd), [Some(NOT_PLAIN); 2], "{odd:?}");
+    }
+}
+
+/// What the user reads when a value is no plain name, and that the service
+/// sees nothing of it. Dots, colons, commas, spaces and other letters are plain.
+#[tokio::test]
+async fn a_value_in_the_address_must_be_a_plain_name() {
+    let host = "plain.demo.test";
+    let (stub, ca) = Stub::start_tls(Reply::json("{}"), &[host]).await;
+    let (backend, demo) = running(manifest(host), &[&tool(host)], &[(host, stub.port)], &ca);
+    for id in ["a/b", "50%"] {
+        let error = call(&backend, TOOL, id).await.expect_err(id).to_string();
+        assert!(error.contains(NOT_PLAIN), "{id}: {error}");
+    }
+    assert_eq!(*demo.refused.lock(), [Stage::BeforeSend; 2]);
+    assert_eq!(stub.count(), 0, "the service saw a request");
+
+    call(&backend, TOOL, "10.52:1,2 ä")
+        .await
+        .expect("a plain name goes through");
+    assert_eq!(stub.count(), 1);
 }
 
 /// A loaded tool that no longer matches its reviewed entry, one fault each.
