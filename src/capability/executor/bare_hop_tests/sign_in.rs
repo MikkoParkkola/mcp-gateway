@@ -28,7 +28,7 @@ impl IdentityPropagation for Gives {
         let subject_key = identity.stable_actor_id();
         Ok(PropagatedCredential {
             headers: vec![("Authorization".to_owned(), SIGNED_IN.to_owned())],
-            expires_at: chrono::Utc::now().timestamp() + 3600,
+            expires_at: crate::clock::utc_now().expect("clock").timestamp() + 3600,
             expiry_synthetic: false,
             cache_binding: subject_key.clone(),
             subject_key,
