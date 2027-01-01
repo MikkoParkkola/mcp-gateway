@@ -1,0 +1,8 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/capability/executor/mod.rs	execute_provider_with_context	explain_refusal	1	not-a-decision	the service's own error status, with a hint about a missing key; the gateway refused nothing
+src/capability/executor/sigv4.rs	require_amazon	record_refusal	1	recorded	an address a signature may not go to: raises refused while vouched through record_refusal
+src/capability/openapi/access.rs	switch_file	refusal	1	no-record	switching an imported tool file, not a call
+src/capability/openapi/convert.rs	server_and_keys	refusal	1	no-record	document import, not a call
+src/capability/openapi/convert.rs	server_and_keys	refuse_other_host	1	no-record	document import, not a call
+src/capability/openapi/inputs.rs	gather	refuse_secret_name	2	no-record	document import, not a call
+src/commands/protocol_import.rs	writable_drafts	refusal	1	no-record	command-line import, not a call

@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 use super::{CliExit, check_config_command, fail, usage};
 
+use super::cap_access::folder_option;
+use crate::capability::{Access, Folder, Import};
 use mcp_gateway::{
     capability::{
         AuthTemplate, CapabilityDefinition, CapabilityExecutor, CapabilityLoader, Issue,
@@ -100,8 +102,14 @@ pub(crate) async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::
             output,
             prefix,
             auth_key,
+            access,
             ..
-        } => cap_import(spec, output, prefix, auth_key).await,
+        } => cap_import(spec, output, prefix, auth_key, access).await,
+        CapCommand::Access {
+            name,
+            access,
+            directory,
+        } => super::cap_access::cap_access(name.zip(access), &directory),
         // `--file` only routes to a gateway, and routing refuses it locally.
         CapCommand::Import { spec: None, .. } => unreachable!("routing refuses --file locally"),
         CapCommand::Test { file, args, json } => {
@@ -152,6 +160,7 @@ pub(crate) async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::
             max_endpoints,
             dry_run,
             cost_per_call,
+            access,
         } => {
             super::discover::cap_import_url(
                 url,
@@ -161,6 +170,7 @@ pub(crate) async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::
                 max_endpoints,
                 dry_run,
                 cost_per_call,
+                access,
             )
             .await
         }
@@ -325,7 +335,7 @@ async fn cap_list(
                     description: &cap.description,
                     auth_type: cap.auth.required.then_some(cap.auth.auth_type.as_str()),
                     missing_credential: executor
-                        .missing_credential(&cap.auth, &mut std::collections::HashMap::new()),
+                        .missing_key(cap, &mut std::collections::HashMap::new()),
                 })
                 .collect();
             crate::cli::output::print_document(json::list(&path, items))
@@ -359,6 +369,7 @@ async fn cap_import(
     output: std::path::PathBuf,
     prefix: Option<String>,
     auth_key: Option<String>,
+    access: Access,
 ) -> ExitCode {
     // Read through the resolver's own parser, so this accepts exactly the
     // forms a capability's auth key can use, and never echoes a value.
@@ -380,46 +391,86 @@ async fn cap_import(
         });
     }
     let spec_ref = spec.to_string_lossy().to_string();
-    let is_url = spec_ref.starts_with("http://") || spec_ref.starts_with("https://");
-    let result = if is_url {
-        converter.convert_url(&spec_ref).await
+    let result = if crate::capability::is_absolute(&spec_ref) {
+        converter.report_url(&spec_ref).await
     } else {
-        converter.convert_file(&spec_ref)
+        converter.report_file(&spec_ref)
     };
 
+    // An address can carry a password or a token; a file name is shown whole.
+    let shown = if spec_ref.contains("://") {
+        crate::security::sanitize::redact_url_keep_path(&spec_ref)
+    } else {
+        spec_ref
+    };
     match result {
-        Ok(caps) => {
+        Ok(converted) => {
+            let caps = converted.tools;
             let out_path = output.to_string_lossy();
+            let mut import = Import::new(Folder::read(&[&output]), None, access);
             let mut failed = 0_usize;
             for cap in &caps {
-                if let Err(e) = cap.write_to_file(&out_path) {
-                    failed += 1;
-                    eprintln!("❌ Failed to write {}: {e}", cap.name);
-                } else {
-                    println!("  ✅ {}.yaml", cap.name);
+                match import.write(cap, &out_path) {
+                    Ok(file) => println!("  ✅ {file}"),
+                    Err(e) => {
+                        failed += 1;
+                        eprintln!("❌ Failed to write {}: {e}", cap.name);
+                    }
                 }
             }
             // Counted after the writes, so the summary says what happened.
             let written = caps.len() - failed;
             println!(
-                "\nImported {written} tools from {spec_ref} into {out_path}/. Review them before loading."
+                "\nImported {} from {shown} into {out_path}/. Review before loading.",
+                crate::capability::counted(written, "tool")
             );
+            print!("{}", import.text(&folder_option(&output)));
+            print!("{}{}", converted.servers, converted.not_imported);
+            for line in converted.sign_in.lines(&out_path) {
+                println!("{line}");
+            }
             if failed > 0 {
                 // A tool not written, an existing name included, is a failed
                 // import: a script must not read it as done.
                 return fail(
                     CliExit::LocalFailure,
-                    &format!("{failed} tools could not be written"),
+                    &format!(
+                        "{} could not be written",
+                        crate::capability::counted(failed, "tool")
+                    ),
                     "Each failed tool is named above with its reason. For a file in the way, move or rename it, or pick another --output.",
+                );
+            }
+            if written == 0 && !converted.not_imported.is_empty() {
+                return fail(
+                    CliExit::LocalFailure,
+                    "no operation of this document gave a tool",
+                    "The reasons are listed above: correct the document and import it again.",
                 );
             }
             ExitCode::SUCCESS
         }
-        Err(e) => fail(
-            CliExit::LocalFailure,
-            &format!("Failed to convert: {e}"),
-            &format!("Check that {spec_ref} exists and is an OpenAPI document."),
-        ),
+        Err(e) => {
+            let said = e.to_string();
+            // Only then is it open whether the file is the right one.
+            let unread = [
+                "Failed to read OpenAPI spec",
+                "Failed to parse OpenAPI spec",
+            ]
+            .iter()
+            .any(|start| said.contains(start))
+                && !said.contains("split it into smaller files");
+            let next = if unread {
+                format!("Check that {shown} exists and is an OpenAPI document.")
+            } else {
+                "Correct the document as the line above says, then import it again.".to_string()
+            };
+            fail(
+                CliExit::LocalFailure,
+                &format!("Failed to convert: {said}"),
+                &next,
+            )
+        }
     }
 }
 

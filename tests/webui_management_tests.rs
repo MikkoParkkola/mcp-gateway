@@ -88,6 +88,21 @@ mod capabilities;
 mod capability_editor;
 #[path = "webui_management_tests/classic_routes.rs"]
 mod classic_routes;
+#[cfg(feature = "webui")]
+#[path = "webui_management_tests/import_access.rs"]
+mod import_access;
+#[cfg(feature = "webui")]
+#[path = "webui_management_tests/import_access_kinds.rs"]
+mod import_access_kinds;
+
+#[path = "webui_management_tests/import_access_folders.rs"]
+mod import_access_folders;
+#[cfg(feature = "webui")]
+#[path = "webui_management_tests/import_address.rs"]
+mod import_address;
+#[cfg(feature = "webui")]
+#[path = "webui_management_tests/import_report.rs"]
+mod import_report;
 #[path = "webui_management_tests/internal_routes.rs"]
 mod internal_routes;
 // The import routes are web UI routes, and the rows name its sentences.

@@ -28,6 +28,11 @@ const DIGEST_NEEDED: &str =
 pub(crate) const IMPORT_ERRORS_NOTE: &str =
     "cap import: the gateway reported errors for some tools; see the body.\n";
 
+/// What a 404 means here. The older address is never tried instead: such a
+/// gateway would switch every tool on.
+pub(crate) const TOO_OLD: &str = "This gateway is too old for --access, or its address is wrong. \
+     Nothing was imported.";
+
 /// `cap import`: the gateway's import or its preview, or the local path.
 /// Decides from the arguments alone: nothing is read, written or sent.
 pub(crate) fn import_route(cmd: &CapCommand) -> Route<'_> {
@@ -43,7 +48,7 @@ pub(crate) fn import_route(cmd: &CapCommand) -> Route<'_> {
         yes,
         remote,
         local,
-        ..
+        access,
     } = cmd
     else {
         return Route::Local;
@@ -118,7 +123,9 @@ pub(crate) fn import_route(cmd: &CapCommand) -> Route<'_> {
         put(&mut body, "digest", Some(Value::from(digest.as_str())));
     }
     put(&mut body, "selected_tools", select.clone().map(Value::from));
-    let mut call = call(ApiMethod::Post, routes::UI_IMPORT.to_owned(), Some(body));
+    // Always said, and at an address a gateway without the setting lacks.
+    put(&mut body, "access", Some(Value::from(access.value())));
+    let mut call = call(ApiMethod::Post, routes::UI_IMPORTS.to_owned(), Some(body));
     call.spec_file.clone_from(file);
     call.after = After::Import;
     call.yes = *yes;

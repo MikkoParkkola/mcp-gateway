@@ -172,7 +172,7 @@ async fn s4_the_edit_body_refuses_an_unknown_field() {
 }
 
 /// A one-operation `OpenAPI` document, inline, so no row fetches anything.
-const SPEC: &str = r#"{"openapi":"3.0.0","info":{"title":"t","version":"1"},"paths":{"/x":{"get":{"operationId":"getx","responses":{"200":{"description":"ok"}}}}}}"#;
+const SPEC: &str = r#"{"openapi":"3.0.0","servers":[{"url":"https://api.example.com"}],"info":{"title":"t","version":"1"},"paths":{"/x":{"get":{"operationId":"getx","responses":{"200":{"description":"ok"}}}}}}"#;
 
 /// S5: the import body on the preview route.
 #[tokio::test]
@@ -196,6 +196,22 @@ async fn s6_the_import_body_refuses_an_unknown_field() {
         "POST",
         routes::UI_IMPORT,
         &json!({ "spec": "not a spec" }),
+        StatusCode::UNPROCESSABLE_ENTITY,
+        UNKNOWN,
+    )
+    .await;
+    handled(&first);
+}
+
+/// The body of a change of an import's setting; its known body names no import
+/// that is there, so nothing changes either way.
+#[tokio::test]
+async fn s6b_the_import_access_body_refuses_an_unknown_field() {
+    let uri = routes::UI_IMPORT_ACCESS.replace("{name}", "absent_one");
+    let first = strict(
+        "POST",
+        &uri,
+        &json!({ "access": "read-only" }),
         StatusCode::UNPROCESSABLE_ENTITY,
         UNKNOWN,
     )

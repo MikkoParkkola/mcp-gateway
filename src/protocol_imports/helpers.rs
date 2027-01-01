@@ -72,13 +72,6 @@ pub(super) fn source_kind_slug(kind: ImportSourceKind) -> &'static str {
     }
 }
 
-pub(super) fn is_safe_method(method: &str) -> bool {
-    matches!(
-        method.to_ascii_uppercase().as_str(),
-        "GET" | "HEAD" | "OPTIONS" | "QUERY"
-    )
-}
-
 pub(super) fn classify_route_risks(
     route: &DraftRoute,
     input_schema: &Value,

@@ -137,6 +137,7 @@ async fn a_small_gzip_answer_that_unpacks_past_the_limit_is_refused() {
             &health,
             1,
             limit,
+            None,
         )
     };
     let outcome = read(unpacked - 1).await;

@@ -121,7 +121,7 @@ pub fn changes(home: &Home, target: &Gw) -> Vec<Change> {
         c(
             &["cap", "import", &spec, "--digest", "abc123"],
             &["import", &target.base],
-            "/ui/api/import/openapi",
+            "/ui/api/imports",
             true,
         ),
         c(
@@ -133,7 +133,7 @@ pub fn changes(home: &Home, target: &Gw) -> Vec<Change> {
         c(
             &["cap", "import", "--file", &yaml],
             &["import", &yaml],
-            "/ui/api/import/openapi",
+            "/ui/api/imports",
             true,
         ),
     ]

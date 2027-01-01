@@ -61,12 +61,8 @@ fn the_shipped_capabilities_classify_as_expected() {
     // Every shipped registration, not only the one that prompted this.
     // `gws_gmail_watch` registers a Pub/Sub topic: no "webhook" in the name
     // and no URL in the schema, and the first version missed it.
-    for expected in ["linear_create_webhook", "gws_gmail_watch"] {
-        assert!(
-            flagged.contains(&expected.to_string()),
-            "{expected} registers a delivery destination and must be caught: {flagged:?}"
-        );
-    }
+    // Exactly these, so that a wider rule cannot take a shipped tool away.
+    assert_eq!(flagged, ["gws_gmail_watch", "linear_create_webhook"]);
     // These register no address to deliver to. A capture still has a third
     // party fetch and run the address: that is the marker's question, not this.
     for ordinary in [
@@ -89,6 +85,242 @@ fn a_posted_caller_url_creates_external_state() {
         &serde_json::json!({"properties": {"url": {"type": "string"}}}),
     );
     assert!(creates_caller_addressed_external_state(&d));
+}
+
+fn flags(properties: &serde_json::Value) -> bool {
+    let d = def("POST", &serde_json::json!({ "properties": properties }));
+    creates_caller_addressed_external_state(&d)
+}
+
+/// APIs write the same name in many ways.
+#[test]
+fn a_destination_is_known_in_every_spelling() {
+    let missed: Vec<_> = [
+        "url",
+        "callback_url",
+        "webhookUrl",
+        "callbackURL",
+        "callbackURLs",
+        "notifyurl",
+        "notify-url",
+        "Configuration.Url",
+        "target_uri",
+        "targetUris",
+        "URLToNotify",
+        "httpEndpoint",
+        "delivery_addresses",
+        "eventDestination",
+        "queueName",
+    ]
+    .into_iter()
+    .filter(|name| !flags(&serde_json::json!({ *name: {"type": "string"} })))
+    .collect();
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
+#[test]
+fn a_destination_is_found_inside_other_inputs() {
+    let url = serde_json::json!({"type": "object", "properties": {"url": {"type": "string"}}});
+    let mut deep = url.clone();
+    for _ in 0..40 {
+        deep = serde_json::json!({"type": "object", "properties": {"x": deep}});
+    }
+    let missed: Vec<_> = [
+        ("in an object", url.clone()),
+        (
+            "in a list",
+            serde_json::json!({"type": "array", "items": url}),
+        ),
+        (
+            "in one of the parts",
+            serde_json::json!({"allOf": [{"type": "object"}, url]}),
+        ),
+        (
+            "in a map",
+            serde_json::json!({"type": "object", "additionalProperties": url}),
+        ),
+        ("far inside", deep),
+        (
+            "as a list of addresses",
+            serde_json::json!({"type": "array", "items": {"type": "string", "format": "uri"}}),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, schema)| !flags(&serde_json::json!({ "config": schema })))
+    .map(|(row, _)| row)
+    .collect();
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
+/// A call may put any field into an input whose fields are not named.
+#[test]
+fn an_input_without_named_fields_can_hold_a_destination() {
+    let text = serde_json::json!({"type": "string"});
+    let named = serde_json::json!({"type": "object", "properties": {"title": text}});
+    let mut open_to_more = named.clone();
+    open_to_more["additionalProperties"] = serde_json::json!(true);
+    let mut together = named.clone();
+    together["anyOf"] = serde_json::json!([{"required": ["title"]}]);
+    let mut wrong = Vec::new();
+    for (row, schema, expected) in [
+        ("an object", serde_json::json!({"type": "object"}), true),
+        (
+            "no named field",
+            serde_json::json!({"type": "object", "properties": {}}),
+            true,
+        ),
+        (
+            "a map",
+            serde_json::json!({"type": "object", "additionalProperties": text}),
+            true,
+        ),
+        ("more than it names", open_to_more, true),
+        (
+            "only a description",
+            serde_json::json!({"description": "A part"}),
+            true,
+        ),
+        (
+            "one part",
+            serde_json::json!({"allOf": [{"type": "object"}]}),
+            true,
+        ),
+        (
+            "a choice",
+            serde_json::json!({"oneOf": [text, {"type": "object"}]}),
+            true,
+        ),
+        (
+            "a list",
+            serde_json::json!({"type": "array", "items": {"type": "object"}}),
+            true,
+        ),
+        (
+            "a list of anything",
+            serde_json::json!({"type": "array"}),
+            true,
+        ),
+        ("which go together", together, false),
+        (
+            "closed",
+            serde_json::json!({"type": "object", "additionalProperties": false}),
+            false,
+        ),
+        ("named fields", named.clone(), false),
+        (
+            "named in one part",
+            serde_json::json!({"allOf": [{"type": "object"}, named]}),
+            false,
+        ),
+        (
+            "a fixed choice",
+            serde_json::json!({"enum": ["a", "b"]}),
+            false,
+        ),
+        ("text", text.clone(), false),
+    ] {
+        let inside = serde_json::json!({"type": "object", "properties": {"config": schema}});
+        for (place, field) in [("at the top", &schema), ("one level down", &inside)] {
+            if flags(&serde_json::json!({ "body": field })) != expected {
+                wrong.push(format!("{row}, {place}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+
+    let any = serde_json::json!({"properties": {"body": {"type": "object"}}});
+    let ordinary = named_def("create_page", "POST", &any);
+    assert!(!creates_caller_addressed_external_state(&ordinary));
+}
+
+/// What the file does not declare is a destination only where it is sent.
+#[test]
+fn a_tool_without_inputs_counts_only_when_it_sends_what_it_is_given() {
+    let mut wrong = Vec::new();
+    for (row, service, method, body, expected) in [
+        (
+            "a fixed body",
+            "rest",
+            "POST",
+            Some(serde_json::json!({"text": "done"})),
+            false,
+        ),
+        (
+            "an empty body",
+            "rest",
+            "POST",
+            Some(serde_json::json!("")),
+            false,
+        ),
+        ("every input", "rest", "POST", None, true),
+        ("a command", "cli", "GET", None, false),
+        ("an MCP tool", "mcp", "GET", None, false),
+        (
+            "GraphQL",
+            "graphql",
+            "GET",
+            Some(serde_json::json!("{ ok }")),
+            true,
+        ),
+        ("JSON-RPC", "jsonrpc", "hooks.create", None, true),
+    ] {
+        for input in [
+            serde_json::json!({}),
+            serde_json::json!({"type": "object"}),
+            serde_json::json!({"type": "object", "properties": {}}),
+        ] {
+            let mut tool = named_def("notify_deploy_done", "POST", &input);
+            let provider = tool.providers.named.get_mut("primary").expect("a provider");
+            provider.service = service.to_string();
+            provider.config.method = method.to_string();
+            provider.config.body.clone_from(&body);
+            if creates_caller_addressed_external_state(&tool) != expected {
+                wrong.push(format!("{row}: {input}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// Their files have no HTTP method that says whether they change data.
+#[test]
+fn a_tool_of_another_kind_than_rest_can_register_an_address() {
+    let input = serde_json::json!({"properties": {"url": {"type": "string"}}});
+    for (service, method) in [
+        ("graphql", "GET"),
+        ("jsonrpc", "hooks.create"),
+        ("mcp", "GET"),
+    ] {
+        for (name, read_only, expected) in [
+            ("create_webhook", false, true),
+            ("create_webhook", true, false),
+            ("create_page", false, false),
+        ] {
+            let mut tool = named_def(name, method, &input);
+            tool.metadata.read_only = read_only;
+            let provider = tool.providers.named.get_mut("primary");
+            provider.expect("a provider").service = service.to_string();
+            assert_eq!(
+                creates_caller_addressed_external_state(&tool),
+                expected,
+                "{service}, {name}, read-only: {read_only}"
+            );
+        }
+    }
+}
+
+/// `hourly` and `security` have the letters of `url` and `uri` inside them.
+#[test]
+fn letters_inside_another_word_are_no_destination() {
+    let wrong: Vec<_> = ["hourly_rate", "security", "duringHours", "secret", "events"]
+        .into_iter()
+        .filter(|name| {
+            let field = serde_json::json!({ *name: {"type": "string"} });
+            let inside = serde_json::json!({"config": {"type": "object", "properties": field}});
+            flags(&field) || flags(&inside)
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 #[test]

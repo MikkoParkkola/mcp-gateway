@@ -35,12 +35,12 @@ async function capabilitiesPage(page, opts = {}) {
       seen.previews.push(req.postDataJSON());
       const ok = opts.held ? await new Promise((release) => { opts.held.release = release; }) : true;
       if (!ok) return json({ error: 'fetch failed' }, 502);
-      return json({ tools: [{ name: 'list_pets', description: 'Lists pets' }, { name: 'delete_pet', description: 'Deletes a pet' }], digest: DIGEST });
+      return json({ tools: [{ name: 'list_pets', description: 'Lists pets' }, { name: 'delete_pet', description: 'Deletes a pet' }], digest: DIGEST, servers: opts.servers, not_imported: opts.notImported });
     }
     if (path === '/ui/api/import/openapi') {
       seen.imports.push(req.postDataJSON());
       if (opts.importStatus && opts.importStatus !== 200) return json({ error: CHANGED }, opts.importStatus);
-      return json({ imported: 1 });
+      return json({ imported: ['list_pets.yaml'], skipped: [], errors: opts.errors || [] });
     }
     if (path === '/ui/api/capabilities') seen.listReads++;
     return json({ capabilities: [] });
@@ -67,6 +67,54 @@ test('preview, untick and import send the selected operations only', async ({ pa
   expect(seen.previews).toEqual([{ url: SPEC_URL }]);
   // The import carries the previewed URL and the digest its preview answered.
   expect(seen.imports).toEqual([{ url: SPEC_URL, digest: DIGEST, selected_tools: ['list_pets'] }]);
+});
+
+// The texts between the names are the command line's.
+test('the preview says what gave no tool, and the import how many were written', async ({ page }) => {
+  const path = '/<img src=x onerror=alert(1)>';
+  await capabilitiesPage(page, {
+    notImported: {
+      total: 7,
+      reasons: [
+        { reason: 'its `parameters` are not a list', count: 6, operations: ['GET /1', 'GET /2', 'GET /3', 'GET /4', 'GET /5'] },
+        { reason: 'its `servers` name no fixed address', count: 1, operations: [`POST ${path}`] },
+      ],
+      unread_paths: { count: 1, paths: ['/gone'] },
+    },
+    errors: ['delete_pet: taken'],
+  });
+  await page.locator('#import-url').fill(SPEC_URL);
+  await page.locator('#preview-btn').click();
+  await expect(page.locator('#import-not-imported > div')).toHaveText([
+    'Skipped 7 operations:',
+    '6: its `parameters` are not a list (GET /1, GET /2, GET /3, GET /4, GET /5 and 1 more)',
+    `1: its \`servers\` name no fixed address (POST ${path})`,
+    'Could not read 1 paths: /gone',
+  ]);
+  await expect(page.locator('#import-preview img')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Import Selected' }).click();
+  await expect(page.locator('#cap-status')).toHaveText('Imported 1 tools. 1 could not be written.');
+});
+
+test('the preview names the servers the importer had to choose', async ({ page }) => {
+  const hostile = 'https://own.test/<img src=x> (x = <img src=x>)';
+  await capabilitiesPage(page, { servers: ['https://eu.own.test (region = eu)', hostile] });
+  await page.locator('#import-url').fill(SPEC_URL);
+  await page.locator('#preview-btn').click();
+  await expect(page.locator('#import-servers > div')).toHaveText([
+    'Server: https://eu.own.test (region = eu)',
+    `Server: ${hostile}`,
+  ]);
+  await expect(page.locator('#import-preview img')).toHaveCount(0);
+});
+
+test('a document without a fault shows no report', async ({ page }) => {
+  await capabilitiesPage(page);
+  await page.locator('#import-url').fill(SPEC_URL);
+  await page.locator('#preview-btn').click();
+  await expect(page.locator('.import-check')).toHaveCount(2);
+  await expect(page.locator('#import-not-imported')).toHaveCount(0);
+  await expect(page.locator('#import-servers')).toHaveCount(0);
 });
 
 test('a 409 import shows its sentence and Import waits for a new preview', async ({ page }) => {

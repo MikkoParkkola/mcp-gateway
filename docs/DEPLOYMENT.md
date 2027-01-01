@@ -1430,7 +1430,8 @@ The rule is derived from each capability's own definition: it is not read-only,
 and it takes a caller-supplied destination — a URL, but also a topic, queue or
 channel, since a delivery address need not be a URL. A capability can declare
 `metadata.registers_external_callback` explicitly where its shape is not
-obvious from the name. Posting a URL as data —
+obvious from the name. With `false`, a tool that only looks like one, such as a
+notification that carries a link, needs no admin credential. Posting a URL as data —
 archiving a page, attaching a link — is not covered, because nothing calls back
 and requiring a credential there would take an ordinary tool away for no gain.
 A capability added later inherits the rule rather than needing to be remembered

@@ -4,9 +4,9 @@
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::Response;
-use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::Value;
 
+use crate::capability::definition::FieldStyle;
 use crate::{Error, Result};
 
 use super::client::redact_url;
@@ -77,67 +77,6 @@ pub(super) async fn status_error(response: Response, endpoint: &str) -> Error {
 }
 
 impl CapabilityExecutor {
-    /// Attach the request body for POST/PUT/PATCH methods.
-    ///
-    /// When `config.body_content_type` is `"text/plain"` and a `body` template
-    /// is present the template is substituted and the resulting string is sent
-    /// verbatim (no JSON encoding).  This is required for databases such as
-    /// `SurrealDB` whose `/sql` endpoint only accepts raw SQL as `text/plain`.
-    ///
-    /// `"application/x-www-form-urlencoded"` sends a form (see [`form`]).
-    pub(super) fn attach_request_body(
-        &self,
-        mut request: reqwest::RequestBuilder,
-        config: &RestConfig,
-        params: &Value,
-        body_nulls: &[String],
-    ) -> Result<reqwest::RequestBuilder> {
-        let use_plain_text = config.body_content_type.eq_ignore_ascii_case("text/plain");
-
-        if config.body_content_type.eq_ignore_ascii_case(form::FORM) {
-            let body = match &config.body {
-                Some(template) => {
-                    let filled = self.substitute_value(template, params, KeptNulls::None)?;
-                    form::encode(&filled, template)?
-                }
-                None => form::encode(params, &Value::Null)?,
-            };
-            // `headers` replaces: a tool file may name the type there too.
-            let content_type = HeaderMap::from_iter([(
-                reqwest::header::CONTENT_TYPE,
-                HeaderValue::from_static(form::FORM),
-            )]);
-            return Ok(request.headers(content_type).body(body));
-        }
-
-        if let Some(ref body_template) = config.body {
-            if use_plain_text {
-                // Substitute into the template and send as a raw string body.
-                // The template must be a JSON string value; after substitution
-                // we send the string contents (not JSON-encoded).
-                let raw = match body_template {
-                    Value::String(s) => self.substitute_string(s, params)?,
-                    other => self
-                        .substitute_value(other, params, KeptNulls::None)?
-                        .to_string(),
-                };
-                request = request
-                    .header(reqwest::header::CONTENT_TYPE, "text/plain")
-                    .body(raw);
-            } else {
-                let params = with_nulls(params, body_nulls);
-                let kept = KeptNulls::Named(body_nulls);
-                let body = self.substitute_value(body_template, &params, kept)?;
-                request = request.json(&body);
-            }
-        } else if !params.is_null() && params.as_object().is_some_and(|o| !o.is_empty()) {
-            // No body template — use input params directly as body.
-            // Enables LLM APIs where the input IS the request body.
-            request = request.json(params);
-        }
-        Ok(request)
-    }
-
     /// Handle an API response.
     ///
     /// Supports JSON (default) and XML response formats.  The format is
@@ -295,6 +234,40 @@ impl CapabilityExecutor {
         };
         let value = self.secret_resolver.resolve_with(template, &caller)?;
         Ok((value, unfilled.get()))
+    }
+
+    /// The query fields of a call, from `params` and `param_map`. A field named
+    /// in `styles` is written that way when one input fills it; text the tool
+    /// file wrote around an input goes out as written.
+    pub(super) fn query_fields(
+        &self,
+        config: &RestConfig,
+        params: &Value,
+    ) -> Result<Vec<(String, String)>> {
+        let mut templates = config.params.clone();
+        let mut mapped = config.param_map.clone();
+        let mut query = Vec::new();
+        for (name, template) in &config.params {
+            let template = template.trim();
+            if is_pure_placeholder(template)
+                && let Some(style) = config.styles.get(name)
+                && let Some(value) = params.get(&template[1..template.len() - 1])
+            {
+                templates.remove(name);
+                query.extend(styled(name, value, *style)?);
+            }
+        }
+        for (input, name) in &config.param_map {
+            if let Some(style) = config.styles.get(name)
+                && let Some(value) = params.get(input)
+            {
+                mapped.remove(input);
+                query.extend(styled(name, value, *style)?);
+            }
+        }
+        query.extend(self.substitute_params(&templates, params)?);
+        query.extend(self.map_params(&mapped, params)?);
+        Ok(query)
     }
 
     /// Resolve a map of string templates to `(key, value)` query-param pairs.
@@ -591,6 +564,17 @@ impl CapabilityExecutor {
 /// change with the status alone.
 fn no_content() -> Value {
     serde_json::json!({ "success": true, "message": "The service sent no content." })
+}
+
+/// One query field in its style. As without a style, a null, an empty list and
+/// an empty text send nothing.
+fn styled(name: &str, value: &Value, style: FieldStyle) -> Result<Vec<(String, String)>> {
+    if value.is_null() || value.as_array().is_some_and(Vec::is_empty) {
+        return Ok(Vec::new());
+    }
+    let mut fields = form::written(name, name, value, style)?;
+    fields.retain(|(_, text)| !text.is_empty());
+    Ok(fields)
 }
 
 /// What one query field carries: a list goes out as the field repeated once

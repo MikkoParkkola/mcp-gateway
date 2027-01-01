@@ -110,20 +110,25 @@ where
             async move {
                 let reply = reply.await;
                 if let (true, Ok(response)) = (keep_body, &reply) {
+                    let body = serde_json::from_slice::<Value>(&response.body).ok();
                     *seen_ref
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        serde_json::from_slice::<Value>(&response.body).ok();
+                        Some((response.status, body));
                 }
                 reply
             }
         },
     )
     .await;
-    let body = seen
+    let (status, body) = seen
         .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    checked(outcome, call.after, body.as_ref())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unzip();
+    if call.after == After::Import && status == Some(reqwest::StatusCode::NOT_FOUND) {
+        return outcome.with_remedy(super::remote_import::TOO_OLD, &[]);
+    }
+    checked(outcome, call.after, body.flatten().as_ref())
 }
 
 /// `yaml`'s request bytes: read from its file or standard input under api's

@@ -359,3 +359,56 @@ fn a_cached_expired_refreshable_token_is_no_login_and_endpoints_are_judged_apart
         );
     }
 }
+
+/// Guard: `{env.NAME:-}` may be empty, so the call works without the variable.
+#[test]
+fn a_tool_with_a_variable_that_may_be_empty_stays_on() {
+    let yaml = "name: plan\ndescription: Open\nproviders:\n  primary:\n    service: rest\n    \
+                config:\n      base_url: https://api.invalid\n      path: /k\n      headers:\n        \
+                X-Plan: \"{env.LISTED_MAY_BE_EMPTY:-}\"\n";
+    let (_dir, executor) = executor_holding("");
+    let line = executor.list_line(&crate::capability::parse_capability(yaml).unwrap());
+    assert_eq!(line, "  plan - Open");
+}
+
+/// Guard: a shipped tool needs its own key and nothing else. A template that
+/// reads another secret must not take it out of the listing.
+#[test]
+fn every_shipped_tool_is_listed_with_only_its_own_key() {
+    let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities")];
+    let (_dir, bare) = executor_holding("");
+    let (mut read, mut wrong) = (0, Vec::new());
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).expect("a folder") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|kind| kind != "yaml") {
+                continue;
+            }
+            let yaml = std::fs::read_to_string(&path).expect("reads");
+            let cap = match crate::capability::parse_capability(&yaml) {
+                Ok(cap) => cap,
+                Err(error) => {
+                    wrong.push(format!("{}: {error}", path.display()));
+                    continue;
+                }
+            };
+            read += 1;
+            let line = bare.list_line(&cap);
+            let Some((_, needs)) = line.split_once(" off: needs ") else {
+                continue;
+            };
+            // A saved login is no variable: this listing cannot supply it.
+            let login = needs.ends_with(" login");
+            let (_dir, holding) = executor_holding(&format!("{needs}=x\n"));
+            if !cap.auth.required || (!login && holding.list_line(&cap).contains(" off: ")) {
+                wrong.push(line);
+            }
+        }
+    }
+    assert!(read > 100, "premise: the shipped tools are found, {read}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

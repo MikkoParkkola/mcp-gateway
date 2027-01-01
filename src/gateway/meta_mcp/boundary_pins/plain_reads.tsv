@@ -5,8 +5,10 @@ src/capability/file_writer.rs	read_current	.open	1	not-config	reads a capability
 src/capability/lock_migrate.rs	create_synced	.open	1	write-only	creates the new capability lock's temporary file owner-only; reads nothing
 src/capability/lock_migrate.rs	sync_dir	File::open	1	no-content	opens the lock's folder only to flush its entries to disk; reads no file content
 src/capability/lock_place.rs	identity	File::open	1	no-content	Windows: opens the config file only to read its file identity from the handle; reads no file content
-src/capability/openapi/convert.rs	convert_file	fs::read_to_string	1	not-config	OpenAPI spec input; public
-src/capability/openapi/generated.rs	write_to_file	.open	1	write-only	creates a generated capability YAML only if absent (create_new); reads nothing
+src/capability/openapi/access.rs	read	fs::read_to_string	1	not-config	imported tool files, for the list of imports; public definitions
+src/capability/openapi/access.rs	switch_file	fs::read_to_string	1	not-config	one imported tool file before its access is switched; public definition
+src/capability/openapi/convert.rs	report_file	fs::read_to_string	1	not-config	OpenAPI spec input; public
+src/capability/openapi/generated.rs	write_as	.open	1	write-only	creates a generated capability YAML only if absent (create_new); reads nothing
 src/capability/pin_file.rs	pin_file_until	fs::read_to_string	1	not-config	capability YAML under the directory lock; public definitions
 src/capability/reader_other.rs	open_root	.open	1	no-content	Windows: opens a configured capability directory as a handle to list it; reads no file content
 src/cli/credential/files.rs	sync_path_to	File::open	1	not-config	folder opened for fsync only; reads no file content

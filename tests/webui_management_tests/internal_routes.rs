@@ -143,6 +143,7 @@ static SERVED_SHELL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// A minimal `OpenAPI` document, as in `openapi_import.rs`.
 const OPENAPI_SPEC: &str = r#"
 openapi: "3.0.0"
+servers: [{ url: https://api.example.com }]
 info:
   title: Test API
   version: "1.0"

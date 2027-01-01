@@ -26,11 +26,7 @@ impl CapabilityBackend {
         let caps = self.capabilities.read();
         let mut oauth_seen = HashMap::new();
         caps.winners()
-            .filter(|(entry, _tool)| {
-                self.executor
-                    .missing_credential(&entry.auth, &mut oauth_seen)
-                    .is_none()
-            })
+            .filter(|(entry, _tool)| self.executor.missing_key(entry, &mut oauth_seen).is_none())
             .map(|(_entry, tool)| tool.clone())
             .collect()
     }
@@ -49,10 +45,7 @@ impl CapabilityBackend {
             .filter(|(entry, _tool)| {
                 (entry.visible_in_states.is_empty()
                     || entry.visible_in_states.iter().any(|s| s == current_state))
-                    && self
-                        .executor
-                        .missing_credential(&entry.auth, &mut oauth_seen)
-                        .is_none()
+                    && self.executor.missing_key(entry, &mut oauth_seen).is_none()
             })
             .map(|(_entry, tool)| tool.clone())
             .collect()
@@ -70,11 +63,10 @@ impl CapabilityBackend {
     /// once per provider, with and without a refresh endpoint, however many
     /// capabilities use it.
     pub(crate) fn is_listed_in(&self, name: &str, seen: &mut SeenLogins) -> bool {
-        self.capabilities.read().get(name).is_none_or(|entry| {
-            self.executor
-                .missing_credential(&entry.auth, seen)
-                .is_none()
-        })
+        self.capabilities
+            .read()
+            .get(name)
+            .is_none_or(|entry| self.executor.missing_key(entry, seen).is_none())
     }
 
     /// Get a specific capability by name — O(1) via the name index.
@@ -131,11 +123,7 @@ impl CapabilityBackend {
                         .visible_in_states
                         .iter()
                         .any(|state| state == current_state);
-                shown
-                    && self
-                        .executor
-                        .missing_credential(&entry.auth, seen)
-                        .is_none()
+                shown && self.executor.missing_key(entry, seen).is_none()
             })
             .map(|(entry, _)| entry.clone())
             .collect()
@@ -149,11 +137,7 @@ impl CapabilityBackend {
             .capabilities
             .read()
             .winners()
-            .filter(|(entry, _)| {
-                self.executor
-                    .missing_credential(&entry.auth, &mut seen)
-                    .is_none()
-            })
+            .filter(|(entry, _)| self.executor.missing_key(entry, &mut seen).is_none())
             .map(|(entry, _)| entry.name.clone())
             .collect();
         names.sort();

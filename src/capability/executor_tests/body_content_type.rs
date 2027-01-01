@@ -6,6 +6,60 @@ use super::*;
 
 // ── body_content_type tests ──────────────────────────────────────────────────
 
+/// The content types and the body text `named` sends for one token.
+fn sent(named: &str) -> (Vec<String>, String) {
+    let config = RestConfig {
+        body: Some(serde_json::json!("{token}")),
+        body_content_type: named.to_string(),
+        ..Default::default()
+    };
+    let executor = CapabilityExecutor::new();
+    // A tool file may name a type in `headers` too: it must not go twice.
+    let request = executor
+        .client
+        .post("https://api.invalid/")
+        .header(header::CONTENT_TYPE, "text/other");
+    let args = serde_json::json!({ "token": "a.\"b\".c" });
+    let request = executor
+        .attach_request_body(request, &config, &args, &[])
+        .unwrap()
+        .build()
+        .unwrap();
+    let types = request
+        .headers()
+        .get_all(header::CONTENT_TYPE)
+        .iter()
+        .map(|value| value.to_str().unwrap().to_string())
+        .collect();
+    let body = request.body().and_then(reqwest::Body::as_bytes).unwrap();
+    (types, String::from_utf8(body.to_vec()).unwrap())
+}
+
+#[test]
+fn a_type_that_is_not_json_sends_the_template_as_written() {
+    for named in ["text/plain", "application/jwt", "text/csv; charset=utf-8"] {
+        let expected = (vec![named.to_string()], "a.\"b\".c".to_string());
+        assert_eq!(sent(named), expected);
+    }
+}
+
+/// A service that takes only merge patches refuses `application/json`.
+#[test]
+fn a_json_type_of_its_own_goes_out_by_its_name() {
+    let named = "application/merge-patch+json";
+    let expected = (vec![named.to_string()], r#""a.\"b\".c""#.to_string());
+    assert_eq!(sent(named), expected);
+}
+
+/// `headers` may name the type of a plain JSON body, as before.
+#[test]
+fn a_json_type_still_sends_json() {
+    for named in ["", "application/json"] {
+        let expected = (vec!["text/other".to_string()], r#""a.\"b\".c""#.to_string());
+        assert_eq!(sent(named), expected, "{named}");
+    }
+}
+
 #[test]
 fn body_content_type_text_plain_uses_raw_string_body() {
     // Verify that when body_content_type = "text/plain" and the body template

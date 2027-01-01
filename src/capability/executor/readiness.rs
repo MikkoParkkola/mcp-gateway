@@ -14,7 +14,9 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::super::{AuthConfig, CapabilityDefinition};
+use reqwest::StatusCode;
+
+use super::super::{AuthConfig, CapabilityDefinition, RestConfig, amazon, secret_templates};
 use super::CapabilityExecutor;
 use crate::oauth::client::use_stored;
 use crate::oauth::{Stored, TokenInfo, TokenStorage};
@@ -62,6 +64,28 @@ fn seen_or(
     answer
 }
 
+/// Adds to a 401 or 403 what is probably missing, when the tool sent no key.
+/// Such a 401 is not typed as one: there is no login that could be renewed.
+pub(super) fn explain_refusal(
+    refusal: Error,
+    status: StatusCode,
+    auth: &AuthConfig,
+    config: &RestConfig,
+) -> Error {
+    let refused = matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN);
+    let mut templates = secret_templates(config).into_iter();
+    if !refused || auth.required || templates.any(|(_, text)| crate::secrets::names_secret(text)) {
+        return refusal;
+    }
+    let said = match refusal {
+        Error::Protocol(text) => text,
+        other => other.to_string(),
+    };
+    Error::Protocol(format!(
+        "{said} (this tool sends no key, and the service may ask for one)"
+    ))
+}
+
 impl CapabilityExecutor {
     /// What is missing before a capability with this `auth` can run, or
     /// `None` when nothing is (or when it cannot be decided here).
@@ -84,11 +108,13 @@ impl CapabilityExecutor {
         if !auth.required || per_caller {
             return None;
         }
+        if amazon::signs(auth) {
+            let [id, secret, _] = amazon::variables(env_var_of(&auth.key)?);
+            let mut needed = [id, secret].into_iter();
+            return needed.find(|name| !self.has_variable(name, seen));
+        }
         if let Some(var) = env_var_of(&auth.key) {
-            let present = seen_or(seen, LoginKind::Variable, var, || {
-                self.env.get().resolve(var).is_some_and(|v| !v.is_empty())
-            });
-            return (!present).then(|| var.to_string());
+            return (!self.has_variable(var, seen)).then(|| var.to_string());
         }
         let provider = auth.key.strip_prefix("oauth:")?;
         let refreshable = auth.token_endpoint.is_some();
@@ -112,6 +138,33 @@ impl CapabilityExecutor {
                     })
         });
         (!logged_in).then(|| format!("a {provider} login"))
+    }
+
+    fn has_variable(&self, name: &str, seen: &mut SeenLogins) -> bool {
+        seen_or(seen, LoginKind::Variable, name, || {
+            self.env.get().resolve(name).is_some_and(|v| !v.is_empty())
+        })
+    }
+
+    /// [`Self::missing_credential`], then the first variable that a header, a
+    /// query value or the body of `cap` needs and that is not set: its call
+    /// stops without it. Only for a REST tool: the other kinds do not fill all
+    /// of these fields.
+    pub(crate) fn missing_key(
+        &self,
+        cap: &CapabilityDefinition,
+        seen: &mut SeenLogins,
+    ) -> Option<String> {
+        if let Some(missing) = self.missing_credential(&cap.auth, seen) {
+            return Some(missing);
+        }
+        let provider = cap
+            .primary_provider()
+            .filter(|provider| matches!(provider.service.as_str(), "rest" | ""))?;
+        secret_templates(&provider.config)
+            .into_iter()
+            .flat_map(|(_, template)| crate::secrets::needed_variables(template))
+            .find(|name| !self.has_variable(name, seen))
     }
 
     /// The executor of a loaded config on the command line, to list and to run
@@ -212,7 +265,7 @@ impl CapabilityExecutor {
     }
 
     /// The line `mcp-gateway cap list` prints for `cap`: name, description and
-    /// auth type, then `off: needs <KEY>` when [`Self::missing_credential`]
+    /// auth type, then `off: needs <KEY>` when [`Self::missing_key`]
     /// says the gateway would not list it. One rule, shared with `tools/list`.
     #[must_use]
     pub fn list_line(&self, cap: &CapabilityDefinition) -> String {
@@ -222,7 +275,7 @@ impl CapabilityExecutor {
             String::new()
         };
         let off = self
-            .missing_credential(&cap.auth, &mut HashMap::new())
+            .missing_key(cap, &mut HashMap::new())
             .map(|what| format!(" off: needs {what}"))
             .unwrap_or_default();
         format!("  {} - {}{}{}", cap.name, cap.description, auth_info, off)

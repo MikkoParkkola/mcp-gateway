@@ -141,8 +141,7 @@ fn bad_name(name: &str) -> (StatusCode, Json<Value>) {
 /// Find the YAML file for `name` across all configured capability directories.
 ///
 /// Returns `(path, dir_index)` of the first match found (`.yaml` preferred
-/// over `.yml`). The `OpenAPI` import checks a name against it too, so both
-/// writers see a file in any directory the gateway loads.
+/// over `.yml`). A tool that is off is not found: it is no tool to show or edit.
 pub(super) fn find_capability_file(dirs: &[String], name: &str) -> Option<PathBuf> {
     for dir in dirs {
         for ext in &["yaml", "yml"] {
@@ -653,8 +652,12 @@ pub(super) async fn create_capability(
 
     let dirs = state.capability_dirs.as_slice();
 
-    // Conflict check across every directory, not only the one written to.
-    if find_capability_file(dirs, &name).is_some() {
+    // Conflict check across every directory, not only the one written to. A
+    // tool that is off has its name too.
+    if dirs
+        .iter()
+        .any(|dir| crate::capability::holds_name(dir.as_ref(), &name))
+    {
         return structured_error(
             StatusCode::CONFLICT,
             "already_exists",

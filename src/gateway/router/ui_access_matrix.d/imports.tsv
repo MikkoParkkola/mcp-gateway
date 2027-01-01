@@ -1,0 +1,211 @@
+# path, method, request shape, caller, answer. One route per file; a digest named in ../ui_access_matrix_bodies.tsv is written as status:@name.
+/ui/api/imports	DELETE	plain	AdminKey	405
+/ui/api/imports	DELETE	plain	AdminKeyUnmapped	405
+/ui/api/imports	DELETE	plain	AuthOff	405
+/ui/api/imports	DELETE	plain	Bearer	405
+/ui/api/imports	DELETE	plain	NoKey	401:error.code=-32000
+/ui/api/imports	DELETE	plain	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/imports	DELETE	plain	OidcAdmin	405
+/ui/api/imports	DELETE	plain	OidcAuditor	405
+/ui/api/imports	DELETE	plain	OidcDeveloper	405
+/ui/api/imports	DELETE	plain	OidcDeveloperNoIssuer	405
+/ui/api/imports	DELETE	plain	OidcDeveloperNoSubject	405
+/ui/api/imports	DELETE	plain	OidcReviewer	405
+/ui/api/imports	DELETE	plain	OidcUnmapped	405
+/ui/api/imports	DELETE	plain	Session	405
+/ui/api/imports	DELETE	plain	StandardKey	405
+/ui/api/imports	GET	bad-query	AdminKey	200
+/ui/api/imports	GET	bad-query	AdminKeyUnmapped	200
+/ui/api/imports	GET	bad-query	AuthOff	403:error="Admin authentication required"
+/ui/api/imports	GET	bad-query	Bearer	200
+/ui/api/imports	GET	bad-query	NoKey	401:error.code=-32000
+/ui/api/imports	GET	bad-query	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/imports	GET	bad-query	OidcAdmin	403:error="Admin authentication required"
+/ui/api/imports	GET	bad-query	OidcAuditor	403:error="Admin authentication required"
+/ui/api/imports	GET	bad-query	OidcDeveloper	403:error="Admin authentication required"
+/ui/api/imports	GET	bad-query	OidcDeveloperNoIssuer	403:error="Admin authentication required"
+/ui/api/imports	GET	bad-query	OidcDeveloperNoSubject	403:error="Admin authentication required"
+/ui/api/imports	GET	bad-query	OidcReviewer	403:error="Admin authentication required"
+/ui/api/imports	GET	bad-query	OidcUnmapped	403:error="Admin authentication required"
+/ui/api/imports	GET	bad-query	Session	200
+/ui/api/imports	GET	bad-query	StandardKey	403:error="Admin authentication required"
+/ui/api/imports	GET	plain	AdminKey	200
+/ui/api/imports	GET	plain	AdminKeyUnmapped	200
+/ui/api/imports	GET	plain	AuthOff	403:error="Admin authentication required"
+/ui/api/imports	GET	plain	Bearer	200
+/ui/api/imports	GET	plain	NoKey	401:error.code=-32000
+/ui/api/imports	GET	plain	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/imports	GET	plain	OidcAdmin	403:error="Admin authentication required"
+/ui/api/imports	GET	plain	OidcAuditor	403:error="Admin authentication required"
+/ui/api/imports	GET	plain	OidcDeveloper	403:error="Admin authentication required"
+/ui/api/imports	GET	plain	OidcDeveloperNoIssuer	403:error="Admin authentication required"
+/ui/api/imports	GET	plain	OidcDeveloperNoSubject	403:error="Admin authentication required"
+/ui/api/imports	GET	plain	OidcReviewer	403:error="Admin authentication required"
+/ui/api/imports	GET	plain	OidcUnmapped	403:error="Admin authentication required"
+/ui/api/imports	GET	plain	Session	200
+/ui/api/imports	GET	plain	StandardKey	403:error="Admin authentication required"
+/ui/api/imports	HEAD	plain	AdminKey	200
+/ui/api/imports	HEAD	plain	AdminKeyUnmapped	200
+/ui/api/imports	HEAD	plain	AuthOff	403
+/ui/api/imports	HEAD	plain	Bearer	200
+/ui/api/imports	HEAD	plain	NoKey	401
+/ui/api/imports	HEAD	plain	NoKeyPublicStatus	401
+/ui/api/imports	HEAD	plain	OidcAdmin	403
+/ui/api/imports	HEAD	plain	OidcAuditor	403
+/ui/api/imports	HEAD	plain	OidcDeveloper	403
+/ui/api/imports	HEAD	plain	OidcDeveloperNoIssuer	403
+/ui/api/imports	HEAD	plain	OidcDeveloperNoSubject	403
+/ui/api/imports	HEAD	plain	OidcReviewer	403
+/ui/api/imports	HEAD	plain	OidcUnmapped	403
+/ui/api/imports	HEAD	plain	Session	200
+/ui/api/imports	HEAD	plain	StandardKey	403
+/ui/api/imports	OPTIONS	plain	AdminKey	405
+/ui/api/imports	OPTIONS	plain	AdminKeyUnmapped	405
+/ui/api/imports	OPTIONS	plain	AuthOff	405
+/ui/api/imports	OPTIONS	plain	Bearer	405
+/ui/api/imports	OPTIONS	plain	NoKey	401:error.code=-32000
+/ui/api/imports	OPTIONS	plain	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/imports	OPTIONS	plain	OidcAdmin	405
+/ui/api/imports	OPTIONS	plain	OidcAuditor	405
+/ui/api/imports	OPTIONS	plain	OidcDeveloper	405
+/ui/api/imports	OPTIONS	plain	OidcDeveloperNoIssuer	405
+/ui/api/imports	OPTIONS	plain	OidcDeveloperNoSubject	405
+/ui/api/imports	OPTIONS	plain	OidcReviewer	405
+/ui/api/imports	OPTIONS	plain	OidcUnmapped	405
+/ui/api/imports	OPTIONS	plain	Session	405
+/ui/api/imports	OPTIONS	plain	StandardKey	405
+/ui/api/imports	PATCH	bad-json	AdminKey	405
+/ui/api/imports	PATCH	bad-json	AdminKeyUnmapped	405
+/ui/api/imports	PATCH	bad-json	AuthOff	405
+/ui/api/imports	PATCH	bad-json	Bearer	405
+/ui/api/imports	PATCH	bad-json	NoKey	401:error.code=-32000
+/ui/api/imports	PATCH	bad-json	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/imports	PATCH	bad-json	OidcAdmin	405
+/ui/api/imports	PATCH	bad-json	OidcAuditor	405
+/ui/api/imports	PATCH	bad-json	OidcDeveloper	405
+/ui/api/imports	PATCH	bad-json	OidcDeveloperNoIssuer	405
+/ui/api/imports	PATCH	bad-json	OidcDeveloperNoSubject	405
+/ui/api/imports	PATCH	bad-json	OidcReviewer	405
+/ui/api/imports	PATCH	bad-json	OidcUnmapped	405
+/ui/api/imports	PATCH	bad-json	Session	405
+/ui/api/imports	PATCH	bad-json	StandardKey	405
+/ui/api/imports	PATCH	bad-type	AdminKey	405
+/ui/api/imports	PATCH	bad-type	AdminKeyUnmapped	405
+/ui/api/imports	PATCH	bad-type	AuthOff	405
+/ui/api/imports	PATCH	bad-type	Bearer	405
+/ui/api/imports	PATCH	bad-type	NoKey	401:error.code=-32000
+/ui/api/imports	PATCH	bad-type	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/imports	PATCH	bad-type	OidcAdmin	405
+/ui/api/imports	PATCH	bad-type	OidcAuditor	405
+/ui/api/imports	PATCH	bad-type	OidcDeveloper	405
+/ui/api/imports	PATCH	bad-type	OidcDeveloperNoIssuer	405
+/ui/api/imports	PATCH	bad-type	OidcDeveloperNoSubject	405
+/ui/api/imports	PATCH	bad-type	OidcReviewer	405
+/ui/api/imports	PATCH	bad-type	OidcUnmapped	405
+/ui/api/imports	PATCH	bad-type	Session	405
+/ui/api/imports	PATCH	bad-type	StandardKey	405
+/ui/api/imports	PATCH	json	AdminKey	405
+/ui/api/imports	PATCH	json	AdminKeyUnmapped	405
+/ui/api/imports	PATCH	json	AuthOff	405
+/ui/api/imports	PATCH	json	Bearer	405
+/ui/api/imports	PATCH	json	NoKey	401:error.code=-32000
+/ui/api/imports	PATCH	json	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/imports	PATCH	json	OidcAdmin	405
+/ui/api/imports	PATCH	json	OidcAuditor	405
+/ui/api/imports	PATCH	json	OidcDeveloper	405
+/ui/api/imports	PATCH	json	OidcDeveloperNoIssuer	405
+/ui/api/imports	PATCH	json	OidcDeveloperNoSubject	405
+/ui/api/imports	PATCH	json	OidcReviewer	405
+/ui/api/imports	PATCH	json	OidcUnmapped	405
+/ui/api/imports	PATCH	json	Session	405
+/ui/api/imports	PATCH	json	StandardKey	405
+/ui/api/imports	POST	bad-json	AdminKey	400
+/ui/api/imports	POST	bad-json	AdminKeyUnmapped	400
+/ui/api/imports	POST	bad-json	AuthOff	400
+/ui/api/imports	POST	bad-json	Bearer	400
+/ui/api/imports	POST	bad-json	NoKey	401:error.code=-32000
+/ui/api/imports	POST	bad-json	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/imports	POST	bad-json	OidcAdmin	400
+/ui/api/imports	POST	bad-json	OidcAuditor	400
+/ui/api/imports	POST	bad-json	OidcDeveloper	400
+/ui/api/imports	POST	bad-json	OidcDeveloperNoIssuer	400
+/ui/api/imports	POST	bad-json	OidcDeveloperNoSubject	400
+/ui/api/imports	POST	bad-json	OidcReviewer	400
+/ui/api/imports	POST	bad-json	OidcUnmapped	400
+/ui/api/imports	POST	bad-json	Session	400
+/ui/api/imports	POST	bad-json	StandardKey	400
+/ui/api/imports	POST	bad-type	AdminKey	415
+/ui/api/imports	POST	bad-type	AdminKeyUnmapped	415
+/ui/api/imports	POST	bad-type	AuthOff	415
+/ui/api/imports	POST	bad-type	Bearer	415
+/ui/api/imports	POST	bad-type	NoKey	401:error.code=-32000
+/ui/api/imports	POST	bad-type	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/imports	POST	bad-type	OidcAdmin	415
+/ui/api/imports	POST	bad-type	OidcAuditor	415
+/ui/api/imports	POST	bad-type	OidcDeveloper	415
+/ui/api/imports	POST	bad-type	OidcDeveloperNoIssuer	415
+/ui/api/imports	POST	bad-type	OidcDeveloperNoSubject	415
+/ui/api/imports	POST	bad-type	OidcReviewer	415
+/ui/api/imports	POST	bad-type	OidcUnmapped	415
+/ui/api/imports	POST	bad-type	Session	415
+/ui/api/imports	POST	bad-type	StandardKey	415
+/ui/api/imports	POST	json	AdminKey	409
+/ui/api/imports	POST	json	AdminKeyUnmapped	409
+/ui/api/imports	POST	json	AuthOff	403:error="Admin authentication required"
+/ui/api/imports	POST	json	Bearer	409
+/ui/api/imports	POST	json	NoKey	401:error.code=-32000
+/ui/api/imports	POST	json	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/imports	POST	json	OidcAdmin	403:error="Admin authentication required"
+/ui/api/imports	POST	json	OidcAuditor	403:error="Admin authentication required"
+/ui/api/imports	POST	json	OidcDeveloper	403:error="Admin authentication required"
+/ui/api/imports	POST	json	OidcDeveloperNoIssuer	403:error="Admin authentication required"
+/ui/api/imports	POST	json	OidcDeveloperNoSubject	403:error="Admin authentication required"
+/ui/api/imports	POST	json	OidcReviewer	403:error="Admin authentication required"
+/ui/api/imports	POST	json	OidcUnmapped	403:error="Admin authentication required"
+/ui/api/imports	POST	json	Session	409
+/ui/api/imports	POST	json	StandardKey	403:error="Admin authentication required"
+/ui/api/imports	PUT	bad-json	AdminKey	405
+/ui/api/imports	PUT	bad-json	AdminKeyUnmapped	405
+/ui/api/imports	PUT	bad-json	AuthOff	405
+/ui/api/imports	PUT	bad-json	Bearer	405
+/ui/api/imports	PUT	bad-json	NoKey	401:error.code=-32000
+/ui/api/imports	PUT	bad-json	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/imports	PUT	bad-json	OidcAdmin	405
+/ui/api/imports	PUT	bad-json	OidcAuditor	405
+/ui/api/imports	PUT	bad-json	OidcDeveloper	405
+/ui/api/imports	PUT	bad-json	OidcDeveloperNoIssuer	405
+/ui/api/imports	PUT	bad-json	OidcDeveloperNoSubject	405
+/ui/api/imports	PUT	bad-json	OidcReviewer	405
+/ui/api/imports	PUT	bad-json	OidcUnmapped	405
+/ui/api/imports	PUT	bad-json	Session	405
+/ui/api/imports	PUT	bad-json	StandardKey	405
+/ui/api/imports	PUT	bad-type	AdminKey	405
+/ui/api/imports	PUT	bad-type	AdminKeyUnmapped	405
+/ui/api/imports	PUT	bad-type	AuthOff	405
+/ui/api/imports	PUT	bad-type	Bearer	405
+/ui/api/imports	PUT	bad-type	NoKey	401:error.code=-32000
+/ui/api/imports	PUT	bad-type	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/imports	PUT	bad-type	OidcAdmin	405
+/ui/api/imports	PUT	bad-type	OidcAuditor	405
+/ui/api/imports	PUT	bad-type	OidcDeveloper	405
+/ui/api/imports	PUT	bad-type	OidcDeveloperNoIssuer	405
+/ui/api/imports	PUT	bad-type	OidcDeveloperNoSubject	405
+/ui/api/imports	PUT	bad-type	OidcReviewer	405
+/ui/api/imports	PUT	bad-type	OidcUnmapped	405
+/ui/api/imports	PUT	bad-type	Session	405
+/ui/api/imports	PUT	bad-type	StandardKey	405
+/ui/api/imports	PUT	json	AdminKey	405
+/ui/api/imports	PUT	json	AdminKeyUnmapped	405
+/ui/api/imports	PUT	json	AuthOff	405
+/ui/api/imports	PUT	json	Bearer	405
+/ui/api/imports	PUT	json	NoKey	401:error.code=-32000
+/ui/api/imports	PUT	json	NoKeyPublicStatus	401:error.code=-32000
+/ui/api/imports	PUT	json	OidcAdmin	405
+/ui/api/imports	PUT	json	OidcAuditor	405
+/ui/api/imports	PUT	json	OidcDeveloper	405
+/ui/api/imports	PUT	json	OidcDeveloperNoIssuer	405
+/ui/api/imports	PUT	json	OidcDeveloperNoSubject	405
+/ui/api/imports	PUT	json	OidcReviewer	405
+/ui/api/imports	PUT	json	OidcUnmapped	405
+/ui/api/imports	PUT	json	Session	405
+/ui/api/imports	PUT	json	StandardKey	405

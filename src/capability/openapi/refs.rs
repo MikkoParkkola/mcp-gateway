@@ -2,108 +2,217 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! `OpenAPI` `$ref` resolution against the components section.
 //!
-//! Single responsibility: dereference parameter, request-body, and schema
-//! `$ref` pointers into inline definitions.
+//! Single responsibility: dereference schema `$ref` pointers into inline
+//! definitions. Those of parameters and bodies are followed by `document`.
 
-use serde_json::Value;
-use tracing::warn;
+use serde_json::{Map, Value};
 
-use super::model::{OpenApiComponents, OpenApiParameter, OpenApiRequestBody};
+use super::model::OpenApiComponents;
 use crate::yaml::{Error, Meter};
 
-/// Resolve a parameter `$ref` against `components.parameters`. Non-ref
-/// parameters are returned unchanged. Refs that cannot be resolved are
-/// dropped (with a warning) so they do not end up in the generated schema
-/// with an empty name.
-pub(crate) fn resolve_parameter<'a>(
-    param: &'a OpenApiParameter,
-    components: &'a OpenApiComponents,
-) -> Option<&'a OpenApiParameter> {
-    if let Some(ref reference) = param.reference {
-        let key = reference.trim_start_matches("#/components/parameters/");
-        let resolved = components.parameters.get(key);
-        if resolved.is_none() {
-            warn!(reference = %reference, "Unresolved parameter $ref");
-        }
-        resolved
-    } else if param.name.is_empty() {
-        None
-    } else {
-        Some(param)
-    }
-}
+/// The most values and followed references one schema may have before parts of
+/// it are left out. 99.3 % of 12,993 real operations stay below; the largest
+/// others reach 100,000 and more, which no model can read. No setting: a user
+/// could not judge it.
+const MOST_NODES: usize = 2000;
 
-/// Resolve a request body `$ref` against `components.requestBodies`.
-pub(crate) fn resolve_request_body<'a>(
-    body: &'a OpenApiRequestBody,
-    components: &'a OpenApiComponents,
-) -> Option<&'a OpenApiRequestBody> {
-    let Some(ref reference) = body.reference else {
-        return Some(body);
-    };
-    let key = reference.trim_start_matches("#/components/requestBodies/");
-    let resolved = components.request_bodies.get(key);
-    if resolved.is_none() {
-        warn!(reference = %reference, "Unresolved requestBody $ref");
-    }
-    resolved
-}
+/// The deepest nesting that a reader of the file surely takes, and the most
+/// references that are followed one inside the other.
+const MOST_LEVELS: usize = 100;
 
-/// Recursively resolve `$ref` pointers inside a JSON Schema against
-/// `components.schemas`.
+/// Writes the definitions that `$ref` names into `value`.
 ///
-/// Only `#/components/schemas/<Name>` references are followed; unknown or
-/// external refs are left in place (they become a no-op at YAML emission
-/// time).  Recursion is bounded to 8 levels to prevent cycles.
+/// Only `#/components/schemas/<Name>` references, and `#/definitions/<Name>`
+/// of Swagger 2, are followed. No `$ref` is left: where a definition is inside
+/// itself, is not known or is too much, its type and description stand for it,
+/// and `shortened` is set.
 ///
-/// Every node is charged to `spent` before it is copied: the levels alone do
-/// not bound how many references each one holds.
+/// Of a schema that is too large the parts go first that the caller can leave
+/// out, those behind the most references before others. Every node of the
+/// result is charged to `spent` before it is copied.
 pub(crate) fn resolve_schema_refs(
     value: &Value,
     components: &OpenApiComponents,
     spent: &mut Meter,
+    shortened: &mut bool,
 ) -> Result<Value, Error> {
-    resolve_schema_refs_inner(value, components, 0, spent)
+    let mut walk = Walk {
+        components,
+        // Definitions that only point on add no level, so the references need
+        // an end of their own.
+        optional: MOST_LEVELS,
+        required: MOST_LEVELS,
+        trail: Vec::new(),
+        left: 0,
+    };
+    if !walk.fits(value) {
+        // A schema that is itself a reference is at least opened.
+        let least = usize::from(reference(value).is_some());
+        walk.optional = least;
+        let keeps_required = walk.fits(value);
+        if !keeps_required {
+            walk.required = least;
+        }
+        // Ends: with `MOST_LEVELS` for both it is known not to fit.
+        loop {
+            let known = (walk.optional, walk.required);
+            walk.optional += 1;
+            if !keeps_required {
+                walk.required += 1;
+            }
+            if !walk.fits(value) {
+                (walk.optional, walk.required) = known;
+                break;
+            }
+        }
+    }
+    walk.copy(value, true, spent, shortened)
 }
 
-fn resolve_schema_refs_inner(
-    value: &Value,
-    components: &OpenApiComponents,
-    depth: u8,
-    spent: &mut Meter,
-) -> Result<Value, Error> {
-    const MAX_DEPTH: u8 = 8;
-    if depth >= MAX_DEPTH {
-        spent.charge_tree(value)?;
-        return Ok(value.clone());
+fn reference(value: &Value) -> Option<&str> {
+    value.get("$ref")?.as_str()
+}
+
+struct Walk<'a> {
+    components: &'a OpenApiComponents,
+    /// How many references are followed to a part that can be left out.
+    optional: usize,
+    /// The same for a part that is required all the way from the top.
+    required: usize,
+    /// The definitions around the current place.
+    trail: Vec<&'a str>,
+    /// The values and followed references that may still be counted.
+    left: usize,
+}
+
+impl<'a> Walk<'a> {
+    /// Whether the result is small enough. Counts no further than the limit: a
+    /// short document can stand for millions of values. A followed reference
+    /// counts too, though the result has none, so that each step is paid for.
+    fn fits(&mut self, value: &'a Value) -> bool {
+        self.left = MOST_NODES;
+        self.trail.clear();
+        let fits = self.count(value, true, 0).is_some();
+        self.trail.clear();
+        fits
     }
-    match value {
-        Value::Object(map) => {
-            if let Some(Value::String(reference)) = map.get("$ref")
-                && let Some(key) = reference.strip_prefix("#/components/schemas/")
-                && let Some(target) = components.schemas.get(key)
-            {
-                return resolve_schema_refs_inner(target, components, depth + 1, spent);
-            }
-            spent.charge_node(value)?;
-            let mut out = serde_json::Map::with_capacity(map.len());
-            for (k, v) in map {
-                let v = resolve_schema_refs_inner(v, components, depth + 1, spent)?;
-                out.insert(k.clone(), v);
-            }
-            Ok(Value::Object(out))
+
+    fn count(&mut self, value: &'a Value, needed: bool, level: usize) -> Option<()> {
+        self.left = self.left.checked_sub(1)?;
+        if level > MOST_LEVELS {
+            return None;
         }
-        Value::Array(items) => {
-            spent.charge_node(value)?;
-            let copied: Result<_, _> = items
+        if let Some(name) = reference(value) {
+            let Some((name, target)) = self.follow(name, needed) else {
+                // A type and a description.
+                self.left = self.left.checked_sub(2)?;
+                return Some(());
+            };
+            self.trail.push(name);
+            self.count(target, needed, level)?;
+            self.trail.pop();
+            return Some(());
+        }
+        match value {
+            Value::Object(map) => map.iter().try_for_each(|(key, part)| {
+                if let Some(fields) = fields(key, part) {
+                    self.left = self.left.checked_sub(1)?;
+                    return fields.iter().try_for_each(|(name, field)| {
+                        self.count(field, needed && requires(map, name), level + 2)
+                    });
+                }
+                self.count(part, needed, level + 1)
+            }),
+            Value::Array(items) => items
                 .iter()
-                .map(|i| resolve_schema_refs_inner(i, components, depth + 1, spent))
-                .collect();
-            copied.map(Value::Array)
-        }
-        _ => {
-            spent.charge_node(value)?;
-            Ok(value.clone())
+                .try_for_each(|item| self.count(item, needed, level + 1)),
+            _ => Some(()),
         }
     }
+
+    fn copy(
+        &mut self,
+        value: &'a Value,
+        needed: bool,
+        spent: &mut Meter,
+        shortened: &mut bool,
+    ) -> Result<Value, Error> {
+        if let Some(name) = reference(value) {
+            let Some((name, target)) = self.follow(name, needed) else {
+                *shortened = true;
+                return any(self.find(name).map(|(_, target)| target), spent);
+            };
+            self.trail.push(name);
+            let copied = self.copy(target, needed, spent, shortened);
+            self.trail.pop();
+            return copied;
+        }
+        spent.charge_node(value)?;
+        match value {
+            Value::Object(map) => {
+                let mut out = Map::with_capacity(map.len());
+                for (key, part) in map {
+                    let part = if let Some(fields) = fields(key, part) {
+                        spent.charge_node(part)?;
+                        let mut kept = Map::with_capacity(fields.len());
+                        for (name, field) in fields {
+                            let needed = needed && requires(map, name);
+                            let field = self.copy(field, needed, spent, shortened)?;
+                            kept.insert(name.clone(), field);
+                        }
+                        Value::Object(kept)
+                    } else {
+                        self.copy(part, needed, spent, shortened)?
+                    };
+                    out.insert(key.clone(), part);
+                }
+                Ok(Value::Object(out))
+            }
+            Value::Array(items) => items
+                .iter()
+                .map(|item| self.copy(item, needed, spent, shortened))
+                .collect::<Result<_, _>>()
+                .map(Value::Array),
+            _ => Ok(value.clone()),
+        }
+    }
+
+    /// The definition to write in place of `name`, unless it is left out here.
+    fn follow(&self, name: &str, needed: bool) -> Option<(&'a str, &'a Value)> {
+        let most = if needed { self.required } else { self.optional };
+        let (name, target) = self.find(name)?;
+        (self.trail.len() < most && !self.trail.contains(&name)).then_some((name, target))
+    }
+
+    fn find(&self, reference: &str) -> Option<(&'a str, &'a Value)> {
+        let name = reference
+            .strip_prefix("#/components/schemas/")
+            .or_else(|| reference.strip_prefix("#/definitions/"))?;
+        let (name, target) = self.components.schemas.get_key_value(name)?;
+        Some((name.as_str(), target))
+    }
+}
+
+/// The fields of an object schema, when `key` holds them.
+fn fields<'a>(key: &str, part: &'a Value) -> Option<&'a Map<String, Value>> {
+    (key == "properties").then(|| part.as_object()).flatten()
+}
+
+fn requires(schema: &Map<String, Value>, name: &str) -> bool {
+    let required = schema.get("required").and_then(Value::as_array);
+    required.is_some_and(|names| names.iter().any(|required| required == name))
+}
+
+/// What stands for a definition that is left out: it takes any value of its type.
+fn any(target: Option<&Value>, spent: &mut Meter) -> Result<Value, Error> {
+    let mut out = Map::new();
+    for key in ["type", "description"] {
+        if let Some(said) = target.and_then(|target| target.get(key)) {
+            spent.charge_tree(said)?;
+            out.insert(key.to_string(), said.clone());
+        }
+    }
+    let out = Value::Object(out);
+    spent.charge_node(&out)?;
+    Ok(out)
 }

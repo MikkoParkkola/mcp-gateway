@@ -5,12 +5,12 @@
 //! Everything here is a warning: the capability still loads and answers, but
 //! something the caller gave, or the service sent, is lost on the way.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
 use super::Issue;
-use super::checks::is_known_placeholder;
+use super::checks::is_filled;
 use crate::capability::{CapabilityDefinition, ProviderConfig, RestConfig};
 use crate::validator::schema_helpers;
 
@@ -27,7 +27,7 @@ pub(super) fn check_input_use(cap: &CapabilityDefinition, issues: &mut Vec<Issue
         } else {
             let config = &provider.config;
             if let Some(body) = &config.body {
-                check_body(body, name, &inputs, issues);
+                check_body(body, name, &inputs, &config.static_params, issues);
             }
             check_text_answer(config, name, issues);
             if sends_every_input(provider) {
@@ -108,11 +108,17 @@ fn collect_used(node: &Value, used: &mut HashSet<String>) {
     }
 }
 
-fn check_body(node: &Value, provider: &str, inputs: &HashSet<String>, issues: &mut Vec<Issue>) {
+fn check_body(
+    node: &Value,
+    provider: &str,
+    inputs: &HashSet<String>,
+    fixed: &HashMap<String, Value>,
+    issues: &mut Vec<Issue>,
+) {
     match node {
         Value::String(text) => {
             for name in names_in(text) {
-                if is_name(&name) && !is_known_placeholder(&name, inputs) {
+                if is_name(&name) && !is_filled(&name, inputs, fixed) {
                     issues.push(Issue::warning(
                         "CAP-006",
                         format!(
@@ -125,7 +131,7 @@ fn check_body(node: &Value, provider: &str, inputs: &HashSet<String>, issues: &m
         }
         Value::Array(items) => {
             for item in items {
-                check_body(item, provider, inputs, issues);
+                check_body(item, provider, inputs, fixed, issues);
             }
         }
         Value::Object(map) => {
@@ -139,7 +145,7 @@ fn check_body(node: &Value, provider: &str, inputs: &HashSet<String>, issues: &m
                         ),
                     ));
                 }
-                check_body(value, provider, inputs, issues);
+                check_body(value, provider, inputs, fixed, issues);
             }
         }
         _ => {}

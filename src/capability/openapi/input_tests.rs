@@ -1,0 +1,353 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! What a tool file says about single inputs, and what an import adds to it.
+
+use serde_json::{Value, json};
+
+use super::OpenApiConverter;
+use super::generated::AuthTemplate;
+use super::report::Converted;
+
+fn converted(document: &Value, given: Option<&str>) -> Converted {
+    let mut converter = OpenApiConverter::new();
+    if let Some(name) = given {
+        converter = converter.with_default_auth(AuthTemplate {
+            auth_type: "bearer".to_string(),
+            key: format!("env:{name}"),
+            description: String::new(),
+        });
+    }
+    let converted = converter.report_string(&document.to_string());
+    converted.expect("the document converts")
+}
+
+/// The first tool's input `name`, as its file has it.
+fn input(document: &Value, name: &str) -> Value {
+    let tools = converted(document, None).tools;
+    let file: Value = crate::yaml::from_str(&tools[0].yaml).expect("YAML");
+    file["schema"]["input"]["properties"][name].clone()
+}
+
+fn open_api(method: &str, operation: &Value) -> Value {
+    json!({
+        "openapi": "3.0.0",
+        "info": { "title": "t", "version": "1" },
+        "servers": [{ "url": "https://api.example.com" }],
+        "paths": { "/a": { method: operation } },
+    })
+}
+
+/// A default is sent when the caller says nothing, so a wrong one makes a
+/// call fail that would have worked without it.
+#[test]
+fn a_default_of_another_type_is_left_out() {
+    let mut wrong = Vec::new();
+    for (schema, kept) in [
+        (json!({ "type": "boolean", "default": "1" }), false),
+        (json!({ "type": "boolean", "default": 1 }), false),
+        (json!({ "type": "integer", "default": "5" }), false),
+        (json!({ "type": "integer", "default": 1.5 }), false),
+        (json!({ "type": "string", "default": 5 }), false),
+        (json!({ "type": "string", "default": null }), false),
+        (json!({ "type": "boolean", "default": true }), true),
+        (json!({ "type": "integer", "default": 5 }), true),
+        (json!({ "type": "number", "default": 5 }), true),
+        (json!({ "type": "string", "default": "5" }), true),
+        (json!({ "type": ["integer", "null"], "default": 5 }), true),
+        (json!({ "default": "anything" }), true),
+    ] {
+        let parameter = json!({ "name": "x", "in": "query", "schema": schema });
+        let operation = json!({ "operationId": "a", "parameters": [parameter] });
+        let got = input(&open_api("get", &operation), "x");
+        if got.get("default").is_some() != kept || got.get("type") != schema.get("type") {
+            wrong.push(format!("{schema} became {got}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The gateway takes the file as base64 text, and only the tool can say so.
+#[test]
+fn an_upload_says_that_it_wants_base64() {
+    let file = json!({ "type": "string", "format": "binary", "description": "The report" });
+    let form = |media: &str| {
+        let schema = json!({ "type": "object", "properties": { "x": file } });
+        let body = json!({ "content": { media: { "schema": schema } } });
+        open_api("post", &json!({ "operationId": "a", "requestBody": body }))
+    };
+    let swagger = json!({
+        "swagger": "2.0", "host": "api.example.com", "schemes": ["https"],
+        "info": { "title": "t", "version": "1" },
+        "paths": { "/a": { "post": {
+            "operationId": "a", "consumes": ["multipart/form-data"],
+            "parameters": [
+                { "name": "x", "in": "formData", "type": "file", "description": "The report" },
+            ],
+        } } },
+    });
+    for document in [form("multipart/form-data"), swagger] {
+        let got = input(&document, "x");
+        assert_eq!(got["type"], "string", "{got}");
+        assert_eq!(got["contentEncoding"], "base64", "{got}");
+        assert!(got.get("format").is_none(), "{got}");
+        let text = got["description"].as_str().expect("a description");
+        assert!(text.starts_with("The report"), "{text}");
+        assert!(text.ends_with("The file, base64-encoded."), "{text}");
+    }
+    // Nothing decodes this one.
+    let got = input(&form("application/json"), "x");
+    assert_eq!(got["format"], "binary", "{got}");
+    assert!(got.get("contentEncoding").is_none(), "{got}");
+}
+
+/// To everyone else such a tool does not exist, and the caller is not told why.
+#[test]
+fn the_import_names_tools_only_an_admin_can_call() {
+    let takes = |field: &str| {
+        let fields = json!({ field: { "type": "string" } });
+        let schema = json!({ "type": "object", "properties": fields });
+        json!({ "content": { "application/json": { "schema": schema } } })
+    };
+    let mut document = open_api(
+        "post",
+        &json!({ "operationId": "create_webhook", "requestBody": takes("url") }),
+    );
+    document["paths"]["/b"] =
+        json!({ "post": { "operationId": "add_note", "requestBody": takes("url") } });
+    let lines = converted(&document, None).sign_in.lines("out");
+    let wanted = "1 tool registers an address with another service, so only an admin key can call \
+                  it: create_webhook";
+    assert!(lines.iter().any(|line| line == wanted), "{lines:?}");
+}
+
+/// A caller's `Host` header could pick another server than the document's. In
+/// the query the same name is an input like any other.
+#[test]
+fn a_host_header_is_no_input() {
+    let named = |name: &str, place: &str| {
+        let schema = json!({ "type": "string" });
+        json!({ "name": name, "in": place, "schema": schema })
+    };
+    let parameters = [
+        named("hOST", "header"),
+        named("X-Id", "header"),
+        named("host", "query"),
+    ];
+    let operation = json!({ "operationId": "a", "parameters": parameters });
+    let made = converted(&open_api("get", &operation), None);
+    let file: Value = crate::yaml::from_str(&made.tools[0].yaml).expect("YAML");
+    let headers = file["providers"]["primary"]["config"]["headers"].to_string();
+    assert!(headers.contains("X-Id"), "{headers}");
+    assert!(!headers.to_ascii_lowercase().contains("host"), "{headers}");
+    let inputs = &file["schema"]["input"]["properties"];
+    assert!(inputs["host"].is_object(), "{inputs}");
+    assert!(inputs["hOST"].is_null(), "{inputs}");
+}
+
+/// Wherever the document lists it, the header is left out and the user told.
+#[test]
+fn a_host_header_left_out_is_named() {
+    let named = |name: &str| json!({ "name": name, "in": "header", "schema": {} });
+    let plain = open_api("get", &json!({ "operationId": "a" }));
+    let own = |name: &str| {
+        let operation = json!({ "operationId": "a", "parameters": [named(name)] });
+        open_api("get", &operation)
+    };
+    let mut path = plain.clone();
+    path["paths"]["/a"]["parameters"] = json!([named("Host")]);
+    let mut shared = plain;
+    shared["components"]["parameters"]["h"] = named("host");
+    shared["paths"]["/a"]["get"]["parameters"] = json!([{ "$ref": "#/components/parameters/h" }]);
+    let mut wrong = Vec::new();
+    for (row, document, told) in [
+        ("of the operation", own("hOST"), true),
+        ("of the path", path, true),
+        ("by reference", shared, true),
+        ("another one", own("Accept"), false),
+    ] {
+        let made = converted(&document, None);
+        let lines = made.sign_in.lines("out");
+        let note = "1 tool leaves out a `Host` header: a; ";
+        let file = made.tools[0].yaml.to_ascii_lowercase();
+        if lines.iter().any(|line| line.starts_with(note)) != told || file.contains("{host}") {
+            wrong.push(format!("{row}: {lines:#?} {file}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The header names the server, so a key in it would send the call elsewhere.
+#[test]
+fn a_key_in_the_host_header_is_no_sign_in() {
+    let document = |name: &str, security: &Value| {
+        let operation = json!({ "operationId": "a", "security": security });
+        let mut document = open_api("get", &operation);
+        document["components"]["securitySchemes"]["key"] =
+            json!({ "type": "apiKey", "in": "header", "name": name });
+        document
+    };
+    let needed = json!([{ "key": [] }]);
+    for name in ["Host", "hOST"] {
+        let made = converted(&document(name, &needed), None);
+        assert!(made.tools.is_empty(), "{name}: {:?}", made.tools);
+        let why = made.not_imported.to_string();
+        assert!(why.contains("a sign-in that is not supported"), "{why}");
+    }
+    let made = converted(&document("Host", &json!([{ "key": [] }, {}])), None);
+    let file: Value = crate::yaml::from_str(&made.tools[0].yaml).expect("YAML");
+    assert_eq!(file["auth"]["required"], json!(false), "{file}");
+    assert_eq!(converted(&document("X-Host", &needed), None).tools.len(), 1);
+}
+
+/// Also a server the document names word for word can be the wrong one for the
+/// user's key, so the import names it whenever a tool sends that key.
+#[test]
+fn the_import_says_where_a_given_key_goes() {
+    let signed = |security: &Value| {
+        let operation = json!({ "operationId": "a", "security": security });
+        let mut document = open_api("get", &operation);
+        document["components"]["securitySchemes"] = json!({
+            "key": { "type": "http", "scheme": "bearer" },
+            "other": { "type": "apiKey", "in": "header", "name": "X-Key" },
+        });
+        document
+    };
+    let (key, both) = (json!([{ "key": [] }]), json!([{ "key": [], "other": [] }]));
+    let undeclared = open_api("get", &json!({ "operationId": "a" }));
+    let mut port = undeclared.clone();
+    port["servers"] = json!([{ "url": "https://api.example.com:8443/v1" }]);
+    let start = "The key goes to ";
+    let mut wrong = Vec::new();
+    for (row, document, given, host) in [
+        ("asked for", signed(&key), Some("MINE"), "api.example.com"),
+        ("undeclared", undeclared, Some("MINE"), "api.example.com"),
+        ("a port", port, Some("MINE"), "api.example.com:8443"),
+        ("no key given", signed(&key), None, ""),
+        ("no sign-in", signed(&json!([])), Some("MINE"), ""),
+        ("several keys", signed(&both), Some("MINE"), ""),
+    ] {
+        let lines = converted(&document, given).sign_in.lines("out");
+        let hosts = lines.iter().filter_map(|line| line.strip_prefix(start));
+        if hosts.collect::<Vec<_>>().join(", ") != host {
+            wrong.push(format!("{row}: {lines:#?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The standard says that such a parameter is to be ignored, so nothing else
+/// tells the user that the calls will fail.
+#[test]
+fn a_declared_authorization_header_is_named() {
+    let header = |name: &str| {
+        let header = json!({
+            "name": name, "in": "header", "required": true, "schema": { "type": "string" },
+        });
+        open_api(
+            "get",
+            &json!({ "operationId": "a", "parameters": [header] }),
+        )
+    };
+    let mut signed = header("Authorization");
+    signed["components"] = json!({ "securitySchemes": {
+        "key": { "type": "http", "scheme": "bearer" },
+    } });
+    let mut wrong = Vec::new();
+    for (row, document, given, wanted) in [
+        ("declared", header("Authorization"), None, true),
+        ("in small letters", header("authorization"), None, true),
+        ("a given key", header("Authorization"), Some("MINE"), false),
+        ("with a sign-in", signed, None, false),
+        ("another header", header("X-Trace"), None, false),
+    ] {
+        let lines = converted(&document, given).sign_in.lines("out");
+        let said = lines.iter().any(|line| {
+            line.contains("asks for an Authorization header")
+                && line.contains("--auth-key env:NAME")
+        });
+        if said != wanted {
+            wrong.push(format!("{row}: {lines:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Any tool that sends no such header fails when the document is right about it,
+/// also where the document does name a sign-in. The way out is only named where
+/// a given key would be sent.
+#[test]
+fn a_required_authorization_header_that_is_not_sent_is_named_once() {
+    let wants = json!({ "parameters": [{
+        "name": "Authorization", "in": "header", "required": true, "schema": { "type": "string" },
+    }] });
+    let with = |security: &[Option<Value>]| {
+        let mut document = open_api("get", &json!({}));
+        document["paths"] = json!({ "/signed": { "get": {} } });
+        document["components"] = json!({ "securitySchemes": {
+            "token": { "type": "http", "scheme": "bearer" },
+            "key": { "type": "apiKey", "in": "header", "name": "X-Key" },
+        } });
+        document["paths"]["/signed"]["get"]["security"] = json!([{ "token": [] }]);
+        for (n, own) in security.iter().enumerate() {
+            let mut operation = wants.clone();
+            if let Some(own) = own {
+                operation["security"] = own.clone();
+            }
+            document["paths"][format!("/p{n}")] = json!({ "get": operation });
+        }
+        document
+    };
+    let mut wrong = Vec::new();
+    for (row, document, count, way_out) in [
+        (
+            "only another one is signed",
+            with(&[None]),
+            "1 tool ",
+            false,
+        ),
+        (
+            "its list is empty",
+            with(&[Some(json!([]))]),
+            "1 tool ",
+            false,
+        ),
+        (
+            "another key",
+            with(&[Some(json!([{ "key": [] }]))]),
+            "1 tool ",
+            false,
+        ),
+        (
+            "optional",
+            with(&[Some(json!([{}, { "token": [] }]))]),
+            "1 tool ",
+            true,
+        ),
+        (
+            "two tools",
+            with(&[None, Some(json!([]))]),
+            "2 tools ",
+            false,
+        ),
+        ("sent", with(&[Some(json!([{ "token": [] }]))]), "", false),
+    ] {
+        let lines = converted(&document, None).sign_in.lines("out");
+        let named = lines
+            .iter()
+            .filter(|line| line.contains("Authorization header"));
+        let named: Vec<_> = named.collect();
+        let right = match named.as_slice() {
+            [] => count.is_empty(),
+            [line] => {
+                !count.is_empty()
+                    && line.contains(count)
+                    && line.contains("--auth-key env:NAME") == way_out
+            }
+            _ => false,
+        };
+        if !right {
+            wrong.push(format!("{row}: {lines:#?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

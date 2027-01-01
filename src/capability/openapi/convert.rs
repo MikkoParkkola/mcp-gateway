@@ -5,8 +5,10 @@
 //! Single responsibility: drive spec parsing, SSRF-guarded fetching, and
 //! capability generation. Holds the SSRF hardening on `convert_url`.
 
+use std::collections::HashMap;
 use std::fmt::Write;
 use std::fs;
+use std::rc::Rc;
 
 use serde_json::Value;
 use tracing::{debug, info};
@@ -14,20 +16,20 @@ use tracing::{debug, info};
 use crate::security::http_diagnostics::answering_host;
 use crate::security::sanitize::redact_url_for_diagnostics;
 use crate::security::{safe_reqwest_message, validate_url_not_ssrf};
+use crate::transport::same_origin;
 use crate::yaml::{Error as OverBudget, Meter, double_quoted};
 use crate::{Error, Result};
 
-use super::auth::{KeyOwner, ResolvedAuth, fixed_address, is_absolute};
 use super::generated::{AuthTemplate, CacheTemplate, GeneratedCapability};
-use super::model::{OpenApiComponents, OpenApiOperation, OpenApiParameter, OpenApiSpec};
-use super::refs::{resolve_parameter, resolve_request_body};
-use super::sanitize::{
-    filled_by_caller, refuse_secret_name, sanitize_description, schema_block, yaml_scalar,
-};
-use super::schemas::{build_input_schema, build_output_schema, drop_empty_address_defaults};
-
-/// Address given to tools whose document names none; the operator edits it.
-const PLACEHOLDER_ADDRESS: &str = "https://api.example.com";
+use super::inputs::{self, Fault, Inputs, Template};
+use super::model::{OpenApiComponents, OpenApiOperation, OpenApiSpec};
+use super::names::{self, Named, Place};
+use super::report::{Converted, NotImported, Servers, SignInNotes};
+use super::sanitize::{json_line, sanitize_description, schema_block, yaml_scalar};
+use super::schemas::build_output_schema;
+use super::servers::{Address, Entry, NOT_FOR_THIS_KEY, Source, refuse_other_host};
+use super::sign_in::{Carried, SignIns};
+use crate::capability::definition::creates_caller_addressed_external_state;
 
 /// The most a downloaded API description may carry: twice the largest
 /// published one known.
@@ -42,9 +44,18 @@ pub struct OpenApiConverter {
     /// Default cache configuration
     default_cache: Option<CacheTemplate>,
     /// Host used when the spec's `servers` block is empty or relative
-    /// (e.g. `/api/v3`).  Set automatically by `convert_url` to the host of
-    /// the fetched spec.
+    /// (e.g. `/api/v3`), whatever address the spec was fetched from.
     host_override: Option<String>,
+}
+
+/// What all operations of one document share.
+struct Shared<'a> {
+    main: std::result::Result<Rc<Address>, &'static str>,
+    /// `main` for a tool that sends a key, where that is another address.
+    main_with_key: Option<Rc<Address>>,
+    origin: Option<&'a str>,
+    source: &'a Source,
+    sign_ins: SignIns<'a>,
 }
 
 /// Message for a failed `OpenAPI` spec fetch. (MIK-8660 seam)
@@ -57,7 +68,7 @@ fn fetch_error_message(e: &reqwest::Error) -> String {
 
 /// The refusal of a description whose copies cost too much. A refusal for
 /// another reason keeps its own words.
-fn over_budget(error: &OverBudget) -> Error {
+pub(super) fn over_budget(error: &OverBudget) -> Error {
     Error::Config(format!("Failed to expand OpenAPI spec: {error}"))
 }
 
@@ -89,10 +100,10 @@ impl OpenApiConverter {
         self
     }
 
-    /// Set a prefix for generated capability names
+    /// Set a prefix for generated capability names, cleaned like a name
     #[must_use]
     pub fn with_prefix(mut self, prefix: &str) -> Self {
-        self.prefix = Some(prefix.to_string());
+        self.prefix = Some(names::clean(prefix)).filter(|prefix| !prefix.is_empty());
         self
     }
 
@@ -110,46 +121,72 @@ impl OpenApiConverter {
         self
     }
 
-    /// Convert an `OpenAPI` spec file to capabilities
+    /// Convert an `OpenAPI` spec file to capabilities. An operation that gives
+    /// none is only named in the log.
     ///
     /// # Errors
     ///
     /// Returns an error if the file cannot be read or the spec cannot be parsed.
     pub fn convert_file(&self, path: &str) -> Result<Vec<GeneratedCapability>> {
+        Ok(self.report_file(path)?.tools)
+    }
+
+    /// [`Self::convert_file`], with what gave no tool.
+    pub(crate) fn report_file(&self, path: &str) -> Result<Converted> {
         let content = fs::read_to_string(path)
             .map_err(|e| Error::Config(format!("Failed to read OpenAPI spec: {e}")))?;
 
-        self.convert_string(&content)
+        self.report_string(&content)
     }
 
-    /// Convert an `OpenAPI` spec string to capabilities
+    /// Convert an `OpenAPI` spec string to capabilities. An operation that
+    /// gives none is only named in the log.
     ///
     /// # Errors
     ///
     /// Returns an error if the content cannot be parsed as YAML or JSON.
     pub fn convert_string(&self, content: &str) -> Result<Vec<GeneratedCapability>> {
+        Ok(self.report_string(content)?.tools)
+    }
+
+    /// [`Self::convert_string`], with what gave no tool.
+    pub(crate) fn report_string(&self, content: &str) -> Result<Converted> {
+        self.report_from(content, &Source::default())
+    }
+
+    /// [`Self::report_string`] for a document read from `source`.
+    pub(crate) fn report_from(&self, content: &str, source: &Source) -> Result<Converted> {
         // JSON first (most specs are served as JSON), else YAML. What parsing
         // cost is where the conversion's own copies start counting.
-        let (spec, mut spent) = crate::yaml::from_json_or_yaml::<OpenApiSpec>(content)
+        let (document, mut spent) = crate::yaml::from_json_or_yaml::<Value>(content)
             .map_err(|e| Error::Config(format!("Failed to parse OpenAPI spec: {}", e.yaml)))?;
 
-        self.convert_spec(&spec, &mut spent)
+        let mut not_imported = NotImported::default();
+        let spec = super::document::read(document, &mut spent, &mut not_imported)?;
+        let mut converted = self.convert_spec(&spec, source, &mut spent, not_imported)?;
+        converted.not_imported.sort();
+        Ok(converted)
     }
 
     /// Fetch an `OpenAPI` spec from `url`, parse it, and convert it to
-    /// capabilities.
+    /// capabilities. An operation that gives none is only named in the log.
     ///
-    /// The host portion of `url` is automatically set as the converter's
-    /// [`with_host_override`](Self::with_host_override) so that relative `servers` entries (such as
-    /// Petstore's `/api/v3`) resolve to absolute URLs in the generated
-    /// capability YAML.
+    /// Relative `servers` entries (such as Petstore's `/api/v3`) are joined to
+    /// the host of `url`, unless [`with_host_override`](Self::with_host_override)
+    /// names another. A redirect to another host, or from https to http, refuses
+    /// such a spec.
     ///
     /// # Errors
     ///
     /// Returns an error if the URL cannot be fetched, the response is not a
     /// success status, or the spec cannot be parsed.
     pub async fn convert_url(&mut self, url: &str) -> Result<Vec<GeneratedCapability>> {
-        let parsed = url::Url::parse(url)
+        Ok(self.report_url(url).await?.tools)
+    }
+
+    /// [`Self::convert_url`], with what gave no tool.
+    pub(crate) async fn report_url(&self, url: &str) -> Result<Converted> {
+        url::Url::parse(url)
             .map_err(|e| Error::Config(format!("Invalid OpenAPI spec URL: {e}")))?;
         let host = redact_url_for_diagnostics(url);
         info!(url = %host, "Fetching OpenAPI spec");
@@ -165,17 +202,6 @@ impl OpenApiConverter {
         // AppState/config — a CLI-supplied spec URL is untrusted input.
         validate_url_not_ssrf(url)?;
 
-        // Capture the host:port so relative `servers` blocks produce a
-        // valid absolute base_url in the generated capability YAML.
-        if self.host_override.is_none() {
-            let scheme = parsed.scheme();
-            let host = parsed.host_str().unwrap_or("");
-            if !host.is_empty() {
-                let port = parsed.port().map_or_else(String::new, |p| format!(":{p}"));
-                self.host_override = Some(format!("{scheme}://{host}{port}"));
-            }
-        }
-
         let client = crate::security::ssrf::pinned_client_builder()
             .map_err(|e| Error::Config(format!("Failed to build HTTP client: {e}")))?
             .user_agent(format!("mcp-gateway/{}", env!("CARGO_PKG_VERSION")))
@@ -185,13 +211,13 @@ impl OpenApiConverter {
         self.convert_fetched(&client, url).await
     }
 
-    /// The fetch half of [`Self::convert_url`], which has checked `url` and
+    /// The fetch half of [`Self::report_url`], which has checked `url` and
     /// built the pinned `client`.
     pub(super) async fn convert_fetched(
         &self,
         client: &reqwest::Client,
         url: &str,
-    ) -> Result<Vec<GeneratedCapability>> {
+    ) -> Result<Converted> {
         let sent = client.get(url).send().await;
         let response = sent.map_err(|e| Error::Config(fetch_error_message(&e)))?;
 
@@ -204,13 +230,14 @@ impl OpenApiConverter {
 
         let unread = "Failed to read OpenAPI spec body";
         let host = answering_host(&response);
+        let source = Source::fetched(url, response.url().as_str());
         let whole = crate::transport::read_within(response, SPEC_LIMIT)
             .await
             .map_err(|e| Error::Config(e.message(unread, &host)))?;
         let body = whole.text().await;
         let body = body.map_err(|e| Error::Config(safe_reqwest_message(unread, &e)))?;
 
-        self.convert_string(&body)
+        self.report_from(&body, &source)
     }
 
     /// Convert a parsed `OpenAPI` spec to capabilities; every copy it makes
@@ -218,219 +245,243 @@ impl OpenApiConverter {
     fn convert_spec(
         &self,
         spec: &OpenApiSpec,
+        source: &Source,
         spent: &mut Meter,
-    ) -> Result<Vec<GeneratedCapability>> {
+        mut not_imported: NotImported,
+    ) -> Result<Converted> {
         let version = spec
             .openapi
             .as_deref()
             .or(spec.swagger.as_deref())
             .unwrap_or("unknown");
-        info!(title = %spec.info.title, version = %version, "Converting OpenAPI spec");
+        info!(title = %spec.title, version = %version, "Converting OpenAPI spec");
 
         let empty_components = OpenApiComponents::default();
         let components = spec.components.as_ref().unwrap_or(&empty_components);
 
-        // Get base URL. If the servers block is missing or its URL is relative
-        // (e.g. "/api/v3"), fall back to the override host supplied on the
-        // converter (set automatically when importing from a URL) or a
-        // placeholder the operator must edit before deploying.
-        let raw_base = spec
-            .servers
-            .as_ref()
-            .and_then(|s| s.first())
-            .map(|s| s.url.clone());
-        // It is appended to the host as text: `@…` or `.…` would change the host.
-        if let Some(raw) = raw_base.as_deref()
-            && !(raw.is_empty() || raw.starts_with('/') || is_absolute(raw))
-        {
-            return Err(Error::Config(format!(
-                "the server address {raw:?} is neither a whole address nor a path that starts \
-                 with `/`; write one of the two in `servers`; nothing was imported"
-            )));
-        }
-        let base_url = Self::resolve_base_url(raw_base.as_deref(), self.host_override.as_deref());
-
-        // A path is appended to the address as text, so one that starts with
-        // `@` or `.` would send the calls, and the key, to another host.
-        let address = fixed_address(&base_url);
-        if let Some(address) = &address {
-            for (path, methods) in &spec.paths {
-                let called = fixed_address(&format!("{base_url}{path}"));
-                if methods.keys().any(|method| Self::is_http_method(method))
-                    && called.is_none_or(|url| url.origin() != address.origin())
-                {
-                    return Err(Error::Config(format!(
-                        "the path {path:?} would send calls to another host than the document's \
-                         server address, {}; nothing was imported",
-                        address.origin().ascii_serialization()
-                    )));
-                }
-            }
-        }
-
-        // Detect the best-match security scheme.
-        // Its credential is named after the address the tools call, or after
-        // the document's title when that address is only the placeholder.
-        // Without one fixed host the caller would choose where the key goes,
-        // so a given key is refused there too.
-        let mut auth_scheme = self.pick_security_scheme(components);
-        if auth_scheme.is_some() || self.default_auth.is_some() {
-            let address = address.ok_or_else(|| {
-                Error::Config(
-                    "the document's server address names no single host, so no key can be sent \
-                     there safely; put the real address in `servers`; nothing was imported"
-                        .to_string(),
-                )
-            })?;
-            let given = self.host_override.is_some()
-                || raw_base.as_deref().is_some_and(is_absolute)
-                || Some(address.origin()) != fixed_address(PLACEHOLDER_ADDRESS).map(|u| u.origin());
-            let owner = if given {
-                KeyOwner::Address(&address)
-            } else {
-                KeyOwner::Title(&spec.info.title)
-            };
-            auth_scheme = auth_scheme.map(|auth| auth.owned_by(&owner));
-        }
-        let auth_required = auth_scheme.is_some();
-
-        let mut capabilities = Vec::new();
-
+        let origin = self.host_override.as_deref().or(source.host.as_deref());
+        // The standard reads a missing server as `/`.
+        let main = spec.server.clone();
+        let main = main.and_then(|entry| entry.unwrap_or_default().finish(origin));
+        let main = main.map(Rc::new);
+        let main_with_key = main.as_ref().ok().and_then(|main| main.over_https());
+        let mut operations = spec.paths.values().flat_map(|methods| methods.values());
+        let named = operations.any(|operation| operation.security.is_some());
+        let shared = Shared {
+            main,
+            main_with_key: main_with_key.map(Rc::new),
+            origin,
+            source,
+            sign_ins: SignIns::new(spec, &components.security_schemes, named),
+        };
+        let names = self.names(spec);
+        let mut sign_in = SignInNotes::default();
+        let mut calls = Vec::new();
         for (path, methods) in &spec.paths {
             for (method, operation) in methods {
-                if !Self::is_http_method(method) {
-                    continue;
-                }
-                let cap = self.convert_operation(
-                    &base_url,
-                    path,
-                    method,
+                let named = &names[&(path.as_str(), method.as_str())];
+                let found =
+                    self.server_and_keys(&shared, operation, path, &named.name, &mut sign_in);
+                let (server, auth) = match found {
+                    Ok(found) => found,
+                    Err(Fault::Skip(why)) => {
+                        not_imported.skip(why, method, path);
+                        continue;
+                    }
+                    Err(Fault::Refuse(error)) => return Err(error),
+                };
+                spent
+                    .charge_text(auth.size())
+                    .map_err(|e| over_budget(&e))?;
+                calls.push((
+                    path.as_str(),
+                    method.as_str(),
                     operation,
-                    components,
-                    auth_scheme.as_ref(),
-                    spent,
-                )?;
-                capabilities.push((path.as_str(), method.as_str(), cap));
+                    server,
+                    named,
+                    auth,
+                ));
+            }
+        }
+        let using = |own: bool| {
+            let mine = calls
+                .iter()
+                .filter(move |call| call.2.server.is_some() == own);
+            mine.map(|call| &*call.3)
+        };
+        let servers = Servers::of(using(false), using(true));
+        let joined = calls.iter().any(|call| call.3.joined);
+        let joined_to = origin.filter(|_| joined).map(str::to_string);
+
+        let mut capabilities = Vec::new();
+        for (path, method, operation, server, named, auth) in calls {
+            let base = server.before(path);
+            let cap = self.convert_operation(
+                &named.name,
+                base,
+                path,
+                method,
+                operation,
+                components,
+                &auth,
+                spent,
+                &mut sign_in,
+            );
+            match cap {
+                Ok(cap) => capabilities.push((path, method, &named.plain, cap)),
+                Err(Fault::Skip(why)) => {
+                    not_imported.skip(why, method, path);
+                }
+                Err(Fault::Refuse(error)) => return Err(error),
             }
         }
 
-        // Name order, then path, then method (case-blind, then the key as
-        // written, so `get` and `GET` on one path still have one order): the
-        // maps walked above have no order of their own, and two operations
-        // can share a tool name.
-        capabilities.sort_by(|(pa, ma, a), (pb, mb, b)| {
-            a.name
-                .cmp(&b.name)
+        // Name order without the marks, then path, then method (case-blind, then the key as
+        // written, so `get` and `GET` on one path still have one order).
+        capabilities.sort_by(|(pa, ma, a, _), (pb, mb, b, _)| {
+            a.cmp(b)
                 .then_with(|| pa.cmp(pb))
                 .then_with(|| ma.to_ascii_uppercase().cmp(&mb.to_ascii_uppercase()))
                 .then_with(|| ma.cmp(mb))
         });
-        let capabilities: Vec<GeneratedCapability> =
-            capabilities.into_iter().map(|(_, _, cap)| cap).collect();
+        let capabilities = self.name_import(spec, &shared, capabilities, spent)?;
 
-        info!(
-            count = capabilities.len(),
-            auth = auth_required,
-            "Generated capabilities"
-        );
-        Ok(capabilities)
+        sign_in.keep_only(&capabilities);
+        info!(count = capabilities.len(), "Generated capabilities");
+        Ok(Converted {
+            tools: capabilities,
+            not_imported,
+            servers,
+            sign_in,
+            left_out: String::new(),
+            joined_to,
+        })
+    }
+
+    /// The address the tool `name` calls and the keys it sends there. With a
+    /// key it can be another address than without one.
+    fn server_and_keys(
+        &self,
+        shared: &Shared<'_>,
+        operation: &OpenApiOperation,
+        path: &str,
+        name: &str,
+        notes: &mut SignInNotes,
+    ) -> std::result::Result<(Rc<Address>, Carried), Fault> {
+        let main = shared.main.as_ref();
+        let (server, with_key) = match &operation.server {
+            None => {
+                let main = main.map_err(|why| shared.source.refusal(*why))?;
+                (Rc::clone(main), shared.main_with_key.clone())
+            }
+            Some(own) => {
+                let main = main.ok().map(|main| &**main);
+                let own = self.own_server(own, shared.origin, main);
+                let own = own.map_err(Fault::Skip)?;
+                let with_key = own.over_https().map(Rc::new);
+                (own, with_key)
+            }
+        };
+        refuse_other_host(&server, path)?;
+        // A key is named after the address it goes to.
+        let called = with_key.as_ref().unwrap_or(&server);
+        let (own, given) = (operation.security.as_ref(), self.default_auth.as_ref());
+        let keys = shared.sign_ins.carry(own, called, given, name, notes);
+        let keys = keys.map_err(Fault::Skip)?;
+        let server = with_key.filter(|_| keys.has_key()).unwrap_or(server);
+        Ok((server, keys))
+    }
+
+    /// Writes into each tool which import it belongs to: the document's own
+    /// server stands for all of it. A document that only names servers for
+    /// single operations goes by its name alone.
+    fn name_import<A, B, C>(
+        &self,
+        spec: &OpenApiSpec,
+        shared: &Shared<'_>,
+        tools: Vec<(A, B, C, GeneratedCapability)>,
+        spent: &mut Meter,
+    ) -> Result<Vec<GeneratedCapability>> {
+        let main = shared.main.as_ref();
+        let address = main.map_or_else(|_| String::new(), |main| main.url.to_string());
+        let title = self.prefix.as_deref().unwrap_or(&spec.title);
+        let import = super::access::Entry::of(title, &address);
+        spent
+            .charge_text(import.size().saturating_mul(tools.len()))
+            .map_err(|e| over_budget(&e))?;
+        let named = tools.into_iter().map(|(.., tool)| GeneratedCapability {
+            yaml: import.put_into(&tool.yaml),
+            ..tool
+        });
+        Ok(named.collect())
+    }
+
+    /// The address of a server that an operation or its path names. A key the
+    /// user gave was meant for the document's server, so the document cannot
+    /// send it to another one.
+    fn own_server(
+        &self,
+        entry: &Entry,
+        origin: Option<&str>,
+        main: Option<&Address>,
+    ) -> std::result::Result<Rc<Address>, &'static str> {
+        let own = entry.clone().finish_own(origin)?;
+        let same = main.is_some_and(|main| same_origin(&main.url, &own.url));
+        if self.default_auth.is_some() && !same {
+            return Err(NOT_FOR_THIS_KEY);
+        }
+        Ok(Rc::new(own))
     }
 
     /// True if `method` is one of the standard HTTP operation verbs used by
     /// `OpenAPI`. Any other key under a path (e.g. `parameters`, `summary`,
     /// `servers`) is ignored at conversion time.
-    fn is_http_method(method: &str) -> bool {
+    pub(super) fn is_http_method(method: &str) -> bool {
         matches!(
             method.to_ascii_lowercase().as_str(),
             "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "trace"
         )
     }
 
-    /// Pick a representative security scheme from `components.securitySchemes`.
-    ///
-    /// Preference order: bearer > `api_key` > oauth2 > basic. Among schemes of
-    /// one preference the name that sorts first wins, so one document always
-    /// gives one `auth:` block; the full mapping is emitted there.
-    #[allow(clippy::unused_self)]
-    fn pick_security_scheme(&self, components: &OpenApiComponents) -> Option<ResolvedAuth> {
-        let mut schemes: Vec<_> = components.security_schemes.iter().collect();
-        if schemes.is_empty() {
-            return None;
-        }
-        schemes.sort_by_key(|(name, _)| *name);
-
-        // Prefer bearer HTTP auth.
-        for &(name, scheme) in &schemes {
-            let t = scheme.scheme_type.to_ascii_lowercase();
-            if t == "http" && scheme.scheme.as_deref() == Some("bearer") {
-                return Some(ResolvedAuth::bearer(name));
-            }
-        }
-        // Then apiKey (header or query).
-        for &(name, scheme) in &schemes {
-            if scheme.scheme_type.eq_ignore_ascii_case("apikey") {
-                return Some(ResolvedAuth::api_key(name, scheme));
-            }
-        }
-        // Then oauth2.
-        for &(name, scheme) in &schemes {
-            if scheme.scheme_type.eq_ignore_ascii_case("oauth2") {
-                return Some(ResolvedAuth::oauth2(name));
-            }
-        }
-        // Finally basic.
-        for &(name, scheme) in &schemes {
-            let t = scheme.scheme_type.to_ascii_lowercase();
-            if t == "http" && scheme.scheme.as_deref() == Some("basic") {
-                return Some(ResolvedAuth::basic(name));
-            }
-        }
-        // Unknown — emit a bearer placeholder so the capability still lists auth.
-        schemes.first().map(|(n, _)| ResolvedAuth::bearer(n))
+    /// The name of every tool. An operation that gives none counts as well, so
+    /// that nothing is renamed once the gateway can import it.
+    fn names<'a>(&self, spec: &'a OpenApiSpec) -> HashMap<Place<'a>, Named> {
+        let read = spec.paths.iter().flat_map(|(path, methods)| {
+            let each = methods.iter();
+            each.map(move |(method, op)| (path, method, op.operation_id.as_deref()))
+        });
+        let unread = spec.unread.iter();
+        let unread = unread.map(|(path, method, id)| (path, method, id.as_deref()));
+        let wanted = read.chain(unread).map(|(path, method, id)| {
+            let place = (path.as_str(), method.as_str());
+            (place, self.plain_name(place, id))
+        });
+        names::assign(wanted.collect())
     }
 
-    /// Resolve the base URL from the `OpenAPI` `servers` block, combining it
-    /// with an optional host override when the spec supplies only a path.
-    pub(crate) fn resolve_base_url(raw: Option<&str>, host_override: Option<&str>) -> String {
-        let raw = raw.unwrap_or("");
-        if raw.is_empty() {
-            return host_override.unwrap_or(PLACEHOLDER_ADDRESS).to_string();
+    /// The `operationId`, or else a name from method and path, so that several
+    /// operations of one path stay apart.
+    fn plain_name(&self, (path, method): Place<'_>, id: Option<&str>) -> String {
+        match id.filter(|id| !names::clean(id).is_empty()) {
+            Some(id) => self.format_name(id),
+            None => self.format_name(&format!("{method}_{path}")),
         }
-        // Absolute URL — use as-is.
-        if is_absolute(raw) {
-            return raw.to_string();
-        }
-        // Relative path (e.g. "/api/v3"). Combine with host override or emit
-        // an example placeholder so the operator notices they must edit it.
-        if let Some(host) = host_override {
-            let host = host.trim_end_matches('/');
-            return format!("{host}{raw}");
-        }
-        format!("{PLACEHOLDER_ADDRESS}{raw}")
     }
 
     /// Convert a single operation to a capability
     #[allow(clippy::too_many_arguments)]
     fn convert_operation(
         &self,
+        name: &str,
         base_url: &str,
         path: &str,
         method: &str,
         op: &OpenApiOperation,
         components: &OpenApiComponents,
-        auth_scheme: Option<&ResolvedAuth>,
+        auth: &Carried,
         spent: &mut Meter,
-    ) -> Result<GeneratedCapability> {
-        // Generate capability name: prefer operationId, otherwise synthesise
-        // one from `method_path` (so multiple ops on the same path remain
-        // unique).
-        let name = if let Some(ref id) = op.operation_id {
-            self.format_name(id)
-        } else {
-            let slug = path.trim_start_matches('/').replace(['/', '{', '}'], "_");
-            self.format_name(&format!("{method}_{slug}"))
-        };
-
+        notes: &mut SignInNotes,
+    ) -> std::result::Result<GeneratedCapability, Fault> {
         debug!(name = %name, path = %path, method = %method, "Converting operation");
 
         // Build description (summary preferred, falls back to description,
@@ -443,88 +494,59 @@ impl OpenApiConverter {
             .unwrap_or_else(|| format!("{} {}", method.to_uppercase(), path));
         let description = sanitize_description(&raw_description);
 
-        // Resolve $refs on every parameter before schema generation.
-        let resolved_params: Vec<&OpenApiParameter> = op
-            .parameters
-            .iter()
-            .filter_map(|p| resolve_parameter(p, components))
-            // The document fixes the server: a caller's `Host` header would
-            // name another one, and a call with it is refused.
-            .filter(|p| {
-                !(p.location.eq_ignore_ascii_case("header") && p.name.eq_ignore_ascii_case("host"))
-            })
-            .collect();
-        for param in &resolved_params {
-            refuse_secret_name(&param.name, path)?;
-        }
-
-        // Resolve $ref on the request body (if any).
-        let resolved_body = op
-            .request_body
-            .as_ref()
-            .and_then(|b| resolve_request_body(b, components));
-
-        // Build input schema from resolved parameters and request body.
-        let mut input_schema =
-            build_input_schema(&resolved_params, resolved_body, components, spent)
-                .map_err(|e| over_budget(&e))?;
-        drop_empty_address_defaults(&mut input_schema, &format!("{base_url}{path}"));
+        let inputs = inputs::gather(op, components, auth, (base_url, path, method), spent)?;
 
         // Build output schema from responses
-        let output_schema =
-            build_output_schema(&op.responses, spent).map_err(|e| over_budget(&e))?;
+        let output_schema = build_output_schema(&op.responses, spent)?;
 
         // Build the YAML
         let yaml = self.build_yaml(
-            &name,
+            name,
             &description,
             base_url,
             path,
             method,
-            &resolved_params,
-            &input_schema,
+            &inputs,
             &output_schema,
-            auth_scheme,
+            auth,
         );
-        spent.charge_text(yaml.len()).map_err(|e| over_budget(&e))?;
+        spent.charge_text(yaml.len())?;
 
-        Ok(GeneratedCapability { name, yaml })
+        let tool = GeneratedCapability {
+            name: name.to_string(),
+            yaml,
+        };
+        let loaded = tool.loaded().map_err(Fault::Skip)?;
+        if inputs.shortened {
+            notes.shortened(name);
+        }
+        if inputs.without_host {
+            notes.without_host(name);
+        }
+        if creates_caller_addressed_external_state(&loaded) {
+            notes.admin_only(name);
+        }
+        // The standard has it ignored. One that is not required is only worth
+        // a word where the document says nothing else of a sign-in.
+        let undeclared = components.security_schemes.is_empty() && self.default_auth.is_none();
+        if !auth.authorizes()
+            && op.parameters.iter().any(|parameter| {
+                parameter.location == "header"
+                    && parameter.name.eq_ignore_ascii_case("authorization")
+                    && (parameter.required || undeclared)
+            })
+        {
+            notes.unauthorized(name, auth.key_would_help);
+        }
+        Ok(tool)
     }
 
     /// Format a capability name
     pub(crate) fn format_name(&self, raw: &str) -> String {
-        let cleaned = raw
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect::<String>()
-            .to_lowercase();
-
-        // Remove duplicate underscores
-        let mut result = String::new();
-        let mut prev_underscore = false;
-        for c in cleaned.chars() {
-            if c == '_' {
-                if !prev_underscore {
-                    result.push(c);
-                }
-                prev_underscore = true;
-            } else {
-                result.push(c);
-                prev_underscore = false;
-            }
-        }
-
-        // Apply prefix
-        if let Some(ref prefix) = self.prefix {
-            format!("{}_{}", prefix, result.trim_matches('_'))
-        } else {
-            result.trim_matches('_').to_string()
+        let name = names::clean(raw);
+        match &self.prefix {
+            Some(prefix) => format!("{prefix}_{name}"),
+            None => name,
         }
     }
 
@@ -537,34 +559,10 @@ impl OpenApiConverter {
         base_url: &str,
         path: &str,
         method: &str,
-        params: &[&OpenApiParameter],
-        input_schema: &Value,
+        inputs: &Inputs,
         output_schema: &Value,
-        auth_scheme: Option<&ResolvedAuth>,
+        auth: &Carried,
     ) -> String {
-        // Build header params — excluded when header is injected by the auth
-        // layer (e.g. `Authorization`).
-        let header_params: Vec<_> = params
-            .iter()
-            .filter(|p| p.location.eq_ignore_ascii_case("header"))
-            .filter(|p| {
-                auth_scheme
-                    .and_then(|a| a.header.as_deref())
-                    .is_none_or(|h| !h.eq_ignore_ascii_case(&p.name))
-            })
-            .collect();
-
-        // Build query params — excluded when matching the auth query param.
-        let query_params: Vec<_> = params
-            .iter()
-            .filter(|p| p.location.eq_ignore_ascii_case("query"))
-            .filter(|p| {
-                auth_scheme
-                    .and_then(|a| a.query_param.as_deref())
-                    .is_none_or(|q| q != p.name)
-            })
-            .collect();
-
         let mut yaml = String::new();
 
         // Header comment
@@ -587,7 +585,7 @@ impl OpenApiConverter {
 
         // Schema
         yaml.push_str("schema:\n  input:\n");
-        yaml.push_str(&schema_block(input_schema));
+        yaml.push_str(&schema_block(&inputs.schema));
         yaml.push_str("  output:\n");
         yaml.push_str(&schema_block(output_schema));
         yaml.push('\n');
@@ -598,27 +596,13 @@ impl OpenApiConverter {
         let _ = writeln!(yaml, "      path: {}", yaml_scalar(path));
         let _ = writeln!(yaml, "      method: {}", method.to_uppercase());
 
-        // Headers
-        if !header_params.is_empty() {
-            yaml.push_str("      headers:\n");
-            for param in &header_params {
-                let _ = writeln!(yaml, "        {}", filled_by_caller(&param.name));
-            }
-        }
-
-        // Query params
-        if !query_params.is_empty() {
-            yaml.push_str("      params:\n");
-            for param in &query_params {
-                let _ = writeln!(yaml, "        {}", filled_by_caller(&param.name));
-            }
-        }
+        write_inputs(&mut yaml, inputs, auth);
 
         yaml.push('\n');
 
-        // Cache — only emit for safe methods.
-        let safe_method = method.eq_ignore_ascii_case("get") || method.eq_ignore_ascii_case("head");
-        if safe_method && let Some(ref cache) = self.default_cache {
+        // Only what a cache may keep, which is less than what only reads.
+        let cacheable = method.eq_ignore_ascii_case("get") || method.eq_ignore_ascii_case("head");
+        if cacheable && let Some(ref cache) = self.default_cache {
             yaml.push_str("cache:\n");
             let _ = writeln!(yaml, "  strategy: {}", cache.strategy);
             let _ = writeln!(yaml, "  ttl: {}", cache.ttl);
@@ -627,46 +611,24 @@ impl OpenApiConverter {
 
         // Auth
         yaml.push_str("auth:\n");
-        if let Some(auth) = auth_scheme {
+        if let Some(auth) = &auth.block {
             yaml.push_str("  required: true\n");
-            // CLI `--auth-key` flag wins over the auto-detected key.
-            let (auth_type, key, description, header, prefix) =
-                if let Some(ref override_tpl) = self.default_auth {
-                    (
-                        override_tpl.auth_type.clone(),
-                        override_tpl.key.clone(),
-                        override_tpl.description.clone(),
-                        auth.header.clone(),
-                        auth.prefix.clone(),
-                    )
-                } else {
-                    (
-                        auth.auth_type.clone(),
-                        auth.key.clone(),
-                        auth.description.clone(),
-                        auth.header.clone(),
-                        auth.prefix.clone(),
-                    )
-                };
-            let _ = writeln!(yaml, "  type: {auth_type}");
-            let _ = writeln!(yaml, "  key: {key}");
-            let _ = writeln!(yaml, "  description: {}", yaml_scalar(&description));
-            if let Some(h) = header {
-                let _ = writeln!(yaml, "  header: {}", double_quoted(&h));
+            let _ = writeln!(yaml, "  type: {}", auth.auth_type);
+            let _ = writeln!(yaml, "  key: {}", yaml_scalar(&auth.key));
+            let _ = writeln!(yaml, "  description: {}", yaml_scalar(&auth.description));
+            if let Some(h) = &auth.header {
+                let _ = writeln!(yaml, "  header: {}", double_quoted(h));
             }
             if let Some(q) = &auth.query_param {
                 let _ = writeln!(yaml, "  param: {}", double_quoted(q));
             }
-            if let Some(p) = prefix {
+            if let Some(p) = &auth.prefix {
                 let _ = writeln!(yaml, "  prefix: {p}");
             }
-        } else if let Some(ref auth) = self.default_auth {
-            // No scheme detected but the operator pinned an auth key on the
-            // CLI — emit it so the capability is still usable.
-            yaml.push_str("  required: true\n");
-            let _ = writeln!(yaml, "  type: {}", auth.auth_type);
-            let _ = writeln!(yaml, "  key: {}", auth.key);
-            let _ = writeln!(yaml, "  description: {}", yaml_scalar(&auth.description));
+            if !auth.scopes.is_empty() {
+                let scopes: Vec<_> = auth.scopes.iter().map(|s| double_quoted(s)).collect();
+                let _ = writeln!(yaml, "  scopes: [{}]", scopes.join(", "));
+            }
         } else {
             yaml.push_str("  required: false\n  type: none\n");
         }
@@ -674,9 +636,62 @@ impl OpenApiConverter {
 
         // Metadata
         yaml.push_str("metadata:\n  category: api\n  tags: [openapi, generated]\n  cost_category: unknown\n  execution_time: medium\n");
-        let _ = writeln!(yaml, "  read_only: {safe_method}");
+        let _ = writeln!(
+            yaml,
+            "  read_only: {}",
+            super::access::is_safe_method(method)
+        );
 
         yaml
+    }
+}
+
+/// Where the request puts each value.
+fn write_inputs(yaml: &mut String, inputs: &Inputs, auth: &Carried) {
+    let quoted = |name: &str, text: &str| {
+        let [name, text] = [name, text].map(double_quoted);
+        format!("        {name}: {text}\n")
+    };
+    if !inputs.fixed.is_empty() {
+        yaml.push_str("      static_params:\n");
+        for (name, value) in &inputs.fixed {
+            let _ = writeln!(
+                yaml,
+                "        {}: {}",
+                double_quoted(name),
+                json_line(value)
+            );
+        }
+    }
+    // The line of the cookies holds the caller's and the sign-in's.
+    let query = inputs.query.iter().chain(&auth.query).collect::<Vec<_>>();
+    let headers = inputs.headers.iter().collect();
+    for (field, values) in [("headers", headers), ("params", query)] {
+        if !values.is_empty() {
+            let _ = writeln!(yaml, "      {field}:");
+            yaml.extend(values.iter().map(|(name, text)| quoted(name, text)));
+        }
+    }
+    if let Some(media) = &inputs.body_type {
+        let _ = writeln!(yaml, "      body_content_type: {}", yaml_scalar(media));
+    }
+    if !inputs.styles.is_empty() {
+        yaml.push_str("      styles:\n");
+        for (name, style) in &inputs.styles {
+            let style = serde_json::json!(style);
+            let _ = writeln!(yaml, "        {}: {style}", double_quoted(name));
+        }
+    }
+    match &inputs.body {
+        None => {}
+        Some(Template::Whole(whole)) => {
+            let _ = writeln!(yaml, "      body: {}", double_quoted(whole));
+        }
+        Some(Template::Fields(fields)) if fields.is_empty() => yaml.push_str("      body: {}\n"),
+        Some(Template::Fields(fields)) => {
+            yaml.push_str("      body:\n");
+            yaml.extend(fields.iter().map(|(name, text)| quoted(name, text)));
+        }
     }
 }
 

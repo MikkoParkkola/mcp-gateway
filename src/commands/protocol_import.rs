@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Safe protocol import preview and draft-apply command handlers.
 
-use crate::cli::stdout::println;
+use crate::cli::stdout::{print, println};
 
-use std::{path::Path, process::ExitCode};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use mcp_gateway::{
+    capability::NotImported,
     cli::{ProtocolImportCommand, ProtocolImportKind, output::OutputFormat},
     protocol_imports::{
         CapabilityDraft, GraphqlImportSpec, ImportPlan, ImportRiskLevel, ImportSourceKind,
@@ -14,6 +16,10 @@ use mcp_gateway::{
     },
 };
 use serde::{Serialize, de::DeserializeOwned};
+
+use crate::capability::{
+    Access, Folder, GeneratedCapability, Import, held_by, refusal, some_names,
+};
 
 /// Run a safe protocol import subcommand.
 pub async fn run_protocol_import_command(cmd: ProtocolImportCommand) -> ExitCode {
@@ -46,6 +52,7 @@ pub async fn run_protocol_import_command(cmd: ProtocolImportCommand) -> ExitCode
             format,
             context_integrity_profile,
             force,
+            access,
         } => {
             match apply_plan_from_file(
                 kind,
@@ -54,6 +61,7 @@ pub async fn run_protocol_import_command(cmd: ProtocolImportCommand) -> ExitCode
                 source_name,
                 context_integrity_profile,
                 force,
+                access,
             )
             .await
             {
@@ -83,8 +91,16 @@ struct ImportApplyReport {
     manifest_path: String,
     activation_state: &'static str,
     review_gate_count: usize,
+    access: Access,
+    /// The written tools that can change data, when the setting has them off.
+    off: Vec<String>,
+    /// The same for a reader, with the commands that change it.
+    #[serde(skip)]
+    setting: String,
     written: Vec<AppliedDraft>,
     skipped: Vec<SkippedDraft>,
+    #[serde(skip_serializing_if = "NotImported::is_empty")]
+    not_imported: NotImported,
     rollback: ImportApplyRollback,
     next_steps: Vec<String>,
 }
@@ -159,17 +175,24 @@ async fn apply_plan_from_file(
     source_name: Option<String>,
     context_integrity_profile: String,
     force: bool,
+    access: Access,
 ) -> Result<ImportApplyReport, String> {
+    let named = source_name.clone();
     let plan = preview_plan_from_file(kind, file, source_name, context_integrity_profile).await?;
-    apply_plan_to_directory(&plan, output, force).await
+    let import = Import::new(Folder::read(&[output]), named.as_deref(), access);
+    apply_plan_to_directory(&plan, output, force, import).await
 }
 
-async fn apply_plan_to_directory(
-    plan: &ImportPlan,
+/// A draft that gets a file, its tool, and the file's name when it is on.
+type Writable<'a> = (&'a CapabilityDraft, GeneratedCapability, PathBuf);
+
+/// The drafts that can be written into `output`, why the others cannot, and
+/// the first of those that the gateway would not load.
+fn writable_drafts<'a>(
+    plan: &'a ImportPlan,
     output: &Path,
-    force: bool,
-) -> Result<ImportApplyReport, String> {
-    let manifest_path = output.join(manifest_file_name(plan));
+) -> (Vec<Writable<'a>>, Vec<SkippedDraft>, Option<String>) {
+    let mut refused = None;
     let mut writable = Vec::new();
     let mut skipped = Vec::new();
     let mut claimed_paths = std::collections::HashSet::new();
@@ -187,6 +210,10 @@ async fn apply_plan_to_directory(
             continue;
         };
 
+        let tool = GeneratedCapability {
+            name: draft.name.clone(),
+            yaml: generated_yaml.to_string(),
+        };
         let path = output.join(format!("{}.yaml", draft.name));
         // In-batch collision: two source operations whose names slugify to the
         // same file (e.g. "Delete User" in two Postman folders) would otherwise
@@ -203,9 +230,63 @@ async fn apply_plan_to_directory(
             });
             continue;
         }
-        writable.push((draft, generated_yaml, path));
+        if let Some(why) = refusal(&tool) {
+            refused.get_or_insert_with(|| format!("{}: {why}", draft.name));
+            skipped.push(SkippedDraft {
+                draft_id: draft.id.clone(),
+                name: draft.name.clone(),
+                reason: why.to_string(),
+            });
+            continue;
+        }
+        writable.push((draft, tool, path));
     }
 
+    (writable, skipped, refused)
+}
+
+/// Writes one tool and removes its other name, which only a forced run finds.
+/// That goes last: stopped in between, the older tool is still on, and never
+/// the new one unasked.
+async fn write_draft(
+    plan: &ImportPlan,
+    (draft, tool, on): &Writable<'_>,
+    output: &Path,
+    import: &mut Import,
+) -> Result<PathBuf, String> {
+    let placed = import.place(tool);
+    let path = output.join(&placed.file);
+    write_atomic(&path, &render_applied_draft_yaml(plan, draft, &placed.yaml)).await?;
+    let off = off_name(on);
+    let other = if path == *on { &off } else { on };
+    match tokio::fs::remove_file(other).await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("failed to remove {}: {e}", other.display()));
+        }
+        _ => {}
+    }
+    import.wrote(&tool.name, &placed, output);
+    Ok(path)
+}
+
+async fn apply_plan_to_directory(
+    plan: &ImportPlan,
+    output: &Path,
+    force: bool,
+    mut import: Import,
+) -> Result<ImportApplyReport, String> {
+    let manifest_path = output.join(manifest_file_name(plan));
+    let (writable, skipped, refused) = writable_drafts(plan, output);
+
+    if plan.drafts.is_empty() && !plan.not_imported.is_empty() {
+        eprint!("{}", plan.not_imported);
+        return Err("no operation of this document gave a tool".to_string());
+    }
+    if writable.is_empty()
+        && let Some(first) = refused
+    {
+        return Err(format!("no draft can be applied; {first}"));
+    }
     if writable.is_empty() {
         return Err(
             "import plan has no reversible capability YAML drafts to apply yet; use preview output for review evidence"
@@ -221,10 +302,16 @@ async fn apply_plan_to_directory(
                 manifest_path.display()
             ));
         }
-        if let Some((_, _, path)) = writable.iter().find(|(_, _, path)| path.exists()) {
+        let taken = writable
+            .iter()
+            .filter_map(|(_, tool, _)| held_by(output, &tool.name));
+        let taken: Vec<_> = taken
+            .map(|file| output.join(file).display().to_string())
+            .collect();
+        if !taken.is_empty() {
             return Err(format!(
                 "refusing to overwrite existing draft {}; pass --force to replace it",
-                path.display()
+                some_names(&taken, taken.len())
             ));
         }
     }
@@ -237,9 +324,9 @@ async fn apply_plan_to_directory(
     })?;
 
     let mut written = Vec::new();
-    for (draft, generated_yaml, path) in writable {
-        let body = render_applied_draft_yaml(plan, draft, generated_yaml);
-        write_atomic(&path, &body).await?;
+    for writable in writable {
+        let path = write_draft(plan, &writable, output, &mut import).await?;
+        let draft = writable.0;
         written.push(AppliedDraft {
             draft_id: draft.id.clone(),
             name: draft.name.clone(),
@@ -251,7 +338,7 @@ async fn apply_plan_to_directory(
         });
     }
 
-    let report = build_apply_report(plan, output, &manifest_path, written, skipped);
+    let report = build_apply_report(plan, output, &manifest_path, written, skipped, &import);
     let manifest_body = serde_json::to_string_pretty(&report)
         .map_err(|e| format!("failed to serialize apply manifest: {e}"))?;
     write_atomic(&manifest_path, &format!("{manifest_body}\n")).await?;
@@ -265,10 +352,14 @@ fn build_apply_report(
     manifest_path: &Path,
     written: Vec<AppliedDraft>,
     skipped: Vec<SkippedDraft>,
+    import: &Import,
 ) -> ImportApplyReport {
+    // Both names of each: the undo must work after a switch as well.
     let rollback_files = written
         .iter()
-        .map(|draft| draft.path.clone())
+        .map(|draft| output.join(format!("{}.yaml", draft.name)))
+        .flat_map(|on| [off_name(&on), on])
+        .map(|path| path.display().to_string())
         .chain(std::iter::once(manifest_path.display().to_string()))
         .collect::<Vec<_>>();
 
@@ -282,8 +373,12 @@ fn build_apply_report(
         manifest_path: manifest_path.display().to_string(),
         activation_state: "inactive_draft_directory",
         review_gate_count: plan.review_gates.len(),
+        access: import.access,
+        off: import.off().to_vec(),
+        setting: import.text(&super::cap_access::folder_option(output)),
         written,
         skipped,
+        not_imported: plan.not_imported.clone(),
         rollback: ImportApplyRollback {
             command: rollback_command(&rollback_files),
             files: rollback_files,
@@ -323,6 +418,11 @@ fn render_applied_draft_yaml(
     )
 }
 
+/// The name of the tool file `on` when the tool is off.
+fn off_name(on: &Path) -> PathBuf {
+    on.with_extension("yaml.off")
+}
+
 async fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
     let parent = path
         .parent()
@@ -348,7 +448,7 @@ fn manifest_file_name(plan: &ImportPlan) -> String {
 
 fn rollback_command(files: &[String]) -> String {
     format!(
-        "rm -- {}",
+        "rm -f -- {}",
         files
             .iter()
             .map(|path| shell_quote(path))
@@ -357,7 +457,7 @@ fn rollback_command(files: &[String]) -> String {
     )
 }
 
-fn shell_quote(value: &str) -> String {
+pub(super) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
@@ -417,6 +517,9 @@ fn print_apply_plain(report: &ImportApplyReport) {
     println!("output_dir={}", report.output_dir);
     println!("manifest={}", report.manifest_path);
     println!("rollback={}", report.rollback.command);
+    println!("access={}", report.access.value());
+    println!("off={}", report.off.join(","));
+    print!("{}", report.not_imported);
 }
 
 fn print_apply_table(report: &ImportApplyReport) {
@@ -429,6 +532,7 @@ fn print_apply_table(report: &ImportApplyReport) {
     );
     println!("MANIFEST: {}", report.manifest_path);
     println!("ROLLBACK: {}", report.rollback.command);
+    print!("{}", report.setting);
 
     if !report.written.is_empty() {
         println!();
@@ -452,6 +556,7 @@ fn print_apply_table(report: &ImportApplyReport) {
             println!("  {}: {}", draft.name, draft.reason);
         }
     }
+    print!("{}", report.not_imported);
 }
 
 fn print_plain(plan: &ImportPlan) {
@@ -470,6 +575,7 @@ fn print_plain(plan: &ImportPlan) {
             draft.review_gates.len()
         );
     }
+    print!("{}", plan.not_imported);
 }
 
 fn print_table(plan: &ImportPlan) {
@@ -482,6 +588,7 @@ fn print_table(plan: &ImportPlan) {
         plan.reversible
     );
     println!("PLAN DIGEST: {}", plan.plan_digest_sha256);
+    print!("{}", plan.not_imported);
 
     if plan.drafts.is_empty() {
         println!("No import drafts generated.");

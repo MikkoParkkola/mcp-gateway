@@ -6,7 +6,7 @@
 //! SSRF check -> parallel probe -> format detection -> `OpenAPI` conversion ->
 //! quality scoring -> dedup -> write YAML files (or dry-run report).
 
-use crate::cli::stdout::println;
+use crate::cli::stdout::{print, println};
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -15,8 +15,8 @@ use super::{CliExit, fail};
 
 use tracing::info;
 
-use mcp_gateway::capability::CapabilityLoader;
 use mcp_gateway::capability::discovery::{DiscoveryEngine, DiscoveryOptions};
+use mcp_gateway::capability::{Access, CapabilityLoader, Converted, Folder, Import};
 
 /// Run `cap import-url`.
 ///
@@ -29,22 +29,24 @@ pub async fn cap_import_url(
     prefix: Option<String>,
     output: PathBuf,
     auth: Option<String>,
-    max_endpoints: usize,
+    max_endpoints: Option<usize>,
     dry_run: bool,
     cost_per_call: Option<f64>,
+    access: Access,
 ) -> ExitCode {
     // Collect existing capability names for dedup
     let existing_names = collect_existing_names(&output).await;
 
+    let defaults = DiscoveryOptions::default();
     let options = DiscoveryOptions {
         prefix,
         output_dir: output.clone(),
         auth,
-        max_endpoints,
+        max_endpoints: max_endpoints.unwrap_or(defaults.max_endpoints),
         dry_run,
         existing_names,
         cost_per_call,
-        ..DiscoveryOptions::default()
+        ..defaults
     };
 
     let engine = DiscoveryEngine::new(options);
@@ -58,19 +60,29 @@ pub async fn cap_import_url(
         println!("Discovering API spec from {shown_url} ...");
     }
 
-    match engine.discover(&url).await {
-        Ok(caps) => {
+    match engine.discover_report(&url).await {
+        Ok(converted) => {
+            let caps = &converted.tools;
             if caps.is_empty() {
-                println!(
-                    "No capabilities generated (all endpoints were deduplicated or filtered)."
-                );
+                let left = nothing_left(&converted);
+                if let Ok(why) = &left {
+                    print!("{why}");
+                }
                 if dry_run {
                     super::dry_run::unchanged(
                         &mut std::io::stdout(),
                         &mcp_gateway::cli_support::shown(&output.display().to_string()).to_string(),
                     );
                 }
-                return ExitCode::SUCCESS;
+                let Err(skipped) = left else {
+                    return ExitCode::SUCCESS;
+                };
+                print!("{skipped}");
+                return fail(
+                    CliExit::LocalFailure,
+                    "nothing new was imported",
+                    "The reasons are listed above. An operation that is not among them has a tool already.",
+                );
             }
 
             if dry_run {
@@ -79,36 +91,19 @@ pub async fn cap_import_url(
                     &mut std::io::stdout(),
                     &format!("generate {} capability file(s)", caps.len()),
                 );
-                for cap in &caps {
-                    println!("  {}.yaml", cap.name);
-                }
+                print!("{}", planned(&converted, access));
                 super::dry_run::footer(&mut std::io::stdout(), "write them");
                 return ExitCode::SUCCESS;
             }
 
             let out_path = output.to_string_lossy();
-            println!("\nGenerated {} capability(ies):\n", caps.len());
+            print!("{}", generated(&converted));
 
-            let mut success_count = 0usize;
-            let mut fail_count = 0usize;
-
-            for cap in &caps {
-                match cap.write_to_file(&out_path) {
-                    Ok(()) => {
-                        println!("  OK  {}/{}.yaml", out_path, cap.name);
-                        info!(name = %cap.name, "Wrote capability");
-                        success_count += 1;
-                    }
-                    Err(e) => {
-                        // Beside the OK rows on stdout: stderr carries only the closing two-line error.
-                        println!("  FAIL  {}: {e}", cap.name);
-                        fail_count += 1;
-                    }
-                }
+            let (said, fail_count) = save(&converted, &output, access);
+            print!("{said}");
+            for line in converted.sign_in.lines(&out_path) {
+                println!("{line}");
             }
-
-            println!();
-            println!("Wrote {success_count} capability file(s) to {out_path}/");
             if fail_count > 0 {
                 return fail(
                     CliExit::LocalFailure,
@@ -128,6 +123,67 @@ pub async fn cap_import_url(
                 "Check that the URL is publicly reachable, add --auth if the API needs a credential, or use 'mcp-gateway cap import <file>' for a local spec file.",
             )
         }
+    }
+}
+
+/// What a real run says before it writes. A dry run shows no server: the line
+/// can hold the host of the URL given.
+fn generated(converted: &Converted) -> String {
+    let count = converted.tools.len();
+    format!(
+        "\nGenerated {count} capability(ies):\n{}{}{}\n",
+        converted.servers, converted.not_imported, converted.left_out
+    )
+}
+
+/// Writes the tools into `output`: what became of them, and how many failed.
+fn save(converted: &Converted, output: &Path, access: Access) -> (String, usize) {
+    let folder = output.to_string_lossy();
+    let mut import = Import::new(Folder::read(&[output]), None, access);
+    let mut failed = 0_usize;
+    let mut said = String::new();
+    for cap in &converted.tools {
+        let line = match import.write(cap, &folder) {
+            Ok(file) => {
+                info!(name = %cap.name, "Wrote capability");
+                format!("  OK  {folder}/{file}\n")
+            }
+            Err(e) => {
+                // Beside the OK rows on stdout: stderr carries only the closing two-line error.
+                failed += 1;
+                format!("  FAIL  {}: {e}\n", cap.name)
+            }
+        };
+        said.push_str(&line);
+    }
+    let written = converted.tools.len() - failed;
+    let setting = import.text(&super::cap_access::folder_option(output));
+    let said = format!("{said}\nWrote {written} capability file(s) to {folder}/\n{setting}");
+    (said, failed)
+}
+
+/// The files a dry run would write, one line each, and what gives none.
+fn planned(converted: &Converted, access: Access) -> String {
+    let mut import = Import::new(Folder::default(), None, access);
+    let lines = converted.tools.iter().map(|cap| {
+        let placed = import.place(cap);
+        import.wrote(&cap.name, &placed, Path::new(""));
+        format!("  {}\n", placed.file)
+    });
+    let lines = lines.collect::<Vec<_>>().concat();
+    let setting = import.planned();
+    let (none, left) = (&converted.not_imported, &converted.left_out);
+    format!("{lines}{setting}{none}{left}")
+}
+
+/// Why there is no file to write. An error when an operation gave no tool, as
+/// for `cap import`; it is no error that every tool exists already.
+fn nothing_left(converted: &Converted) -> Result<String, String> {
+    if converted.not_imported.is_empty() {
+        let why = "No capabilities generated (all endpoints were deduplicated or filtered).";
+        Ok(format!("{why}\n{}", converted.left_out))
+    } else {
+        Err(format!("{}{}", converted.not_imported, converted.left_out))
     }
 }
 
@@ -158,12 +214,161 @@ async fn collect_existing_names(output_dir: &Path) -> Vec<String> {
         .unwrap_or_default()
         .into_iter()
         .map(|cap| cap.name)
+        // One that is off has its name too, so it is no tool to write again.
+        .chain(Folder::read(&[output_dir]).names_off())
         .collect()
 }
 
 #[cfg(tp2)]
 #[cfg(test)]
 mod tests {
+    /// A server the importer had to choose is named here as by `cap import`.
+    #[test]
+    fn import_url_names_a_server_it_had_to_choose() {
+        let spec = |url: &str| {
+            serde_json::json!({
+                "openapi": "3.0.0",
+                "info": { "title": "t", "version": "1" },
+                "servers": [{ "url": url, "variables": { "region": { "default": "eu" } } }],
+                "paths": { "/x": { "get": { "operationId": "x" } } },
+            })
+        };
+        let says = |url: &str| {
+            let converter = mcp_gateway::capability::OpenApiConverter::new();
+            let converted = converter.report_string(&spec(url).to_string());
+            super::generated(&converted.expect("converts"))
+        };
+        let text = says("https://{region}.own.test");
+        assert!(
+            text.contains("Server: https://eu.own.test (region = eu)\n"),
+            "{text}"
+        );
+        assert!(!says("https://own.test").contains("Server:"));
+    }
+
+    /// The address itself cannot be tried here, as this machine is refused, so
+    /// these rows begin where the document has arrived.
+    #[test]
+    fn import_url_is_read_only_unless_the_user_says_otherwise() {
+        let document = serde_json::json!({
+            "openapi": "3.0.0",
+            "info": { "title": "Pet Store", "version": "1" },
+            "servers": [{ "url": "https://own.test" }],
+            "paths": {
+                "/good": { "get": { "operationId": "good" } },
+                "/it": { "delete": { "operationId": "delete_it" } },
+            },
+        });
+        let converter = mcp_gateway::capability::OpenApiConverter::new();
+        let converted = converter.report_string(&document.to_string());
+        let converted = converted.expect("converts");
+        let mut wrong = Vec::new();
+        for (access, file, words) in [
+            (
+                super::Access::ReadOnly,
+                "delete_it.yaml.off",
+                "is off: delete_it",
+            ),
+            (
+                super::Access::ReadWrite,
+                "delete_it.yaml",
+                "is on: delete_it",
+            ),
+        ] {
+            let folder = tempfile::tempdir().expect("a folder");
+            let (said, _) = super::save(&converted, folder.path(), access);
+            let files = std::fs::read_dir(folder.path()).expect("it reads");
+            let names = files.map(|file| file.expect("a file").file_name());
+            let mut names: Vec<_> = names.collect();
+            names.sort();
+            if names != [file, "good.yaml"] || !said.contains(words) {
+                wrong.push(format!("{access:?}: {names:?} {said}"));
+            }
+        }
+        let dry_run = super::planned(&converted, super::Access::ReadOnly);
+        if !dry_run.contains("would be off: delete_it") {
+            wrong.push(format!("a dry run: {dry_run}"));
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// A document with these paths. `/bad` cannot be read.
+    fn converted(paths: &[&str]) -> super::Converted {
+        let mut document = serde_json::json!({
+            "openapi": "3.0.0",
+            "servers": [{ "url": "https://own.test" }],
+            "paths": {},
+        });
+        for path in paths {
+            let operation = if *path == "/bad" {
+                serde_json::json!({ "parameters": { "name": "q" } })
+            } else {
+                serde_json::json!({ "operationId": "good" })
+            };
+            document["paths"][*path] = serde_json::json!({ "get": operation });
+        }
+        let converter = mcp_gateway::capability::OpenApiConverter::new();
+        let converted = converter.report_string(&document.to_string());
+        converted.expect("converts")
+    }
+
+    const SKIPPED: &str = "Skipped 1 operation:\n  1: its `parameters` are not a list (GET /bad)\n";
+
+    #[test]
+    fn import_url_names_what_gave_no_tool() {
+        let converted = converted(&["/bad", "/good"]);
+        let run = super::generated(&converted);
+        assert!(run.contains(SKIPPED), "{run}");
+        let dry_run = super::planned(&converted, super::Access::ReadOnly);
+        assert!(dry_run.contains("  good.yaml\n"), "{dry_run}");
+        assert!(dry_run.contains(SKIPPED), "{dry_run}");
+    }
+
+    /// The error ends the run with the exit code 1.
+    #[test]
+    fn import_url_that_gives_no_tool_says_why() {
+        let skipped = converted(&["/bad"]);
+        let error = super::nothing_left(&skipped).expect_err("an operation was skipped");
+        assert!(error.contains(SKIPPED), "{error}");
+        assert!(!error.contains("deduplicated"), "{error}");
+        // Every tool exists already, and nothing was skipped.
+        let mut existing = converted(&["/good"]);
+        existing.tools.clear();
+        let why = super::nothing_left(&existing).expect("no error");
+        assert!(why.contains("deduplicated"), "{why}");
+    }
+
+    /// The real run, the dry run and a run that writes nothing.
+    #[test]
+    fn import_url_shows_what_it_left_out() {
+        let mut converted = converted(&["/good"]);
+        converted.left_out = "LEFT OUT\n".to_string();
+        assert!(super::generated(&converted).contains("LEFT OUT\n"));
+        assert!(super::planned(&converted, super::Access::ReadOnly).contains("LEFT OUT\n"));
+        converted.tools.clear();
+        let why = super::nothing_left(&converted).expect("no error");
+        assert!(why.contains("LEFT OUT\n"), "{why}");
+        let mut skipped = self::converted(&["/bad"]);
+        skipped.left_out = "LEFT OUT\n".to_string();
+        let error = super::nothing_left(&skipped).expect_err("an operation was skipped");
+        assert!(
+            error.contains(SKIPPED) && error.contains("LEFT OUT\n"),
+            "{error}"
+        );
+    }
+
+    /// The command has no limit of its own either.
+    #[test]
+    fn import_url_has_no_limit_unless_one_is_given() {
+        use clap::CommandFactory as _;
+        let mut cli = crate::cli::Cli::command();
+        let cap = cli.find_subcommand_mut("cap").expect("cap");
+        let command = cap.find_subcommand_mut("import-url").expect("import-url");
+        let mut options = command.get_arguments();
+        let limit = options.find(|option| option.get_id() == "max_endpoints");
+        assert!(limit.expect("the option").get_default_values().is_empty());
+    }
+
     /// A dry run's discovery failure names no address at all: not the URL given, and not a host a redirect led to,
     /// whose name can carry a secret.
     #[test]

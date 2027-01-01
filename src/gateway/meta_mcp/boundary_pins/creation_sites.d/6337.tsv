@@ -1,0 +1,2 @@
+# file	function	kind	count	class	reason
+src/commands/protocol_import.rs	write_draft	helper:write_atomic	1	helper	calls the crate's write_atomic

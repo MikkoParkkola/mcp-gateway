@@ -53,7 +53,7 @@ impl CapabilityBackend {
         self.capabilities
             .read()
             .winners()
-            .filter(|(c, _)| self.executor.missing_credential(&c.auth, seen).is_none())
+            .filter(|(c, _)| self.executor.missing_key(c, seen).is_none())
             .map(|(c, _)| {
                 (
                     c.name.clone(),

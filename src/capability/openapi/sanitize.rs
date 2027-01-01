@@ -23,29 +23,29 @@ pub(crate) fn yaml_scalar(value: &str) -> String {
     }
 }
 
+/// `value` as JSON on one line, with every line break of YAML escaped.
+pub(super) fn json_line(value: &serde_json::Value) -> String {
+    let mut text = value.to_string();
+    for c in ('\u{7f}'..='\u{9f}').chain(['\u{2028}', '\u{2029}', '\u{feff}']) {
+        text = text.replace(c, &format!("\\u{:04x}", u32::from(c)));
+    }
+    text
+}
+
 /// `schema` as YAML lines, indented for their place under `schema:`.
 pub(crate) fn schema_block(schema: &serde_json::Value) -> String {
     let mut text = crate::yaml::to_string(schema).unwrap_or_default();
     // The writer can leave these line breaks bare, and the indent below would
-    // miss the text after one. JSON on one line, with them escaped, is YAML too.
+    // miss the text after one. JSON on one line is YAML too.
     if text.contains(['\u{85}', '\u{2028}', '\u{2029}']) {
-        text = schema.to_string();
-        for c in ('\u{7f}'..='\u{9f}').chain(['\u{2028}', '\u{2029}', '\u{feff}']) {
-            text = text.replace(c, &format!("\\u{:04x}", u32::from(c)));
-        }
+        text = json_line(schema);
     }
     text.lines().flat_map(|line| ["    ", line, "\n"]).collect()
 }
 
-/// The template that stands for the caller's value of the parameter `name`.
-fn template_of(name: &str) -> String {
+/// The template that stands for the value of the input `name`.
+pub(super) fn template_of(name: &str) -> String {
     format!("{{{name}}}")
-}
-
-/// `"name": "{name}"`: the parameter `name`, filled in by the caller.
-pub(crate) fn filled_by_caller(name: &str) -> String {
-    let [name, template] = [name, &template_of(name)].map(double_quoted);
-    format!("{name}: {template}")
 }
 
 /// Refuse a parameter whose template the gateway would fill with one of its

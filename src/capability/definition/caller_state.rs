@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Caller-addressed external-state detection.
 
-use super::CapabilityDefinition;
+use serde_json::{Map, Value};
+
+use super::{CapabilityDefinition, ProviderConfig};
 
 /// `true` when this capability hands a caller-chosen destination to a third
 /// party that will later call it.
@@ -49,26 +51,17 @@ pub fn creates_caller_addressed_external_state(def: &CapabilityDefinition) -> bo
         .named
         .values()
         .chain(def.providers.fallback.iter())
-        .any(|p| {
-            matches!(
-                p.config.method.to_ascii_uppercase().as_str(),
-                "POST" | "PUT" | "PATCH"
-            )
-        })
-        // A CLI-backed capability has no HTTP method; not being read-only is
-        // what makes it mutating there.
-        || def.providers.named.values().any(|p| p.service == "cli");
+        .any(sends_data)
+        // A CLI- or MCP-backed capability has no HTTP method; not being
+        // read-only is what makes it mutating there.
+        || def
+            .providers
+            .named
+            .values()
+            .any(|p| matches!(p.service.as_str(), "cli" | "mcp"));
     if !mutating {
         return false;
     }
-    let Some(props) = def
-        .schema
-        .input
-        .get("properties")
-        .and_then(|p| p.as_object())
-    else {
-        return false;
-    };
     // Narrow deliberately. "Mutating, and takes a URL" is too broad: archiving a
     // page or attaching a link posts a URL as DATA, and blocking those behind
     // admin would take ordinary tools away from the single-user client for no
@@ -82,20 +75,138 @@ pub fn creates_caller_addressed_external_state(def: &CapabilityDefinition) -> bo
         return false;
     }
 
-    props.iter().any(|(name, spec)| {
-        let lower = name.to_ascii_lowercase();
-        // Not only URLs. A Pub/Sub topic, a queue name or an address is just as
-        // much a caller-chosen destination that a third party will deliver to.
-        let looks_like_a_destination = lower == "url"
-            || lower.ends_with("_url")
-            || lower == "callback"
-            || lower == "webhook"
-            || lower == "endpoint"
-            || lower == "address"
-            || lower.contains("topic")
-            || lower.contains("queue")
-            || lower.contains("channel");
-        let declared_uri = spec.get("format").and_then(|f| f.as_str()) == Some("uri");
-        looks_like_a_destination || declared_uri
-    })
+    let mut providers = def.providers.named.values().chain(&def.providers.fallback);
+    let input = &def.schema.input;
+    (takes_unnamed_fields(input) && providers.any(sends_unnamed_inputs))
+        || takes_a_destination(input)
+}
+
+/// GraphQL and JSON-RPC send with POST, whatever the file's `method` says.
+fn sends_data(provider: &ProviderConfig) -> bool {
+    has_own_protocol(provider)
+        || matches!(
+            provider.config.method.to_ascii_uppercase().as_str(),
+            "POST" | "PUT" | "PATCH"
+        )
+}
+
+fn has_own_protocol(provider: &ProviderConfig) -> bool {
+    matches!(provider.service.as_str(), "graphql" | "jsonrpc")
+}
+
+/// Whether an input that the file does not declare is sent all the same. One
+/// that only a placeholder names is not seen here; the loader warns about it
+/// when it stands in a `body:`.
+fn sends_unnamed_inputs(provider: &ProviderConfig) -> bool {
+    has_own_protocol(provider) || (sends_data(provider) && provider.config.body.is_none())
+}
+
+/// Whether any input, also one inside another, is or can hold a destination.
+/// APIs often keep it one level down, as in `config: {url: ...}`. Looks at each
+/// value of the schema and keeps its own list, so depth costs no stack.
+fn takes_a_destination(input: &Value) -> bool {
+    let mut left = vec![input];
+    while let Some(value) = left.pop() {
+        match value {
+            Value::Object(map) => {
+                let declared_uri = map.get("format").and_then(Value::as_str) == Some("uri");
+                let fields = map.get("properties").and_then(Value::as_object);
+                if declared_uri || fields.is_some_and(|all| all.keys().any(|name| names_one(name)))
+                {
+                    return true;
+                }
+                let named = ["properties", "$defs", "definitions"]
+                    .iter()
+                    .filter_map(|key| map.get(*key)?.as_object())
+                    .flat_map(Map::values);
+                // Beside named fields, a choice only says which of them go together.
+                let has_names = fields.is_some_and(|all| !all.is_empty());
+                let either = ["anyOf", "oneOf"]
+                    .iter()
+                    .filter(|_| !has_names)
+                    .filter_map(|key| map.get(*key)?.as_array())
+                    .flatten();
+                let each = map.get("items").filter(|items| items.is_object());
+                if named.chain(either).chain(each).any(takes_unnamed_fields) {
+                    return true;
+                }
+                left.extend(map.values());
+            }
+            Value::Array(items) => left.extend(items),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether the caller can put fields into this input that the schema does not
+/// name, `url` among them. The check of a call's inputs lets those through.
+fn takes_unnamed_fields(schema: &Value) -> bool {
+    let Value::Object(map) = schema else {
+        // Without a schema everything is taken, and `false` takes nothing.
+        return *schema != Value::Bool(false);
+    };
+    let takes = |wanted: &str| match map.get("type") {
+        Some(Value::Array(kinds)) => kinds.iter().any(|kind| kind == wanted),
+        Some(kind) => kind == wanted,
+        None => true,
+    };
+    if !takes("object") {
+        // A list that does not say of what can hold such an object.
+        return takes("array") && !map.contains_key("items");
+    }
+    if let Some(others) = map.get("additionalProperties") {
+        return *others != Value::Bool(false);
+    }
+    let names_some = map
+        .get("properties")
+        .and_then(Value::as_object)
+        .is_some_and(|all| !all.is_empty());
+    // These say what is taken; the parts of a choice are looked at themselves.
+    let says_more = ["anyOf", "oneOf", "enum", "const", "$ref", "items"];
+    if names_some || says_more.iter().any(|key| map.contains_key(*key)) {
+        return false;
+    }
+    // One part that names its fields closes the whole.
+    let parts = map.get("allOf").and_then(Value::as_array);
+    parts.is_none_or(|parts| parts.iter().all(takes_unnamed_fields))
+}
+
+/// Whether an input of this name takes a destination.
+fn names_one(name: &str) -> bool {
+    // Not only URLs. A Pub/Sub topic, a queue name or an address is just as
+    // much a caller-chosen destination that a third party will deliver to.
+    const ANYWHERE: [&str; 8] = [
+        "callback",
+        "webhook",
+        "destination",
+        "endpoint",
+        "address",
+        "topic",
+        "queue",
+        "channel",
+    ];
+    let lower = name.to_ascii_lowercase();
+    if ANYWHERE.iter().any(|word| lower.contains(word)) {
+        return true;
+    }
+    // Other words contain these letters, `hourly` and `security` for example,
+    // so only the start and the end of a word count.
+    let mut spaced = String::with_capacity(name.len() + 4);
+    let mut after_small = false;
+    for letter in name.chars() {
+        if after_small && letter.is_ascii_uppercase() {
+            spaced.push(' ');
+        }
+        after_small = letter.is_ascii_lowercase() || letter.is_ascii_digit();
+        spaced.push(letter.to_ascii_lowercase());
+    }
+    spaced
+        .split(|letter: char| !letter.is_alphanumeric())
+        .map(|word| word.strip_suffix('s').unwrap_or(word))
+        .any(|word| {
+            ["url", "uri"]
+                .iter()
+                .any(|short| word.starts_with(short) || word.ends_with(short))
+        })
 }
