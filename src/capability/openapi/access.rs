@@ -198,7 +198,8 @@ pub(crate) fn several(name: &str, count: usize, access: Access) -> [String; 2] {
 /// What a switch did.
 #[derive(Debug)]
 pub(crate) struct Switched {
-    pub(crate) switched: Vec<String>,
+    /// The tools that are now as wished.
+    pub(crate) done: Vec<String>,
     /// The files that kept their name against the wish, and why.
     pub(crate) stayed: Vec<String>,
     /// Folders where a tool of this import may be, unseen.
@@ -444,7 +445,7 @@ impl Folder {
         if files.is_empty() {
             return Err(NoSwitch::Unknown);
         }
-        let (mut switched, mut stayed) = (Vec::new(), Vec::new());
+        let (mut done, mut stayed) = (Vec::new(), Vec::new());
         for file in files {
             let wrong = match access {
                 Access::ReadOnly => file.on && !file.reads,
@@ -454,13 +455,13 @@ impl Folder {
                 continue;
             }
             match switch_file(&file.path, access) {
-                Ok(()) => switched.push(file.name.clone()),
+                Ok(()) => done.push(file.name.clone()),
                 Err(why) => stayed.push(format!("{}: {why}", file_name(&file.path))),
             }
         }
         let not_seen = self.not_seen.iter();
         Ok(Switched {
-            switched,
+            done,
             stayed,
             not_seen: not_seen.map(|dir| dir.display().to_string()).collect(),
         })
@@ -490,13 +491,13 @@ impl Switched {
     pub(crate) fn text(&self, name: &str, access: Access) -> String {
         let state = access.state();
         let words = access.words();
-        let moved = match self.switched.len() {
+        let moved = match self.done.len() {
             0 => format!("No tool had to be switched {state}."),
             n => {
                 let tools = counted(n, "tool");
                 format!(
                     "{tools} switched {state}: {}",
-                    some_names(&self.switched, self.switched.len())
+                    some_names(&self.done, self.done.len())
                 )
             }
         };

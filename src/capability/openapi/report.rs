@@ -420,14 +420,14 @@ pub(crate) fn left_out(existing: &[String], over_limit: usize) -> String {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct NotImported {
     total: usize,
-    reasons: Vec<Reason>,
+    reasons: Vec<Group>,
     /// Told apart from the operations: what such a path holds is not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unread_paths: Option<UnreadPaths>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Reason {
+struct Group {
     reason: Cow<'static, str>,
     count: usize,
     operations: Vec<String>,
@@ -445,7 +445,7 @@ impl NotImported {
         self.total += 1;
         let known = self.reasons.iter().position(|r| r.reason == reason);
         let at = known.unwrap_or_else(|| {
-            self.reasons.push(Reason {
+            self.reasons.push(Group {
                 reason: reason.into(),
                 count: 0,
                 operations: Vec::new(),
@@ -487,7 +487,7 @@ impl fmt::Display for NotImported {
         if self.total > 0 {
             writeln!(f, "Skipped {}:", counted(self.total, "operation"))?;
         }
-        for Reason {
+        for Group {
             reason,
             count,
             operations,

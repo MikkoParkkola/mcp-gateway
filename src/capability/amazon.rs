@@ -80,11 +80,7 @@ pub(crate) fn fault(auth: &AuthConfig, service: &str, config: &RestConfig) -> Op
     if !matches!(service, "rest" | "") {
         return Some("only a `rest` tool can be signed for Amazon");
     }
-    if !auth
-        .key
-        .strip_prefix("env:")
-        .is_some_and(|name| !name.is_empty())
-    {
+    if auth.key.strip_prefix("env:").is_none_or(str::is_empty) {
         return Some("a call signed for Amazon takes its keys from variables: `key: env:NAME`");
     }
     if auth.param.is_some() || auth.account.is_some() {

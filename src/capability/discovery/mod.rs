@@ -250,31 +250,28 @@ impl DiscoveryEngine {
         }
 
         let source = crate::capability::Source::fetched(base_url, &result.spec_url);
-        let mut converted = converter
+        let mut report = converter
             .report_from(&result.spec_content, &source)
             .map_err(|e| crate::Error::Config(format!("Failed to convert spec: {e}")))?;
 
-        info!(
-            count = converted.tools.len(),
-            "Converted spec to capabilities"
-        );
+        info!(count = report.tools.len(), "Converted spec to capabilities");
 
         // 5. Dedup against existing names
-        let names = converted.tools.iter().map(|cap| &cap.name);
+        let names = report.tools.iter().map(|cap| &cap.name);
         let mut existing: Vec<_> = names
             .filter(|name| self.options.existing_names.contains(name))
             .cloned()
             .collect();
         existing.sort();
-        let deduped = deduplicate(converted.tools, &self.options.existing_names);
+        let deduped = deduplicate(report.tools, &self.options.existing_names);
 
         // 6. Score and sort by quality
         let ranked = rank_capabilities(deduped);
 
         // 7. Truncate to max_endpoints
         let over_limit = ranked.len().saturating_sub(self.options.max_endpoints);
-        converted.left_out = crate::capability::openapi::left_out(&existing, over_limit);
-        converted.tools = ranked
+        report.left_out = crate::capability::openapi::left_out(&existing, over_limit);
+        report.tools = ranked
             .into_iter()
             .take(self.options.max_endpoints)
             .map(|(cap, quality)| {
@@ -283,8 +280,8 @@ impl DiscoveryEngine {
             })
             .collect();
 
-        info!(count = converted.tools.len(), "Discovery complete");
-        Ok(converted)
+        info!(count = report.tools.len(), "Discovery complete");
+        Ok(report)
     }
 }
 

@@ -151,14 +151,14 @@ pub(super) fn read(
     })
 }
 
-/// The schemas, and the sign-ins at `schemes`. Parameters and bodies are
+/// The schemas, and the sign-ins at `sign_ins`. Parameters and bodies are
 /// already in place.
-fn read_components(document: &mut Value, schemes: &str) -> Result<OpenApiComponents> {
+fn read_components(document: &mut Value, sign_ins: &str) -> Result<OpenApiComponents> {
     let mut components = OpenApiComponents::default();
-    if let Some(Value::Object(declared)) = document.pointer(schemes) {
+    if let Some(Value::Object(declared)) = document.pointer(sign_ins) {
         for (name, scheme) in declared {
             let scheme = follow(document, scheme).and_then(read_as).ok_or_else(|| {
-                let field = schemes.rsplit('/').next().unwrap_or(schemes);
+                let field = sign_ins.rsplit('/').next().unwrap_or(sign_ins);
                 refused(&format!("one of its `{field}` cannot be read"))
             })?;
             components.security_schemes.insert(name.clone(), scheme);

@@ -274,12 +274,12 @@ impl OpenApiConverter {
             source,
             sign_ins: SignIns::new(spec, &components.security_schemes, named),
         };
-        let names = self.names(spec);
+        let tool_names = self.names(spec);
         let mut sign_in = SignInNotes::default();
         let mut calls = Vec::new();
         for (path, methods) in &spec.paths {
             for (method, operation) in methods {
-                let named = &names[&(path.as_str(), method.as_str())];
+                let named = &tool_names[&(path.as_str(), method.as_str())];
                 let found =
                     self.server_and_keys(&shared, operation, path, &named.name, &mut sign_in);
                 let (server, auth) = match found {
@@ -371,7 +371,7 @@ impl OpenApiConverter {
         let main = shared.main.as_ref();
         let (server, with_key) = match &operation.server {
             None => {
-                let main = main.map_err(|why| shared.source.refusal(*why))?;
+                let main = main.map_err(|why| shared.source.refusal(why))?;
                 (Rc::clone(main), shared.main_with_key.clone())
             }
             Some(own) => {

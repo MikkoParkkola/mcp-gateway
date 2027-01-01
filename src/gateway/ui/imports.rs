@@ -88,7 +88,7 @@ pub(super) async fn access_handler(
     let mut answer = json!({
         "name": name,
         "access": access,
-        "switched": done.switched,
+        "switched": done.done,
         "stayed": done.stayed,
         "not_seen": done.not_seen,
         "text": done.text(&name, access),
@@ -100,6 +100,6 @@ pub(super) async fn access_handler(
         StatusCode::CONFLICT
     };
     let mut response = (status, Json(answer)).into_response();
-    record(&mut response, &name, access, &done.switched);
+    record(&mut response, &name, access, &done.done);
     response
 }

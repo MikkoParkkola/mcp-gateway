@@ -108,8 +108,8 @@ impl<'a> SignIns<'a> {
     ) -> Self {
         let shared = match &spec.security {
             Some(ways) => choose(declared, ways),
-            None if declared.is_empty() => without(Reason::Undeclared),
-            None if named => without(Reason::NotWanted),
+            None if declared.is_empty() => Ok(without(Reason::Undeclared)),
+            None if named => Ok(without(Reason::NotWanted)),
             None => {
                 let all = declared.keys().filter_map(|name| key(declared, name));
                 // On a guess, no call gets a signature or loses its tool.
@@ -327,19 +327,19 @@ fn signed_for<'a>(
     Ok((region.ok_or(NO_REGION)?, service))
 }
 
-fn without(reason: Reason) -> Choice {
+fn without(reason: Reason) -> SignIn {
     let keys = Vec::new();
-    Ok(SignIn { keys, reason })
+    SignIn { keys, reason }
 }
 
 /// What an operation with this `security` list needs.
 fn choose(declared: &HashMap<String, OpenApiSecurityScheme>, ways: &Ways) -> Choice {
     if ways.is_empty() {
-        return without(if declared.is_empty() {
+        return Ok(without(if declared.is_empty() {
             Reason::Undeclared
         } else {
             Reason::NotWanted
-        });
+        }));
     }
     let doable = ways.iter().filter_map(|way| together(declared, way));
     if ways.iter().any(HashMap::is_empty) {
@@ -446,8 +446,8 @@ fn addresses(scheme: &OpenApiSecurityScheme) -> [Vec<SignInAddress>; 2] {
         ("tokenUrl", &scheme.token_endpoint),
     ]
     .map(|(field, own)| {
-        let named = flows.iter().flatten().filter_map(|flow| flow.get(field));
-        let parsed = named.chain(own).filter_map(|address| {
+        let listed = flows.iter().flatten().filter_map(|flow| flow.get(field));
+        let parsed = listed.chain(own).filter_map(|address| {
             let url = Url::parse(address.as_str()?).ok()?;
             let host = url.host_str()?.to_string();
             let port = url.port_or_known_default();

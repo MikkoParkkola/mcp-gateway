@@ -141,11 +141,12 @@ pub(super) fn gather(
     let deletes = is("DELETE");
     // Without a `body:` in the file, these send every input as the body.
     let sends_all = is("POST") || is("PUT") || is("PATCH");
-    let mut inputs = Inputs::default();
-    inputs.without_host = operation
-        .parameters
-        .iter()
-        .any(|param| Place::of(param) == Place::Header && param.name.eq_ignore_ascii_case("host"));
+    let mut inputs = Inputs {
+        without_host: operation.parameters.iter().any(|param| {
+            Place::of(param) == Place::Header && param.name.eq_ignore_ascii_case("host")
+        }),
+        ..Inputs::default()
+    };
     let mut items = parameters(operation, components, auth, spent, &mut inputs.shortened)?;
     let declared = operation.request_body.as_ref();
     let mut kind = match declared {

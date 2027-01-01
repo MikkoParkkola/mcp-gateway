@@ -32,13 +32,11 @@ pub(super) fn cap_access(change: Option<(String, Access)>, directory: &Path) -> 
         );
     }
     let folder = Folder::read(&[directory]);
-    match change {
-        Some((name, access)) => switch(&folder, &name, access),
-        None => {
-            list(&folder);
-            ExitCode::SUCCESS
-        }
+    if let Some((name, access)) = change {
+        return switch(&folder, &name, access);
     }
+    list(&folder);
+    ExitCode::SUCCESS
 }
 
 fn list(folder: &Folder) {

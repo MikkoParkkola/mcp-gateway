@@ -404,8 +404,8 @@ async fn cap_import(
         spec_ref
     };
     match result {
-        Ok(converted) => {
-            let caps = converted.tools;
+        Ok(report) => {
+            let caps = report.tools;
             let out_path = output.to_string_lossy();
             let mut import = Import::new(Folder::read(&[&output]), None, access);
             let mut failed = 0_usize;
@@ -425,8 +425,8 @@ async fn cap_import(
                 crate::capability::counted(written, "tool")
             );
             print!("{}", import.text(&folder_option(&output)));
-            print!("{}{}", converted.servers, converted.not_imported);
-            for line in converted.sign_in.lines(&out_path) {
+            print!("{}{}", report.servers, report.not_imported);
+            for line in report.sign_in.lines(&out_path) {
                 println!("{line}");
             }
             if failed > 0 {
@@ -441,7 +441,7 @@ async fn cap_import(
                     "Each failed tool is named above with its reason. For a file in the way, move or rename it, or pick another --output.",
                 );
             }
-            if written == 0 && !converted.not_imported.is_empty() {
+            if written == 0 && !report.not_imported.is_empty() {
                 return fail(
                     CliExit::LocalFailure,
                     "no operation of this document gave a tool",
