@@ -116,7 +116,7 @@ async fn a_refusal_in_a_good_answer_shows_nothing_that_was_sent() {
     let (_dir, mut executor) = executor_holding(&format!("SENT={SENT}\n"));
     executor.client = fixture_client(crate::test_wait::HANG_BOUND).into();
     for (service, mut config) in [
-        ("graphql", json!({ "endpoint": url, "query": "{ me }" })),
+        ("graphql", json!({ "endpoint": url, "body": "{ me }" })),
         ("jsonrpc", json!({ "endpoint": url, "method": "me" })),
         (
             "rest",
