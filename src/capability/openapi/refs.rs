@@ -5,6 +5,8 @@
 //! Single responsibility: dereference schema `$ref` pointers into inline
 //! definitions. Those of parameters and bodies are followed by `document`.
 
+use std::collections::HashSet;
+
 use serde_json::{Map, Value};
 
 use super::model::OpenApiComponents;
@@ -71,8 +73,9 @@ pub(crate) fn resolve_schema_refs(
     walk.copy(value, true, spent, shortened)
 }
 
+/// One that is no text leads nowhere, as an unknown one does.
 fn reference(value: &Value) -> Option<&str> {
-    value.get("$ref")?.as_str()
+    Some(value.get("$ref")?.as_str().unwrap_or_default())
 }
 
 struct Walk<'a> {
@@ -81,7 +84,7 @@ struct Walk<'a> {
     optional: usize,
     /// The same for a part that is required all the way from the top.
     required: usize,
-    /// The definitions around the current place.
+    /// The references around the current place.
     trail: Vec<&'a str>,
     /// The values and followed references that may still be counted.
     left: usize,
@@ -105,7 +108,7 @@ impl<'a> Walk<'a> {
             return None;
         }
         if let Some(name) = reference(value) {
-            let Some((name, target)) = self.follow(name, needed) else {
+            let Some(target) = self.follow(name, needed) else {
                 // A type and a description.
                 self.left = self.left.checked_sub(2)?;
                 return Some(());
@@ -116,15 +119,24 @@ impl<'a> Walk<'a> {
             return Some(());
         }
         match value {
-            Value::Object(map) => map.iter().try_for_each(|(key, part)| {
-                if let Some(fields) = fields(key, part) {
-                    self.left = self.left.checked_sub(1)?;
-                    return fields.iter().try_for_each(|(name, field)| {
-                        self.count(field, needed && requires(map, name), level + 2)
-                    });
+            Value::Object(map) => {
+                let listed = required(map);
+                // They are counted below. Too many are not even collected.
+                if listed.len() > self.left {
+                    return None;
                 }
-                self.count(part, needed, level + 1)
-            }),
+                let required = names(listed);
+                map.iter().try_for_each(|(key, part)| {
+                    if let Some(fields) = fields(key, part) {
+                        self.left = self.left.checked_sub(1)?;
+                        return fields.iter().try_for_each(|(name, field)| {
+                            let needed = needed && required.contains(name.as_str());
+                            self.count(field, needed, level + 2)
+                        });
+                    }
+                    self.count(part, needed, level + 1)
+                })
+            }
             Value::Array(items) => items
                 .iter()
                 .try_for_each(|item| self.count(item, needed, level + 1)),
@@ -140,9 +152,9 @@ impl<'a> Walk<'a> {
         shortened: &mut bool,
     ) -> Result<Value, Error> {
         if let Some(name) = reference(value) {
-            let Some((name, target)) = self.follow(name, needed) else {
+            let Some(target) = self.follow(name, needed) else {
                 *shortened = true;
-                return any(self.find(name).map(|(_, target)| target), spent);
+                return any(self.find(name), spent);
             };
             self.trail.push(name);
             let copied = self.copy(target, needed, spent, shortened);
@@ -153,12 +165,13 @@ impl<'a> Walk<'a> {
         match value {
             Value::Object(map) => {
                 let mut out = Map::with_capacity(map.len());
+                let required = names(required(map));
                 for (key, part) in map {
                     let part = if let Some(fields) = fields(key, part) {
                         spent.charge_node(part)?;
                         let mut kept = Map::with_capacity(fields.len());
                         for (name, field) in fields {
-                            let needed = needed && requires(map, name);
+                            let needed = needed && required.contains(name.as_str());
                             let field = self.copy(field, needed, spent, shortened)?;
                             kept.insert(name.clone(), field);
                         }
@@ -180,20 +193,23 @@ impl<'a> Walk<'a> {
     }
 
     /// The definition to write in place of `name`, unless it is left out here.
-    fn follow(&self, name: &str, needed: bool) -> Option<(&'a str, &'a Value)> {
+    fn follow(&self, name: &str, needed: bool) -> Option<&'a Value> {
         let most = if needed { self.required } else { self.optional };
-        let (name, target) = self.find(name)?;
-        (self.trail.len() < most && !self.trail.contains(&name)).then_some((name, target))
+        let target = self.find(name)?;
+        (self.trail.len() < most && !self.trail.contains(&name)).then_some(target)
     }
 
-    fn find(&self, reference: &str) -> Option<(&'a str, &'a Value)> {
+    fn find(&self, reference: &str) -> Option<&'a Value> {
+        let schemas = &self.components.schemas;
         let name = reference
             .strip_prefix("#/components/schemas/")
             .or_else(|| reference.strip_prefix("#/definitions/"))?;
-        // A reference writes `/` and `~` in a name this way.
-        let name = name.replace("~1", "/").replace("~0", "~");
-        let (name, target) = self.components.schemas.get_key_value(&name)?;
-        Some((name.as_str(), target))
+        schemas.get(name).or_else(|| {
+            // A `/` goes on into the definition; the name writes its own as `~1`.
+            let (name, inside) = name.split_at(name.find('/').unwrap_or(name.len()));
+            let name = name.replace("~1", "/").replace("~0", "~");
+            schemas.get(&name)?.pointer(inside)
+        })
     }
 }
 
@@ -202,9 +218,14 @@ fn fields<'a>(key: &str, part: &'a Value) -> Option<&'a Map<String, Value>> {
     (key == "properties").then(|| part.as_object()).flatten()
 }
 
-fn requires(schema: &Map<String, Value>, name: &str) -> bool {
-    let required = schema.get("required").and_then(Value::as_array);
-    required.is_some_and(|names| names.iter().any(|required| required == name))
+fn required(schema: &Map<String, Value>) -> &[Value] {
+    let listed = schema.get("required").and_then(Value::as_array);
+    listed.map(Vec::as_slice).unwrap_or_default()
+}
+
+/// As a set: each field is looked up in it, and a document can list millions.
+fn names(listed: &[Value]) -> HashSet<&str> {
+    listed.iter().filter_map(Value::as_str).collect()
 }
 
 /// What stands for a definition that is left out: it takes any value of its type.

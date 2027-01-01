@@ -179,6 +179,38 @@ fn a_definition_with_a_slash_in_its_name_is_found() {
     assert!(file.contains("deep"), "{file}");
 }
 
+/// Some documents point at one field of a definition, even of the one around it.
+#[test]
+fn a_reference_into_a_definition_is_followed() {
+    let outer = json!({ "type": "object", "properties": {
+        "id": { "type": "string", "maxLength": 7 },
+        "same": to(false, "Outer/properties/id"),
+    } });
+    let input = input(&document(
+        false,
+        &to(false, "Outer"),
+        &json!({ "Outer": outer }),
+    ));
+    assert_eq!(input["properties"]["same"]["maxLength"], 7, "{input}");
+}
+
+/// Each field is looked up among the required names: one after the other, this
+/// would be 700 million comparisons for every size that is tried.
+#[test]
+fn many_required_names_cost_no_time() {
+    let fields = (0..1_800).map(|n| (format!("f{n}"), json!({})));
+    let fields: Map<String, Value> = fields.collect();
+    let names: Vec<_> = (0..400_000).map(|n| format!("n{n}")).collect();
+    let wide = json!({ "type": "object", "properties": fields, "required": names });
+    let body = json!({
+        "type": "object", "required": ["wide"], "properties": { "wide": wide },
+    });
+    let start = std::time::Instant::now();
+    converted(&document(false, &body, &json!({})));
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(20), "{took:?}");
+}
+
 /// Such a name leads nowhere once the file stands alone.
 #[test]
 fn no_tool_file_names_a_definition() {
@@ -203,8 +235,14 @@ fn no_tool_file_names_a_definition() {
             field(json!({ "$ref": "other.json#/X" })),
             json!({}),
         ),
+        ("no text", field(json!({ "$ref": 5 })), json!({})),
     ] {
-        let converted = converted(&document(false, &body, &definitions));
+        let mut document: Value =
+            serde_json::from_str(&document(false, &body, &definitions)).expect("JSON");
+        let answer = json!({ "type": "array", "items": to(false, "Many") });
+        document["paths"]["/a"]["post"]["responses"] =
+            json!({ "200": { "content": { "application/json": { "schema": answer } } } });
+        let converted = converted(&document.to_string());
         let file = &converted.tools[0].yaml;
         let lines = converted.sign_in.lines("out");
         let said = lines
