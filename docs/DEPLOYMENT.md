@@ -778,7 +778,8 @@ Three of its settings override `gateway.yaml`, so check them before you install 
   line, so check that file too.
 - **Port:** 39400. For another one, change `--port` in `ExecStart`.
 - **Governance store:** `/var/lib/mcp-gateway/control-plane`. If you already have a store, keep
-  this line and [copy the store there](#data-from-an-earlier-setup).
+  this line and [copy the store there](#data-from-an-earlier-setup). Without the copy, the
+  gateway starts with a new, empty store.
 
 If the gateway has run on this machine before, stop it, leave out the last line
 (`enable --now`), do [Data from an earlier setup](#data-from-an-earlier-setup), then start it.

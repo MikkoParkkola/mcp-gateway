@@ -13,8 +13,8 @@ deploy/prometheus/mcp-gateway-alerts-test.yml	sha256:33749cba7bc7588882ebec733f7
 deploy/prometheus/mcp-gateway-alerts.yml	sha256:f513ecfabe7225bd6710ac43cd656b6253193b780f4a79dc8976f3eb3b1258ae	#4848
 deploy/single-node/docker-compose.yaml	sha256:bed4cb83b6b7e69717c3970c71398d6bb1e882ad4ce28db1a20e59e7b8b1af04	#5045
 deploy/kubernetes/enterprise-alpha/base/deployment.yaml	sha256:b592827a403b5092e8472efc16e502f0ef31b0f2e08260bfa08d5fc06efd1161	#5045
-tests/fixtures/helm-golden/credential.yaml	sha256:0adc11361c533885eb9a9e412c8fb7b872a622b765584495ba4ab80658d89f99	#6165
-tests/fixtures/helm-golden/mesh.yaml	sha256:e135590d0977dc9d9d20f4471593b59ae0231c300927b8dcac723bd44f782ff5	#6165
+tests/fixtures/helm-golden/credential.yaml	sha256:89de9d87e7d6ae28be02e026de080139f18f3d0855e074bbb28c80c5b071bbed	#6327
+tests/fixtures/helm-golden/mesh.yaml	sha256:7ba018a29bcf0b24d769daa878cb22f70365fd99e82ff3bb791c70f4ea78b2a6	#6327
 examples/config-bundles.yaml	sha256:d438f6bebe5963ce93fd4d19cfbd9daca924054c0ed8f4323667e22462a56eaf	#4968
 examples/config-fulcrum.yaml	sha256:40bfdedc9bf074a9c509dc9c06d2095ded195ba0c0fee22139cae3e17b398db3	#4968
 examples/gateway-minimal.yaml	sha256:c452f5d46436794b6891ab566ba3632d616153b013fc115eb6de85c656050eba	#4968
@@ -32,9 +32,9 @@ gateway.example.yaml	sha256:7ef1f89fe3dfdcf7e98b93741e47e009ce75c064fc094cd73476
 deploy/helm/mcp-gateway/templates/deployment.yaml	sha256:4d53bd304278bf865ff63edbcb4364264051572f30d0af861e274261d4dd7af2	#5045
 capabilities/entertainment/musicbrainz_search.yaml	sha256:e92dc428efb6c192c19a4822cb800c3d0d3e7248b23ac4c6b1ecd202870970e4	#6276
 capabilities/knowledge/weather.yaml	sha256:4d026c74557f4ea33910bc3ad4fc7da309bd48439bc1cd8eddc0e5329f39486d	#6276
-deploy/helm/mcp-gateway-crds/Chart.yaml	sha256:0872c83087dd9ca49ada0929a5319371d1b5b0b89dfeea3143ca7921c87e9883	#6165
-deploy/helm/mcp-gateway/Chart.yaml	sha256:ad8d2c72a83a7a85b166d79818cbaa27bc10b5f981598a044f80bd559b566823	#6165
-deploy/helm/mcp-gateway/values.yaml	sha256:0dbe1dc64ad4a8bb9dc4338f6c40ebaf3bd8e81cf3056811d156cf943eda4294	#6165
+deploy/helm/mcp-gateway-crds/Chart.yaml	sha256:a3b707c7544575e01752b14224625a3df1c6b03dad2f34e5a2baa3fd6de210f1	#6327
+deploy/helm/mcp-gateway/Chart.yaml	sha256:92facc5798aa2ac8906c2490bdca7c5953e17b9200c6e99d10d1f2e0100178e2	#6327
+deploy/helm/mcp-gateway/values.yaml	sha256:a201a6d5bd35fee1f557a5aa1ff019645ed29beeba8229833c625ccd2477bea5	#6327
 # The next thirteen (#6056): each address input gains its
 # `service_loads_address` marker (and the pinned ones a new pin). Four also
 # change description wording: wayback_save and wayback_availability gain
