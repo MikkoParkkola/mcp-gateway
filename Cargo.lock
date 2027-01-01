@@ -1956,6 +1956,7 @@ dependencies = [
  "nix",
  "notify",
  "parking_lot 0.13.0",
+ "percent-encoding",
  "pin-project-lite",
  "pretty_assertions",
  "proc-macro2",
