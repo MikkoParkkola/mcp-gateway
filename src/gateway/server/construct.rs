@@ -43,11 +43,12 @@ impl Gateway {
         // `EnvOverlay::none`, and `Config::validate` is `validate_with_env`
         // against exactly that. A caller building a `Config` in memory has no
         // env files, so nothing here changes for it.
-        Self::new_with_env(
+        // On the heap: each step down holds the whole config again.
+        Box::pin(Self::new_with_env(
             config,
             Arc::new(crate::config::LiveEnv::default()),
             config_path,
-        )
+        ))
         .await
     }
 
@@ -308,8 +309,8 @@ impl Gateway {
         config_path: Option<std::path::PathBuf>,
         #[cfg(test)] http: Option<crate::personal_accounts::GatewayProviderHttp>,
     ) -> Result<Self> {
-        // On the heap, both: together they are too large to await in place, and
-        // every caller's own state would carry them.
+        // On the heap, both: each step down holds the whole config again, and
+        // every caller's own state would carry that.
         let mut gateway = Box::pin(Self::new_with_env(config, env, config_path)).await?;
         Box::pin(gateway.start_account_custody_inner(
             #[cfg(test)]
