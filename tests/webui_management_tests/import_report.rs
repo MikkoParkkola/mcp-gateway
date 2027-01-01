@@ -355,11 +355,9 @@ fn import_apply(document: &Value, work: &Path) -> Output {
 /// Everything a run said, and the files in `folder`, sorted.
 fn said_and_wrote(out: &Output, folder: &Path) -> (String, Vec<String>) {
     let said = [&out.stdout, &out.stderr].map(|text| String::from_utf8_lossy(text));
-    let files = std::fs::read_dir(folder).into_iter().flatten();
-    let names = files.map(|file| file.unwrap().file_name().to_string_lossy().into_owned());
-    let mut names: Vec<_> = names.collect();
-    names.sort();
-    (said.concat(), names)
+    // A refused import may have made no folder.
+    let names = folder.exists().then(|| names_in(folder));
+    (said.concat(), names.unwrap_or_default())
 }
 
 fn manifest(folder: &Path, names: &[String]) -> Value {
