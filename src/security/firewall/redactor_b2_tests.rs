@@ -239,43 +239,9 @@ fn expected(text: &str) -> String {
     out.out
 }
 
-/// A text for a failure message: its length and about 100 bytes on each side
-/// of `at`. A page over the cap printed whole can stall a CI log.
-fn brief(text: &str, at: usize) -> String {
-    let from = text.floor_char_boundary(at.saturating_sub(100));
-    let to = text.ceil_char_boundary(at.saturating_add(100));
-    format!("{:?} ({} bytes, from {from})", &text[from..to], text.len())
-}
-
-/// `got` is `want`; `what` says which text of `source` this is.
-#[track_caller]
-fn assert_same_text(got: &str, want: &str, what: &str, source: &str) {
-    let same = got.bytes().zip(want.bytes()).take_while(|(a, b)| a == b);
-    let at = same.count();
-    let (left, right) = (brief(got, at), brief(want, at));
-    let source = brief(source, 0);
-    assert!(
-        got == want,
-        "{what} {source}\n  left: {left}\n right: {right}"
-    );
-}
-
-/// A failure in a page over the cap shows the place, not the page; each cut
-/// falls inside a two-byte character here.
-#[test]
-fn a_long_text_that_differs_is_shown_around_the_place() {
-    let page = |mark: &str| {
-        let fill = "x".repeat(CAP / 2);
-        format!("{fill}ä{}{mark}{}ä{fill}", "x".repeat(99), "y".repeat(98))
-    };
-    let (got, want) = (page("A"), page("B"));
-    let shown = std::panic::catch_unwind(|| assert_same_text(&got, &want, "text of", &got))
-        .expect_err("the texts differ");
-    let shown = shown.downcast_ref::<String>().expect("a message");
-    assert!(shown.len() < 2048, "{} bytes shown", shown.len());
-    assert!(shown.contains("äxx") && shown.contains("yyä"), "{shown}");
-    assert!(shown.contains("xAy") && shown.contains("xBy"), "{shown}");
-}
+#[path = "redactor_b2_text_tests.rs"]
+mod text_rows;
+use text_rows::{assert_same_text, brief};
 
 /// Every row: delivered as the oracle says, findings as base records, and a
 /// second pass changes nothing.
