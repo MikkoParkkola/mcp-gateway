@@ -80,7 +80,8 @@ async fn a_read_with_its_key_in_the_address_is_not_sent_on() {
 }
 
 /// Row 8, the kinds the gateway knows for a key, which need TLS: `auth.param`
-/// and a reference in `params`. The name `who` tells nothing by itself.
+/// and a reference in `params`. The name `who` tells nothing by itself. One
+/// that is not required is not even sent to the first server.
 #[tokio::test]
 async fn a_read_with_a_known_key_in_the_address_is_not_sent_on() {
     use crate::config::{EnvOverlay, LiveEnv, ResolvedEnvFiles};
@@ -90,7 +91,11 @@ async fn a_read_with_a_known_key_in_the_address_is_not_sent_on() {
     crate::gateway::test_helpers::write_owner_only(&file, line).expect("env file");
     let overlay = Arc::new(EnvOverlay::from_paths(&[file]));
     let env = Arc::new(LiveEnv::new(overlay, ResolvedEnvFiles::default()));
-    for row in ["auth.param", "a reference in params"] {
+    for (row, required) in [
+        ("auth.param", true),
+        ("a reference in params", true),
+        ("auth.param", false),
+    ] {
         let (second, second_ca) = Site::start_tls(&["second.test"], |_, _| Say::Json("{}")).await;
         let origin = format!("https://second.test:{}", second.port);
         let to = format!("{origin}{LANDED}");
@@ -98,17 +103,18 @@ async fn a_read_with_a_known_key_in_the_address_is_not_sent_on() {
         let tool = Tool::get(format!("https://first.test:{}/start", first.port));
         let tool = tool.headers(&["x-note: none"]);
         let tool = if row == "auth.param" {
-            tool.rest(
-                "auth:\n  required: true\n  type: api_key\n  key: env:BARE_HOP_KEY\n  param: who",
-            )
+            tool.rest(&format!(
+                "auth:\n  required: {required}\n  type: api_key\n  key: env:BARE_HOP_KEY\n  \
+                 param: who"
+            ))
         } else {
             tool.config(&["params:", "  who: \"{env.BARE_HOP_KEY}\""])
         };
         let executor = trusting(&[&ca, &second_ca]).with_env(Arc::clone(&env));
         let sites = (&first, &second);
         is_refused_by(&executor, &tool, sites, 0, &refusal(&origin), row).await;
-        let pair = format!("who={KEY}");
-        assert!(first.got()[0].target().contains(&pair), "premise, {row}");
+        let sent = first.got()[0].target().contains(KEY);
+        assert_eq!(sent, required, "{row}, required: {required}");
     }
 }
 
