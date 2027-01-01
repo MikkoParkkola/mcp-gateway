@@ -249,12 +249,8 @@ impl OpenApiConverter {
         spent: &mut Meter,
         mut not_imported: NotImported,
     ) -> Result<Converted> {
-        let version = spec
-            .openapi
-            .as_deref()
-            .or(spec.swagger.as_deref())
-            .unwrap_or("unknown");
-        info!(title = %spec.title, version = %version, "Converting OpenAPI spec");
+        let version = spec.openapi.as_ref().or(spec.swagger.as_ref());
+        info!(title = %spec.title, version = ?version, "Converting OpenAPI spec");
 
         let empty_components = OpenApiComponents::default();
         let components = spec.components.as_ref().unwrap_or(&empty_components);

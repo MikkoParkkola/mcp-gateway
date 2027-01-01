@@ -143,13 +143,11 @@ pub(super) fn read(
     } else {
         ["/components/securitySchemes", "/components/schemas"]
     };
+    let title = document.pointer("/info/title").and_then(text);
     Ok(OpenApiSpec {
         openapi,
         swagger,
-        title: document
-            .pointer("/info/title")
-            .and_then(text)
-            .unwrap_or_default(),
+        title: title.unwrap_or_default(),
         // The first only where the two differ.
         service: ["/info/x-aws-signingName", "/info/x-serviceName"]
             .iter()
