@@ -442,7 +442,6 @@ github	GET	/repos/{owner}/{repo}/actions/artifacts/{artifact_id}	github_repos_by
 github	GET	/repos/{owner}/{repo}/actions/cache/usage	github_repos_by_owner_by_repo_actions_cache_usage
 github	GET	/repos/{owner}/{repo}/actions/caches	github_repos_by_owner_by_repo_actions_caches
 github	GET	/repos/{owner}/{repo}/actions/concurrency_groups	github_repos_by_owner_by_repo_actions_concurrency_groups
-github	GET	/repos/{owner}/{repo}/actions/concurrency_groups/{concurrency_group_name}	github_repos_by_owner_by_repo_actions_concurrency_groups_by_concurrency_group_name
 github	GET	/repos/{owner}/{repo}/actions/jobs/{job_id}	github_repos_by_owner_by_repo_actions_jobs_by_job_id
 github	GET	/repos/{owner}/{repo}/actions/oidc/customization/sub	github_repos_by_owner_by_repo_actions_oidc_customization_sub
 github	GET	/repos/{owner}/{repo}/actions/runs	github_repos_by_owner_by_repo_actions_runs
