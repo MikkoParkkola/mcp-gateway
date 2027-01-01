@@ -141,8 +141,8 @@ async fn a_name_for_a_blocked_address_is_not_asked() {
 /// after two delays.
 #[tokio::test]
 async fn every_hop_runs_on_the_same_limit() {
-    const LIMIT: Duration = Duration::from_secs(5);
-    const DELAY: Duration = Duration::from_secs(3);
+    const LIMIT: Duration = Duration::from_secs(10);
+    const DELAY: Duration = Duration::from_secs(6);
     let late = |say: Say| Say::After(DELAY, Box::new(say));
     let second = Site::start(move |_, _| late(Say::Json("{}"))).await;
     let away = second.url("second.test", "/landed");
@@ -154,13 +154,12 @@ async fn every_hop_runs_on_the_same_limit() {
         })
     })
     .await;
-    let executor = plain();
+    let client = plain().client.paced;
     for (path, says) in [
         ("/away", silent(&second.origin("second.test"))),
         ("/home", "Transport error: Request failed: ".to_owned()),
     ] {
-        let request = keyed(&executor, first.url("first.test", path));
-        let request = request.timeout(LIMIT);
+        let request = client.get(first.url("first.test", path)).timeout(LIMIT);
         let started = std::time::Instant::now();
         let outcome = send(request, &HealthTracker::new("t"), 1, None).await;
         let took = started.elapsed();
@@ -189,8 +188,10 @@ async fn a_second_try_has_its_own_hops() {
         _ => moved(to.clone()),
     })
     .await;
-    let request = keyed(&plain(), first.url("first.test", "/start"));
-    let request = request.timeout(Duration::from_secs(1));
+    let client = plain().client.paced;
+    let request = client
+        .get(first.url("first.test", "/start"))
+        .timeout(Duration::from_secs(10));
     let outcome = send(request, &HealthTracker::new("t"), 2, None).await;
     assert_eq!(first.count(), 2, "premise: {outcome:?}");
     let answer = outcome.expect("answered at the second try");

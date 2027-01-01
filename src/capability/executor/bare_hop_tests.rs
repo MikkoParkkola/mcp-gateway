@@ -230,7 +230,8 @@ async fn serve(
     };
     let mut say = answer(&got, number);
     while let Say::After(wait, then) = say {
-        // timing: fixture, the delay is the server's own slowness.
+        // The server's own slowness.
+        // timing: fixture
         tokio::time::sleep(wait).await;
         say = *then;
     }
