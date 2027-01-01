@@ -102,7 +102,10 @@ Every line below is about one operation, unless it says otherwise. The other ope
 | It wants a list with spaces, tabs or `\|` between the entries | Skipped: "a list in it is written in a way that is not supported" | Nothing yet |
 | It wants a list or an object in the path, a header or a cookie, or an object in the query that is not `deepObject` | Skipped: "a parameter of it is written in a way that is not supported" | Nothing yet |
 | The document has a fault: an operation that cannot be read, a parameter that is not there, a `{name}` in the path that nothing describes | Skipped, with the fault | Correct the document and import again |
-| The gateway would not load the file it gives | Skipped: "the gateway would not load its file" | Nothing yet |
+| One of its texts reads like an instruction to the AI model, or names a file that usually holds secrets, such as `.env` | Skipped: "the gateway would not load its file (CAP-016)" | Read the text in the document. If it is harmless, reword it in your own copy and import that copy. If you are not sure, leave the operation out |
+| The gateway would not load its file for another reason | Skipped: "the gateway would not load its file", mostly with another code | Nothing yet |
+| The document is so large that its parts would fill too much memory | The import is refused: "its items would take over 640 MiB of memory; split it into smaller files" | Make a copy for each part of the API you need. Each copy needs the `servers` and `components` its operations use |
+| The tool has a name the gateway's security policy blocks, such as `executecommand` | The tool is there, but a call is refused: "is blocked by security policy" | That is on purpose, because such tools can do great harm. To allow this one, add `SERVER:TOOL` to `allow` under `security.tool_policy`. The message names both |
 | `servers`, `security` or `securitySchemes` cannot be read | The import is refused | Correct the document and import again |
 | The document is neither OpenAPI 3 nor Swagger 2, or says it is both | The import is refused | Convert it to OpenAPI 3, or remove the wrong version line |
 | The document describes the answer in Swagger 2, or with a `$ref` | The tool works, but does not tell the client what its answer looks like | Nothing yet |
@@ -157,6 +160,8 @@ The import names each server its tools call, up to five of single operations. Wh
 ```
 Server: https://us-east-1.example.com (region = "us-east-1"; https instead of http)
 ```
+
+To import a document by its own address, use `cap import https://api.example.com/openapi.json`. `cap import-url` takes the address of the API instead and looks for the document there. If you fetch the document from a mirror or a catalogue and it names no host of its own, its tools call the mirror. Save it as a file then, and write the API's address in `servers`.
 
 Also refused are an address with a query or a fragment, and a path that would send calls to another host. When the web address of a document redirects to another host, or from `https` to `http`, a document that needs its host is refused, and the message names the other address. A refused address of one operation or path costs only that operation.
 
