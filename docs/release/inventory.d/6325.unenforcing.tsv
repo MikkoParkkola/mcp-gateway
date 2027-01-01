@@ -1,4 +1,5 @@
 src/gateway/server/sign_in_sweep.rs	encrypt_saved_sign_ins	1	Starts and stops the background task; the sweep has the rows.
+src/oauth/client/judged.rs	not_built	1	Words the error of a client that could not be built.
 src/oauth/client/refresh_flight/takeover.rs	seal_saved_sign_in	1	Runs use_stored for this client's own sign-in, which has the row.
 src/oauth/storage.rs	default_folder	1	Names the folder under the home directory where sign-ins are kept.
 src/oauth/storage/configured_key.rs	new	1	Stores the reference, environment and folder; nothing is read yet.

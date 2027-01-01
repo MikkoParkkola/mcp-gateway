@@ -13,7 +13,7 @@ use super::{Swept, sweep, use_stored};
 use crate::Error;
 use crate::oauth::TokenInfo;
 use crate::oauth::storage::{
-    KeyAnswer, MemoryKeys, SignInKeys, Step, Stored, TokenStorage, Unreadable,
+    KeyAnswer, MemoryKeys, SignInKeys, Step, Stored, TokenStorage, Took, Unreadable,
 };
 
 const NAME: &str = "calendar";
@@ -459,6 +459,34 @@ async fn an_unencrypted_file_with_another_sign_in_is_ignored_and_named() {
     assert_eq!(sealed(folder.stored(NAME)).as_deref(), Some("renewed"));
     assert!(bytes(&plain) == before, "the other file was changed");
     assert_eq!(folder.storage.not_taken_over(), [plain]);
+}
+
+/// Another gateway took it over before this one had the lock.
+#[test]
+fn nothing_is_sealed_where_the_unencrypted_file_is_gone() {
+    let folder = Folder::new();
+    let gone = folder.plain(NAME, "gone");
+    std::fs::remove_file(&gone).expect("the file goes");
+    let took = folder.storage.take_over(&gone).expect("no error");
+    assert!(matches!(took, Took::Nothing));
+    assert!(!folder.storage.sealed_sign_in_path(NAME, URL).exists());
+}
+
+/// A scratch file that cannot be removed is counted and named; the sign-in
+/// beside it is encrypted all the same.
+#[tokio::test]
+async fn a_scratch_file_that_stays_does_not_stop_the_sweep() {
+    let folder = Folder::new();
+    let plain = folder.plain(NAME, "one");
+    // A folder by that name: no system removes it as a file.
+    let stuck = PathBuf::from(format!("{}.tmp.1", plain.display()));
+    std::fs::create_dir(&stuck).expect("a folder in its place");
+
+    let swept = sweep(&folder.storage).await;
+
+    assert_eq!((swept.sealed, swept.cleared, swept.failed), (1, 0, 1));
+    assert_eq!(sealed(folder.stored(NAME)).as_deref(), Some("one"));
+    assert_eq!(folder.storage.not_taken_over(), [stuck]);
 }
 
 /// Some disks cannot flush a folder. The sealed file counts all the same, but

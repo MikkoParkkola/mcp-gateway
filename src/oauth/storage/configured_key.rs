@@ -9,7 +9,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use tracing::warn;
 
-use super::{KeyAnswer, SignInKey, SignInKeys, TokenStorage};
+use super::{KeyAnswer, SignInKey, SignInKeys};
 use crate::config::keychain::KeychainError;
 use crate::config::secret_ref::{SecretRef, read_file_ref};
 use crate::config::{EnvOverlay, canonical_or_parent, is_keychain_name};
@@ -81,14 +81,15 @@ impl ConfiguredKey {
         }
     }
 
-    /// Whether a gateway may start with `reference`. A key that is not there
-    /// yet is no reason to refuse: only the sign-ins need it.
+    /// Whether a gateway whose sign-ins are in `folder` may start with
+    /// `reference`. A key that is not there yet is no reason to refuse: only
+    /// the sign-ins need it, and without a folder there are none.
     ///
     /// # Errors
     ///
     /// The reference or the key it leads to can never work.
-    pub(crate) fn check(reference: &str, env: &EnvOverlay) -> Result<()> {
-        let Some(folder) = TokenStorage::default_folder() else {
+    pub(crate) fn check(reference: &str, env: &EnvOverlay, folder: Option<PathBuf>) -> Result<()> {
+        let Some(folder) = folder else {
             return Ok(());
         };
         match read(reference, env, &folder) {
@@ -117,7 +118,8 @@ impl ConfiguredKey {
                 let said = last_failure.replace(why.full.clone());
                 drop(last_failure);
                 if said.as_ref() != Some(&why.full) {
-                    warn!(why = %why.full, "The key that encrypts saved sign-ins cannot be had");
+                    let full = &why.full;
+                    warn!(why = %full, "The key that encrypts saved sign-ins cannot be had");
                 }
                 KeyAnswer::Unavailable(why.told)
             }

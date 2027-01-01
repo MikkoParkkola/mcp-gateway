@@ -68,6 +68,7 @@ src/oauth/client/grants/removal.rs	after_unsaved_grant	1	standard	borderline	OAu
 src/oauth/client/grants/removal.rs	store_unless_changed	1	critical	d	OAuthClient::store_unless_changed	Refuses to store a grant's token over a removal, a newer sign-in or an encrypted one that does not open
 src/oauth/client/grants/removal.rs	stored_now	1	standard	borderline	OAuthClient::stored_now	Notes the removal marker and the stored tokens before a grant is sent; a wrong answer would hide that a person changed something meanwhile
 src/oauth/client/grants/removal.rs	grant_may_begin	1	critical	d	OAuthClient::grant_may_begin	Sends no request for a token once the sign-in was removed, also by another gateway
+src/oauth/client/judged.rs	finish	1	critical	d	finish	Gives every sign-in client its time limit and lets none follow a redirect by itself
 src/oauth/storage/sealed_file.rs	from_wiped	1	critical	b	SignInKey::from_wiped	Accepts exactly 32 bytes as a key
 src/oauth/storage/sealed_file.rs	of	1	critical	b	SignInKey::of	Derives the key id that files name their key by
 src/oauth/storage/system_keys.rs	for_file_of	2	critical	b	ConfiguredFirst::for_file_of	Lets a renewal go on under the key its file names only while the configured key is away

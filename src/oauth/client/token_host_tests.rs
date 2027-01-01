@@ -226,6 +226,25 @@ async fn a_sign_in_without_a_record_gets_one_at_the_next_start() {
     assert!(world.record().exists());
 }
 
+/// The new record is gone before it is read back: the start trusts no host.
+#[tokio::test]
+async fn a_token_host_record_that_does_not_last_stops_the_start() {
+    use crate::oauth::storage::Step;
+
+    let world = World::signed_in(false).await;
+    let record = world.record();
+    std::fs::remove_file(&record).expect("the record of the first start");
+    world.store.on_step(move |at| match at {
+        Step::RecordSaved => std::fs::remove_file(&record),
+        _ => Ok(()),
+    });
+    let mut gateway = world.gateway();
+    let stopped = gateway.initialize().await.expect_err("no host is known");
+    let why = "the record of the token host disappeared";
+    assert!(stopped.to_string().contains(why), "another reason");
+    assert!(gateway.auth_metadata.is_none(), "the document was kept");
+}
+
 #[tokio::test]
 async fn a_damaged_token_host_record_stops_the_start_and_stays() {
     let world = World::signed_in(false).await;
@@ -318,6 +337,32 @@ async fn a_damaged_record_is_refused_without_showing_its_content() {
         assert!(!text.replace(&path, "").contains("8675309"), "shows it");
         assert_eq!(std::fs::read(&record).unwrap(), b"8675309");
         write_owner_only(&record, kept).unwrap();
+    }
+}
+
+/// Nothing moved, so removing the server also ends the access at the provider.
+#[cfg(feature = "webui")]
+#[tokio::test]
+async fn removing_a_server_that_did_not_move_asks_its_provider() {
+    use super::super::sign_in::SignInEnd;
+    use crate::personal_accounts::GoogleElsewhere;
+
+    for configured in [true, false] {
+        let world = World::signed_in(configured).await;
+        let mut gateway = world.gateway();
+        gateway.listed_private = true;
+        let limit = std::time::Duration::from_secs(10);
+        let ending = gateway.end_recorded_sign_in(limit, GoogleElsewhere::None);
+        assert!(matches!(ending.await, Some(SignInEnd::Deleted(_))));
+        let (owner, resource) = world.owner();
+        assert!(world.store.load(&owner, &resource).is_none(), "still saved");
+        // Only a request to end a sign-in names no grant.
+        let asked = world.tokens.received();
+        let ends = |form: &String| form.starts_with("none: refresh token true");
+        assert!(
+            asked.iter().any(ends),
+            "configured: {configured}: {asked:?}"
+        );
     }
 }
 

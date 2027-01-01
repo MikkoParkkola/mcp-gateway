@@ -89,6 +89,10 @@ impl OAuthClient {
             let (path, host) = (self.token_host_record(&auth.issuer), token_host(auth)?);
             let saved = TokenStorage::save_first(&path, &host, "token host").await;
             saved.map_err(not_recorded)?;
+            #[cfg(test)]
+            let _ = self
+                .storage
+                .at_step(crate::oauth::storage::Step::RecordSaved);
             // Another process may have recorded its own first.
             if !self.token_host_is_recorded(auth)? {
                 return Err(disappeared("token host"));
@@ -110,6 +114,10 @@ impl OAuthClient {
         if !self.issuer_is_recorded(issuer)? {
             let saved = TokenStorage::save_first(&path, issuer, "sign-in server").await;
             saved.map_err(not_recorded)?;
+            #[cfg(test)]
+            let _ = self
+                .storage
+                .at_step(crate::oauth::storage::Step::RecordSaved);
             // Another process may have recorded its own first.
             if !self.issuer_is_recorded(issuer)? {
                 return Err(disappeared("sign-in server"));

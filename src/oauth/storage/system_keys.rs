@@ -203,12 +203,14 @@ impl SystemKeys {
             .map_err(std::io::Error::from)
             .and_then(|text| write_atomic(&path, &text, FileMode::Private, Symlink::Replace))
             .map_err(|e| {
-                warn!(path = %path.display(), error = %e, "The name of a new key cannot be written");
+                let path = path.display();
+                warn!(%path, error = %e, "The name of a new key cannot be written");
                 NAME_UNUSABLE.to_owned()
             })?;
         // The key is used all the same: every encrypted file names its own.
         if let Err(e) = sync_dir_of(&path) {
-            warn!(path = %path.display(), error = %e, "Could not flush the directory of a saved file");
+            let path = path.display();
+            warn!(%path, error = %e, "Could not flush the directory of a saved file");
         }
         Ok(Arc::new(key))
     }

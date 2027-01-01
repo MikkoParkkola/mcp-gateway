@@ -373,6 +373,31 @@ async fn sign_in_after_the_key_is_lost() {
     }
 }
 
+/// A key that is there is not replaced.
+#[test]
+fn a_key_that_is_there_stays() {
+    let keys = MemoryKeys::ready();
+    let dir = tempfile::tempdir().expect("a folder");
+    let folder = dir.path().to_path_buf();
+    let storage = TokenStorage::with_keys(folder.clone(), keys.clone()).expect("a token folder");
+    assert_eq!(storage.replace_lost_key(&folder.join("own")), None);
+    assert_eq!(keys.made(), 0, "the key was replaced");
+}
+
+/// A newer sign-in stood in the way of the save and is gone by now. The token
+/// that was not stored is given to nobody.
+#[tokio::test]
+async fn a_newer_sign_in_that_is_gone_again_gives_no_token() {
+    let (rig, key) = Rig::sealed();
+    let answer = rig
+        .client
+        .after_unsaved_grant(Saved::Newer, token("not stored"))
+        .await;
+    assert!(answer.is_err(), "a token was given");
+    assert!(rig.in_sealed(&key).is_none(), "it was stored");
+    rig.assert_not_contacted();
+}
+
 /// The new key is in the log even if the others cannot be counted.
 #[test]
 fn a_replaced_key_is_told_when_the_folder_cannot_be_read() {

@@ -124,6 +124,15 @@ pub(in crate::oauth::client) fn client(
     (dir, client)
 }
 
+/// On a machine without usable TLS a sign-in is told why, and gets no client.
+#[test]
+fn a_client_that_cannot_be_built_says_so() {
+    let broken = crate::outgoing_tls::broken(reqwest::Client::builder());
+    let told = super::finish(broken).expect_err("no usable TLS");
+    let words = "Failed to create OAuth HTTP client: ";
+    assert!(told.to_string().contains(words), "another reason");
+}
+
 const FETCHED: [&str; 4] = [
     "hint",
     "authorization server",

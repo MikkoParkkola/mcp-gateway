@@ -82,24 +82,22 @@ impl OAuthClient {
         };
         // A person at the terminal has no other way to start over than these.
         // With its key back, a file under another key opens: it is not to go.
-        match why {
-            Unreadable::OtherKey(_) => warn!(
-                backend = %self.backend_name, file = %file.display(), %why,
+        let way_out = match why {
+            Unreadable::OtherKey(_) => {
                 "If the key is really gone and there is no web page to sign in again on, first set \
                  `secrets.sign_in_key`, unless it is set, and restart the gateway. Then remove \
                  this server with `mcp-gateway remove` and add it again"
-            ),
-            Unreadable::Damaged => warn!(
-                backend = %self.backend_name, file = %file.display(), %why,
-                "To sign in again without the web page, delete this file"
-            ),
-            Unreadable::FileUnavailable(_) => warn!(
-                backend = %self.backend_name, file = %file.display(), %why,
+            }
+            Unreadable::Damaged => "To sign in again without the web page, delete this file",
+            Unreadable::FileUnavailable(_) => {
                 "If it is gone for good and there is no web page to sign in again on, delete this \
                  file or link"
-            ),
-            Unreadable::KeyUnavailable(_) => {}
-        }
+            }
+            // With the key back it opens: nothing is to be deleted.
+            Unreadable::KeyUnavailable(_) => return Err(crate::Error::OAuth(why.to_string())),
+        };
+        let (backend, file) = (&self.backend_name, file.display());
+        warn!(%backend, %file, %why, "{way_out}");
         Err(crate::Error::OAuth(why.to_string()))
     }
 
@@ -239,7 +237,8 @@ async fn sweep_one(
         Ok(Took::Nothing) => {}
         Err(error) if is_credential_lock_busy(&error) => return false,
         Err(error) => {
-            warn!(path = %plain.display(), %error, "A saved sign-in could not be encrypted");
+            let path = plain.display();
+            warn!(%path, %error, "A saved sign-in could not be encrypted");
             swept.failed += 1;
         }
     }

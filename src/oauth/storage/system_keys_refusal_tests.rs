@@ -119,6 +119,32 @@ fn a_lost_key_is_not_replaced_once_its_name_cannot_be_read() {
     assert!(machine.store.names().is_empty(), "a key was made");
 }
 
+/// The folder takes files but cannot be opened, so it cannot be flushed. The
+/// new key is used all the same, and the log says what was not done.
+#[cfg(unix)]
+#[test]
+fn a_new_key_counts_when_its_folder_cannot_be_flushed() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let machine = Machine::new(Mood::Fine);
+    let keys = machine.started();
+    let allow = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(machine.folder(), mode).expect("the mode is set");
+    };
+    allow(0o300);
+    let privileged = std::fs::File::open(machine.folder()).is_ok();
+    let (made, log) = crate::test_log_capture::capture_warnings(|| ready(keys.active()));
+    allow(0o700);
+    if privileged {
+        crate::test_wait::skip_or_fail("a user that file permissions hold back");
+        return;
+    }
+    let made = made.expect("a key");
+    assert!(log.contains("Could not flush the directory"), "not logged");
+    let named = std::fs::read_to_string(machine.named_key()).expect("its name");
+    assert!(named.contains(&made), "the file names another key");
+}
+
 /// With no key named, a sign-in on the web page makes the first one.
 #[cfg(feature = "webui")]
 #[test]

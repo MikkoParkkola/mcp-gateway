@@ -128,7 +128,8 @@ impl Config {
         self.validate_remote_backend_provenance()?;
         self.validate_required_env_references(overlay)?;
         if let Some(reference) = &self.secrets.sign_in_key {
-            crate::oauth::ConfiguredKey::check(reference, overlay)?;
+            let folder = crate::oauth::TokenStorage::default_folder();
+            crate::oauth::ConfiguredKey::check(reference, overlay, folder)?;
         }
         self.runtime.validate()?;
         self.idempotency.validate()?;

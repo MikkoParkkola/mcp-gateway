@@ -36,10 +36,7 @@ pub(super) type PeerSeam = fn(Option<SocketAddr>) -> Option<SocketAddr>;
 /// A client under `policy` that follows no redirect. A name is resolved once
 /// and checked; a request a proxy carries is resolved by the proxy.
 fn build(policy: DestinationPolicy, direct: bool) -> Result<Client> {
-    let failed = |e: &dyn std::fmt::Display| {
-        Error::OAuth(format!("Failed to create OAuth HTTP client: {e}"))
-    };
-    let mut builder = client_builder(OutgoingTls::system()).map_err(|e| failed(&e))?;
+    let mut builder = client_builder(OutgoingTls::system()).map_err(|e| not_built(&e))?;
     let resolver = PinningResolver::new(SystemResolver)
         .with_sign_in_policy(policy)
         .with_proxies(EnvProxies::from_env().names());
@@ -47,11 +44,20 @@ fn build(policy: DestinationPolicy, direct: bool) -> Result<Client> {
     if direct {
         builder = builder.no_proxy();
     }
+    finish(builder)
+}
+
+/// The client `builder` describes, with the limits every sign-in request has.
+fn finish(builder: reqwest::ClientBuilder) -> Result<Client> {
     builder
         .timeout(TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|e| failed(&e))
+        .map_err(|e| not_built(&e))
+}
+
+fn not_built(why: &dyn std::fmt::Display) -> Error {
+    Error::OAuth(format!("Failed to create OAuth HTTP client: {why}"))
 }
 
 impl OAuthClient {

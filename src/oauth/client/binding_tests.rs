@@ -9,6 +9,7 @@ use crate::Error;
 use crate::error::MAY_HAVE_RUN;
 use crate::gateway::test_helpers::write_owner_only;
 use crate::oauth::OAuthClient;
+use crate::oauth::storage::Step;
 
 const OLD: &str = "https://old.example";
 
@@ -166,6 +167,34 @@ async fn of_two_first_sign_ins_one_server_wins() {
         let winner = if won { base.as_str() } else { OLD };
         assert_eq!(ours.recorded_issuer().unwrap().as_deref(), Some(winner));
     }
+}
+
+/// A gateway that had to wait for the lock finds a record and leaves it.
+#[tokio::test]
+async fn a_second_record_does_not_replace_the_first() {
+    let (_dir, client) = client("https://backend.example", None);
+    let path = record(&client);
+    for server in [OLD, "https://late.example"] {
+        let saved = crate::oauth::TokenStorage::save_first(&path, server, "sign-in server").await;
+        assert!(saved.is_ok(), "no answer for {server}");
+        assert_eq!(client.recorded_issuer().unwrap().as_deref(), Some(OLD));
+    }
+}
+
+/// A record that is gone when it is read back holds nobody to anything, so
+/// the sign-in stops.
+#[tokio::test]
+async fn a_server_record_that_does_not_last_stops_the_sign_in() {
+    let (_base, _dir, mut client) = shop().await;
+    let path = record(&client);
+    client.storage.on_step(move |at| match at {
+        Step::RecordSaved => std::fs::remove_file(&path),
+        _ => Ok(()),
+    });
+    let stopped = client.initialize().await.expect_err("nothing is on record");
+    let why = "the record of the sign-in server disappeared";
+    assert!(stopped.to_string().contains(why), "another reason");
+    assert!(client.auth_metadata.is_none(), "the document was kept");
 }
 
 /// Without the lock nothing can be recorded, so the sign-in stops and says

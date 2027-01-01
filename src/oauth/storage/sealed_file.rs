@@ -135,6 +135,8 @@ pub(crate) enum Step {
     PlainDelete,
     /// A removal is about to delete the sealed file.
     SealedDelete,
+    /// The record of a sign-in server or token host is about to be read back.
+    RecordSaved,
 }
 
 #[cfg(test)]
@@ -237,11 +239,22 @@ fn seal(sealed: &Path, token: &TokenInfo, key: &SignInKey) -> Result<Vec<u8>> {
     let plain = text.expose_bytes().to_vec();
     let envelope = seal_bytes(SCHEMA, &key.id, secret, &bound, plain).map_err(failed)?;
     let opened = open_bytes(SCHEMA, secret, &bound, &envelope, SIZE_LIMIT).map_err(failed)?;
-    if WipedBytes::new(opened).expose_bytes() != text.expose_bytes() {
-        return Err(failed(SealedError::NotAuthentic));
-    }
+    opens_to(&WipedBytes::new(opened), &text).map_err(failed)?;
     serde_json::to_vec(&envelope)
         .map_err(|e| Error::OAuth(format!("Failed to serialize the encrypted sign-in: {e}")))
+}
+
+/// Refuse what was `opened` from a fresh envelope unless it is the `text` that
+/// went in.
+pub(super) fn opens_to(
+    opened: &WipedBytes,
+    text: &WipedBytes,
+) -> std::result::Result<(), SealedError> {
+    if opened.expose_bytes() == text.expose_bytes() {
+        Ok(())
+    } else {
+        Err(SealedError::NotAuthentic)
+    }
 }
 
 fn same_sign_in(one: &TokenInfo, other: &TokenInfo) -> bool {
@@ -285,7 +298,8 @@ impl TokenStorage {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !there(sealed) => return None,
             Err(e) => {
-                warn!(path = %sealed.display(), error = %e, "Failed to read a saved sign-in");
+                let path = sealed.display();
+                warn!(%path, error = %e, "Failed to read a saved sign-in");
                 return Some(Stored::Unreadable(Unreadable::FileUnavailable(e.kind())));
             }
         };
@@ -450,7 +464,8 @@ impl TokenStorage {
         #[cfg(test)]
         let done = done.and_then(|()| self.at_step(Step::FolderFlush));
         if let Err(e) = &done {
-            warn!(path = %path.display(), error = %e, "Could not flush the directory of a saved file");
+            let path = path.display();
+            warn!(%path, error = %e, "Could not flush the directory of a saved file");
         }
         done.is_ok()
     }

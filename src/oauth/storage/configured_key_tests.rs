@@ -132,6 +132,28 @@ fn a_key_that_can_never_work_refuses_the_start() {
     refused("keychain:not a name", &env, "not a name");
 }
 
+/// Without a home folder no sign-in is kept, so no key can stop the start.
+#[test]
+fn a_gateway_without_a_sign_in_folder_starts_with_any_key() {
+    let none = EnvOverlay::none();
+    let bad = "env:SIGN_IN_KEY_NOWHERE";
+    let folder = Place::new().sign_ins();
+    assert!(ConfiguredKey::check(bad, &none, Some(folder)).is_err());
+    assert!(ConfiguredKey::check(bad, &none, None).is_ok());
+}
+
+/// Two sign-ins ask at the same moment, and the later one had to wait. It gets
+/// the key that is known by then, even if its file has just gone.
+#[test]
+fn a_lookup_that_had_to_wait_uses_the_key_already_found() {
+    let place = Place::new();
+    let path = place.file("key", &text_of(&KEY));
+    let key = place.key(&file_ref(&path), EnvOverlay::none());
+    assert!(is_ready(&key.look_up()), "the first finds none");
+    std::fs::remove_file(&path).expect("the file goes");
+    assert!(is_ready(&key.look_up()), "the later one looked again");
+}
+
 /// The gateway's own sign-in folder: whoever copies it would have the key too.
 #[test]
 fn a_key_inside_the_sign_in_folder_refuses_the_start() {
