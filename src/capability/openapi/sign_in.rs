@@ -179,8 +179,8 @@ impl<'a> SignIns<'a> {
             let schemes = schemes.join(" + ");
             if chosen {
                 notes.chosen(&schemes);
-            } else if given.is_none() && !keys.iter().any(|key| key.auth.signs()) {
-                // With a given key or a signature another line says more.
+            } else if given.is_none() {
+                // With a given key another line says more.
                 let set = keys.iter().map(|key| key.auth.to_set());
                 notes.needed(&schemes, &set.collect::<Vec<_>>());
             }

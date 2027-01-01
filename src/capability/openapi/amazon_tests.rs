@@ -215,12 +215,14 @@ fn the_import_names_the_region_it_signs_for() {
     let one = converted(&document).sign_in.lines("x");
     let line = "1 tool signs for the region us-east-1; to use another, change `base_url` and \
                 `scopes` in its file";
-    assert_eq!(one, [line]);
+    assert_eq!(one[1..], [line]);
+    let sets = |said: &str| one[0].starts_with("Sign-in: ") && one[0].contains(said);
+    assert!(sets("_ACCESS_KEY_ID and ") && sets("_SECRET_ACCESS_KEY"));
     document["paths"]["/more"] = json!({ "get": { "operationId": "b" } });
     let two = converted(&document).sign_in.lines("x");
     let line = "2 tools sign for the region us-east-1; to use another, change `base_url` and \
                 `scopes` in their files";
-    assert_eq!(two, [line]);
+    assert_eq!(two[1..], [line]);
 }
 
 /// A user who changes one of the two learns it here, not from Amazon's answer.
