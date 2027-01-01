@@ -147,6 +147,7 @@ fn upload_to_address_re() -> &'static Regex {
                 | \b\d{1,3}(?:\.\d{1,3}){3}\b
                 | \W(?:[0-9a-f:]*::[0-9a-f:]*|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4})(?:\W|$) )",
         )
+        // invariant: a constant pattern, which the tests of this rule compile.
         .expect("upload_to_address_re must be a valid regex")
     })
 }
