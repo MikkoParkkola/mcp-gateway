@@ -82,6 +82,7 @@ def serve(name, program, folder, port, work, check):
         f'server: {{host: "127.0.0.1", port: {port}}}\n'
         f'auth: {{enabled: true, api_keys: [{{{key}, name: "row24", backends: ["*"], admin: true}}]}}\n'
         f'capabilities: {{enabled: true, directories: ["{folder}"]}}\n{audit}')
+    config.chmod(0o600)
     env = {"PATH": os.environ["PATH"], "HOME": str(work), "ROW24_KEY": KEY,
            "ROW24_DIGEST": "sha256:" + hashlib.sha256(KEY.encode()).hexdigest()}
     log = open(work / f"{folder.name}.log", "w+")
