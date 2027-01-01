@@ -117,74 +117,45 @@ WHOLE_BUILD_ALLOWED = {
 }
 
 
-# The packaged crate's build builds by part inside the unpacked crate, where the helper is not shipped: it counts as
-# through the helper while its script's build mode holds that shape (packaged_build_problems).
+# The packaged crate's build compiles the product, which has no tests in the crate: it counts as through the helper
+# while its script's build mode builds no test target (packaged_build_problems).
 PACKAGED_BUILD = "scripts/ci/packaged-tests.sh build"
-# Its run mode (the post-merge packaged suite) runs the suite through the helper from the unpacked crate: it counts as
+# Its run mode (the suite after a merge) runs the suite through the helper from the checkout: it counts as
 # through the helper while that mode holds one helper `run` call and no other build (packaged_run_problems).
 PACKAGED_RUN = "scripts/ci/packaged-tests.sh run"
 RUN_HELPER = re.compile(r'^"?\$root/scripts/ci/lib-parts\.sh"?\s+run\b')
 TRIPWIRE = "scripts/ci/memory-tripwire.sh"
 PACKAGED_SCRIPT = Path("scripts/ci/packaged-tests.sh")
-# Matched at the start of a command: a part call is the command itself, not text inside an echo or another command.
-PART_CALL = re.compile(r"""MCP_GATEWAY_TEST_PART="\$k"\s+cargo\s+test\b.*\s--lib\b""")
-REST_CALL = re.compile(r"""cargo\s+test\b.*\s--test\s+'\*'""")
-SELECTS_LIB = re.compile(r"\s--(lib|tests|all-targets|benches)\b")
-PART_LOOP = re.compile(r'\bfor\s+k\s+in\s+\$\(seq\s+1\s+"\$n"\)\s*;?\s*do\b(.*?)^\s*done\b', re.S | re.M)
-# The packaged build's one assignment of n (one shell command each): read from the build script, nothing else.
-N_READ = ("n=\"$(sed -nE 's/.*const[[:space:]]+N[[:space:]]*:[[:space:]]*u32[[:space:]]*=[[:space:]]*([0-9]+)"
-          "[[:space:]]*;.*/\\1/p' scripts/dev/test-parts-build.rs)\"")
-# Reads of n are an allow-list: $n, and ${n} with a non-assigning operator (:- - :+ + :? ?). READ_N blanks those; any
-# other mention of n left (n=, ((--n)), let n, read n, -n, an option cluster ending in n such as -vn, ${n:=1}) counts
-# as naming n, and the packaged block may name n in one command only: the canonical read below, placed before the
-# part loop. A false count refuses the block, the strict direction.
 # Non-goals: the census guards against accidental drift in reviewed workflows and scripts, not deliberate
-# obfuscation. Dynamically built variable names (printf -v with a computed name), eval, and command or function
-# shadowing are out of scope.
-READ_N = re.compile(r"\$n(?!\w)|\$\{n(?=\}|:?[-+?])")
-BARE_N = re.compile(r"(?<!\w)n(?!\w)|(?<![\w-])-[A-Za-z]+n(?!\w)")
+# obfuscation (eval, command or function shadowing).
+
+
+# What the packaged crate's build mode proves: its contents, that it compiles whole, and that the program serves.
+PACKAGED_PROOFS = (r'python3 "\$root/scripts/ci/check_crate_contents\.py" ', r"cargo check .*--all-features --bins --examples$",
+                   r"cargo build .*--release\b", r'bash "\$root/scripts/ci/check-unlocked-install\.sh" ')
 
 
 def packaged_build_problems(text: str) -> list[str]:
-    """Why the packaged crate's `build` mode does not build the lib tests one part at a time, or nothing: every
-    `cargo test` there is either one part (`--lib` with MCP_GATEWAY_TEST_PART set) or the other targets only
-    (`--test '*'`, no `--lib`/`--tests`/`--all-targets`/`--benches`), and there is one of each."""
+    """Why the packaged crate's `build` mode builds tests, which the crate does not ship, or lacks one of its own
+    proofs, or nothing."""
     start = text.find('elif [ "$mode" = build ]')
     if start < 0:
         return ["packaged-tests.sh has no build mode"]
-    block = text[start:].split("\nelse", 1)[0]
-    # Each shell command, not each line: a whole build chained after a part call, or a `cargo build --tests`, counts.
-    commands = run_commands(block)
-    calls = [cmd for cmd in commands if re.search(r"\bcargo\s+test\b", cmd) or builds_library(cmd)]
-    out = [f"`{c}` is neither one part nor the other targets" for c in calls
-           if not PART_CALL.match(c) and not (REST_CALL.search(c) and not SELECTS_LIB.search(c))]
-    if not any(PART_CALL.match(c) for c in calls):
-        out.append("the build mode builds no part")
-    if not any(REST_CALL.search(c) and not SELECTS_LIB.search(c) for c in calls):
-        out.append("the build mode builds no non-lib test target")
-    # Every part: the part builds sit inside a loop over 1..N, and the block names n bare exactly once, in the build
-    # script's read (BARE_N), so a shortened loop, a rewritten n or a part built outside the loop cannot pass.
-    writes = [cmd for cmd in commands for _ in BARE_N.finditer(READ_N.sub("", cmd))]
-    loop = PART_LOOP.search(block)
-    outside = block[:loop.start()] + block[loop.end():] if loop else block
-    # One command names n, and a canonical read sits before the loop, so that command is the read and runs first.
-    if (not loop or len(writes) != 1
-            or not any(" ".join(cmd.split()) == N_READ for cmd in run_commands(block[:loop.start()]))
-            or any(PART_CALL.match(cmd) for cmd in run_commands(outside))
-            or not all(PART_CALL.match(cmd) for cmd in run_commands(loop.group(1)))):
-        out.append('the parts are not all built inside `for k in $(seq 1 "$n")` with n written only by its read '
-                   "from scripts/dev/test-parts-build.rs")
-    return out
+    # Each shell command, not each line: a test build chained after another command, or a `cargo build --tests`, counts.
+    commands = run_commands(text[start:].split("\nfi", 1)[0])
+    return [f"`{cmd}` builds tests, which the crate does not ship"
+            for cmd in commands if re.search(r"\bcargo\s+test\b", cmd) or builds_library(cmd)
+            ] + [f"build mode does not run `{proof}`"
+                 for proof in PACKAGED_PROOFS if not any(re.match(proof, cmd.strip()) for cmd in commands)]
 
 
 def packaged_run_problems(text: str) -> list[str]:
     """Why the packaged crate's `run` mode does not run the suite through the helper, or nothing: judged per command,
     it calls `lib-parts.sh run` exactly once and builds no test target any other way."""
-    start = text.find('elif [ "$mode" = build ]')
-    tail = text[start:].split("\nelse", 1) if start >= 0 else []
-    if len(tail) < 2:
-        return ["packaged-tests.sh has no run mode after its build mode"]
-    commands = run_commands(tail[1].split("\nfi", 1)[0])
+    start = text.find('if [ "$mode" = run ]')
+    if start < 0:
+        return ["packaged-tests.sh has no run mode"]
+    commands = run_commands(text[start:].split("\nfi", 1)[0])
     helper = [cmd for cmd in commands if RUN_HELPER.match(cmd)]
     out = [] if len(helper) == 1 else [f"the run mode calls the helper's run {len(helper)} times, not once"]
     return out + [f"`{cmd}` builds tests outside the helper" for cmd in commands
@@ -916,99 +887,23 @@ def self_test() -> int:
         ok = bool(found) == want_bad
         wrong += not ok
         print(f"{'ok   ' if ok else 'WRONG'} census, {label}: problems {found}")
-    part = 'MCP_GATEWAY_TEST_PART="$k" cargo test --all-features --locked --lib --no-run'
-    rest = "cargo test --all-features --locked --no-run --test '*' --bins --examples"
-    # The canonical read, as packaged-tests.sh writes it (continued onto a second line).
-    n_line = ("  n=\"$(sed -nE 's/.*const[[:space:]]+N[[:space:]]*:[[:space:]]*u32[[:space:]]*=[[:space:]]*([0-9]+)"
-              "[[:space:]]*;.*/\\1/p' \\\n    scripts/dev/test-parts-build.rs)\"\n")
-    shape = ('elif [ "$mode" = build ]; then\n' + n_line + '  for k in $(seq 1 "$n"); do\n    {}\n  done\n  {}\nelse\n'
-             '  cargo test --all-features\nfi\n')
+    proofs = ('python3 "$root/scripts/ci/check_crate_contents.py" "$crate" "$root"',
+              "cargo check --locked --all-features --bins --examples", "cargo build --locked --release",
+              'bash "$root/scripts/ci/check-unlocked-install.sh" "$target/release/mcp-gateway"')
+    product = "\n  ".join(proofs)
+    shape = 'if [ "$mode" = run ]; then\n  cargo test --all-features\nfi\nif x; then\n  :\nelif [ "$mode" = build ]; then\n  {}\nfi\n'
     packaged_cases = [
-        ("by part, then the other targets", shape.format(part, rest), False),
-        ("today's whole build", 'elif [ "$mode" = build ]; then\n  cargo test --all-features --locked --no-run\nelse\nfi\n', True),
-        ("--tests selects the lib again", shape.format(part, rest.replace("--test '*'", "--tests")), True),
-        ("a part without its variable", shape.format(part.replace('MCP_GATEWAY_TEST_PART="$k" ', ""), rest), True),
-        ("parts only, the other targets never built", shape.format(part, "true"), True),
-        # One rule each: every other case also trips a second rule, so these keep each rule's own failure seen.
-        ("a whole build beside the parts and the other targets",
-         shape.format(part, rest + "\n  cargo test --all-features --locked --no-run"), True),
-        ("a second other-targets call that also selects the lib",
-         shape.format(part, rest + "\n  " + rest.replace("--bins", "--lib --bins")), True),
-        ("the other targets only, no part", shape.format("true", rest), True),
-        ("a fixed list of parts, not 1..N", shape.format(part, rest).replace('$(seq 1 "$n")', "1 2"), True),
-        ("N not read from the build script", shape.format(part, rest).replace(n_line, "  n=2\n"), True),
-        ("n overridden after it is read", shape.format(part, rest).replace(n_line, n_line + "  n=2\n"), True),
-        ("n overridden after a separator", shape.format(part, rest).replace(n_line, n_line + "  true; n=2\n"), True),
-        ("n overridden after a quoted # glued to a word",
-         shape.format(part, rest).replace(n_line, n_line + '  true; msg=x" #"; n=2\n'), True),
-        ("n overridden inside a one-line if", shape.format(part, rest).replace(n_line, n_line + "  if true; then n=2; fi\n"), True),
-        # One row per word that can stand before an assignment, and per way to assign n besides `n=` first.
-        ("n overridden in an if condition", shape.format(part, rest).replace(n_line, n_line + "  if n=2; then :; fi\n"), True),
-        ("n overridden in a while condition",
-         shape.format(part, rest).replace(n_line, n_line + "  while n=2; do break; done\n"), True),
-        ("n overridden in an until condition",
-         shape.format(part, rest).replace(n_line, n_line + "  until n=2; do :; done\n"), True),
-        ("n overridden after do", shape.format(part, rest).replace(n_line, n_line + "  for x in 1; do n=2; done\n"), True),
-        ("n overridden after else",
-         shape.format(part, rest).replace(n_line, n_line + "  if false; then :; else n=2; fi\n"), True),
-        ("n overridden after elif",
-         shape.format(part, rest).replace(n_line, n_line + "  if false; then :; elif n=2; then :; fi\n"), True),
-        ("n overridden in a brace group", shape.format(part, rest).replace(n_line, n_line + "  { n=2; }\n"), True),
-        ("n overridden after !", shape.format(part, rest).replace(n_line, n_line + "  ! n=2\n"), True),
-        ("n overridden after time -p", shape.format(part, rest).replace(n_line, n_line + "  time -p n=2\n"), True),
-        ("n overridden as a second assignment word", shape.format(part, rest).replace(n_line, n_line + "  x=1 n=2\n"), True),
-        ("n overridden by export beside another name",
-         shape.format(part, rest).replace(n_line, n_line + "  export a=1 n=2\n"), True),
-        ("n appended to", shape.format(part, rest).replace(n_line, n_line + "  n+=1\n"), True),
-        ("n overridden through its first element", shape.format(part, rest).replace(n_line, n_line + "  n[0]=2\n"), True),
-        ("n as a for loop's variable", shape.format(part, rest).replace(n_line, n_line + "  for n in 2; do :; done\n"), True),
-        ("n as a select loop's variable",
-         shape.format(part, rest).replace(n_line, n_line + "  select n in 2; do break; done\n"), True),
-        ("n overridden in a case arm",
-         shape.format(part, rest).replace(n_line, n_line + '  case "$x" in y) n=2;; esac\n'), True),
-        ("n overridden in a case arm on its own line",
-         shape.format(part, rest).replace(n_line, n_line + '  case "$x" in\n    y) n=2 ;;\n  esac\n'), True),
-        # The rule is a whitelist: the bare word n (not $n or ${n}) appears in one command only, the build script's
-        # read. So every other way bash has to write n is refused without being listed.
-        ("n written by arithmetic", shape.format(part, rest).replace(n_line, n_line + "  ((n=2))\n"), True),
-        ("n written by let", shape.format(part, rest).replace(n_line, n_line + "  let n=2\n"), True),
-        ("n written by read", shape.format(part, rest).replace(n_line, n_line + "  read -r n <<< 2\n"), True),
-        ("n overridden in a case arm after a command substitution head",
-         shape.format(part, rest).replace(n_line, n_line + '  case $(cat mode) in y) n=2;; esac\n'), True),
-        ("n overridden in a case arm with a bracket pattern",
-         shape.format(part, rest).replace(n_line, n_line + '  case "$mode" in buil[d\\(]) n=2;; esac\n'), True),
-        ("n read as ${n}, ${n:-1} and named in a comment",
-         shape.format(part, rest).replace(n_line, n_line + '  # n comes from the build script\n'
-                                                   '  : "${n:-1}"\n  echo "parts: ${n}"\n'), False),
-        # Only $n and the non-assigning ${n...} forms are reads; anything else that names n counts, even a flag.
-        ("n decremented by arithmetic", shape.format(part, rest).replace(n_line, n_line + "  ((--n))\n"), True),
-        ("n written by printf -v glued to its option", shape.format(part, rest).replace(n_line, n_line + "  printf -vn 1\n"),
-         True),
-        ("n written by read -a glued to its option",
-         shape.format(part, rest).replace(n_line, n_line + "  read -an <<< 1\n"), True),
-        ("n assigned by ${n:=1}", shape.format(part, rest).replace(n_line, n_line + '  : "${n:=1}"\n'), True),
-        ("n assigned by ${n=1}", shape.format(part, rest).replace(n_line, n_line + '  : "${n=1}"\n'), True),
-        ("a -n flag names n too (strict)", shape.format(part, rest).replace(n_line, n_line + '  [ -n "$x" ] || true\n'),
-         True),
-        # One mention of n, so only the canonical-read rule can refuse it.
-        ("the read prints a constant", shape.format(part, rest).replace(
-            n_line, "  n=\"$(sed 's/.*/2/;q' scripts/dev/test-parts-build.rs)\"\n"), True),
-        # The read must come before the loop, or the loop runs on whatever n held before the block.
-        ("the canonical read after the part loop",
-         shape.format(part, rest).replace(n_line, "").replace("  done\n", "  done\n" + n_line, 1), True),
-        # The loop's body is a whitelist too: only the part call, so nothing can cut the loop short.
-        ("a break after the first part build", shape.format(part + "\n    break", rest), True),
-        ("the part call only echoed in the loop", shape.format("echo " + part, rest), True),
-        # Each command is judged, not each line: a whole build chained after a part call, or a cargo build of the tests.
-        ("a whole build chained after the part call on its line",
-         shape.format(part + "; cargo test --all-features --locked --no-run", rest), True),
-        ("a cargo build of the tests in the build block",
-         shape.format(part, rest + "\n  cargo build --all-features --locked --tests"), True),
-        ("a part built outside the loop", shape.format(part, rest + "\n  " + part), True),
-        ("a part built outside the loop, continued before --lib",
-         shape.format(part, rest + '\n  MCP_GATEWAY_TEST_PART="$k" cargo test --all-features --locked \\\n    --lib --no-run'),
-         True),
-    ]
+        ("the product only", shape.format(product), False),
+        ("the whole test build", shape.format(product + "\n  cargo test --all-features --locked --no-run"), True),
+        ("one part of the tests", shape.format(product + '\n  MCP_GATEWAY_TEST_PART="$k" cargo test --locked --lib --no-run'), True),
+        ("the integration tests only", shape.format(product + "\n  cargo test --locked --no-run --test '*'"), True),
+        ("a test build chained on the product's line", shape.format(product + "; cargo test --no-run"), True),
+        ("a cargo build of the tests", shape.format(product + "\n  cargo build --locked --tests"), True),
+        ("a test build continued across lines", shape.format(product + "\n  cargo \\\n    test --locked"), True),
+        ("no build mode", "if true; then\n  cargo build\nfi\n", True),
+    ] + [(f"without `{left_out}`", shape.format("\n  ".join(p for p in proofs if p != left_out)), True)
+         for left_out in proofs
+    ] + [("a proof only in a comment", shape.format(product.replace("cargo check", "# cargo check")), True)]
     for label, text, want_bad in packaged_cases:
         found = packaged_build_problems(text)
         ok = bool(found) == want_bad
@@ -1016,9 +911,9 @@ def self_test() -> int:
         print(f"{'ok   ' if ok else 'WRONG'} packaged build, {label}: problems {found}")
     # The packaged run mode (the post-merge packaged suite): one helper `run` call, judged per command, nothing else.
     helper_run = '  "$root/scripts/ci/lib-parts.sh" run --all-features --locked -- \\\n    --skip a \\\n    --skip b\n'
-    run_shape = shape.format(part, rest).replace("else\n  cargo test --all-features\nfi\n", "else\n{}fi\n")
+    run_shape = shape.format(product).replace("  cargo test --all-features\n", "{}")
     run_cases = [
-        ("today's whole cargo test", shape.format(part, rest), True),
+        ("today's whole cargo test", shape.format(product), True),
         ("the helper call and a stray cargo test", run_shape.format(helper_run + "  cargo test --all-features\n"), True),
         ("a build chained on the helper call's line", run_shape.format(helper_run.replace("--skip b\n", "--skip b; cargo test\n")),
          True),

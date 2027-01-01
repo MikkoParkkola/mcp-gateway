@@ -26,7 +26,7 @@ done
 if grep -Eq '^include[[:space:]]*=[[:space:]]*\[' Cargo.toml; then
   inc="$(awk '/^include[[:space:]]*=[[:space:]]*\[/{f=1} f{print} f&&/\]/{exit}' Cargo.toml)"
   for f in "${REQUIRED[@]}"; do
-    grep -q "\"$f\"" <<<"$inc" || fail "Cargo.toml include[] omits $f"
+    grep -q "\"/\{0,1\}$f\"" <<<"$inc" || fail "Cargo.toml include[] omits $f"
   done
   ok "Cargo.toml include[] lists all license files"
 else

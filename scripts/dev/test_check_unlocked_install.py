@@ -21,8 +21,10 @@ CHECKER = ROOT / "scripts" / "ci" / "check-unlocked-install.sh"
 # A stand-in gateway: serves 200 on /livez from an OS-chosen port, and logs
 # what STUB_MODE says. `--config` must name a file the checker wrote.
 STUB = r'''#!/usr/bin/env python3
-import http.server, os, sys, threading, time
+import http.server, json, os, sys, threading, time
 mode = os.environ["STUB_MODE"]
+# A release build sends a daily heartbeat; a check must not.
+assert os.environ.get("DO_NOT_TRACK") == "1", "the checker leaves the heartbeat on"
 config = sys.argv[sys.argv.index("--config") + 1]
 assert os.path.isfile(config), config
 # The self-check runs only when the key server starts: the checker's config
@@ -36,16 +38,39 @@ class Livez(http.server.BaseHTTPRequestHandler):
         ok = self.path == "/livez" and mode != "no-livez"
         self.send_response(200 if ok else 404)
         self.end_headers()
+    def do_POST(self):
+        call = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        method, answer = call["method"], {"jsonrpc": "2.0", "id": call.get("id")}
+        if method == "initialize" and mode == "init-fails":
+            answer["error"] = {"code": -32603, "message": "stub refusal"}
+        elif method == "initialize":
+            # Not the version the checker asks for: a client goes on with the one it was answered.
+            answer["result"] = {"protocolVersion": "2025-03-26"}
+        elif method == "tools/list" and mode == "lists-error":
+            answer["error"] = {"code": -32603, "message": "stub refusal"}
+        elif method == "tools/list":
+            sent = (self.headers.get("Mcp-Session-Id"), self.headers.get("MCP-Protocol-Version"))
+            known = sent == ("stub-session", "2025-03-26") or mode == "init-fails"
+            tools = {"no-tools": [], "tools-text": "gateway_search", "nameless-tool": [{"name": "a"}, {"name": ""}]}
+            answer["result"] = {"tools": tools.get(mode, [{"name": "gateway_search"}]) if known else []}
+        body = json.dumps(answer).encode()
+        refused = mode == "lists-500" and method == "tools/list" or mode == "initialized-refused" and "id" not in call
+        self.send_response(500 if refused else 200 if "id" in call else 202)
+        self.send_header("Mcp-Session-Id", "stub-session")
+        self.send_header("Content-Length", str(len(body) if "id" in call else 0))
+        self.end_headers()
+        if "id" in call:
+            self.wfile.write(body)
     def log_message(self, *args):
         pass
-server = http.server.HTTPServer(("127.0.0.1", 0), Livez)
+server =http.server.HTTPServer(("127.0.0.1", 0), Livez)
 port = server.server_address[1]
 if mode == "wrong-port":
     # The banner names a port nothing serves; /livez answers on another.
     other = http.server.HTTPServer(("127.0.0.1", 0), Livez)
     port = other.server_address[1]
     other.server_close()
-if mode in ("both", "partial", "late-partial", "no-livez", "wrong-port"):
+if mode != "livez-only":
     print("INFO mcp_gateway::gateway::server::run_steps: Key server enabled", flush=True)
 if mode == "late-partial":
     # The unterminated banner arrives after the checker's newline test
@@ -86,6 +111,24 @@ class CheckUnlockedInstall(unittest.TestCase):
         result = run_checker("both")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("ok: the installed gateway started its key server", result.stdout)
+        self.assertIn("listed 1 tools", result.stdout)
+
+    def test_a_gateway_that_starts_but_gives_a_client_no_tools_fails(self):
+        for mode, reason in (
+            # It would list its tools, but refused the client before.
+            ("init-fails", "initialize answered with an error"),
+            ("lists-error", "tools/list answered with an error"),
+            ("no-tools", "tools/list gave no list of named tools"),
+            ("tools-text", "tools/list gave no list of named tools"),
+            ("nameless-tool", "tools/list gave no list of named tools"),
+            # A good body under a failing status, and a refused notification.
+            ("lists-500", "tools/list was refused (HTTP 500)"),
+            ("initialized-refused", "notifications/initialized was refused (HTTP 500)"),
+        ):
+            result = run_checker(mode)
+            self.assertEqual(result.returncode, 1, mode + result.stdout + result.stderr)
+            self.assertIn(reason, result.stdout, mode)
+            self.assertIn("--- gateway log ---", result.stdout, mode)
 
     def test_a_binary_that_exits_before_serving_fails_with_its_log(self):
         result = run_checker("exits")
