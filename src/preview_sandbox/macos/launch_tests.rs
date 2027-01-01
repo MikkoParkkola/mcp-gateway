@@ -334,7 +334,8 @@ fn an_unsettled_scan_is_logged_with_its_reason() {
 }
 
 /// Kills "a failed fetch row keeps its reason to itself": what those rows
-/// print of a scan kept open by other programs, and nothing of a clean one.
+/// print of a scan kept open by other programs or by the preview's own
+/// process, and nothing of a clean one.
 #[test]
 fn the_fetch_rows_print_why_a_scan_stayed_open() {
     use super::super::fetch::rows::why_open;
@@ -348,6 +349,13 @@ fn the_fetch_rows_print_why_a_scan_stayed_open() {
     for part in ["settled=false", "cut=false", "{GoneBeforeRead: 1}"] {
         assert!(said.contains(part), "{said}");
     }
+    let own = Scanned {
+        settled: true,
+        why: [(7, scan::Why::KillRefused)].into(),
+        ..Scanned::default()
+    };
+    let said = why_open(&own).expect("a reason");
+    assert!(said.contains("reported={7: KillRefused}"), "{said}");
     let clean = Scanned {
         clean: true,
         settled: true,
