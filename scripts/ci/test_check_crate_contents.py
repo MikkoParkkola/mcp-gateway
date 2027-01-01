@@ -8,9 +8,11 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import subprocess
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location(
@@ -20,9 +22,10 @@ _spec.loader.exec_module(check)
 
 TREE = {
     "Cargo.toml": '[package]\nname = "x"\nbuild = "tools/build.rs"\n',
-    "tools/build.rs": '#[path = "official.rs"]\nmod official;\nfn main() {}\n',
-    "tools/official.rs": "",
+    "tools/build.rs": "fn main() {}\n",
+    "examples/demo.rs": "fn main() {}\n",
     "src/gateway/ui/shell/app.js": "app",
+    "src/gateway/ui/shell/index.html": "page",
     "src/main.rs": "fn main() {}\n",
     "src/lib.rs": (
         "mod plain;\n"
@@ -34,9 +37,8 @@ TREE = {
     ),
     "src/plain.rs": (
         'const A: &str = include_str!("data.txt");\n'
-        '// include_str!("only_a_comment.txt")\n'
+        '    // include_str!("corpus.txt")\n'
         "#[cfg(test)]\nmod tests {\n"
-        '    const B: &str = include_str!("corpus.txt");\n'
         '    const R: &str = env!("CARGO_MANIFEST_DIR");\n}\n'
     ),
     "src/data.txt": "data",
@@ -45,7 +47,7 @@ TREE = {
     "src/on_windows.rs": "",
     "src/on_macos.rs": "",
     "src/helper.rs": "",
-    "src/lib_tests.rs": "",
+    "src/lib_tests.rs": 'const B: &str = include_str!("corpus.txt");\n',
 }
 TESTS_ONLY = ("src/lib_tests.rs", "src/corpus.txt", "src/helper.rs")
 
@@ -64,6 +66,8 @@ class CrateContents(unittest.TestCase):
                     path.write_text(text, encoding="utf-8")
                     if name not in left_out:
                         archive.add(path, f"x-1.0.0/{name}")
+            for command in (["init", "-q"], ["add", "-A"]):
+                subprocess.run(["git", "-C", str(root), *command], check=True)
             with contextlib.redirect_stdout(io.StringIO()):
                 return check.problems(crate, root, **({"leftovers": 0} | limits))
 
@@ -82,13 +86,32 @@ class CrateContents(unittest.TestCase):
 
     def test_each_kind_of_product_file_is_missed(self):
         for name in ("src/plain.rs", "src/optional.rs", "src/on_windows.rs", "src/on_macos.rs", "src/data.txt",
-                     "src/gateway/ui/shell/app.js", "tools/build.rs", "tools/official.rs"):
+                     "src/gateway/ui/shell/app.js", "examples/demo.rs"):
             with self.subTest(name):
                 self.assert_only(self.judge(left_out=(*TESTS_ONLY, name)), f"missing from the crate: {name} ")
 
     def test_product_code_that_reads_the_source_tree_fails(self):
         found = self.judge(changed={"src/optional.rs": '\nconst R: &str = env!("CARGO_MANIFEST_DIR");\n'})
         self.assert_only(found, "src/optional.rs:2: product code names CARGO_MANIFEST_DIR")
+
+    def test_a_missing_file_fails_however_a_shipped_source_names_it(self):
+        for line, name in (('const A: &str = include_str!(r"raw.txt");', "src/raw.txt"),
+                           ('const A: &str = include_str!(concat!("deep/", "joined.txt"));', "src/deep/joined.txt"),
+                           ('include!("code.rs");', "src/code.rs"),
+                           ('#[cfg_attr(windows, path = "elsewhere.rs")]\nmod other;', "src/elsewhere.rs")):
+            with self.subTest(line):
+                changed = {"src/on_windows.rs": line + "\n", name: ""}
+                self.assertEqual(self.judge(changed=changed), [])
+                self.assert_only(self.judge(left_out=(*TESTS_ONLY, name), changed=changed), f"missing from the crate: {name} ")
+
+    def test_a_missing_build_script_or_web_ui_fails(self):
+        self.assert_only(self.judge(left_out=(*TESTS_ONLY, "tools/build.rs")), "the build script (tools/build.rs)")
+        self.assert_only(self.judge(changed={"Cargo.toml": '[package]\nname = "x"\n'}), "Cargo.toml names none")
+        with unittest.mock.patch.object(check, "UI_FOLDER", "src/gateway/ui/moved"):
+            self.assert_only(self.judge(), "src/gateway/ui/moved, which the build script embeds")
+
+    def test_an_integration_test_in_the_crate_fails(self):
+        self.assert_only(self.judge(changed={"tests/serves.rs": ""}), "tests/serves.rs is a test")
 
     def test_a_new_leftover_fails_and_a_recorded_one_does_not(self):
         shipped_helper = ("src/lib_tests.rs", "src/corpus.txt")

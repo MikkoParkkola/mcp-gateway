@@ -130,16 +130,23 @@ PACKAGED_SCRIPT = Path("scripts/ci/packaged-tests.sh")
 # obfuscation (eval, command or function shadowing).
 
 
+# What the packaged crate's build mode proves: its contents, that it compiles whole, and that the program serves.
+PACKAGED_PROOFS = (r'python3 "\$root/scripts/ci/check_crate_contents\.py" ', r"cargo check .*--all-features --bins --examples$",
+                   r"cargo build .*--release\b", r'bash "\$root/scripts/ci/check-unlocked-install\.sh" ')
+
+
 def packaged_build_problems(text: str) -> list[str]:
-    """Why the packaged crate's `build` mode builds tests, or nothing: the crate ships none, so it compiles the
-    product only."""
+    """Why the packaged crate's `build` mode builds tests, which the crate does not ship, or lacks one of its own
+    proofs, or nothing."""
     start = text.find('elif [ "$mode" = build ]')
     if start < 0:
         return ["packaged-tests.sh has no build mode"]
     # Each shell command, not each line: a test build chained after another command, or a `cargo build --tests`, counts.
+    commands = run_commands(text[start:].split("\nfi", 1)[0])
     return [f"`{cmd}` builds tests, which the crate does not ship"
-            for cmd in run_commands(text[start:].split("\nfi", 1)[0])
-            if re.search(r"\bcargo\s+test\b", cmd) or builds_library(cmd)]
+            for cmd in commands if re.search(r"\bcargo\s+test\b", cmd) or builds_library(cmd)
+            ] + [f"build mode does not run `{proof}`"
+                 for proof in PACKAGED_PROOFS if not any(re.match(proof, cmd.strip()) for cmd in commands)]
 
 
 def packaged_run_problems(text: str) -> list[str]:
@@ -880,18 +887,23 @@ def self_test() -> int:
         ok = bool(found) == want_bad
         wrong += not ok
         print(f"{'ok   ' if ok else 'WRONG'} census, {label}: problems {found}")
-    product = "cargo check --locked --all-features --examples\n  cargo build --locked --release"
+    proofs = ('python3 "$root/scripts/ci/check_crate_contents.py" "$crate" "$root"',
+              "cargo check --locked --all-features --bins --examples", "cargo build --locked --release",
+              'bash "$root/scripts/ci/check-unlocked-install.sh" "$target/release/mcp-gateway"')
+    product = "\n  ".join(proofs)
     shape = 'if [ "$mode" = run ]; then\n  cargo test --all-features\nfi\nif x; then\n  :\nelif [ "$mode" = build ]; then\n  {}\nfi\n'
     packaged_cases = [
         ("the product only", shape.format(product), False),
         ("the whole test build", shape.format(product + "\n  cargo test --all-features --locked --no-run"), True),
-        ("one part of the tests", shape.format('MCP_GATEWAY_TEST_PART="$k" cargo test --locked --lib --no-run'), True),
-        ("the integration tests only", shape.format("cargo test --locked --no-run --test '*'"), True),
+        ("one part of the tests", shape.format(product + '\n  MCP_GATEWAY_TEST_PART="$k" cargo test --locked --lib --no-run'), True),
+        ("the integration tests only", shape.format(product + "\n  cargo test --locked --no-run --test '*'"), True),
         ("a test build chained on the product's line", shape.format(product + "; cargo test --no-run"), True),
         ("a cargo build of the tests", shape.format(product + "\n  cargo build --locked --tests"), True),
         ("a test build continued across lines", shape.format(product + "\n  cargo \\\n    test --locked"), True),
         ("no build mode", "if true; then\n  cargo build\nfi\n", True),
-    ]
+    ] + [(f"without `{left_out}`", shape.format("\n  ".join(p for p in proofs if p != left_out)), True)
+         for left_out in proofs
+    ] + [("a proof only in a comment", shape.format(product.replace("cargo check", "# cargo check")), True)]
     for label, text, want_bad in packaged_cases:
         found = packaged_build_problems(text)
         ok = bool(found) == want_bad

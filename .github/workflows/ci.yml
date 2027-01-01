@@ -35,7 +35,7 @@ on:
         type: boolean
         default: false
       rehearse_packaged_suite:
-        description: Run the full test suite from the packaged crate (packaged-suite.yml), as a merge would
+        description: Run the full test suite as an official build (packaged-suite.yml), as a merge would
         type: boolean
         default: false
       rehearse_binary_signing:

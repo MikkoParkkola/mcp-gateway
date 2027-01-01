@@ -104,7 +104,7 @@ elif [ "$mode" = build ]; then
     exit 1
   fi
   # Every optional feature compiles, then what `cargo install --locked` builds, which must serve a client.
-  cargo check --locked --all-features --examples
+  cargo check --locked --all-features --bins --examples
   cargo build --locked --release
   bash "$root/scripts/ci/check-unlocked-install.sh" "$target/release/mcp-gateway"
 fi

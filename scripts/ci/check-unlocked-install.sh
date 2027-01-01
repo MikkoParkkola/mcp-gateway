@@ -130,6 +130,8 @@ def call(method, params, id=None):
     if response.getheader("Mcp-Session-Id"):
         session["Mcp-Session-Id"] = response.getheader("Mcp-Session-Id")
     raw = response.read().decode()
+    if not 200 <= response.status < 300:
+        sys.exit(f"{method} was refused (HTTP {response.status}): {raw[:600]}")
     if id is None:
         return None
     # Plain JSON, or an event stream with the answer on a `data:` line.
@@ -145,8 +147,8 @@ client = {"name": "packaged-crate-check", "version": "0"}
 call("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client}, 1)
 call("notifications/initialized", {})
 tools = call("tools/list", {}, 2).get("tools")
-if not tools:
-    sys.exit("tools/list named no tool")
+if not (isinstance(tools, list) and tools and all(isinstance(t, dict) and t.get("name") for t in tools)):
+    sys.exit(f"tools/list gave no list of named tools: {str(tools)[:600]}")
 print(len(tools))
 PY
 ) || fail "the installed gateway serves, but not a client: $tools"

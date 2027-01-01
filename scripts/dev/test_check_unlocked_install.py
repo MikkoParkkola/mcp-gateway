@@ -49,9 +49,11 @@ class Livez(http.server.BaseHTTPRequestHandler):
             answer["error"] = {"code": -32603, "message": "stub refusal"}
         elif method == "tools/list":
             known = self.headers.get("Mcp-Session-Id") == "stub-session" or mode == "init-fails"
-            answer["result"] = {"tools": [{"name": "gateway_search"}] if known and mode != "no-tools" else []}
+            tools = {"no-tools": [], "tools-text": "gateway_search", "nameless-tool": [{"name": "a"}, {"name": ""}]}
+            answer["result"] = {"tools": tools.get(mode, [{"name": "gateway_search"}]) if known else []}
         body = json.dumps(answer).encode()
-        self.send_response(200 if "id" in call else 202)
+        refused = mode == "lists-500" and method == "tools/list" or mode == "initialized-refused" and "id" not in call
+        self.send_response(500 if refused else 200 if "id" in call else 202)
         self.send_header("Mcp-Session-Id", "stub-session")
         self.send_header("Content-Length", str(len(body) if "id" in call else 0))
         self.end_headers()
@@ -114,7 +116,12 @@ class CheckUnlockedInstall(unittest.TestCase):
             # It would list its tools, but refused the client before.
             ("init-fails", "initialize answered with an error"),
             ("lists-error", "tools/list answered with an error"),
-            ("no-tools", "tools/list named no tool"),
+            ("no-tools", "tools/list gave no list of named tools"),
+            ("tools-text", "tools/list gave no list of named tools"),
+            ("nameless-tool", "tools/list gave no list of named tools"),
+            # A good body under a failing status, and a refused notification.
+            ("lists-500", "tools/list was refused (HTTP 500)"),
+            ("initialized-refused", "notifications/initialized was refused (HTTP 500)"),
         ):
             result = run_checker(mode)
             self.assertEqual(result.returncode, 1, mode + result.stdout + result.stderr)
