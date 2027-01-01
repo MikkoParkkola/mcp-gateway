@@ -25,7 +25,8 @@ async fn token_request(
         "env_files:\n  - '{}'\nserver:\n  port: 0\nbackends:\n  signed:\n    \
          http_url: '{RESOURCE}'\n    oauth:\n      client_id: '{client_id}'\n      \
          client_secret: '{client_secret}'\n",
-        env.display()
+        // YAML writes an apostrophe in such a text twice.
+        env.display().to_string().replace('\'', "''")
     );
     crate::gateway::test_helpers::write_owner_only(&file, text).unwrap();
     let loaded = crate::config::Config::load_evaluated(Some(&file)).expect("the config loads");

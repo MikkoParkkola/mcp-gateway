@@ -620,8 +620,8 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
    steps](https://developers.google.com/identity/siwg/security-bundle#setup)).
    For most self-hosted setups the age of the login therefore stays unknown:
    the gateway connects the account anyway and logs one line. If your app meets
-   all three conditions, a login older than the connect is refused as
-   `login_not_fresh`: people sign out of Google, then connect again.
+   all three conditions, a login more than 60 seconds older than the connect is
+   refused as `login_not_fresh`: people sign out of Google, then connect again.
 7. To let only your organization's accounts connect, list its domains in
    `allowed_domains` of the key server's Google entry (`key_server.oidc`, with
    `key_server.enabled: true`). Any other Google account is then refused as

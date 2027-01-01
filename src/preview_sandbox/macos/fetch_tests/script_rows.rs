@@ -5,7 +5,6 @@
 //! that goes away ends it, no argument list shows the credential, and the
 //! gateway follows no link npm left.
 
-use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -235,12 +234,7 @@ fn a_survivor_refuses_the_run_and_is_listed_by_pid() {
         assert!(!made("pkg/node_modules"), "the second never did");
 
         // The row's own cleanup of what the launch rightly left.
-        let detached = Command::new("/usr/bin/hdiutil")
-            .args(["detach", "-force"])
-            .arg(&home)
-            .output()
-            .expect("hdiutil");
-        assert!(detached.status.success(), "{detached:?}");
+        super::super::super::launch::fixture::detach_kept(&home);
         std::fs::remove_dir(&home).expect("the bare mount point");
         std::fs::remove_dir_all(kept.path()).expect("the folder");
     });

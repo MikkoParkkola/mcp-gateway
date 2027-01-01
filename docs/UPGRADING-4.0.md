@@ -3555,7 +3555,7 @@ New key `security.hardened.private_backends: [backend names]`, default empty. Un
   listed backend. Write the proxy by its IP address or by another host name.
 - Known limit: if that proxy is given by name, an internal `https` server on the same port number
   counts as reached through it, also with `NO_PROXY`, and so as public. If its sign-in is refused
-  for that reason, list the backend here.
+  for that reason, write the proxy by its IP address, or list the backend here.
 - The sign-in page opens in your browser. If its address is a name, the gateway does not look up
   where that name leads.
 - On an IPv6-only network that reaches IPv4 servers through NAT64, `standard` checks a sign-in

@@ -1,13 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
+use super::awssk_fixtures::redactor;
 use super::*;
 use crate::security::Severity;
 use serde_json::json;
-
-fn redactor() -> Redactor {
-    Redactor::new()
-}
 
 // ── Detection ─────────────────────────────────────────────────────────────
 
@@ -498,7 +495,8 @@ fn a_repeated_token_prefix_is_redacted_in_linear_time() {
     let text = concat!("xo", "xb-").repeat(100_000);
     let started = std::time::Instant::now();
     let mut v = json!({ "t": text });
-    let findings = redactor().scan_and_redact(&mut v);
+    // Timed: its own redactor, which no other test thread uses meanwhile.
+    let findings = Redactor::new().scan_and_redact(&mut v);
     assert!(
         started.elapsed() < std::time::Duration::from_secs(10),
         "{:?}",
