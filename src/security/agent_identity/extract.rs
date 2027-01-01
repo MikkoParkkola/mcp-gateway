@@ -26,7 +26,7 @@ pub(super) fn extract_from_query(query: &str) -> Option<String> {
 
 /// Percent-decode a query parameter value (`%XX` sequences only; `+` kept as-is).
 /// Returns `None` when the decoded bytes are not valid UTF-8.
-pub(super) fn percent_decode(s: &str) -> Option<String> {
+pub(crate) fn percent_decode(s: &str) -> Option<String> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(s.len());
     let mut i = 0;

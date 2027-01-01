@@ -34,7 +34,10 @@ use crate::{Error, Result};
 ///
 /// Panics if the reqwest client cannot be created (invalid TLS config, etc.).
 pub(super) fn build(proxy: Option<&url::Url>) -> CapabilityClient {
-    over(|| route(proxy))
+    CapabilityClient {
+        direct: proxy.is_none(),
+        ..over(|| route(proxy))
+    }
 }
 
 /// [`build`] over `route`, for a test that supplies its own resolver: the
@@ -60,6 +63,7 @@ fn over(route: impl Fn() -> reqwest::ClientBuilder) -> CapabilityClient {
     CapabilityClient {
         http,
         paced,
+        direct: true,
         redirects,
     }
 }
@@ -149,17 +153,21 @@ fn other_origin_refusal(to: &url::Url) -> String {
 #[derive(Debug, Clone)]
 pub(crate) struct CapabilityClient {
     pub(super) http: Client,
-    /// For a call to a paced host: no redirects, no protocol
-    /// retries. Built with `http`'s route and settings.
+    /// For a call to a paced host, and for one whose redirects the send
+    /// decides on: no redirects, no protocol retries. Built with `http`'s
+    /// route and settings.
     pub(super) paced: Client,
+    /// Both clients reach a server themselves, not through a proxy.
+    direct: bool,
     pub(super) redirects: Arc<AtomicU64>,
 }
 
 impl CapabilityClient {
     /// The client of a call, and who decides on its redirects: nobody for a
-    /// `paced` one, whose redirect is the answer; the send itself if `here`.
+    /// `paced` one, whose redirect is the answer; the send itself if `here`,
+    /// unless a proxy would choose the address of the next server.
     pub(super) fn way(&self, paced: bool, here: bool) -> (&Client, Hops<'_>) {
-        if !paced && here {
+        if !paced && here && self.direct {
             return (&self.paced, Hops::Here);
         }
         let client = if paced { &self.paced } else { &self.http };
@@ -173,6 +181,7 @@ impl CapabilityClient {
         Self {
             paced: http.clone(),
             http,
+            direct: false,
             redirects: Arc::default(),
         }
     }
@@ -347,16 +356,6 @@ pub(super) enum Hops<'a> {
     Here,
 }
 
-impl Hops<'_> {
-    /// The redirects the client has counted so far.
-    fn counted(self) -> u64 {
-        match self {
-            Self::ByClient(redirects) => redirects.load(Ordering::SeqCst),
-            Self::Here => 0,
-        }
-    }
-}
-
 /// [`send_with_retry`] with at most `max_attempts` attempts: a call to a
 /// paced host makes one, since a second attempt is a request its pacer never
 /// admitted. An answer over `max_answer` bytes is refused while it is read.
@@ -407,6 +406,7 @@ pub(super) async fn send_attempts(
                 health.record_failure();
                 return Err(e);
             }
+            Err(Failed::Final(e)) => return Err(e),
             Err(Failed::Send(e)) => e,
         };
         // A refused destination is refused again: one attempt, no health mark.
@@ -441,6 +441,201 @@ enum Failed {
     Send(reqwest::Error),
     /// Already the caller's error: it broke on the way, or was too large.
     Body(Error),
+    /// The caller's error, which tells nothing about the service the tool
+    /// names: no retry and no health mark.
+    Final(Error),
+}
+
+/// Where a call stands whose redirects the send decides on.
+struct Hop {
+    /// The address asked last.
+    at: url::Url,
+    /// How many redirects came so far.
+    made: usize,
+    /// The call has left its first origin: nothing of the tool's goes along
+    /// any more, not even back to that origin.
+    bare: bool,
+}
+
+impl Hop {
+    /// Goes on to `to`, if the rules for a redirect allow it. `false` means
+    /// that there were too many, so that the redirect is the answer.
+    fn go_on(
+        &mut self,
+        first: &reqwest::Request,
+        to: url::Url,
+        label: &str,
+    ) -> std::result::Result<bool, Failed> {
+        self.made += 1;
+        if let Err(Error::Protocol(reason)) =
+            crate::security::ssrf::refuse_loopback_name(to.as_str())
+        {
+            return Err(refused_hop(reason));
+        }
+        if crate::capability::pacing::is_paced(to.as_str()) {
+            crate::gateway::delivery_facts::refused_while_vouched();
+            let text = format!("{label} failed: error following redirect");
+            return Err(Failed::Body(Error::Transport(text)));
+        }
+        match redirect_decision(self.made, to.as_str()) {
+            RedirectDecision::Stop => return Ok(false),
+            RedirectDecision::Reject(reason) => return Err(refused_hop(reason)),
+            RedirectDecision::Follow => {}
+        }
+        if self.bare || !crate::transport::same_origin(first.url(), &to) {
+            if holds_a_sent_value(first.headers(), &to) {
+                return Err(refused_hop(UNNAMED.to_owned()));
+            }
+            let protected = crate::gateway::is_tls_or_loopback;
+            if protected(&self.at) && !protected(&to) {
+                return Err(refused_hop(other_origin_refusal(&to)));
+            }
+            let origin = to.origin().ascii_serialization();
+            tracing::info!(%origin, "redirected: asking there without this tool's headers");
+            self.bare = true;
+        }
+        self.at = to;
+        Ok(true)
+    }
+
+    /// The request for the address this hop stands at.
+    fn request(&self, first: &reqwest::Request) -> reqwest::Request {
+        if self.bare {
+            return reqwest::Request::new(first.method().clone(), self.at.clone());
+        }
+        // invariant: only a request without a body comes here (`decides_here`).
+        let mut copy = first.try_clone().expect("no body to copy");
+        *copy.url_mut() = self.at.clone();
+        copy
+    }
+
+    /// The error for a status of 400 or more from a server asked bare.
+    fn turned_away(&self, status: reqwest::StatusCode) -> Failed {
+        let code = status.as_u16();
+        if status.is_client_error() {
+            let reason = other_origin_refusal(&self.at);
+            return refused_hop(format!(
+                "{reason}. Asked without this tool's headers, it answered {code}"
+            ));
+        }
+        let origin = self.at.origin().ascii_serialization();
+        Failed::Final(Error::Protocol(format!(
+            "{origin}, where this service redirects, answered {code}"
+        )))
+    }
+}
+
+/// The refusal of a redirect whose address repeats something the tool sends.
+const UNNAMED: &str = "refusing a redirect to another origin: its address holds a value this \
+                       tool sends, so it is not shown. If the service has moved, put its final \
+                       address in the tool file";
+
+/// A redirect refused here, recorded on the call's delivery.
+fn refused_hop(reason: String) -> Failed {
+    crate::gateway::delivery_facts::refused_while_vouched();
+    Failed::Final(Error::Protocol(reason))
+}
+
+/// Where `sent` redirects, seen from `at`; `None` if it is an answer. The user
+/// name, the password and the fragment are no part of the next request.
+fn redirect_target(sent: &reqwest::Response, at: &url::Url) -> Option<url::Url> {
+    if !matches!(sent.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+        return None;
+    }
+    let location = sent.headers().get(reqwest::header::LOCATION)?;
+    let mut to = at.join(location.to_str().ok()?).ok()?;
+    if !matches!(to.scheme(), "http" | "https") {
+        return None;
+    }
+    to.set_username("").ok()?;
+    to.set_password(None).ok()?;
+    to.set_fragment(None);
+    Some(to)
+}
+
+/// Whether the address `to` repeats a value of `headers`: a server can copy
+/// what it was sent. Compared whole, word by word and, for cookies, value by
+/// value, without regard to case, as a host name loses its capitals. What is
+/// shorter than a stored header value, `Accept` and `Content-Type` are no
+/// secrets. An address that cannot be decoded counts as one that does.
+/// A copy in another form (split, hashed or encoded twice) is not seen.
+fn holds_a_sent_value(headers: &reqwest::header::HeaderMap, to: &url::Url) -> bool {
+    use reqwest::header::{ACCEPT, CONTENT_TYPE, COOKIE};
+    let Some(to) = crate::security::agent_identity::percent_decode(to.as_str()) else {
+        return true;
+    };
+    let to = to.to_lowercase();
+    headers.iter().any(|(name, value)| {
+        if name == ACCEPT || name == CONTENT_TYPE {
+            return false;
+        }
+        let value = String::from_utf8_lossy(value.as_bytes()).to_lowercase();
+        let cookies = value.split(';').filter(|_| name == COOKIE);
+        let cookies = cookies.filter_map(|pair| Some(pair.split_once('=')?.1.trim()));
+        std::iter::once(value.trim())
+            .chain(value.split_whitespace())
+            .chain(cookies)
+            .any(|piece| {
+                crate::config::secret_values::stores_header_value(piece) && to.contains(piece)
+            })
+    })
+}
+
+/// Sends `first` and follows its redirects within its time limit: as it is
+/// inside its origin, bare from the first hop that leaves it. Gives back the
+/// answer, unread, and whether it came from a bare request.
+async fn follow(
+    client: &Client,
+    first: reqwest::Request,
+    timer: SendTimer,
+    label: &str,
+) -> std::result::Result<(reqwest::Response, SendTimer, bool), Failed> {
+    let end = (first.timeout()).map(|limit| std::time::Instant::now() + *limit);
+    let mut hop = Hop {
+        at: first.url().clone(),
+        made: 0,
+        bare: false,
+    };
+    loop {
+        let mut request = hop.request(&first);
+        *request.timeout_mut() =
+            end.map(|end| end.saturating_duration_since(std::time::Instant::now()));
+        let sent = match client.execute(request).await {
+            Ok(sent) => sent,
+            Err(e) => {
+                let evidence = if hop.made == 0 {
+                    RedirectEvidence::NoRedirectFollowed
+                } else {
+                    RedirectEvidence::MayHaveRedirected
+                };
+                end_send(timer, &e, evidence);
+                if !hop.bare || crate::security::http_diagnostics::ssrf_refusal(&e).is_some() {
+                    return Err(Failed::Send(e));
+                }
+                let origin = hop.at.origin().ascii_serialization();
+                return Err(Failed::Final(Error::Transport(format!(
+                    "{label} failed: {origin}, where this service redirects, did not answer: {}",
+                    redact_url(e)
+                ))));
+            }
+        };
+        let status = sent.status();
+        if hop.bare && (status.is_client_error() || status.is_server_error()) {
+            timer.finish(End::Answered);
+            return Err(hop.turned_away(status));
+        }
+        let Some(to) = redirect_target(&sent, &hop.at) else {
+            return Ok((sent, timer, hop.bare));
+        };
+        match hop.go_on(&first, to, label) {
+            Ok(true) => {}
+            Ok(false) => return Ok((sent, timer, hop.bare)),
+            Err(refused) => {
+                timer.finish(End::Failed);
+                return Err(refused);
+            }
+        }
+    }
 }
 
 /// One attempt, timed from the send through the body read, so a slow or
@@ -457,18 +652,23 @@ async fn timed_attempt(
 ) -> std::result::Result<reqwest::Response, Failed> {
     let (client, built) = request.build_split();
     let request = built.map_err(Failed::Send)?;
-    let before = hops.counted();
     let timer = SendTimer::start();
-    let sent = match client.execute(request).await {
-        Ok(sent) => sent,
-        Err(e) => {
-            let evidence = if hops.counted() == before {
-                RedirectEvidence::NoRedirectFollowed
-            } else {
-                RedirectEvidence::MayHaveRedirected
-            };
-            end_send(timer, &e, evidence);
-            return Err(Failed::Send(e));
+    let (sent, timer, bare) = match hops {
+        Hops::Here => follow(&client, request, timer, label).await?,
+        Hops::ByClient(redirects) => {
+            let before = redirects.load(Ordering::SeqCst);
+            match client.execute(request).await {
+                Ok(sent) => (sent, timer, false),
+                Err(e) => {
+                    let evidence = if redirects.load(Ordering::SeqCst) == before {
+                        RedirectEvidence::NoRedirectFollowed
+                    } else {
+                        RedirectEvidence::MayHaveRedirected
+                    };
+                    end_send(timer, &e, evidence);
+                    return Err(Failed::Send(e));
+                }
+            }
         }
     };
     let (status, version, headers) = (sent.status(), sent.version(), sent.headers().clone());
@@ -506,7 +706,13 @@ async fn timed_attempt(
             // (credential refresh, rate limits), so it goes back with an empty body. A success
             // whose body failed is an error, never an empty success.
             if status.is_success() {
-                Err(Failed::Body(e))
+                // Another server's broken answer is not held against this one.
+                let broke = bare && !matches!(e, Error::ResponseTooLarge { .. });
+                Err(if broke {
+                    Failed::Final(e)
+                } else {
+                    Failed::Body(e)
+                })
             } else {
                 // Its headers too (a 429's Retry-After), less a length the
                 // empty body no longer has.
