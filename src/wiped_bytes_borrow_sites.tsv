@@ -73,7 +73,7 @@ src/oauth/storage/sealed_file.rs	SignInKey::from_wiped	BORROW:1	the length check
 src/oauth/storage/sealed_file.rs	SignInKey::of	BORROW:1	the key digested for its id
 src/oauth/storage/sealed_file.rs	TokenStorage::open_text	BORROW:2	the key lent to the decryption; the opened sign-in parsed in place
 src/oauth/storage/sealed_file.rs	opens_to	BORROW:2	both sides of the proof compared in place
-src/oauth/storage/sealed_file.rs	read_plain	BORROW:1an unencrypted sign-in parsed in place
+src/oauth/storage/sealed_file.rs	read_plain	BORROW:1	an unencrypted sign-in parsed in place
 src/oauth/storage/sealed_file.rs	seal	BORROW:1,PERMANENT:1	the key lent to the cipher; one plain copy handed to the cipher, which encrypts it where it lies, so no readable copy stays after a successful seal; ruled by lead, 2026-12-31
 src/oauth/storage/system_keys.rs	SystemKeys::create	BORROW:4	the new key encoded into an owner, lent to the store write, and compared with what the store kept
 src/oauth/storage/system_keys.rs	key_of	BORROW:1	the stored base64 text decoded in place into an owner, which the key keeps
