@@ -69,7 +69,7 @@ pub(crate) struct OpenToEveryone(pub(crate) String);
 pub(crate) fn open_to_everyone(error: &io::Error) -> bool {
     error
         .get_ref()
-        .is_some_and(<(dyn std::error::Error + Send + Sync + 'static)>::is::<OpenToEveryone>)
+        .is_some_and(<dyn std::error::Error + Send + Sync + 'static>::is::<OpenToEveryone>)
 }
 
 /// The refusal a lock at `lock_path` would meet because Everyone may change
