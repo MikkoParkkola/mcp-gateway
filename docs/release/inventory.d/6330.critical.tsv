@@ -1,0 +1,2 @@
+src/oauth/client/refresh_flight.rs	not_taken	1	critical	d	not_taken	Answers the marked busy error when a sign-in lock is not taken, so nothing is sent or saved without it
+src/oauth/client/refresh_flight/takeover.rs	folder_can_be_used	1	critical	d	OAuthClient::folder_can_be_used	Refuses a sign-in or a grant before it starts when Everyone may change the folder it would be saved in
