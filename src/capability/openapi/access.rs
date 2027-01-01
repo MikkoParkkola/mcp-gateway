@@ -16,10 +16,15 @@ use serde_json::Value;
 use super::generated::GeneratedCapability;
 use super::names;
 use super::report::{counted, some_names};
+use crate::fs_lock::ExclusiveFileLock;
 use crate::security::sanitize::redact_url_keep_path;
 use crate::yaml::double_quoted;
 
 const OFF: &str = ".off";
+
+/// Held while tool files are written or renamed. No gateway loads a name that
+/// starts with a dot.
+const LOCK: &str = ".import.lock";
 
 /// Whether the tools of an imported API that can change data are on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
@@ -155,9 +160,13 @@ struct Found {
 }
 
 /// The tool files of one or more folders, on and off.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Folder {
     files: Vec<Found>,
+    /// Kept for as long as this is, see [`Folder::held`].
+    _locks: Vec<ExclusiveFileLock>,
+    /// Why nothing may be changed here.
+    not_locked: Option<String>,
     /// Files that could not be read or are no YAML, so nobody can tell what
     /// they belong to.
     unread: Vec<PathBuf>,
@@ -204,6 +213,8 @@ pub(crate) struct Switched {
     pub(crate) stayed: Vec<String>,
     /// Folders where a tool of this import may be, unseen.
     pub(crate) not_seen: Vec<String>,
+    /// Files nobody can read: each may be a tool of this import.
+    unread: Vec<String>,
 }
 
 /// Folder levels below a root that the gateway loads.
@@ -291,6 +302,34 @@ fn file_name(path: &Path) -> String {
 }
 
 impl Folder {
+    /// [`Self::read`] for a change: while this lives, no other import writes
+    /// into these folders and no other switch renames a tool there. It waits
+    /// for one that does.
+    // ponytail: a folder that is not there yet has no lock, and one below
+    // another has its own; lock the path of the root if that ever matters.
+    pub(crate) fn held<D: AsRef<Path>>(dirs: &[D]) -> Self {
+        let places = dirs.iter().filter_map(|dir| fs::canonicalize(dir).ok());
+        // Each once and in one order, so that no two wait for each other.
+        let places: BTreeSet<_> = places.collect();
+        let (mut locks, mut not_locked) = (Vec::new(), None);
+        for place in places {
+            let path = place.join(LOCK);
+            match ExclusiveFileLock::acquire(&path) {
+                Ok(lock) => locks.push(lock),
+                // Where no file can be made, none is changed either.
+                Err(_) if !path.exists() => {}
+                Err(why) => {
+                    not_locked = Some(format!("{} could not be locked: {why}", path.display()));
+                }
+            }
+        }
+        Self {
+            _locks: locks,
+            not_locked,
+            ..Self::read(dirs)
+        }
+    }
+
     // ponytail: reads every file each time; keep an index if folders with many
     // thousand tools make it slow.
     pub(crate) fn read<D: AsRef<Path>>(dirs: &[D]) -> Self {
@@ -302,7 +341,13 @@ impl Folder {
                 Err(_) => folder.not_seen.push(dir.to_path_buf()),
             }
         }
-        paths.sort();
+        // Two of the folders can hold the same file.
+        let place = |path: &PathBuf| {
+            let folder = path.parent().and_then(|dir| fs::canonicalize(dir).ok());
+            (folder, file_name(path))
+        };
+        paths.sort_by_cached_key(place);
+        paths.dedup_by_key(|path| place(path));
         for path in paths {
             let text = fs::read_to_string(&path).ok();
             let tool = text.and_then(|text| {
@@ -446,6 +491,9 @@ impl Folder {
             return Err(NoSwitch::Unknown);
         }
         let (mut done, mut stayed) = (Vec::new(), Vec::new());
+        // The gateway goes by the tool's name, whatever the file is called.
+        let on = self.files.iter().filter(|file| file.on);
+        let mut on: BTreeMap<_, _> = on.map(|file| (&file.name, &file.path)).collect();
         for file in files {
             let wrong = match access {
                 Access::ReadOnly => file.on && !file.reads,
@@ -454,16 +502,29 @@ impl Folder {
             if !wrong {
                 continue;
             }
-            match switch_file(&file.path, access) {
-                Ok(()) => done.push(file.name.clone()),
+            let other = on.get(&file.name).filter(|_| access == Access::ReadWrite);
+            let changed = match (&self.not_locked, other) {
+                (Some(why), _) => Err(why.clone()),
+                (None, Some(other)) => Err(format!("{} has this tool", file_name(other))),
+                (None, None) => switch_file(&file.path, access),
+            };
+            match changed {
+                Ok(()) => {
+                    done.push(file.name.clone());
+                    on.insert(&file.name, &file.path);
+                }
                 Err(why) => stayed.push(format!("{}: {why}", file_name(&file.path))),
             }
         }
-        let not_seen = self.not_seen.iter();
+        let shown = |paths: &[PathBuf]| {
+            let paths = paths.iter().map(|path| path.display().to_string());
+            paths.collect()
+        };
         Ok(Switched {
             done,
             stayed,
-            not_seen: not_seen.map(|dir| dir.display().to_string()).collect(),
+            not_seen: shown(&self.not_seen),
+            unread: shown(&self.unread),
         })
     }
 }
@@ -510,6 +571,7 @@ impl Switched {
         for (what, lines) in [
             ("Kept the old name", &self.stayed),
             ("Folders not looked into", &self.not_seen),
+            ("Files that could not be read as YAML", &self.unread),
         ] {
             if !lines.is_empty() {
                 text = format!("{text}\n{what}:\n  {}", lines.join("\n  "));
@@ -518,10 +580,15 @@ impl Switched {
         text
     }
 
-    /// Whether the import is as asked. A tool nobody looked at matters only for
-    /// read only: it may be on. The other way it stays off, which is safe.
+    /// `true` when nothing is left open. An unread file always leaves something
+    /// open. An unseen folder does so for read only alone, where a tool that
+    /// is still on would be a surprise.
     pub(crate) fn complete(&self, access: Access) -> bool {
-        self.stayed.is_empty() && (access == Access::ReadWrite || self.not_seen.is_empty())
+        let left_open = match access {
+            Access::ReadOnly => self.not_seen.len(),
+            Access::ReadWrite => 0,
+        };
+        left_open + self.stayed.len() + self.unread.len() == 0
     }
 }
 
@@ -535,7 +602,6 @@ pub(crate) struct Placed {
 
 /// One import into a folder: every route asks it where a tool goes and tells
 /// it what was written, so all of them say and do the same.
-#[derive(Debug)]
 pub(crate) struct Import {
     pub(crate) access: Access,
     /// The name the user gave.
@@ -556,6 +622,11 @@ impl Import {
             earlier,
             changing: Vec::new(),
         }
+    }
+
+    /// Refuses when another writer could not be kept away.
+    pub(crate) fn may_write(&self) -> Result<(), String> {
+        self.earlier.not_locked.clone().map_or(Ok(()), Err)
     }
 
     /// The name and the text `tool` gets here.
@@ -600,6 +671,7 @@ impl Import {
     /// Writes `tool` into `dir`, never over a file that is there, and gives
     /// the file's name.
     pub(crate) fn write(&mut self, tool: &GeneratedCapability, dir: &str) -> crate::Result<String> {
+        self.may_write().map_err(crate::Error::Config)?;
         let placed = self.place(tool);
         tool.write_as(dir, &placed.file, &placed.yaml)?;
         self.wrote(&tool.name, &placed, Path::new(dir));

@@ -46,6 +46,7 @@ pub(crate) use readiness::SeenLogins;
 #[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "webui"))]
 pub(crate) use cli_run::resolve_command;
 pub use save_file::SaveFileSpec;
+mod sent_keys;
 mod sigv4;
 mod upload;
 mod xml;
@@ -541,7 +542,7 @@ impl CapabilityExecutor {
             _ => None,
         };
 
-        let mut keys = params::keys_in(&headers);
+        let mut keys = sent_keys::keys_in(&headers);
         keys.extend(query_credential.iter().map(|(_, key)| key.clone()));
         keys.extend(signer.iter().flat_map(|signer| signer.keys.all()));
 

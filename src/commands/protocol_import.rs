@@ -179,7 +179,7 @@ async fn apply_plan_from_file(
 ) -> Result<ImportApplyReport, String> {
     let named = source_name.clone();
     let plan = preview_plan_from_file(kind, file, source_name, context_integrity_profile).await?;
-    let import = Import::new(Folder::read(&[output]), named.as_deref(), access);
+    let import = Import::new(Folder::held(&[output]), named.as_deref(), access);
     apply_plan_to_directory(&plan, output, force, import).await
 }
 
@@ -294,6 +294,7 @@ async fn apply_plan_to_directory(
         );
     }
 
+    import.may_write()?;
     // The write itself always replaces atomically, so this refusal is the only guard.
     if !force {
         if manifest_path.exists() {

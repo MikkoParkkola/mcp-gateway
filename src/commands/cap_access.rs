@@ -31,11 +31,10 @@ pub(super) fn cap_access(change: Option<(String, Access)>, directory: &Path) -> 
             ),
         );
     }
-    let folder = Folder::read(&[directory]);
     if let Some((name, access)) = change {
-        return switch(&folder, &name, access);
+        return switch(&Folder::held(&[directory]), &name, access);
     }
-    list(&folder);
+    list(&Folder::read(&[directory]));
     ExitCode::SUCCESS
 }
 
@@ -100,9 +99,6 @@ fn switch(folder: &Folder, name: &str, access: Access) -> ExitCode {
         && let Some(line) = folder.without_a_name()
     {
         println!("{line}");
-    }
-    if let Some(line) = folder.unread() {
-        println!("{}", shown(&line));
     }
     if switched.complete(access) {
         return ExitCode::SUCCESS;

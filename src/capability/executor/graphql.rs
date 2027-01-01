@@ -11,8 +11,9 @@ use serde_json::Value;
 use std::time::Duration;
 
 use super::CapabilityExecutor;
-use super::params::{keys_in, status_error};
+use super::params::status_error;
 use super::rest::{ExecutionContext, ProtocolExecutor};
+use super::sent_keys::keys_in;
 use crate::capability::definition::ProtocolConfig;
 use crate::capability::execution_context::{RefusalTest, record_refusal};
 use crate::capability::validate_personal_capability_identity;

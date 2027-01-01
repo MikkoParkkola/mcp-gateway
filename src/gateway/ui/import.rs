@@ -341,7 +341,7 @@ fn write_tools(
     output_dir: &str,
     access: Access,
 ) -> Written {
-    let mut import = Import::new(Folder::read(dirs), None, access);
+    let mut import = Import::new(Folder::held(dirs), None, access);
     let mut imported = Vec::new();
     let mut skipped = Vec::new();
     let mut errors = Vec::new();

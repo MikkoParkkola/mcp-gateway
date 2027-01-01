@@ -2046,11 +2046,13 @@ async function refreshImports() {
   try {
     const d = await apiFetch('/ui/api/imports');
     box.innerHTML = (d.imports || []).map(i => {
+      // Neither setting is chosen then, so that both can be.
+      const partly = i.access === 'read-write' && i.off > 0;
       const option = (value, text) =>
-        `<option value="${esc(value)}"${i.access === value ? ' selected' : ''}>${esc(text)}</option>`;
+        `<option value="${esc(value)}"${!partly && i.access === value ? ' selected' : ''}>${esc(text)}</option>`;
       return `<div><label>${esc(i.name)} (${esc(i.address)}), ${esc(i.on)} on, ${esc(i.off)} off
         <select data-import="${esc(i.name)}" onchange="setImportAccess(this)">
-          ${option('read-only', 'Read only')}${option('read-write', 'Read and write')}
+          ${partly ? '<option value="" selected disabled>Partly on</option>' : ''}${option('read-only', 'Read only')}${option('read-write', 'Read and write')}
         </select></label></div>`;
     }).join('') + (d.notes || []).map(note => `<p>${esc(note)}</p>`).join('');
   } catch (e) {
@@ -2068,7 +2070,8 @@ async function setImportAccess(select) {
       body: JSON.stringify({ access: select.value })
     });
     const data = await r.json();
-    if (!r.ok) throw new Error(data.error || r.statusText);
+    // `text` also tells of a change that only some files took.
+    if (!r.ok && !data.text) throw new Error(data.error || r.statusText);
     statusEl.textContent = data.text;
   } catch (e) {
     statusEl.textContent = 'Not changed: ' + e.message;
@@ -2335,6 +2338,7 @@ async function validateCapBlur(ta) {
 
 // ── OpenAPI import modal ──
 function showImportModal() {
+  document.getElementById('import-access').value = 'read-only';
   document.getElementById('import-modal').classList.add('open');
   document.getElementById('import-url').focus();
 }

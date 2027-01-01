@@ -92,11 +92,11 @@ mod classic_routes;
 #[path = "webui_management_tests/import_access.rs"]
 mod import_access;
 #[cfg(feature = "webui")]
-#[path = "webui_management_tests/import_access_kinds.rs"]
-mod import_access_kinds;
-
 #[path = "webui_management_tests/import_access_folders.rs"]
 mod import_access_folders;
+#[cfg(feature = "webui")]
+#[path = "webui_management_tests/import_access_kinds.rs"]
+mod import_access_kinds;
 #[cfg(feature = "webui")]
 #[path = "webui_management_tests/import_address.rs"]
 mod import_address;

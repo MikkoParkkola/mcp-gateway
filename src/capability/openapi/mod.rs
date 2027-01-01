@@ -75,6 +75,9 @@ pub(crate) use servers::Source;
 
 #[cfg(tp5)]
 #[cfg(test)]
+mod access_tests;
+#[cfg(tp5)]
+#[cfg(test)]
 mod address_tests;
 #[cfg(tp5)]
 #[cfg(test)]

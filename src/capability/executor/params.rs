@@ -81,43 +81,7 @@ pub(super) async fn status_error(response: Response, endpoint: &str, keys: &[Str
     }
 }
 
-/// What the sign-in of a call put into `headers`.
-pub(super) fn keys_in(headers: &reqwest::header::HeaderMap) -> Vec<String> {
-    let marked = headers.values().filter(|value| value.is_sensitive());
-    marked
-        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
-        .collect()
-}
-
 impl CapabilityExecutor {
-    /// The keys of a call in every form its answer can repeat: those `sent`, and
-    /// those the `templates` of the tool file name.
-    pub(super) fn every_key<'a>(
-        &self,
-        mut sent: Vec<String>,
-        templates: impl IntoIterator<Item = &'a str>,
-    ) -> Vec<String> {
-        for template in templates {
-            // Only looks; what cannot be read was not sent either.
-            let _ = crate::secrets::fill_placeholders(template, |name| {
-                let one = format!("{{{name}}}");
-                if crate::secrets::names_secret(&one)
-                    && let Ok(key) = self.secret_resolver.resolve(&one)
-                {
-                    sent.push(key);
-                }
-                Ok(None)
-            });
-        }
-        let forms = |key: String| {
-            // Behind a word such as `Bearer` stands the key itself.
-            let bare = key.split_once(' ').map(|(_, bare)| bare.to_string());
-            let in_query = url::form_urlencoded::byte_serialize(key.as_bytes()).collect();
-            [Some(in_query), bare, Some(key)]
-        };
-        sent.into_iter().flat_map(forms).flatten().collect()
-    }
-
     /// Handle an API response. `keys` are those of the call, for the text of a
     /// refusal.
     ///

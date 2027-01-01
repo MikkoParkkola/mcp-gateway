@@ -71,7 +71,7 @@ pub(super) async fn access_handler(
     }
     let dirs = state.capability_dirs.clone();
     let wanted = name.clone();
-    let switch = move || Folder::read(&dirs).switch(&wanted, access);
+    let switch = move || Folder::held(&dirs).switch(&wanted, access);
     let done = match spawn_blocking(switch).await {
         Ok(Ok(done)) => done,
         Ok(Err(NoSwitch::Unknown)) => {
