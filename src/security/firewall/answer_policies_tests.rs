@@ -69,20 +69,26 @@ fn judge(policies: AnswerPolicies<'_>, body: &Value) -> (FirewallVerdict, Value)
 }
 
 /// [`judge`], with the firewall's prompt-injection detection set to `detects`.
+/// One firewall per setting judges every call: what differs between two calls
+/// is their policies, and judging an answer keeps nothing for the next one.
 fn judge_detecting(
     detects: bool,
     policies: AnswerPolicies<'_>,
     body: &Value,
 ) -> (FirewallVerdict, Value) {
-    let firewall = Firewall::from_config(
-        FirewallConfig {
-            prompt_injection_detection: detects,
-            ..config(Vec::new(), true)
-        },
-        None,
-    );
+    static FIREWALLS: std::sync::LazyLock<[Firewall; 2]> = std::sync::LazyLock::new(|| {
+        [false, true].map(|detects| {
+            Firewall::from_config(
+                FirewallConfig {
+                    prompt_injection_detection: detects,
+                    ..config(Vec::new(), true)
+                },
+                None,
+            )
+        })
+    });
     let mut answer = body.clone();
-    let verdict = firewall
+    let verdict = FIREWALLS[usize::from(detects)]
         .check_response_artifact(
             policies,
             &mut answer,

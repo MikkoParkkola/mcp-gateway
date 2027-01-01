@@ -18,6 +18,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import check_shared_lib
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -53,11 +54,15 @@ def git_env(cfg: Path) -> dict:
     return env
 
 
+PART_BUILD = "scripts/dev/test-parts-build.rs"
+
+
 def init_repo(repo: Path, env: dict, hooks: Path) -> str:
     repo.mkdir()
     git(repo, env, hooks, "init", "-q", "-b", "main")
-    (repo / "README").write_text("base\n")
-    git(repo, env, hooks, "add", "README")
+    (repo / PART_BUILD).parent.mkdir(parents=True)
+    (repo / PART_BUILD).write_text("const N: u32 = 3;\n")
+    git(repo, env, hooks, "add", "scripts")
     git(repo, env, hooks, "commit", "-q", "-m", "base")
     return git(repo, env, hooks, "rev-parse", "HEAD")
 
@@ -327,57 +332,6 @@ def test_plan() -> None:
         raise AssertionError("\n".join(problems))
 
 
-def gh_script() -> str:
-    return """#!/bin/sh
-printf '%s\\n' "$*" >> "$GH_FAKE_LOG"
-found=
-for a in "$@"; do
-  case "$a" in
-    *workflows/ci.yml/runs*) found=1 ;;
-  esac
-done
-if [ -n "$found" ]; then
-  if [ -n "$GH_FAKE_LIST_FAIL" ]; then
-    echo "run list failed" >&2
-    exit 1
-  fi
-  cat "$GH_FAKE_RUNS"
-  exit 0
-fi
-if [ "$1" = "run" ] && [ "$2" = "download" ]; then
-  shift 2
-  run_id=
-  dest=
-  name=
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      -D|--dir) dest=$2; shift 2 ;;
-      -n|--name) name=$2; shift 2 ;;
-      *) run_id=$1; shift ;;
-    esac
-  done
-  if [ "$name" != "linux-lib-tests" ]; then
-    echo "download must request --name linux-lib-tests" >&2
-    exit 1
-  fi
-  printf '%s\\n' "$run_id" >> "$GH_FAKE_IDS"
-  if [ -n "$GH_FAKE_DOWNLOAD_FAIL" ]; then
-    echo "artifact expired" >&2
-    exit 1
-  fi
-  mkdir -p "$dest"
-  if [ -n "$GH_FAKE_DOWNLOAD_EMPTY" ]; then
-    exit 0
-  fi
-  printf '%s\\n' 'REPEAT-ARTIFACT' > "$dest/lib-tests"
-  chmod 644 "$dest/lib-tests"
-  exit 0
-fi
-echo "unexpected gh invocation: $*" >&2
-exit 99
-"""
-
-
 def test_fetch() -> None:
     if not SCRIPT.is_file():
         raise AssertionError(ABSENT)
@@ -391,7 +345,7 @@ def test_fetch() -> None:
         bindir = tmp / "bin"
         marker = tmp / "compiled"
         compiler_fakes(bindir, marker)
-        write_exe(bindir / "gh", gh_script())
+        write_exe(bindir / "gh", (SCRIPT.parent / "fixtures" / "fake-gh.txt").read_text())
         repo = tmp / "repo"
         sha = init_repo(repo, env, hooks)
         spec = base_spec(sha)
@@ -434,7 +388,7 @@ def test_fetch() -> None:
         compiled("found")
         binary = out / "lib-tests"
         logged = log.read_text()
-        if proc.returncode != 0 or not binary.is_file() or binary.read_text() != "REPEAT-ARTIFACT\n":
+        if proc.returncode != 0 or not binary.is_file() or binary.read_text() != "REPEAT-ARTIFACT-P2\n":
             problems.append(f"found: rc={proc.returncode} file={binary.is_file()} {combined(proc)[:300]!r}")
         elif not (binary.stat().st_mode & 0o111):
             problems.append("found: lib-tests is not executable")
@@ -444,8 +398,8 @@ def test_fetch() -> None:
             problems.append(f"found: source-run-id.txt {(out / 'source-run-id.txt').read_text()!r}")
         elif "workflows/ci.yml/runs" not in logged or f"head_sha={sha}" not in logged or "per_page=20" not in logged:
             problems.append(f"found: gh was not asked for the ci.yml runs of the sha: {logged!r}")
-        elif "--name" not in logged or "linux-lib-tests" not in logged:
-            problems.append(f"found: download was not asked for --name linux-lib-tests: {logged!r}")
+        elif f"--pattern {check_shared_lib.ARTIFACT}" not in logged:
+            problems.append(f"found: download was not asked for the artifacts ci.yml stores: {logged!r}")
 
         def refused(name: str, payload: dict, phrase: str, *, download_fail: bool = False,
                     list_fail: bool = False, download_empty: bool = False,
@@ -470,19 +424,44 @@ def test_fetch() -> None:
         ]}, "wait")
         if ids.read_text().strip():
             problems.append(f"newest-in-progress: downloaded {ids.read_text()!r} instead of waiting")
-        refused("expired", {"total_count": 1, "workflow_runs": [
-            {"id": 30, "head_sha": sha, "status": "completed", "conclusion": "success",
-             "created_at": "2026-11-16T00:00:00Z"}]}, "1 day", download_fail=True)
-        refused("empty-download", {"total_count": 1, "workflow_runs": [
-            {"id": 31, "head_sha": sha, "status": "completed", "conclusion": "success",
-             "created_at": "2026-11-16T00:00:00Z"}]}, "1 day", download_empty=True)
+
+        def ended(run_id: int, head: str, conclusion: str = "success") -> dict:
+            return {"total_count": 1, "workflow_runs": [{"id": run_id, "head_sha": head, "status": "completed",
+                                                         "conclusion": conclusion, "created_at": "2026-11-16T00:00:00Z"}]}
+
+        refused("expired", ended(30, sha), "1 day", download_fail=True)
+        refused("empty-download", ended(31, sha), "lacks p1, p2, p3", download_empty=True)
+        one = ended(33, sha)
+        os.environ["GH_FAKE_P1_TEST"] = "gateway::foo_1: test"
+        refused("two-parts", one, "parts 1, 2")
+        os.environ["GH_FAKE_P1_TEST"] = ""
+        os.environ["GH_FAKE_P2_TEST"] = "gateway::bar: test"
+        refused("no-part", one, "no lib test matches")
+        del os.environ["GH_FAKE_P1_TEST"], os.environ["GH_FAKE_P2_TEST"]
+        # The chosen test is in part 2, so a set that is not the build's must be refused for its own sake.
+        for name, fakes, phrase in (
+                ("part-absent", {"PARTS": "1 2"}, "lacks p3"),
+                ("part-without-binary", {"NO_BINARY": "3"}, "incomplete p3"),
+                ("part-without-list", {"NO_LIST": "3"}, "incomplete p3"),
+                ("part-twice", {"TWICE": "3"}, "double p3"),
+                ("part-unknown", {"PARTS": "1 2 3 4"}, "unknown p4"),
+                ("parts-unknown-in-order", {"PARTS": "1 2 3 10 9"}, "unknown p9, p10"),
+                ("part-unknown-without-binary", {"PARTS": "1 2 3 4", "NO_BINARY": "4"}, "unknown p4")):
+            os.environ.update({f"GH_FAKE_{key}": value for key, value in fakes.items()})
+            refused(name, one, phrase)
+            for key in fakes:
+                del os.environ[f"GH_FAKE_{key}"]
+        # Not exact: foo_10 in part 1 and foo_1 in part 2.
+        git(repo, env, hooks, "reset", "-q", "--hard", sha)
+        commit_overlay(repo, env, hooks, json.dumps(spec | {"exact": False}) + "\n")
+        refused("substring-in-two-parts", one, "parts 1, 2")
+        git(repo, env, hooks, "reset", "-q", "--hard", sha)
+        commit_overlay(repo, env, hooks, json.dumps(spec) + "\n")
 
         stale_out = tmp / "out-stale"
         stale_out.mkdir()
         (stale_out / "lib-tests").write_text("STALE-BINARY\n")
-        ran = fetch("stale-left", {"total_count": 1, "workflow_runs": [
-            {"id": 32, "head_sha": sha, "status": "completed", "conclusion": "success",
-             "created_at": "2026-11-16T00:00:00Z"}]}, stale_out, download_fail=True)
+        ran = fetch("stale-left", ended(32, sha), stale_out, download_fail=True)
         compiled("stale-left")
         stale_lines = nonempty_lines(ran)
         if ran.returncode != 4 or len(stale_lines) != 1 or "1 day" not in stale_lines[0]:
@@ -490,12 +469,8 @@ def test_fetch() -> None:
         elif (stale_out / "lib-tests").exists():
             problems.append("stale-left: pre-existing lib-tests was left in place")
 
-        failed_run = {"total_count": 1, "workflow_runs": [
-            {"id": 40, "head_sha": sha, "status": "completed", "conclusion": "failure",
-             "created_at": "2026-11-16T00:00:00Z"},
-        ]}
         failed_out = tmp / "out-failed-run"
-        proc = fetch("failed-run", failed_run, failed_out)
+        proc = fetch("failed-run", ended(40, sha, "failure"), failed_out)
         compiled("failed-run")
         if proc.returncode != 0 or not (failed_out / "lib-tests").is_file():
             problems.append(f"failed-run: rc={proc.returncode} {combined(proc)[:300]!r}")
@@ -513,6 +488,30 @@ def test_fetch() -> None:
         compiled("other-sha")
         if proc.returncode != 0 or ids.read_text().split() != ["8"] or not (other_out / "lib-tests").is_file():
             problems.append(f"other-sha: rc={proc.returncode} ids={ids.read_text()!r} {combined(proc)[:300]!r}")
+
+        def commit_build(text: str) -> str:
+            git(repo, env, hooks, "reset", "-q", "--hard", sha)
+            (repo / PART_BUILD).write_text(text)
+            git(repo, env, hooks, "commit", "-q", "-a", "-m", "another build script")
+            head = git(repo, env, hooks, "rev-parse", "HEAD")
+            commit_overlay(repo, env, hooks, json.dumps(base_spec(head)) + "\n")
+            return head
+
+        refused("count-named-twice", ended(49, commit_build("/*\nconst N: u32 = 3;\n*/\nconst N: u32 = 4;\n")), "exactly once")
+        # Another commit with another count: the number is read from the commit, not fixed.
+        two = commit_build("const N: u32 = 2;\n")
+        refused("three-of-two", ended(50, two), "unknown p3")
+        os.environ["GH_FAKE_PARTS"] = "1 2"
+        proc = fetch("two-of-two", ended(50, two), tmp / "out-two-of-two")
+        del os.environ["GH_FAKE_PARTS"]
+        if proc.returncode != 0:
+            problems.append(f"two-of-two: rc={proc.returncode} {combined(proc)[:300]!r}")
+
+        # The repository's own build script, so a reformatted count is red here and not at the next repeat.
+        real = commit_build((SCRIPT.parents[3] / PART_BUILD).read_text(encoding="utf-8"))
+        os.environ["GH_FAKE_PARTS"] = "1"
+        refused("real-count", ended(51, real), "lacks p2")
+        del os.environ["GH_FAKE_PARTS"]
     if problems:
         raise AssertionError("\n".join(problems))
 
@@ -589,7 +588,7 @@ exit 0
                     f"pass: incomplete {data.get('incomplete')!r} completed {data.get('completed')!r}")
             if data.get("verdict") != "3/3":
                 problems.append(f"pass: verdict {data.get('verdict')!r}")
-            if data.get("artifact") != "linux-lib-tests" or data.get("runner") != "repeat-runner":
+            if data.get("artifact") != check_shared_lib.ARTIFACT or data.get("runner") != "repeat-runner":
                 problems.append(f"pass: artifact {data.get('artifact')!r} runner {data.get('runner')!r}")
             if data.get("source_run_id") != "4242":
                 problems.append(f"pass: source_run_id {data.get('source_run_id')!r}")
@@ -674,7 +673,7 @@ exit 0
                 problems.append(
                     f"fail: incomplete {data.get('incomplete')!r} completed {data.get('completed')!r} "
                     f"verdict {data.get('verdict')!r}")
-            if data.get("runner") != "" or data.get("artifact") != "linux-lib-tests":
+            if data.get("runner") != "" or data.get("artifact") != check_shared_lib.ARTIFACT:
                 problems.append(f"fail: runner {data.get('runner')!r} artifact {data.get('artifact')!r}")
             tail = data.get("first_failure_tail")
             lines = tail.splitlines() if isinstance(tail, str) else [str(item) for item in tail] if isinstance(tail, list) else []
@@ -909,7 +908,7 @@ exit 0
                     or got.get("total") != 1 or got.get("completed") != 1 or got.get("verdict") != "1/5"
                     or "repeat: 1/5 (INCOMPLETE after 1 runs)" not in budget_stdout
                     or got.get("source_run_id") != "77"
-                    or got.get("artifact") != "linux-lib-tests" or got.get("runner") != "Linux-X64"
+                    or got.get("artifact") != check_shared_lib.ARTIFACT or got.get("runner") != "Linux-X64"
                     or "INCOMPLETE: 1 of 5 runs executed" not in summary_body
                     or "Verdict: 1/5" not in summary_body):
                 problems.append(
