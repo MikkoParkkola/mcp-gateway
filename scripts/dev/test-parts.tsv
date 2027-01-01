@@ -5,6 +5,9 @@
 # incremental off (CARGO_INCREMENTAL=0), rustc 1.99.1, Linux aarch64 on Spark, commit 1f4ee2dc53. Four rows moved from
 # part 1 to part 2 since then, because part 1 came close to the coverage build's limit (scripts/ci/compile-cgroup.sh).
 # Floor (part 0) 5868; part 1 10561; part 2 10386; part 3 10177; part 4 10826; part 5 10851. 20998 tests, none twice.
+# The coverage build on GitHub's runners (limit 14000), commit 012755b026, after that move, one run; runs differ by up to 400:
+# part 1 13098; part 2 12640; part 3 12410; part 4 12499; part 5 12893.
+# Before the move, part 1 peaked at one of two levels, 13427 to 13469 or 13712 to 13827; the cause is unknown.
 src	3
 src/a2a	2
 src/attestation	3
