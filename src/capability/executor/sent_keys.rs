@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The keys one call sent, so that the text of a refusal shows none of them.
 
-use reqwest::header::HeaderMap;
+use reqwest::header::{COOKIE, HeaderMap};
 
 use super::CapabilityExecutor;
 use super::cli::redact_untruncated;
@@ -12,12 +12,22 @@ use crate::secrets::{fill_placeholders, names_secret};
 
 /// The keys in `headers`: what the sign-in of a call put there, and what the
 /// tool file itself has in a header with the name of a credential.
+///
+/// A `Cookie` line gives the value of each cookie too: an answer may repeat only
+/// one of them.
 pub(super) fn keys_in(headers: &HeaderMap) -> Vec<String> {
-    headers
-        .iter()
-        .filter(|(name, value)| value.is_sensitive() || credential_name(name.as_str()))
-        .map(|(_, value)| String::from_utf8_lossy(value.as_bytes()).into_owned())
-        .collect()
+    let mut keys = Vec::new();
+    for (name, value) in headers {
+        if value.is_sensitive() || credential_name(name.as_str()) {
+            let text = String::from_utf8_lossy(value.as_bytes()).into_owned();
+            if name == COOKIE {
+                let cookies = text.split(';').filter_map(|cookie| cookie.split_once('='));
+                keys.extend(cookies.map(|(_, value)| value.trim().to_string()));
+            }
+            keys.push(text);
+        }
+    }
+    keys
 }
 
 /// `error`, made of an answer's own text, without the `keys` of this call. A

@@ -11,6 +11,7 @@ use super::inputs::Fault;
 use super::model::{Encoding, OpenApiComponents, OpenApiMediaType, OpenApiRequestBody};
 use super::refs::resolve_schema_refs;
 use crate::capability::definition::FieldStyle;
+use crate::capability::is_json_type;
 use crate::yaml::Meter;
 
 const STYLE: &str = "a list in it is written in a way that is not supported";
@@ -36,7 +37,7 @@ impl Media {
             "application/json" | "application/*" | "*/*" => Self::Json,
             "application/x-www-form-urlencoded" => Self::Form,
             "multipart/form-data" => Self::Upload,
-            kind if kind.ends_with("json") => Self::NamedJson,
+            kind if is_json_type(kind) => Self::NamedJson,
             _ => Self::Text,
         }
     }

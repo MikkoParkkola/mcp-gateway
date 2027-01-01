@@ -264,7 +264,7 @@ A name over 128 characters, prefix included, is cut to fit and gets such a mark 
 | `body_content_type` | What is sent |
 |---|---|
 | Not set, or `application/json` | JSON |
-| A type that ends in `+json`, for example `application/merge-patch+json` | JSON, under that type |
+| Another type whose last word is `json`, for example `application/merge-patch+json` or `text/json` | JSON, under that type |
 | `application/x-www-form-urlencoded` | A form |
 | `multipart/form-data` | An upload |
 | Any other type, for example `text/plain` or `application/jwt` | The filled `body` template as plain text |

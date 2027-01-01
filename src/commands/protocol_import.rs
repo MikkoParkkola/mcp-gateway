@@ -258,9 +258,9 @@ fn writable_drafts<'a>(
     (writable, skipped, refused)
 }
 
-/// Writes one tool. With `force` it replaces what is there, so the file with
-/// the tool's other name goes too. That goes last: stopped in between, the older
-/// tool is still on, and never the new one unasked.
+/// Writes one tool. With `force` it replaces what is there, so every file with
+/// another name of the tool goes too. That goes last: stopped in between, the
+/// older tool is still on, and never the new one unasked.
 async fn write_draft(
     plan: &ImportPlan,
     (draft, tool): &Writable<'_>,
@@ -270,16 +270,18 @@ async fn write_draft(
 ) -> Result<WrittenFile, String> {
     let placed = import.place(tool);
     let path = output.join(&placed.file);
-    let other = output.join(placed.other());
     let content = render_applied_draft_yaml(plan, draft, &placed.yaml);
     write_atomic(&path, &content).await?;
-    if force
-        && let Err(e) = tokio::fs::remove_file(&other).await
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        return Err(format!("failed to remove {}: {e}", other.display()));
+    for old in placed.others(&tool.name).filter(|_| force) {
+        let old = output.join(old);
+        if let Err(e) = tokio::fs::remove_file(&old).await
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("failed to remove {}: {e}", old.display()));
+        }
     }
     import.wrote(&tool.name, &placed, output);
+    let other = output.join(placed.other());
     Ok(WrittenFile {
         names: [path, other].map(|path| path.display().to_string()),
         sha256: crate::hashing::sha256_hex(content.as_bytes()),
