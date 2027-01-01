@@ -174,11 +174,10 @@ jobs:
     needs: resolve
     uses: ./.github/workflows/mrtr7b-full-burst.yml
 
-  # The tests run from the packaged crate, as anyone installing it would. A
-  # file the tests read that `include` leaves out passes the checkout-based
-  # tests in `verify` and fails only here, so `release` waits on this, and
-  # every publishing job waits on `release`: a crates.io or npm version
-  # cannot be replaced once published.
+  # The whole suite once more, as an official release build, which the tests in
+  # `verify` are not. `release` waits on this and on `verify`, and every
+  # publishing job waits on `release`: a crates.io or npm version cannot be
+  # replaced once published.
   packaged-suite:
     needs: resolve
     uses: ./.github/workflows/packaged-suite.yml
@@ -272,6 +271,11 @@ jobs:
         # CARGO_HOME, so overriding that does not clear it.
         # https://doc.rust-lang.org/cargo/reference/source-replacement.html
         run: scripts/ci/with-memory-log.sh cargo publish --locked --dry-run --registry crates-io
+
+      - name: Check the crate's size and contents
+        # A dry run does not notice a crate above the registry's limit: one pre-release was refused only after its
+        # GitHub release and npm package were out. This reads the crate the dry run has just made.
+        run: python3 scripts/ci/check_crate_contents.py target/package/tmp-crate/mcp-gateway-*.crate
 
       # The job's last step, so it counts every compile above, the dry-run's
       # included (scripts/ci/check_swap_jobs.py refuses a shell step after it).
