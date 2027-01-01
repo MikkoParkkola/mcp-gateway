@@ -37,38 +37,8 @@
   ],
   "quoted_lines": [
     {
-      "path": "Cargo.toml",
-      "line": 93,
-      "token": "4.0.0-beta.2",
-      "digest": "b095930dbc3be1a4"
-    },
-    {
-      "path": "Cargo.toml",
-      "line": 94,
-      "token": "4.0.0-beta.3",
-      "digest": "96b8779216df030b"
-    },
-    {
-      "path": "Cargo.toml",
-      "line": 95,
-      "token": "4.0.0-beta.4",
-      "digest": "84ae543d2bfff3f0"
-    },
-    {
-      "path": "Cargo.toml",
-      "line": 96,
-      "token": "4.0.0-beta.5",
-      "digest": "937a575482ff6e74"
-    },
-    {
-      "path": "Cargo.toml",
-      "line": 98,
-      "token": "4.0.0-beta.6",
-      "digest": "43282fc19bc37f71"
-    },
-    {
       "path": "docs/release/v4.0.0-release-notes-DRAFT.md",
-      "line": 339,
+      "line": 322,
       "token": "4.0.0-beta.2",
       "digest": "3577a3daf6359007"
     },

@@ -338,7 +338,7 @@ fn place(open: &mut [Open], top: &mut Option<Plist>, value: Plist) -> Option<()>
     Some(())
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "home_info_tests.rs"]
 mod tests;

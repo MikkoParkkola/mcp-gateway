@@ -361,7 +361,7 @@ impl ConfigScanner {
     }
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "config_scanner_client_scan_tests.rs"]
 mod tests;

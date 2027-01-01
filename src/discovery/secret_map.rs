@@ -72,7 +72,7 @@ impl FromIterator<(String, String)> for SecretMap {
     }
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 mod tests {
     use super::*;

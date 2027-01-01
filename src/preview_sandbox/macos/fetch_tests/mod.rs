@@ -20,6 +20,8 @@ use super::super::fetch_registry::{TestDialer, TestResolve};
 use super::super::home_image::real_tool_rows;
 use super::super::home_image::root_acl::{Prepared, prepare_root};
 use super::super::launch::start;
+use super::super::scan::{self, Scanned};
+use super::super::watchdog::Kill;
 use super::*;
 use crate::preview_sandbox::Started;
 use crate::preview_sandbox::preview::Preview;
@@ -37,6 +39,29 @@ const DEADLINE: Duration = Duration::from_secs(120);
 /// How long a row waits for something to happen: well short of [`DEADLINE`],
 /// so a fetch that ended within it was not ended by its deadline.
 const SOON: Duration = Duration::from_secs(40);
+
+/// The product's scan for every row here, under its own name, so that no row
+/// can take the silent one: the product gives its reason to the log, which
+/// this test program does not show. Printed, it stands beside a failed row.
+fn host_scan(mark: &str, kill: Kill, who: scan::Preview) -> Scanned {
+    let scanned = super::host_scan(mark, kill, who);
+    if let Some(why) = why_open(&scanned) {
+        eprintln!("{why}");
+    }
+    scanned
+}
+
+/// Why `scanned` is not clean: the preview's own processes by pid and reason,
+/// other programs' only counted; `None` for a clean one.
+pub(in crate::preview_sandbox::macos) fn why_open(scanned: &Scanned) -> Option<String> {
+    (!scanned.clean).then(|| {
+        format!(
+            "the scan after this step was not clean: settled={}, list failed or cut={}, \
+             reported={:?}, unnamed={:?}",
+            scanned.settled, scanned.doubt, scanned.why, scanned.unnamed
+        )
+    })
+}
 
 /// What `name`'s variable names, or `None` to skip where that is allowed.
 fn given(name: &str) -> Option<PathBuf> {

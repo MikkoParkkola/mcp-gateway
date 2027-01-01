@@ -363,17 +363,17 @@ pub(super) fn build(inputs: &ProfileInputs<'_>) -> Result<Profile, Refusal> {
     Ok(profile)
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "profile_tests.rs"]
 mod tests;
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "profile_node_tests.rs"]
 mod node_tests;
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(all(test, target_os = "macos"))]
 #[path = "profile_mac_tests.rs"]
 mod mac_tests;
