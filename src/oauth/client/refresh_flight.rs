@@ -760,7 +760,8 @@ mod tests {
         }
     }
 
-    /// Only the folder that Everyone may change has a text of its own.
+    /// Only the folder that Everyone may change has a text of its own, and no
+    /// text shows a caller where the sign-ins are.
     #[test]
     fn each_lock_failure_is_busy_and_says_which() {
         use crate::fs_lock::OpenToEveryone;
@@ -772,8 +773,8 @@ mod tests {
                 "the gateway cannot use the folder of its saved sign-ins; its log says why",
             ),
             (
-                IoError::new(ErrorKind::PermissionDenied, "not readable"),
-                "could not take the refresh lock: not readable",
+                IoError::new(ErrorKind::PermissionDenied, "/secret/path is not readable"),
+                "could not take the refresh lock; the gateway's log says why",
             ),
             (
                 IoError::from(ErrorKind::TimedOut),
@@ -781,7 +782,9 @@ mod tests {
             ),
         ] {
             let whole = format!("Backend unavailable: {CREDENTIAL_LOCK_BUSY}: {says}");
-            assert_eq!(not_taken(&error).to_string(), whole);
+            let told = not_taken(&error).to_string();
+            assert!(!told.contains("/secret/path"), "{told}");
+            assert_eq!(told, whole);
         }
     }
 
