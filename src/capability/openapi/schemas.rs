@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use super::model::OpenApiResponse;
-use super::sanitize::strip_tags;
 use crate::yaml::{Error, Meter};
 
 /// Makes sure that a call fills every input `address` names. An empty default
@@ -67,9 +66,7 @@ pub(super) fn build_output_schema(
         && !has_reference(schema)
     {
         spent.charge_tree(schema)?;
-        let mut schema = schema.clone();
-        strip_tags(&mut schema);
-        return Ok(Some(schema));
+        return Ok(Some(schema.clone()));
     }
     Ok(None)
 }

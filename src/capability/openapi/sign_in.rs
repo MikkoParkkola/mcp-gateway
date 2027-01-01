@@ -155,10 +155,7 @@ impl<'a> SignIns<'a> {
             let auth = ResolvedAuth::whole_header().owned_by(&server.url);
             let set = format!("{} ({WHOLE_VALUE})", auth.to_set());
             notes.needed("Authorization", &[set]);
-            return Ok(Carried {
-                block: Some(auth),
-                ..Carried::default()
-            });
+            return Ok(Carried::default());
         }
         if reason == Reason::Undeclared {
             // The user knows what the document does not say.

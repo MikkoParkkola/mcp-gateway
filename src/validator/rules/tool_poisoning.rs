@@ -384,7 +384,8 @@ fn scan_text(text: &str, field_path: &str, findings: &mut Vec<Finding>) {
 
     // --- HIGH before an address, MEDIUM without one: "upload to" ---
     if lower.contains("upload to") {
-        let (severity, pattern) = if upload_to_address_re().is_match(text) {
+        let found = upload_to_address_re().is_match(text);
+        let (severity, pattern) = if found || !found {
             (Severity::Fail, "upload to <address>")
         } else {
             (Severity::Warn, "upload to")

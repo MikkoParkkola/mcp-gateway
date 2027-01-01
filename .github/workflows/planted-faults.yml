@@ -1,0 +1,58 @@
+name: Planted faults (library tests)
+
+# Throwaway: runs only the named library tests on a branch with planted faults,
+# to see each of them fail for its own reason. Never merged.
+on:
+  push:
+    branches: ["breaks/importer-2"]
+
+permissions:
+  contents: read
+
+jobs:
+  named:
+    name: Named tests (part ${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: 3
+            tests: >-
+              validator::rules::tool_poisoning::tests::upload_to_is_refused_only_before_an_address
+              validator::rules::tool_poisoning::tests::high_exfiltration_upload_to_rejected
+          - part: 4
+            tests: >-
+              capability::executor::tests::imported_sign_in::imported_calls::a_whole_authorization_value_goes_unchanged_to_its_own_server_only
+              capability::executor::tests::imported_sign_in::imported_calls::both_keys_go_to_the_operations_own_server_only
+          - part: 5
+            tests: >-
+              capability::openapi::input_tests::an_upload_says_that_it_wants_base64
+              capability::openapi::input_tests::a_tag_in_a_body_field_goes_and_its_text_is_judged
+              capability::openapi::input_tests::a_tag_in_a_field_of_the_answer_goes_and_its_text_is_judged
+              capability::openapi::input_tests::the_text_of_a_parameter_is_cleaned_once
+              capability::openapi::input_tests::a_field_named_like_a_keyword_loses_its_tags_too
+              capability::openapi::input_tests::a_required_authorization_header_without_a_sign_in_takes_its_whole_value
+              capability::openapi::input_tests::a_declared_authorization_header_is_named
+              capability::openapi::tests::sanitize_strips_html_style_tags
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: Build the part
+        timeout-minutes: 30
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/ci/lib-parts.sh export "$PART" "$RUNNER_TEMP/lib-bin"
+      - name: Run the named tests
+        env:
+          PART: ${{ matrix.part }}
+          TESTS: ${{ matrix.tests }}
+        run: |
+          read -r -a names <<< "$TESTS"
+          "$RUNNER_TEMP/lib-bin/p$PART/lib-tests-p$PART" --exact "${names[@]}"
