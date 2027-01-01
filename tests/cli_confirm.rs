@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-const LIMIT: Duration = Duration::from_secs(10);
+// Only a hang may reach it: on Windows each refused connection takes 2 s, and removing an OAuth server makes eight.
+const LIMIT: Duration = Duration::from_secs(30);
 const CONFIG: &str = "backends:\n  a:\n    command: echo a\n  b:\n    command: echo b\n";
 const REGISTRY: &str =
     r#"{"schema":1,"skills":{"s":{"name":"s","description":"a skill","body":"b\n"}}}"#;

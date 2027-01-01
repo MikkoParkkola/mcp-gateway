@@ -308,14 +308,15 @@ impl Gateway {
         config_path: Option<std::path::PathBuf>,
         #[cfg(test)] http: Option<crate::personal_accounts::GatewayProviderHttp>,
     ) -> Result<Self> {
-        let mut gateway = Self::new_with_env(config, env, config_path).await?;
-        gateway
-            .start_account_custody_inner(
-                #[cfg(test)]
-                http,
-            )
-            .await
-            .map_err(|e| Error::Config(format!("personal account custody could not start: {e}")))?;
+        // On the heap, both: together they are too large to await in place, and
+        // every caller's own state would carry them.
+        let mut gateway = Box::pin(Self::new_with_env(config, env, config_path)).await?;
+        Box::pin(gateway.start_account_custody_inner(
+            #[cfg(test)]
+            http,
+        ))
+        .await
+        .map_err(|e| Error::Config(format!("personal account custody could not start: {e}")))?;
         Ok(gateway)
     }
 
