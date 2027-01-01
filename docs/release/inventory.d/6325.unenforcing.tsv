@@ -1,0 +1,44 @@
+src/gateway/server/sign_in_sweep.rs	encrypt_saved_sign_ins	1	Starts and stops the background task; the sweep has the rows.
+src/oauth/client/judged.rs	not_built	1	Words the error of a client that could not be built.
+src/oauth/client/refresh_flight/takeover.rs	seal_saved_sign_in	1	Runs use_stored for this client's own sign-in, which has the row.
+src/oauth/storage.rs	default_folder	1	Names the folder under the home directory where sign-ins are kept.
+src/oauth/storage/configured_key.rs	new	1	Stores the reference, environment and folder; nothing is read yet.
+src/oauth/storage/configured_key.rs	active	1	Gives the key kept in memory, or runs look_up, which has the row.
+src/oauth/storage/configured_key.rs	last_failure	1	Gives doctor the reason that look_up kept.
+src/oauth/storage/configured_key.rs	off_async_threads	1	Chooses the thread a lookup runs on.
+src/oauth/storage/configured_key.rs	as_refused	1	Carries an error text into a refusal its caller has decided on.
+src/oauth/storage/key_watch.rs	new	1	Stores the key source.
+src/oauth/storage/key_watch.rs	next_found	1	Gives the signal the sweep waits for.
+src/oauth/storage/key_watch.rs	active	1	Hands the question on to the key source.
+src/oauth/storage/key_watch.rs	named	1	Hands the question on to the key source.
+src/oauth/storage/key_watch.rs	for_file_of	1	Hands the question on to the key source.
+src/oauth/storage/key_watch.rs	replace_lost	1	Hands the request on to the key source.
+src/oauth/storage/sealed_file.rs	fmt	1	Debug text of a key source; it holds no key.
+src/oauth/storage/sealed_file.rs	fmt	2	The message for each reason a sign-in cannot be opened; it holds no secret.
+src/oauth/storage/sealed_file.rs	failed_write	1	Words a write error.
+src/oauth/storage/sealed_file.rs	sealed_sign_in_path	1	Joins token_path and sealed_beside, which has the row.
+src/oauth/storage/sealed_file.rs	take_over	1	Runs take_over_with, which has the row, with the active key.
+src/oauth/storage/sealed_file.rs	files	1	Lists the folder.
+src/oauth/storage/sealed_file.rs	not_taken_over	1	Lists the unencrypted files; to_take_over decides about them.
+src/oauth/storage/sealed_file.rs	is_sealed	1	Looks at the end of a file name, for doctor and the count only.
+src/oauth/storage/sealed_file.rs	how_to_get_a_key	1	Words the ways to a key.
+src/oauth/storage/sealed_file.rs	failed_delete	1	Words a delete error.
+src/oauth/storage/sealed_file.rs	remove	1	Deletes one file; its callers decide which.
+src/oauth/storage/sign_in_report.rs	saved_sign_ins_row	1	Doctor's row; it reads and changes nothing.
+src/oauth/storage/sign_in_report.rs	try_saved_sign_ins	1	Gathers what doctor shows.
+src/oauth/storage/sign_in_report.rs	try_report_on	1	Counts the files for doctor.
+src/oauth/storage/sign_in_report.rs	name_of	1	Gives a file's name.
+src/oauth/storage/sign_in_report.rs	shown	1	Joins doctor's text and advice.
+src/oauth/storage/sign_in_report.rs	detail	1	Words doctor's text.
+src/oauth/storage/sign_in_report.rs	hint	1	Words doctor's advice.
+src/oauth/storage/system_keys.rs	new	1	Stores the store, folder and lock; no key is asked for.
+src/oauth/storage/system_keys.rs	active_file	1	Names the file that says which key is active.
+src/oauth/storage/system_keys.rs	active_id	1	Runs active_id_in, which has the row, on that file.
+src/oauth/storage/system_keys.rs	away	1	Words an answer its caller has decided on.
+src/oauth/storage/system_keys.rs	active	1	Runs look_up, which has the row, on a thread that may wait.
+src/oauth/storage/system_keys.rs	for_file_of	1	Runs look_up, which has the row, on a thread that may wait.
+src/oauth/storage/system_keys.rs	active	3	Always answers that there is no key.
+src/oauth/storage/system_keys.rs	problem_of	1	Words an answer for doctor.
+src/oauth/storage/system_keys.rs	no_config_read	1	Gives a source that never has a key.
+src/oauth/storage/system_keys.rs	plain_reason	1	Words an error of the password store.
+src/personal_accounts/storage.rs	from	1	Maps an encryption error to the accounts error of the same meaning.

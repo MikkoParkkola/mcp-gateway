@@ -352,22 +352,37 @@ async fn pinned_websocket_connect_times_out_whole() {
     }
 }
 
-/// Row 16: under `standard` the list is inert. Nothing is recorded, so a
-/// listed backend stays `Configured`.
+/// Under `standard`, `private_backends` changes no connection policy, so a
+/// listed backend stays `Configured`. Its sign-in does hear of the list,
+/// whichever came first, the backend or the pairing.
 #[test]
-fn standard_does_not_stamp_listed_backends() {
+fn standard_tells_only_the_sign_in_of_listed_backends() {
     let registry = BackendRegistry::new();
+    let register = |name: &str| {
+        let backend = Arc::new(Backend::new(
+            name,
+            BackendConfig::default(),
+            &FailsafeConfig::default(),
+            Duration::from_secs(60),
+        ));
+        assert!(registry.register(Arc::clone(&backend)));
+        backend
+    };
+    let before = register("before");
     registry
-        .enforce_destinations(DestinationPolicy::Configured, &["listed".to_string()])
+        .enforce_destinations(
+            DestinationPolicy::Configured,
+            &["before".to_string(), "after".to_string()],
+        )
         .expect("the registry pairs");
-    let backend = Arc::new(Backend::new(
-        "listed",
-        BackendConfig::default(),
-        &FailsafeConfig::default(),
-        Duration::from_secs(60),
-    ));
-    assert!(registry.register(Arc::clone(&backend)));
-    assert_eq!(backend.destination(), DestinationPolicy::Configured);
+    let (after, other) = (register("after"), register("other"));
+    for (backend, listed) in [(before, true), (after, true), (other, false)] {
+        assert_eq!(backend.destination(), DestinationPolicy::Configured);
+        let heard = backend
+            .listed_private
+            .load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(heard, listed, "{}", backend.name);
+    }
 }
 
 /// A transport that stands in for one already started; records its close in
@@ -469,6 +484,18 @@ async fn hardened_pairing_refuses_a_backend_started_unpinned() {
     );
     assert!(!error.to_string().contains("127.0.0.1"), "no URL: {error}");
     assert_eq!(backend.destination(), DestinationPolicy::Configured);
+}
+
+// Refused, so its `private_backends` count for nobody either.
+#[tokio::test]
+async fn a_refused_hardened_pairing_lists_no_backend() {
+    let registry = BackendRegistry::new();
+    let backend = backend_at(http());
+    assert!(registry.register(Arc::clone(&backend)));
+    backend.connected_unpinned.store(true, Ordering::SeqCst);
+    let refused = registry.enforce_destinations(DestinationPolicy::Public, &["b".to_string()]);
+    assert!(refused.is_err(), "premise: the pairing is refused");
+    assert!(!backend.listed_private.load(Ordering::SeqCst));
 }
 
 // The shipped binary's order: pair the empty registry, then start. Every

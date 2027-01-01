@@ -5,7 +5,7 @@
 use mcp_gateway::SecretStoreReport;
 
 use super::super::CheckStatus;
-use super::row;
+use super::{row, sign_ins_row};
 
 fn report(
     chosen: Option<&'static str>,
@@ -19,7 +19,24 @@ fn report(
         fell_back,
         unused,
         unused_error: None,
+        sign_ins: "encrypted=3".to_owned(),
+        sign_ins_hint: None,
     }
+}
+
+/// The library decides the wording; the row warns when it has advice.
+#[test]
+fn the_saved_sign_ins_row_warns_only_with_a_hint() {
+    let mut report = report(Some("keychain"), false, Some(0));
+    let fine = sign_ins_row(&report);
+    assert_eq!(fine.label, "saved-sign-ins");
+    assert_eq!(fine.status, CheckStatus::Pass);
+    assert_eq!(fine.detail, "encrypted=3");
+
+    report.sign_ins_hint = Some("put the key back".to_owned());
+    let warned = sign_ins_row(&report);
+    assert_eq!(warned.status, CheckStatus::Warn);
+    assert_eq!(warned.hint.as_deref(), Some("put the key back"));
 }
 
 #[test]

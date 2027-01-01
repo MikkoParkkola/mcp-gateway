@@ -12,9 +12,13 @@
 //! decided without reading a secret or knowing the caller, so they stay served.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use super::super::{AuthConfig, CapabilityDefinition};
 use super::CapabilityExecutor;
+use crate::oauth::client::use_stored;
+use crate::oauth::{Stored, TokenInfo, TokenStorage};
+use crate::{Error, Result};
 
 /// The environment variable an `auth.key` names, in each spelling
 /// `fetch_credential` reads: `env:NAME`, `{env.NAME}`, or a bare `NAME`.
@@ -102,7 +106,7 @@ impl CapabilityExecutor {
                 || self
                     .token_storage
                     .as_ref()
-                    .and_then(|storage| storage.load(provider, provider))
+                    .and_then(|storage| storage.stored(provider, provider).token())
                     .is_some_and(|token| {
                         !token.is_expired() || (refreshable && token.refresh_token.is_some())
                     })
@@ -110,19 +114,65 @@ impl CapabilityExecutor {
         (!logged_in).then(|| format!("a {provider} login"))
     }
 
-    /// An executor that can answer readiness the way the running gateway does:
-    /// `env` is the environment its config starts with, and the config's
-    /// declared account descriptors are known, so a shared account's key is
-    /// checked and a per-caller one is not.
+    /// The executor of a loaded config on the command line, to list and to run
+    /// capabilities: `env` is the environment the config starts with, and its
+    /// key opens saved sign-ins. The config's account descriptors are declared,
+    /// so a shared account is checked and used like any other login. A
+    /// per-caller one is not checked, and a call that needs it is refused:
+    /// there is no caller here.
     #[must_use]
-    pub fn for_listing(
+    pub fn for_command_line(
         config: &crate::config::Config,
         env: std::sync::Arc<crate::config::LiveEnv>,
     ) -> Self {
         let accounts =
             std::sync::Arc::new(crate::identity_propagation::AccountStrategyRegistry::default());
         crate::gateway::declare_account_descriptors(config, &accounts);
-        Self::new().with_env(env).with_account_strategies(accounts)
+        env.use_sign_in_key(config);
+        Self::for_config(&config.capabilities)
+            .with_env(env)
+            .with_account_strategies(accounts)
+    }
+
+    /// `provider`'s stored sign-in, an unencrypted one encrypted first.
+    ///
+    /// # Errors
+    ///
+    /// There is one, and it cannot be opened.
+    pub(super) async fn saved_sign_in(
+        storage: &TokenStorage,
+        provider: &str,
+    ) -> Result<Option<TokenInfo>> {
+        let found = use_stored(storage, provider, provider).await;
+        if let Stored::Unreadable(why) = &found {
+            return Err(Error::Config(format!(
+                "OAuth token for '{provider}' cannot be used: {why}"
+            )));
+        }
+        Ok(found.token())
+    }
+
+    /// The answer for an expired sign-in. Whoever calls the tool learns the
+    /// files' names, the log where they are.
+    pub(super) fn expired_sign_in(storage: &TokenStorage, provider: &str) -> Error {
+        let sealed = storage.sealed_sign_in_path(provider, provider);
+        let plain = storage.token_path(provider, provider);
+        tracing::warn!(
+            provider,
+            encrypted = %sealed.display(),
+            unencrypted = %plain.display(),
+            "A saved sign-in has expired"
+        );
+        let name = |path: &Path| {
+            let name = path.file_name().unwrap_or_default();
+            name.to_string_lossy().into_owned()
+        };
+        Error::Config(format!(
+            "OAuth token for '{provider}' is expired. Sign in again through the gateway. If you \
+             put its file there by hand, delete '{}' if it exists and put the new token in '{}'",
+            name(&sealed),
+            name(&plain)
+        ))
     }
 
     /// When this listed capability stops being listed with no reload: the
@@ -144,7 +194,7 @@ impl CapabilityExecutor {
         let stored = self
             .token_storage
             .as_ref()
-            .and_then(|storage| storage.load(provider, provider));
+            .and_then(|storage| storage.stored(provider, provider).token());
         if auth.token_endpoint.is_some()
             && stored.as_ref().is_some_and(|t| t.refresh_token.is_some())
         {

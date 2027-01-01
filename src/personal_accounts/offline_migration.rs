@@ -120,7 +120,9 @@ pub fn migrate_legacy_credential_offline(
     // The one line a test cannot exercise without moving `HOME`, which is
     // process-global and unsafe in a parallel suite. Everything past it takes
     // the 3.x store as an argument and IS tested.
-    let legacy = crate::oauth::TokenStorage::default_location()
+    // Without a key: only the client registration is read there, and that is
+    // never encrypted.
+    let legacy = crate::oauth::TokenStorage::default_location(crate::oauth::no_config_read())
         .map_err(|error| OfflineMigrationError::StoreUnavailable(error.to_string()))?;
     migrate_from(
         gateway_config,

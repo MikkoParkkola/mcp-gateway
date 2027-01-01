@@ -435,7 +435,8 @@ as follows; prerequisite 1 is met by the run profile's own denies on the home (m
   came free only at the eighth try, about 10 s later. With every step at its own limit a preview's end takes 53 s:
   1 s for the watchdog's last kill passes, 2 s for the escapee scan, 5 s for the reap, 20 s of plain tries, 10 s for the
   read before the forced detach, 5 s for that detach and 10 s of looking for what is left. A kill pass has no time limit
-  of its own; only the pauses between passes are counted. That is a ceiling, not a wait. A gateway
+  of its own; only the pauses between passes are counted. So 53 s is the longest the answer waits, not a limit on
+  the clean-up, which can go on after the answer. A gateway
   that is shutting down waits 30 s by default, so it can cut a very slow end off; the image then stays, and
   the next gateway run clears it. An unknown read says nothing
   about our image, so the plain tries read again within their own time; with an `hdiutil` that cannot start

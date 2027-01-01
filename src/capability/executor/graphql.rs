@@ -218,6 +218,7 @@ impl ProtocolExecutor for GraphqlExecutor<'_> {
         let body = Self::build_body(graphql_config, &params)?;
 
         // Build headers with secret/env substitution
+        super::request::refuse_open_host(&graphql_config.headers)?;
         let mut headers = reqwest::header::HeaderMap::new();
         for (name, value_template) in &graphql_config.headers {
             let value = self.executor.substitute_string(value_template, &params)?;

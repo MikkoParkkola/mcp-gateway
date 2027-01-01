@@ -103,6 +103,8 @@ The gateway finds Linear's sign-in server from this address and registers itself
 For a server that gives you fixed credentials instead, add `client_id` and `client_secret`, and set
 `callback_port` (and `callback_path` if needed) to match the redirect URL registered there. The
 backend's `url` must be the exact address the server's own OAuth metadata names as its resource.
+These credentials stay with the first sign-in server they are used with; if the backend later names
+another one, sign-in is refused and the message says what to do.
 
 ---
 
@@ -126,6 +128,101 @@ See the [Deployment Guide](DEPLOYMENT.md) for mTLS and secret injection options.
 
 ---
 
+## How saved sign-ins are encrypted
+
+The gateway encrypts the sign-ins it saves in `~/.mcp-gateway/oauth/`. It makes
+the key itself, the first time it needs one, and keeps it in the system's
+password store: the Keychain on macOS, the Secret Service on Linux, Credential
+Manager on Windows.
+`sign_in_key.json` in the same folder says which key is in use; the key itself
+is not in it.
+
+Without a password store, as on most servers and in containers, or with
+`secrets.store: files`, the gateway makes no key. Until you set one:
+
+- a new sign-in is refused, and the message says how to set a key;
+- a sign-in saved earlier without encryption keeps working, is renewed in the
+  same file and stays unencrypted. Whoever gets a copy of it can use it.
+
+### Your own key
+
+Set `secrets.sign_in_key`. Every new sign-in uses it instead of the gateway's own
+key:
+
+```yaml
+secrets:
+  sign_in_key: file:/run/secrets/mcp-gateway-sign-in-key   # or env:NAME, keychain:NAME
+```
+
+The key is 32 bytes in base64; `openssl rand -base64 32` makes one. Keep the file
+outside `~/.mcp-gateway/oauth/`, or whoever copies that folder has the key too.
+The gateway does not start with a key it cannot accept, or if the variable that
+`env:` names is not set. If the file or keychain entry is not there yet, the
+gateway starts, and only its OAuth backends report it until it is there.
+
+Set your key before the first sign-in. Files already encrypted with the
+gateway's own key stay under that key until their next renewal or sign-in. While
+your key cannot be read, they are renewed under the gateway's own key.
+
+### Files, backups and messages
+
+An encrypted sign-in is a file named `<sha8>_sign_in.sealed.json`. Unencrypted
+ones are named `<sha8>_tokens.json`:
+
+| Unencrypted file | Does 4.0 read it? | Does putting it back help? | When to delete it |
+|---|---|---|---|
+| Of a backend, saved by an earlier 4.0 beta | Yes. It is encrypted when the gateway starts and has a key, or at its next use | Yes, unless an encrypted file for the same sign-in is there: that one is used, even if it cannot be opened | The gateway does that itself |
+| Of a backend, from 3.x | No | Only for going back to 3.x | When you will not go back to 3.x |
+| Of a capability, from any version or put there by hand | Yes. It is encrypted at its next use | Yes, unless an encrypted file for the same sign-in is there: that one is used, even if it cannot be opened | The gateway does that itself |
+
+Older backups of the folder still hold sign-ins in plain text. If such a copy may
+be in the wrong hands, first end the access at the provider, then sign in again.
+
+`mcp-gateway doctor` shows this in its `saved-sign-ins` row: where the key is,
+how many sign-ins are encrypted, which of them cannot be opened, and which files
+were not taken over, by name. It changes nothing.
+
+A file not taken over is not encrypted, and it may hold a sign-in that is still
+used. If you will not go back to 3.x, move it out of the folder and restart the
+gateway. Delete it once your backends and capabilities work without it; if one
+asks for a sign-in instead, put the file back.
+
+If the key of a token that you put there by hand for a capability is lost, delete
+the encrypted file that `doctor` names and put a new token in
+`<sha8>_tokens.json`.
+
+**Back your own key up**, apart from the folder. If the key is lost, or you
+replace one of your own with another, the sign-ins encrypted with it cannot be
+opened and each of those backends needs a new sign-in. A change of
+`secrets.sign_in_key`, or of `secrets.store` to or from `files`, needs a restart.
+A key that the gateway made stays in this
+system's password store, so a copy of the folder cannot be opened on another
+machine: sign in again there, or use a key of your own.
+
+| The message says | What to do |
+|---|---|
+| the saved sign-in was encrypted with another key | Put that key back or unlock the password store, and try again. If the key is really gone, sign in again, which replaces the file |
+| the saved sign-in is damaged | Restore the file from a backup, or sign in again |
+| the saved sign-in cannot be opened for now | The message gives the reason; the gateway's log and `mcp-gateway doctor` name the file or entry. Unlock the password store, or put your key file back; the next use tries again |
+| the saved sign-in cannot be read for now | The next use tries again. If the file, or what it links to, is gone for good, restore it from a backup, or sign in again, which replaces it. Without the web page, delete the file that `mcp-gateway doctor` names, then sign in again |
+| its key cannot be had | A new sign-in needs a key: unlock the password store and try again, or set `secrets.sign_in_key` and restart |
+| the gateway's config was not read here | This command cannot open the sign-in: use the running gateway |
+
+To sign in again, open the backend on the dashboard's Servers screen and use its
+Actions tab. Without the dashboard, copy the server's entry out of the config
+file, run `mcp-gateway remove NAME`, and put the entry back; for a server from the
+built-in list, `mcp-gateway add NAME` writes it again. The next use of the backend
+then starts a new sign-in. If the
+key that the gateway made is gone, first set `secrets.sign_in_key` and restart:
+only the dashboard can replace that key.
+
+What this does not protect against: a program that runs as the same user, or an
+administrator, can read the key or the gateway's memory. Someone who can change
+the folder cannot read a sign-in, but can delete one, put back an older copy, or
+add an unencrypted file of their own where no encrypted one is.
+
+---
+
 ## First-time interactive authorization (MIK-4486)
 
 The OAuth Authorization Code flow is interactive — the user has to click
@@ -136,7 +233,7 @@ an MCP client driving the gateway.
 As of v2.12.0 the OAuth handshake runs on a detached `tokio::spawn` task that
 **survives outer-request cancellation**: the callback server stays bound,
 the user completes the browser auth, the token is exchanged, and the result
-is persisted to disk under `~/.mcp-gateway/oauth/<sha8>_tokens.json`. The
+is persisted to disk under `~/.mcp-gateway/oauth/`. The
 next call from the MCP client finds the cached token and skips
 re-authorization.
 

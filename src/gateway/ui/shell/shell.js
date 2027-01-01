@@ -425,8 +425,8 @@ export class ApiError extends Error {
   }
 }
 
-/** Longest gateway sentence kept on an ApiError; a longer one is cut there. */
-const SERVER_MESSAGE_MAX = 500;
+/** Longest gateway sentence kept on an ApiError; a longer one is cut there. A repair that names files must fit. */
+const SERVER_MESSAGE_MAX = 2000;
 /** How long a refusal's body may take to arrive before the refusal is told by its status alone. */
 const REFUSAL_BODY_MS = 2000;
 

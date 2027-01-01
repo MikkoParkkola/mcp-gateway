@@ -10,7 +10,7 @@
 > auth on, the tool-call audit log is required, and API keys are stored as
 > SHA-256 digests. Several of these refuse a 3.x config at startup; read
 > [UPGRADING-4.0.md](UPGRADING-4.0.md) before upgrading. Still open for 4.0.0:
-> [Known gaps](release/4.0.0-beta.5-notes.md#known-gaps).
+> [Known gaps](release/4.0.0-beta.6-notes.md#known-gaps).
 >
 > Evidence: `src/gateway/router/authorization.rs`, `tests/a0_per_caller_cache.rs`,
 > `src/control_plane/role_mapping.rs`, `src/gateway/router/sso_admin_tests.rs`,
@@ -613,12 +613,15 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
    gateway sends `select_account` instead and logs one line at start. The
    account chooser does not stop someone who picks another person's open
    Google session on purpose.
-6. Decide whether the gateway should check the age of the Google login. It
-   always asks Google when the person signed in, and Google answers only when
-   "Session age claims" is switched on for your OAuth app. With it on, a login
-   older than the connect is refused as `login_not_fresh`: people sign out of
-   Google, then connect again. With it off, the age of the login is unknown:
-   the gateway cannot check it, connects the account anyway and logs one line.
+6. Know whether the gateway can check the age of the Google login. It always
+   asks Google when the person signed in, but Google answers only for an OAuth
+   app that is published, verified by Google, and has "Session age claims"
+   switched on ([Google's setup
+   steps](https://developers.google.com/identity/siwg/security-bundle#setup)).
+   For most self-hosted setups the age of the login therefore stays unknown:
+   the gateway connects the account anyway and logs one line. If your app meets
+   all three conditions, a login older than the connect is refused as
+   `login_not_fresh`: people sign out of Google, then connect again.
 7. To let only your organization's accounts connect, list its domains in
    `allowed_domains` of the key server's Google entry (`key_server.oidc`, with
    `key_server.enabled: true`). Any other Google account is then refused as

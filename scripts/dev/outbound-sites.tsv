@@ -14,7 +14,8 @@ src/gateway/ui/import.rs	client_builder=1	web UI import: fetches the URL the ope
 src/heartbeat.rs	client_builder=1	the daily heartbeat: a released server, at most one POST a UTC day to telemetry.revaluator.ai; off with DO_NOT_TRACK=1, skipped in dev builds, CI, hardened posture and under a proxy variable
 src/identity_propagation/token_exchange.rs	client_builder=1	token exchange with the identity provider the operator configured
 src/key_server/oidc_jwks_cache.rs	client_builder=2	signing keys (JWKS) of the token issuers the operator configured
-src/oauth/client/destination.rs	client_builder=3	OAuth discovery and token endpoints of the servers the operator configured
+src/oauth/client/destination.rs	client_builder=1	OAuth discovery, registration, token and revocation endpoints of the servers the operator configured
+src/oauth/client/judged.rs	client_builder=1	the same OAuth endpoints, through clients that check each address as its name resolves
 src/outgoing_tls.rs	Client::builder=1	starts every HTTP client on this list and sets its TLS; sends nothing itself
 src/preview_sandbox/proxy.rs	TcpStream::connect=1	the command preview's allowlist proxy: one tunnel per CONNECT to registry.npmjs.org, pypi.org or files.pythonhosted.org on 443, for a preview's package fetch (not reachable from a route yet)
 src/security/ssrf/mod.rs	client_builder=1	shared client for untrusted destinations (DNS pinned, no environment proxy): used by `cap install --from-github`, `import-url`, the UI import, personal-account providers, capability calls

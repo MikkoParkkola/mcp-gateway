@@ -100,6 +100,22 @@ fn check(fails: &mut Vec<String>, case: &str, error: &str, says: &str, effect: O
     }
 }
 
+/// A `Host` header a caller could fill, refused before anything is sent.
+#[tokio::test]
+async fn an_open_host_header_records_refused_for_each_protocol() {
+    let mut fails = Vec::new();
+    for service in ["rest", "graphql", "jsonrpc"] {
+        let mut cap = definition(service, "https://api.invalid", false);
+        let provider = cap.providers.named.get_mut("primary").expect("primary");
+        let headers = &mut provider.config.headers;
+        headers.insert("Host".to_owned(), "{site}".to_owned());
+        let executor = CapabilityExecutor::new();
+        let (error, effect) = Box::pin(recorded(executor.execute(&cap, json!({})))).await;
+        check(&mut fails, service, &error, "Host header", effect.as_ref());
+    }
+    assert!(fails.is_empty(), "{fails:#?}");
+}
+
 /// A private destination, refused before anything is sent.
 #[tokio::test]
 async fn a_private_destination_records_refused_for_each_protocol() {

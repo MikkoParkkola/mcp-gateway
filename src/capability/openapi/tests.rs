@@ -333,10 +333,13 @@ fn petstore_find_pets_by_status_schema_and_query_params() {
         "expected summary in description: {}",
         cap.yaml
     );
-    // Query param `status` surfaces in both schema.input and config.params.
-    assert!(
-        cap.yaml.contains("status:"),
-        "expected status parameter: {}",
+    // Read back, because schema.input names `status` too.
+    let parsed = parse_capability(&cap.yaml).expect("parses");
+    let wired = &parsed.providers.named["primary"].config.params;
+    assert_eq!(
+        wired.get("status").map(String::as_str),
+        Some("{status}"),
+        "{}",
         cap.yaml
     );
     assert!(
@@ -612,12 +615,13 @@ fn with_schemes(schemes: &str) -> String {
     )
 }
 
-/// Every run writes `key: <key>` in its one capability's auth block.
+/// Every run writes a `key:` that starts with `key` in its one capability's
+/// auth block; a name taken from a title ends in a mark not spelled out here.
 fn assert_every_run_picks(schemes: &str, key: &str) {
     for (run, caps) in converted_afresh(&with_schemes(schemes)).iter().enumerate() {
-        let line = format!("  key: {key}");
+        let start = format!("  key: {key}__");
         assert!(
-            caps[0].yaml.lines().any(|l| l == line),
+            caps[0].yaml.lines().any(|l| l.starts_with(&start)),
             "run {run}: not {key}:\n{}",
             caps[0].yaml
         );
@@ -629,7 +633,7 @@ fn assert_every_run_picks(schemes: &str, key: &str) {
 fn impbind6_two_bearer_schemes_name_the_first_by_name() {
     assert_every_run_picks(
         "    zeta:\n      type: http\n      scheme: bearer\n    alpha:\n      type: http\n      scheme: bearer\n",
-        "env:ALPHA_TOKEN",
+        "env:T__ALPHA_TOKEN",
     );
 }
 
@@ -638,7 +642,7 @@ fn impbind6_two_bearer_schemes_name_the_first_by_name() {
 fn impbind6_two_api_key_schemes_name_the_first_by_name() {
     assert_every_run_picks(
         "    zeta:\n      type: apiKey\n      in: header\n      name: X-Zeta\n    alpha:\n      type: apiKey\n      in: header\n      name: X-Alpha\n",
-        "env:ALPHA_TOKEN",
+        "env:T__ALPHA_TOKEN",
     );
 }
 
@@ -647,7 +651,7 @@ fn impbind6_two_api_key_schemes_name_the_first_by_name() {
 fn impbind6_the_fallback_names_the_first_by_name() {
     assert_every_run_picks(
         "    zeta:\n      type: openIdConnect\n      openIdConnectUrl: https://id.example/zeta\n    alpha:\n      type: openIdConnect\n      openIdConnectUrl: https://id.example/alpha\n",
-        "env:ALPHA_TOKEN",
+        "env:T__ALPHA_TOKEN",
     );
 }
 
@@ -656,7 +660,7 @@ fn impbind6_the_fallback_names_the_first_by_name() {
 fn impbind6_two_oauth2_schemes_name_the_first_by_name() {
     assert_every_run_picks(
         "    zeta:\n      type: oauth2\n      flows: {}\n    alpha:\n      type: oauth2\n      flows: {}\n",
-        "oauth:alpha",
+        "oauth:t__alpha",
     );
 }
 
@@ -665,7 +669,7 @@ fn impbind6_two_oauth2_schemes_name_the_first_by_name() {
 fn impbind6_two_basic_schemes_name_the_first_by_name() {
     assert_every_run_picks(
         "    zeta:\n      type: http\n      scheme: basic\n    alpha:\n      type: http\n      scheme: basic\n",
-        "env:ALPHA_TOKEN",
+        "env:T__ALPHA_TOKEN",
     );
 }
 

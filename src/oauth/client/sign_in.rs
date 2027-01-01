@@ -120,12 +120,20 @@ pub(crate) struct SignInStatus {
 
 /// How the removal of a server ended its saved sign-in.
 #[cfg(feature = "webui")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SignInEnd {
     /// The saved token is deleted; this is what the provider did.
     Deleted(ProviderOutcome),
+    /// As [`Self::Deleted`], but the disk did not confirm the deletion.
+    Uncertain(ProviderOutcome),
     /// The provider could not be reached, so the token file has no known name.
     NotFound,
+    /// None is saved for the provider named now. A client the gateway
+    /// registered has no record of an earlier provider, so one may be left.
+    NoneHere,
+    /// This file, which says whose sign-in it is, cannot be used: it is damaged,
+    /// or others could change it. So the token file has no known name.
+    Unreadable(std::path::PathBuf),
     /// The token could not be deleted: another task held it, or the disk
     /// refused.
     StillThere,
@@ -135,8 +143,25 @@ pub(crate) enum SignInEnd {
 impl SignInEnd {
     /// What the person who removed the server reads, in the dashboard and at
     /// the command line. Never says the access ended unless the provider did.
-    pub(crate) fn user_note(self) -> &'static str {
-        match self {
+    pub(crate) fn user_note(&self) -> String {
+        let note = match self {
+            Self::Unreadable(record) => {
+                return format!(
+                    "If you had signed in to this server, its saved sign-in was not deleted, \
+                     because {}, the file that says which provider it belongs to, cannot be used. \
+                     The token is still on the gateway's machine, and the access may still be \
+                     active. To end it, open the security settings of your account at the provider \
+                     and remove this app there, then delete the server's files in the same folder.",
+                    record.display()
+                );
+            }
+            Self::Uncertain(outcome) => {
+                return format!(
+                    "{} The disk did not confirm the deletion, so a power cut soon after it may \
+                     bring the saved sign-in back.",
+                    Self::Deleted(*outcome).user_note()
+                );
+            }
             Self::Deleted(ProviderOutcome::Confirmed) => {
                 "The saved sign-in of this server was deleted, and its access at the provider has \
                  ended."
@@ -160,6 +185,12 @@ impl SignInEnd {
                  settings of your account at the provider and remove this app there, then delete \
                  the server's files in .mcp-gateway/oauth in the home folder of the gateway's user."
             }
+            Self::NoneHere => {
+                "No saved sign-in was found at the provider this server names now. If you signed \
+                 in while it named another one, the access there may still be active. To end it, \
+                 open the security settings of your account at that provider and remove this app \
+                 there."
+            }
             Self::StillThere => {
                 "The saved sign-in of this server could not be deleted, because something else was \
                  using it or the disk refused. The token is still on the gateway's machine, and \
@@ -167,7 +198,8 @@ impl SignInEnd {
                  account at the provider and remove this app there, then delete the server's files \
                  in .mcp-gateway/oauth in the home folder of the gateway's user."
             }
-        }
+        };
+        note.to_owned()
     }
 }
 
@@ -502,7 +534,7 @@ impl OAuthClient {
         );
         Some(Box::new(move || {
             status.if_current(Some(&key), || {
-                if let Some(token) = storage.load(&key, &resource_url) {
+                if let Some(token) = storage.stored(&key, &resource_url).token() {
                     status.set_held(token.expires_at, token.refresh_token.is_some());
                 }
             });
@@ -540,11 +572,13 @@ impl OAuthClient {
     /// The check before any grant of this client's credential (a refresh, a
     /// client-credentials grant or a login): the proof a grant entry takes
     /// while the latest install is under this client's key, else the sign-in
-    /// wait.
+    /// wait. None while a saved sign-in cannot be opened: only a person may
+    /// replace that one, in the web UI.
     pub(super) fn issuer_current(&self) -> crate::Result<GrantAllowed> {
         if self.issuer_differs() {
             return Err(self.issuer_wait());
         }
+        self.saved_one_opens()?;
         Ok(GrantAllowed {
             stamp: Stamp::Checked,
         })
@@ -617,7 +651,7 @@ impl OAuthClient {
         let held = self
             .credential_key()
             .ok()
-            .and_then(|key| self.storage.load(&key, &self.resource_url));
+            .and_then(|key| self.storage.stored(&key, &self.resource_url).token());
         self.publish_token_state(held.as_ref());
     }
 

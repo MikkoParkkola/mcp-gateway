@@ -58,6 +58,9 @@ mod cache_bound_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod cache_error_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod cross_origin_redirect_tests;
 pub mod definition;
 #[cfg(feature = "discovery")]
 pub mod discovery;

@@ -64,6 +64,7 @@ src/gateway/server/listener.rs	serve	spawn	1	outside-calls	bridges the shutdown 
 src/gateway/server/persistence.rs	spawn_periodic_save	spawn	1	outside-calls	periodic state save loop
 src/gateway/server/run.rs	run	spawn	1	outside-calls	waits for shutdown and cancels the reload token
 src/gateway/server/run_steps.rs	start_capability_watcher	spawn	1	outside-calls	start-up capability scan run in the background; refusals only logged
+src/gateway/server/sign_in_sweep.rs	encrypt_saved_sign_ins	spawn	1	no-refusal-inside	encrypts the saved sign-ins of earlier versions, local files only; over HTTP the shutdown broadcast ends it between two files, over stdio the serve loop's guard aborts it; a failure is logged, the file stays as it was and is tried again at its next use
 src/gateway/server/startup_owner.rs	own_startup	spawn	1	outside-calls	each start-up capability scan attempt as a child task the owner joins; a panic is logged and retried, a refusal is returned to the owner and logged
 src/gateway/server/stdio_loop.rs	run_stdio_on	spawn	1	no-refusal-inside	stdio stdout writer: writes already-decided answer frames from the queue to stdout
 src/gateway/server/stop_checkpoints.rs	start	spawn	1	no-refusal-inside	the stop's checkpoint loop: one pass a second until the last pass aborts it; each write runs on its own thread and only logs
@@ -125,6 +126,7 @@ src/identity_grants/journal.rs	read_locked	spawn-blocking	2	outside-calls	locked
 src/key_server/store.rs	spawn_reaper	spawn	1	outside-calls	expired temporary token reaper loop
 src/oauth/callback.rs	start_callback_server_with	spawn	2	outside-calls	OAuth callback HTTP listeners (IPv4 and IPv6) for a login
 src/oauth/client/refresh_flight.rs	spawn	spawn	1	raised-at-join	refresh_stored awaits the exchange in the caller's task, so a destination refusal returns there
+src/oauth/client/refresh_flight/takeover.rs	sweep_when_ready	spawn-blocking	1	no-refusal-inside	asks the password store for the sign-in key, for the sweep that awaits it; it cannot be aborted, so a look under way at a stop runs on until it ends or the process exits; no key or a panic is logged once, and the sweep waits until a later use finds the key
 src/oauth/client/renewal.rs	spawn_refresh_task	spawn	1	outside-calls	background OAuth token renewal loop
 src/personal_accounts/mod.rs	start_custody_with_http	spawn-blocking	1	outside-calls	opens personal-account custody at start-up
 src/personal_accounts/worker.rs	offload	spawn-blocking	1	raised-at-join	personal-account store operation on the blocking pool; a refusal (e.g. scope broadening) returns as AccountServiceError through the join

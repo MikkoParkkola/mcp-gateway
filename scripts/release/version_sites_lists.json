@@ -7,6 +7,7 @@
     "docs/release/4.0.0-beta.3-notes.md",
     "docs/release/4.0.0-beta.4-notes.md",
     "docs/release/4.0.0-beta.5-notes.md",
+    "docs/release/4.0.0-beta.6-notes.md",
     "docs/release/demo/3-personal-accounts-transcript.txt",
     "docs/release/nfr-demo-1-recordings.json",
     "docs/release/nfr-demo-1-recordings.md",
@@ -58,6 +59,12 @@
       "line": 96,
       "token": "4.0.0-beta.5",
       "digest": "937a575482ff6e74"
+    },
+    {
+      "path": "Cargo.toml",
+      "line": 98,
+      "token": "4.0.0-beta.6",
+      "digest": "43282fc19bc37f71"
     },
     {
       "path": "docs/release/v4.0.0-release-notes-DRAFT.md",

@@ -33,9 +33,7 @@ pub(crate) fn build(
         && crate::gateway::is_loopback_host(base_origin.host_str().unwrap_or_default());
     let builder = match destination {
         DestinationPolicy::Configured => client_builder(OutgoingTls::system()),
-        policy @ (DestinationPolicy::Public | DestinationPolicy::Private) => {
-            crate::security::ssrf::pinned_client_builder_for(policy)
-        }
+        policy => crate::security::ssrf::pinned_client_builder_for(policy),
     };
     let mut builder = builder.map_err(|e| Error::Transport(e.to_string()))?;
     if loopback_cleartext {

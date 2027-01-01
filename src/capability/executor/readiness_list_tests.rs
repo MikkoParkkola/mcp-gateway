@@ -134,7 +134,7 @@ fn a_shared_account_key_is_checked_and_a_per_caller_one_is_not() {
         Arc::new(EnvOverlay::from_paths(&[path])),
         ResolvedEnvFiles::default(),
     ));
-    let executor = CapabilityExecutor::for_listing(&config_with_accounts(), env);
+    let executor = CapabilityExecutor::for_command_line(&config_with_accounts(), env);
     let with_account = |name: &str, account: &str| {
         let mut def = cap(name, "env:MIK7787_ABSENT_KEY");
         def.auth.account = Some(account.to_string());
@@ -147,6 +147,56 @@ fn a_shared_account_key_is_checked_and_a_per_caller_one_is_not() {
     assert_eq!(
         executor.list_line(&with_account("personal", "mine")),
         "  personal - Keyed [bearer]"
+    );
+}
+
+/// `cap test` and `tool invoke`: a shared account is the gateway's own login
+/// and is used. A per-caller one is refused, as it was before they read the
+/// config; without a config both are.
+#[tokio::test]
+async fn a_call_uses_a_shared_account_and_refuses_a_per_caller_one() {
+    let env = Arc::new(LiveEnv::default());
+    let with_config = CapabilityExecutor::for_command_line(&config_with_accounts(), env);
+    let without = CapabilityExecutor::new();
+    let refusal = async |executor: &CapabilityExecutor, account: &str| {
+        let mut def = cap("account", "oauth:p");
+        def.auth.account = Some(account.to_owned());
+        let context = crate::capability::CapabilityExecutionContext::default();
+        let answer = executor.prepare_account_context(&def, context).await;
+        answer.err().map(|error| error.to_string())
+    };
+
+    assert_eq!(refusal(&with_config, "ours").await, None);
+    let said = refusal(&with_config, "mine").await.expect("a refusal");
+    assert!(said.contains("no account strategy is installed"), "{said}");
+    for account in ["ours", "mine"] {
+        let said = refusal(&without, account).await.expect("a refusal");
+        assert!(said.contains("no account catalogue"), "{said}");
+    }
+}
+
+/// A config that switches local programs off binds `cap test` and
+/// `tool invoke` too: the call stops at the setting, before the pin is read.
+#[tokio::test]
+async fn a_call_from_the_command_line_runs_no_program_the_config_forbids() {
+    let mut config = crate::config::Config::default();
+    config.capabilities.process_execution = crate::config::ProcessExecution::Disabled;
+    let env = Arc::new(LiveEnv::default());
+    let executor = CapabilityExecutor::for_command_line(&config, env);
+    let tool = crate::capability::parse_capability(
+        "name: local\ndescription: Local program\nproviders:\n  primary:\n    service: cli\n    \
+         config:\n      command: 'true'\n",
+    )
+    .unwrap();
+    let context = crate::capability::CapabilityExecutionContext::default();
+    let refusal = executor
+        .execute_with_context(&tool, serde_json::json!({}), context)
+        .await
+        .expect_err("a refusal")
+        .to_string();
+    assert!(
+        refusal.contains("capabilities.process_execution is disabled"),
+        "{refusal}"
     );
 }
 

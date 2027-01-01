@@ -104,6 +104,9 @@ src/identity_grants/journal.rs	open_journal_windows	.open	1	not-config	Windows: 
 src/identity_grants/journal.rs	sync_dir	File::open	1	no-content	opens a directory only to fsync it or list it; no file bytes are read
 src/oauth/storage.rs	load_client_id	fs::read_to_string	1	not-config	the OAuth client_id (public); tokens are read through the token-file guard
 src/oauth/storage.rs	load_refresh_state	fs::read_to_string	1	not-config	OAuth refresh-rotation state JSON, no token
+src/oauth/storage/sealed_file.rs	key_id_in	fs::read	1	not-config	an encrypted sign-in in the user's own sign-in folder, read only for the id of its key; nothing is decrypted, and an unreadable file gives no id
+src/oauth/storage/sealed_file.rs	open_sealed	fs::read	1	not-config	an encrypted sign-in, of no use without its key
+src/oauth/storage/system_keys.rs	active_id_in	fs::read	1	not-config	sign_in_key.json in the user's own sign-in folder, no path from the config or a caller; it holds the id of the active key, never the key
 src/open_nonblocking.rs	open_nonblocking	.open	1	no-content	the opener itself (its Unix form); each read through it is a row of its own
 src/open_nonblocking.rs	open_nonblocking	File::open	1	no-content	the opener itself (its non-Unix form); each read through it is a row of its own
 src/personal_accounts/commit.rs	open_private	.open	1	write-only	creates a commit's owner-only scratch file; reads nothing

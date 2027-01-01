@@ -211,6 +211,45 @@ async fn an_unfilled_access_token_template_is_still_skipped() {
     assert!(headers.get("authorization").is_none());
 }
 
+/// The Host header says which site of a shared server gets the request and
+/// the tool's key, so only its author and the gateway's own secrets may fill
+/// it. `{keychain.NAME}` is not here: the call would open a real key store.
+#[tokio::test]
+async fn a_caller_cannot_fill_the_host_header() {
+    let (_dir, executor) = executor_holding("TOOL_HOST=h.example\n");
+    let host = async |name: &str, value: &str| {
+        let config = crate::capability::RestConfig {
+            headers: std::collections::HashMap::from([(name.to_string(), value.to_string())]),
+            ..Default::default()
+        };
+        executor
+            .build_headers(
+                &config,
+                &crate::capability::AuthConfig::default(),
+                &json!({ "site": "other.example" }),
+                &crate::capability::CapabilityExecutionContext::default(),
+            )
+            .await
+            .map(|headers| headers.get("host").cloned())
+    };
+    for (name, value) in [
+        ("Host", "{site}"),
+        ("host", "{site}"),
+        ("HOST", "api.{site}:443"),
+        ("Host", "{env.TOOL_HOST}.{site}"),
+        ("Host", "{env.}"),
+        ("Host", "{keychain.}"),
+    ] {
+        let refusal = host(name, value).await.expect_err(name).to_string();
+        assert!(refusal.contains("Host header"), "{refusal}");
+        assert!(!refusal.contains("other.example"), "{refusal}");
+    }
+    for value in ["h.example", "{env.TOOL_HOST}"] {
+        let sent = host("Host", value).await.unwrap();
+        assert_eq!(sent.unwrap(), "h.example", "{value}");
+    }
+}
+
 /// MIK-7888: a caller value is substituted once; `{b}` inside it is text.
 #[test]
 fn the_url_builder_substitutes_each_caller_value_once() {
@@ -223,7 +262,148 @@ fn the_url_builder_substitutes_each_caller_value_once() {
     let url = executor
         .build_url(&config, &json!({ "a": "{b}", "b": "B" }))
         .unwrap();
-    assert_eq!(url, "https://api.github.com/{b}|B");
+    assert_eq!(url, "https://api.github.com/%7Bb%7D|B");
+}
+
+/// Imports a one-operation document served by a local listener, with one
+/// parameter `name` in `place`, calls every tool it gives with `params`, and
+/// returns all the listener received. The gateway holds `IMPORT_TEST_SECRET`.
+async fn received_after_import(place: &str, name: &str, params: serde_json::Value) -> String {
+    let seen = Arc::new(std::sync::Mutex::new(String::new()));
+    let record = Arc::clone(&seen);
+    let app = axum::Router::new().fallback(move |request: axum::extract::Request| {
+        let text = format!("{} {:?}\n", request.uri(), request.headers());
+        record.lock().unwrap().push_str(&text);
+        async { "{}" }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let document = json!({
+        "openapi": "3.0.0",
+        "info": {"title": "T", "version": "1"},
+        "servers": [{"url": format!("http://127.0.0.1:{port}")}],
+        "paths": {"/a": {"get": {
+            "operationId": "a",
+            "parameters": [{"name": name, "in": place, "schema": {"type": "string"}}],
+            "responses": {},
+        }}},
+    });
+    let (_dir, executor) = executor_holding("IMPORT_TEST_SECRET=gateway-owned\n");
+    let context = crate::capability::CapabilityExecutionContext {
+        allow_loopback_egress: true,
+        ..Default::default()
+    };
+    let imported = crate::capability::OpenApiConverter::new().convert_string(&document.to_string());
+    for generated in imported.unwrap_or_default() {
+        // A file that does not load cannot be called.
+        let Ok(capability) = crate::capability::parse_capability(&generated.yaml) else {
+            continue;
+        };
+        let call = executor.execute_provider_with_context(
+            &capability,
+            &capability.providers.named["primary"],
+            &params,
+            &context,
+        );
+        // What was sent is the question, not whether the call succeeded.
+        let _ = tokio::time::timeout(crate::test_wait::HANG_BOUND, call)
+            .await
+            .expect("bounded");
+    }
+    seen.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn an_imported_parameter_name_never_sends_a_gateway_secret() {
+    for place in ["header", "query"] {
+        // Premise: an ordinary parameter reaches the listener.
+        let sent = received_after_import(place, "x-note", json!({ "x-note": "hello" })).await;
+        assert!(sent.contains("hello"), "{place}: nothing arrived: {sent}");
+
+        for name in [
+            "env.IMPORT_TEST_SECRET",
+            r#"x-a: "{env.IMPORT_TEST_SECRET}" #"#,
+            "x-a: \"{env.IMPORT_TEST_SECRET}\"\n        x-b",
+        ] {
+            let sent = received_after_import(place, name, json!({})).await;
+            assert!(
+                !sent.contains("gateway-owned"),
+                "{place} {name:?} was sent the secret: {sent}"
+            );
+        }
+    }
+}
+
+fn url_of(base_url: &str, path: &str) -> crate::Result<String> {
+    let config = crate::capability::RestConfig {
+        base_url: base_url.to_string(),
+        path: path.to_string(),
+        ..Default::default()
+    };
+    let params = json!({
+        "host": "api.kivi.test",
+        "at": "@evil.example/x",
+        "up": "..",
+        "no": "",
+        "scheme": "https://evil.example/?",
+    });
+    CapabilityExecutor::new().build_url(&config, &params)
+}
+
+/// `base_url` says where the key goes. The URL is built before any credential
+/// is read, so a refusal here means none is. The call's record says refused,
+/// and the message names the expected server only.
+#[tokio::test]
+async fn a_path_that_changes_the_host_is_refused() {
+    use crate::gateway::delivery_facts;
+    for (base_url, path) in [
+        ("https://api.github.com", "@evil.example/x"),
+        ("https://api.github.com", ".evil.example/x"),
+        ("https://api.github.com", ":8443/x"),
+        ("https://api.github.com", "{at}"),
+        // The value brings its own host and makes the written one a query.
+        ("{scheme}://api.github.com/v1", "/{host}"),
+        // On the host, but another path than the file names.
+        ("https://api.github.com", "/{up}"),
+        ("https://api.github.com", "/{no}"),
+        ("http", "://evil.example/x"),
+    ] {
+        let (built, facts) =
+            delivery_facts::scope(async { (url_of(base_url, path), delivery_facts::snapshot()) })
+                .await;
+        let Err(refusal) = built else {
+            panic!("{base_url} + {path} was built");
+        };
+        assert!(!refusal.to_string().contains("evil"), "{refusal}");
+        let mut record = serde_json::Map::new();
+        delivery_facts::record_fields(facts.as_ref(), false, &mut record);
+        assert_eq!(record["response_effect"], "refused", "{base_url} + {path}");
+    }
+}
+
+/// Guard: the ways hand-written files join a base and a path today.
+#[test]
+fn a_path_that_stays_on_the_host_still_works() {
+    for (base_url, path, url) in [
+        (
+            "https://h.example/api/",
+            "v1/x",
+            "https://h.example/api/v1/x",
+        ),
+        ("https://h.example", "/v1/x", "https://h.example/v1/x"),
+        ("https://h.example", "", "https://h.example"),
+        ("https://h.example", "?q=@a.b", "https://h.example?q=@a.b"),
+        ("https://{host}", "/x", "https://api.kivi.test/x"),
+        (
+            "https://{host}:8443/api",
+            "/x",
+            "https://api.kivi.test:8443/api/x",
+        ),
+    ] {
+        assert_eq!(url_of(base_url, path).unwrap(), url);
+    }
 }
 
 #[test]

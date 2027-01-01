@@ -1,0 +1,11 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/capability/executor/graphql.rs	execute	refuse_open_host	1	recorded	a Host header a caller could fill: the check raises refused while vouched
+src/capability/executor/jsonrpc.rs	execute	refuse_open_host	1	recorded	a Host header a caller could fill: the check raises refused while vouched
+src/capability/executor/request.rs	build_headers	refuse_open_host	1	recorded	a Host header a caller could fill: the check raises refused while vouched
+src/capability/executor/request.rs	refuse_open_host	record_refusal	1	recorded	the check itself: raises refused while vouched through record_refusal
+src/capability/executor/request.rs	build_url_for	record_refusal	2	recorded	a path, or a caller's value in it, that leaves the server of base_url: raises refused while vouched through record_refusal
+src/capability/executor/request.rs	build_url_for	refuse_another_host	1	recorded	the same refusal: the call site raises refused while vouched
+src/capability/openapi/convert.rs	convert_operation	refuse_secret_name	1	no-record	document import, not a call
+src/capability/executor/client.rs	configured	other_origin_refusal	1	feeds	the text of a redirect hop to another origin: refuse_hop delivers it and raises refused while vouched
+src/oauth/client/grants.rs	exchange_code	refusal	1	recorded	a token endpoint's redirect to an address the policy refuses; in a tool call recorded at the join of the lazy start, a login outside a call has no call record (as check_transport in destination.rs)
+src/oauth/client/grants.rs	try_client_credentials	refusal	1	recorded	a token endpoint's redirect to an address the policy refuses: recorded at the caller's join, as exchange_code

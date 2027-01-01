@@ -68,6 +68,15 @@ src/identity_grants.rs	read_identity_grants_file_with_bytes	BORROW:1	the typed p
 src/key_server/email_hash.rs	EmailHashKey::hash_subject	BORROW:1	the key into an HMAC (:266)
 src/key_server/email_hash.rs	EmailHashKey::key_id	BORROW:1	the key digested for its id (:272)
 src/key_server/email_hash.rs	EmailHashKey::hash	BORROW:1	the key into an HMAC (:283)
+src/oauth/storage/configured_key.rs	read	BORROW:1	the base64 text decoded in place into an owner, which the key keeps
+src/oauth/storage/sealed_file.rs	SignInKey::from_wiped	BORROW:1	the length check of a decoded key
+src/oauth/storage/sealed_file.rs	SignInKey::of	BORROW:1	the key digested for its id
+src/oauth/storage/sealed_file.rs	TokenStorage::open_text	BORROW:2	the key lent to the decryption; the opened sign-in parsed in place
+src/oauth/storage/sealed_file.rs	opens_to	BORROW:2	both sides of the proof compared in place
+src/oauth/storage/sealed_file.rs	read_plain	BORROW:1	an unencrypted sign-in parsed in place
+src/oauth/storage/sealed_file.rs	seal	BORROW:1,PERMANENT:1	the key lent to the cipher; one plain copy handed to the cipher, which encrypts it where it lies, so no readable copy stays after a successful seal; ruled by lead, 2026-12-31
+src/oauth/storage/system_keys.rs	SystemKeys::create	BORROW:4	the new key encoded into an owner, lent to the store write, and compared with what the store kept
+src/oauth/storage/system_keys.rs	key_of	BORROW:1	the stored base64 text decoded in place into an owner, which the key keeps
 src/personal_accounts/revoke.rs	RevocationMaterial::as_sent	BORROW:1	each token lent as text to the request that revokes it (:113)
 src/secret_store/pending.rs	create_secrets	BORROW:1	the value lent to the store write (:68)
 src/secret_store/unused.rs	Corpus::naming	BORROW:1	a suffix searched in each lowered text (:123)

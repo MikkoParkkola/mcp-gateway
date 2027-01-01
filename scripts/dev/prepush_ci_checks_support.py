@@ -85,6 +85,8 @@ CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
     ("scripts/ci/shard_tests.py", ("which", "config::keychain_linux::writer_tests::b18_the_real_secret_service_round_trips_then_refuses_locked",
                                    "<TMP>/lib-bin", "--", "--ignored")):
         "artifact: finds a test's part binary among the ones linux-lib-build built",
+    ("scripts/ci/sign_in_keyring_row.sh", ("<TMP>/gateway-bin/mcp-gateway",)):
+        "artifact: runs the binary linux-gateway-bin built, against a real keyring; refuses outside its CI job",
     ("scripts/dev/runtime-provider-docker-smoke.sh", ("--prebuilt", "<TMP>/lib-bin")):
         "artifact: runs two lib rows from the part binaries linux-lib-build built, against a live Docker daemon",
     ("scripts/dev/check-registry-packages.py", ()): "network: live npm/PyPI/HTTP lookups",

@@ -35,6 +35,15 @@ server:
 # The default needs no section. To switch, uncomment and set store.
 # secrets:
 #   store: auto
+#
+# Saved backend sign-ins are encrypted with a key the gateway makes and keeps in
+# the system's password store. Where there is no such store, or with store:
+# files, a new sign-in is refused until sign_in_key is set.
+# To use your own key instead, set sign_in_key to an env:, file: or keychain:
+# reference to 32 bytes in base64 (openssl rand -base64 32).
+# Keep the file outside ~/.mcp-gateway/oauth, and back the key up: without it
+# every backend needs a new sign-in. A change needs a restart.
+#   sign_in_key: file:/run/secrets/mcp-gateway-sign-in-key
 
 # --- Authentication ---
 

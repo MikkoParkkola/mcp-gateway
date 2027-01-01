@@ -105,7 +105,7 @@ pub(crate) async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::
         // `--file` only routes to a gateway, and routing refuses it locally.
         CapCommand::Import { spec: None, .. } => unreachable!("routing refuses --file locally"),
         CapCommand::Test { file, args, json } => {
-            cap_test(file, args, Render::from_json_flag(json)).await
+            cap_test(file, args, config, Render::from_json_flag(json)).await
         }
         CapCommand::Discover {
             format,
@@ -274,16 +274,18 @@ async fn cap_pin(file: std::path::PathBuf) -> ExitCode {
     }
 }
 
-/// The executor `cap list` asks "is this one served?" with: the environment
+/// The executor `cap list`, `cap test` and `tool invoke` use: the environment
 /// the gateway would start with (its config's `env_files` over the process
-/// environment), so the answer is the one `tools/list` gives.
+/// environment) and the config's key for saved sign-ins, so the answer is the
+/// one the gateway gives.
 ///
-/// A config that cannot be loaded is an error, not a reason to answer from the
-/// process environment: the gateway would refuse to start on it, so a listing
-/// computed without it would show readiness the gateway never has.
-fn list_executor(
+/// A config that cannot be loaded is an error, already printed here, not a
+/// reason to answer from the process environment: the gateway would refuse to
+/// start on it, so a listing computed without it would show readiness the
+/// gateway never has.
+pub(super) fn config_executor(
     config: Option<&std::path::Path>,
-) -> Result<CapabilityExecutor, (std::path::PathBuf, mcp_gateway::Error)> {
+) -> Result<CapabilityExecutor, ExitCode> {
     let (_, load_path) = crate::cli::entry::discovered_config::resolve(config);
     match mcp_gateway::config::Config::load_evaluated(load_path.as_deref()) {
         Ok(evaluated) => {
@@ -291,9 +293,16 @@ fn list_executor(
                 evaluated.overlay,
                 evaluated.env_paths,
             ));
-            Ok(CapabilityExecutor::for_listing(&evaluated.config, env))
+            Ok(CapabilityExecutor::for_command_line(&evaluated.config, env))
         }
-        Err(e) => Err((load_path.unwrap_or_default(), e)),
+        Err(e) => {
+            let path = load_path.unwrap_or_default();
+            Err(fail(
+                CliExit::LocalFailure,
+                &format!("Failed to load config {}: {e}", path.display()),
+                &format!("Run '{}' to see why.", check_config_command(&path)),
+            ))
+        }
     }
 }
 
@@ -302,15 +311,9 @@ async fn cap_list(
     config: Option<&std::path::Path>,
     render: Render,
 ) -> ExitCode {
-    let executor = match list_executor(config) {
+    let executor = match config_executor(config) {
         Ok(executor) => executor,
-        Err((path, e)) => {
-            return fail(
-                CliExit::LocalFailure,
-                &format!("Failed to load config {}: {e}", path.display()),
-                &format!("Run '{}' to see why.", check_config_command(&path)),
-            );
-        }
+        Err(code) => return code,
     };
     let path = directory.to_string_lossy();
     match CapabilityLoader::load_directory(&path).await {
@@ -420,8 +423,16 @@ async fn cap_import(
     }
 }
 
-async fn cap_test(file: std::path::PathBuf, args: String, render: Render) -> ExitCode {
-    let executor = CapabilityExecutor::new();
+async fn cap_test(
+    file: std::path::PathBuf,
+    args: String,
+    config: Option<&std::path::Path>,
+    render: Render,
+) -> ExitCode {
+    let executor = match config_executor(config) {
+        Ok(executor) => executor,
+        Err(code) => return code,
+    };
     let mut print_banner = |banner: &str| print!("{banner}");
     cap_test_with(&executor, &file, &args, render, &mut print_banner)
         .await

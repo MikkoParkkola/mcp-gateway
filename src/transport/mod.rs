@@ -48,6 +48,7 @@ pub(crate) use self::http::guarded_client;
 pub(crate) use self::http::is_budget_refusal;
 #[cfg(test)]
 pub(crate) use self::http::peer_refusal_for_test;
+pub(crate) use self::http::same_origin;
 #[doc(hidden)]
 pub use self::http::transport_follows_redirect;
 pub(crate) use self::lender::{Lender, LentCredential, Loan, Refusal, SendCheck};

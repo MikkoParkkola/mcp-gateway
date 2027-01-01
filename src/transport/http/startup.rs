@@ -164,14 +164,14 @@ impl HttpTransport {
             });
 
             // The task's raise cannot reach this call's record, so a
-            // destination refusal is recorded here; only for an interactive
+            // sign-in refusal is recorded here; only for an interactive
             // caller, whose answer is this error (a non-interactive one turns
             // it into an answer of its own).
             let backend_name = oauth_task
                 .await
                 .map_err(|e| join_failure(&e))?
                 .inspect_err(|e| {
-                    if interactive && crate::security::ssrf::is_ssrf_refusal(e) {
+                    if interactive && crate::oauth::client::destination::is_sign_in_refusal(e) {
                         crate::gateway::delivery_facts::refused_while_vouched();
                     }
                 })?;

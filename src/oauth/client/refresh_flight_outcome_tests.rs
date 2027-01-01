@@ -10,6 +10,9 @@ use std::sync::Arc;
 use super::*;
 use crate::oauth::storage::RefreshState;
 
+#[path = "refresh_flight_no_key_tests.rs"]
+mod no_key;
+
 /// The flight of `client`'s stored credential.
 fn flight_of(client: &OAuthClient) -> Arc<super::super::refresh_flight::Flight> {
     let key = client.credential_key().unwrap();

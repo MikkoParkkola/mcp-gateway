@@ -21,6 +21,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
 use super::signin_flow::{ConfirmChoice, Decided, Holder, Started, decide, start};
+use crate::Error;
 use crate::backend::Backend;
 use crate::gateway::auth::{AuthenticatedClient, Now, SessionCheck, SessionLimits, Touch};
 use crate::gateway::record_principal::sign_in_owner;
@@ -217,19 +218,19 @@ pub(super) async fn start_sign_in(
             url,
             attempt_id,
             expires_at,
-        }) => (
+            lost,
+        }) => {
+            let mut answer = json!({ "authorization_url": url, "attempt_id": attempt_id });
+            if let Some(others) = lost {
+                answer["other_sign_ins_lost"] = json!(others);
+            }
+            let no_store = [(header::CACHE_CONTROL, "no-store")];
+            let answer = Json(with_time(answer, "expires_at", expires_at));
             (
-                StatusCode::OK,
-                [(header::CACHE_CONTROL, "no-store")],
-                Json(with_time(
-                    json!({ "authorization_url": url, "attempt_id": attempt_id }),
-                    "expires_at",
-                    expires_at,
-                )),
+                (StatusCode::OK, no_store, answer).into_response(),
+                "started",
             )
-                .into_response(),
-            "started",
-        ),
+        }
         Ok(Started::InProgress {
             holder,
             expires_at,
@@ -244,17 +245,37 @@ pub(super) async fn start_sign_in(
             .into_response(),
             "refused",
         ),
-        Err(_) => (
-            structured_error(
-                StatusCode::BAD_GATEWAY,
-                "sign_in_unavailable",
-                "the sign-in could not be started",
-            )
-            .into_response(),
-            "refused",
-        ),
+        Err(error) => (not_started(&state, &name, error), "refused"),
     };
     audited(response, &name, outcome)
+}
+
+/// The answer to a start that failed. Only an administrator gets here, so a
+/// moved sign-in server is told with its repair, file paths included, and a
+/// missing key with how to set one; any other reason goes to the log, without
+/// configured secrets.
+fn not_started(state: &AppState, name: &str, error: Error) -> Response {
+    let mut reason = match error {
+        Error::SignInMoved(repair) => {
+            return structured_error(StatusCode::CONFLICT, "sign_in_moved", repair).into_response();
+        }
+        Error::SignInKeyNeeded(how) => {
+            return structured_error(StatusCode::CONFLICT, "sign_in_key_needed", how)
+                .into_response();
+        }
+        other => other.to_string(),
+    };
+    if state.backends.scrub_stored_text(&mut reason).is_err() {
+        "withheld: it may repeat a configured secret".clone_into(&mut reason);
+    }
+    // Quoted, so a server's text cannot forge a log line.
+    tracing::warn!(backend = %name, ?reason, "The sign-in could not be started");
+    structured_error(
+        StatusCode::BAD_GATEWAY,
+        "sign_in_unavailable",
+        "the sign-in could not be started",
+    )
+    .into_response()
 }
 
 fn in_progress(
@@ -383,6 +404,10 @@ mod admission_tests;
 #[cfg(test)]
 #[path = "signin_fixture.rs"]
 mod fixture;
+#[cfg(tp2)]
+#[cfg(test)]
+#[path = "signin_moved_tests.rs"]
+mod moved_tests;
 #[cfg(test)]
 #[path = "signin_outcome_tests.rs"]
 mod outcome_tests;

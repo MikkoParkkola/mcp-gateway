@@ -161,6 +161,7 @@ pub(crate) fn login_backend_with(
     let seen = Arc::clone(browser);
     *backend.oauth_test_seam.lock() = Some(OAuthTestSeam {
         storage_dir: dir.to_path_buf(),
+        keys: None,
         open_browser: Arc::new(move |url: &str| {
             seen.opened.lock().unwrap().push(url.to_string());
             seen.signal.notify_waiters();

@@ -176,6 +176,7 @@ impl ProtocolExecutor for JsonRpcExecutor<'_> {
         }
 
         // Build headers with secret/env substitution
+        super::request::refuse_open_host(&jsonrpc_config.headers)?;
         let mut headers = reqwest::header::HeaderMap::new();
         for (name, value_template) in &jsonrpc_config.headers {
             let value = self.executor.substitute_string(value_template, &params)?;

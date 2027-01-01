@@ -495,3 +495,15 @@ fn an_unreadable_clock_reads_every_token_as_expired() {
         "an unreadable clock cannot date a live one"
     );
 }
+
+/// A fresh envelope that opens to anything but what went in is never written.
+#[test]
+fn an_envelope_that_opens_to_something_else_is_refused() {
+    let bytes = |text: &str| crate::wiped_bytes::WipedBytes::new(text.as_bytes().to_vec());
+    let text = bytes("a sign-in");
+    assert!(sealed_file::opens_to(&bytes("a sign-in"), &text).is_ok());
+    for other in ["", "a sign-i", "a sign-in ", "a sign-on"] {
+        let answer = sealed_file::opens_to(&bytes(other), &text);
+        assert!(answer.is_err(), "{other:?} was accepted");
+    }
+}

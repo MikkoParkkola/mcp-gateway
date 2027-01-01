@@ -259,7 +259,7 @@ impl Default for KeychainReader {
 
 /// The platform keychain, once per process. A test build reads none: a row
 /// that needs answers installs its own reader.
-fn os_keychain() -> Arc<dyn KeychainRead> {
+pub(crate) fn os_keychain() -> Arc<dyn KeychainRead> {
     static OS: std::sync::OnceLock<Arc<dyn KeychainRead>> = std::sync::OnceLock::new();
     OS.get_or_init(|| {
         #[cfg(all(not(test), target_os = "linux"))]

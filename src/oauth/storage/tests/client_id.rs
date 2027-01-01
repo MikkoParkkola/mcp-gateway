@@ -49,8 +49,8 @@ fn save_client_id_file_is_owner_only() {
 
 #[cfg(windows)]
 #[test]
-fn saved_token_and_client_id_are_owner_only_in_an_open_directory() {
-    // WT-ASSERT 1718-W2: both writers create their scratch file private.
+fn a_saved_token_is_owner_only_in_an_open_directory() {
+    // WT-ASSERT 1718-W2: the writer creates its scratch file private.
     use crate::private_fs::test_support::{assert_owner_only, everyone_full_dir};
     let dir = everyone_full_dir("1718-W2");
     let store = TokenStorage::new(dir.path().to_path_buf()).unwrap();
@@ -58,15 +58,46 @@ fn saved_token_and_client_id_are_owner_only_in_an_open_directory() {
     let token = TokenInfo::from_response("tok".into(), None, None, None, None);
 
     store.save(backend, resource, &token).unwrap();
-    store.save_client_id(backend, resource, "cid").unwrap();
 
     // Relies on `create_file_private(.., Share::Exclusive)`: owner-only from creation, not repaired after.
     assert_owner_only("1718-W2 token", &store.token_path(backend, resource), false);
-    assert_owner_only(
-        "1718-W2 client",
-        &store.client_path(backend, resource),
-        false,
-    );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_saved_client_id_is_owner_only_in_a_private_directory() {
+    use crate::private_fs::{create_dir_private, test_support::assert_owner_only};
+    let dir = tempfile::tempdir().unwrap();
+    let private = dir.path().join("oauth");
+    create_dir_private(&private).unwrap();
+    let store = TokenStorage::new(private).unwrap();
+    let (backend, resource) = ("b", "http://localhost");
+
+    store.save_client_id(backend, resource, "cid").unwrap();
+
+    let saved = store.client_path(backend, resource);
+    assert_owner_only("1718-W2 client", &saved, false);
+}
+
+/// The lock refuses a folder Everyone can change, so no client id lands there.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_client_id_is_refused_in_an_open_directory() {
+    let dir = crate::private_fs::test_support::everyone_full_dir("1718-W2");
+    let store = TokenStorage::new(dir.path().to_path_buf()).unwrap();
+    let (backend, resource) = ("b", "http://localhost");
+
+    // No wait: one try, where a login tries a refused folder again for a while.
+    let bound = std::time::Duration::ZERO;
+    let refused = store
+        .save_client_id_polled(backend, resource, "cid", bound)
+        .await
+        .expect_err("the folder is open to everyone")
+        .to_string();
+
+    let folder = format!("lock directory {}", dir.path().display());
+    assert!(refused.contains(&folder), "the folder is not named");
+    assert!(!store.client_path(backend, resource).exists());
 }
 
 #[test]
@@ -97,6 +128,37 @@ fn save_client_id_is_first_writer_wins() {
         store.save_client_id(backend, resource, "third").unwrap(),
         "third"
     );
+}
+
+/// The file's directory entry is flushed too, or a crash could undo the save.
+#[test]
+fn save_client_id_syncs_its_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = TokenStorage::new(dir.path().to_path_buf()).unwrap();
+    store
+        .save_client_id("b", "http://localhost", "cid")
+        .unwrap();
+    let path = store.client_path("b", "http://localhost");
+    let synced = crate::config_persistence::journal::fault::synced(&path);
+    assert_eq!(synced, 1);
+}
+
+/// A first save waits for the lock too, so it never replaces another's.
+#[tokio::test(start_paused = true)]
+async fn a_first_save_waits_for_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = TokenStorage::new(dir.path().to_path_buf()).unwrap();
+    let (backend, resource) = ("b", "http://localhost");
+    let held =
+        crate::fs_lock::ExclusiveFileLock::try_lease(&store.client_lock_path(backend, resource));
+    let Ok(crate::fs_lock::Attempt::Taken(_held)) = held else {
+        panic!("the fresh lock must be free");
+    };
+    // limit-under-test (paused-clock): virtual time, reads no wall clock
+    let bound = std::time::Duration::from_millis(200);
+    let saved = store.save_client_id_polled(backend, resource, "ours", bound);
+    assert!(saved.await.is_err());
+    assert!(!store.client_path(backend, resource).exists());
 }
 
 #[test]
@@ -195,41 +257,28 @@ fn save_client_id_self_heals_zero_byte_final_file() {
 }
 
 #[test]
-fn repair_corrupt_final_adopts_valid_final_without_removing_it() {
-    // GIVEN: the final file was corrupt when the *caller* first checked
-    // it, but has since become valid — as if another process repaired it
-    // between the caller's unlocked read and this call acquiring the
-    // repair lock. This is exactly the review's Defect 1 race: without
-    // a re-read-under-lock guard, this call would remove the other
-    // repairer's freshly-written valid file and overwrite it with our
-    // own, so a caller that already adopted "winner-id" would diverge
-    // from what ends up on disk.
+fn a_save_under_the_lock_adopts_an_id_written_meanwhile() {
+    // GIVEN: another process wrote a valid id before this save got the lock.
+    // Without a read under the lock this save would overwrite it, and the
+    // other process would go on with an id that is no longer on disk.
     let dir = tempfile::tempdir().unwrap();
     let store = TokenStorage::new(dir.path().to_path_buf()).unwrap();
     let (backend, resource) = ("b", "http://localhost");
     let path = store.client_path(backend, resource);
 
-    // The final is now VALID (as if another process just healed it).
     fs::write(&path, serde_json::to_string("winner-id").unwrap()).unwrap();
 
-    // Our own (in this scenario, redundant) validated temp.
-    let tmp = dir.path().join("our.tmp");
-    fs::write(&tmp, serde_json::to_string("our-id").unwrap()).unwrap();
-
-    // WHEN: we attempt to repair what we believed (from a stale read)
-    // was corrupt.
+    // WHEN: this save goes on under the lock.
     let held =
         crate::fs_lock::ExclusiveFileLock::acquire(&store.client_lock_path(backend, resource))
-            .expect("repair lock");
-    let result = store.repair_corrupt_final(backend, resource, &path, &tmp, "our-id", &held);
+            .expect("save lock");
+    let result = store.save_client_id_locked(backend, resource, "our-id", &held);
 
-    // THEN: we adopt the winner instead of overwriting it...
+    // THEN: it adopts the winner, and the file is left alone.
     assert_eq!(result.unwrap(), "winner-id");
-    // ...and the final file was never removed/replaced.
     assert_eq!(
         store.load_client_id(backend, resource),
-        Some("winner-id".to_string()),
-        "a final that became valid under the lock must never be removed"
+        Some("winner-id".to_string())
     );
 }
 
@@ -270,38 +319,23 @@ fn save_client_id_self_heal_converges_under_thread_contention() {
 }
 
 #[test]
-fn write_secret_tmp_removes_leaked_temp_on_write_failure() {
-    // GIVEN: a temp file opened read-only, so writing through it fails
-    // with EBADF -- simulating a real write/fsync failure (ENOSPC, EIO)
-    // deterministically, without exhausting real disk space (minor
-    // -- Defect 3: the write path used to return early via `?`
-    // on failure without removing the temp, leaking a private 0600 file
-    // under `base_dir` on every such error).
+fn a_failed_save_leaves_no_temp_file() {
+    // GIVEN: a folder where the id file belongs, so putting the file in place
+    // fails after its content was written.
     let dir = tempfile::tempdir().unwrap();
-    let tmp_path = dir.path().join("client.tmp.leak-check");
-    // Create the file first (needs write access to create), then close
-    // and reopen it read-only so the fd we hand to `write_secret_tmp`
-    // has no write access at all.
-    fs::File::create(&tmp_path).unwrap();
-    let file = fs::OpenOptions::new().read(true).open(&tmp_path).unwrap();
-    assert!(
-        tmp_path.exists(),
-        "precondition: temp file exists before the write attempt"
-    );
+    let store = TokenStorage::new(dir.path().to_path_buf()).unwrap();
+    let path = store.client_path("b", "http://localhost");
+    fs::create_dir(&path).unwrap();
 
-    // WHEN: the write fails (the fd has no write permission).
-    let result = TokenStorage::write_secret_tmp((file, tmp_path.clone()), "some-content");
-
-    // THEN: the error propagates AND the temp file is gone -- nothing is
-    // left behind on disk for an operator to notice weeks later.
-    assert!(
-        result.is_err(),
-        "expected the write to fail on a read-only fd"
-    );
-    assert!(
-        !tmp_path.exists(),
-        "temp file must be removed when the write/fsync fails, not leaked"
-    );
+    // WHEN / THEN: the save fails, and only the folder and the lock are left.
+    let saved = store.save_client_id("b", "http://localhost", "cid");
+    assert!(saved.is_err(), "premise: the save fails");
+    let left = fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(std::result::Result::ok)
+        .filter(|e| e.path() != path && e.path().extension().is_none_or(|x| x != "lock"))
+        .count();
+    assert_eq!(left, 0, "temp file leaked");
 }
 
 #[test]

@@ -4,6 +4,18 @@
 
 use super::{Error, MAY_HAVE_RUN, reports_may_have_run};
 
+/// What a caller reads of a refused sign-in's `repair`: no path or address, but
+/// the note that the call may have run.
+pub(super) fn moved_for_callers(repair: &str) -> String {
+    let told = "this server's sign-in provider changed, or the gateway's record of it cannot be \
+                used; ask the gateway's administrator";
+    if repair.ends_with(MAY_HAVE_RUN) {
+        format!("{told}; {MAY_HAVE_RUN}")
+    } else {
+        told.to_owned()
+    }
+}
+
 impl Error {
     /// This error with [`MAY_HAVE_RUN`] appended to its message when
     /// [`reports_may_have_run`] holds and the variant carries text of its own.
@@ -28,6 +40,8 @@ impl Error {
             Self::TransportPermanent(m) => Self::TransportPermanent(note(m)),
             Self::Protocol(m) => Self::Protocol(note(m)),
             Self::OAuth(m) => Self::OAuth(note(m)),
+            Self::SignInMoved(m) => Self::SignInMoved(note(m)),
+            Self::SignInKeyNeeded(m) => Self::SignInKeyNeeded(note(m)),
             Self::Tls(m) => Self::Tls(note(m)),
             Self::Internal(m) => Self::Internal(note(m)),
             Self::JsonRpc {

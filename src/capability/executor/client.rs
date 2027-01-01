@@ -105,6 +105,16 @@ fn configured(builder: reqwest::ClientBuilder, seen: Arc<AtomicU64>) -> Client {
                 RedirectDecision::Stop => attempt.stop(),
                 RedirectDecision::Reject(msg) => crate::security::ssrf::refuse_hop(attempt, msg),
                 RedirectDecision::Follow
+                    if !(attempt.previous().first()).is_some_and(|first| {
+                        crate::transport::same_origin(first, attempt.url())
+                    }) =>
+                {
+                    let refusal = other_origin_refusal(attempt.url());
+                    crate::security::ssrf::refuse_hop(attempt, refusal)
+                }
+                // Second lock: the origin rule above comes first and already
+                // refuses this hop.
+                RedirectDecision::Follow
                     if started_secure && !crate::gateway::is_tls_or_loopback(attempt.url()) =>
                 {
                     attempt.error(RedirectRefused(
@@ -116,6 +126,18 @@ fn configured(builder: reqwest::ClientBuilder, seen: Arc<AtomicU64>) -> Client {
         }))
         .build()
         .expect("Failed to create HTTP client")
+}
+
+/// The refusal of a redirect off the first origin. Judged by the origin
+/// alone: a header under any name and a 307/308 body go with a hop, and a key
+/// typed into a tool file is not marked as one. Names the new origin, never
+/// its path or query.
+fn other_origin_refusal(to: &url::Url) -> String {
+    let origin = to.origin().ascii_serialization();
+    format!(
+        "refusing a redirect to another origin, {origin}: it would receive what this tool \
+         sends. If the service has moved, put its final address in the tool file"
+    )
 }
 
 /// A capability HTTP client and the redirect responses it has received, so a
@@ -176,10 +198,10 @@ impl std::fmt::Display for RedirectRefused {
 
 impl std::error::Error for RedirectRefused {}
 
-/// Records a cleartext downgrade refused at a redirect hop (`RedirectRefused`)
-/// on the call's delivery; the caller still receives it as a transport
-/// error. A hop the destination policy refuses (a rejected address, a name
-/// for loopback) is recorded by `refuse_hop` at the hop itself, and again by
+/// Records a hop refused as `RedirectRefused` (into a paced host, or by the
+/// second lock on cleartext) on the call's delivery; the caller still receives
+/// it as a transport error. Every other refused hop (a rejected address, a name
+/// for loopback, another origin) is recorded by `refuse_hop` itself, and again by
 /// the send's `ssrf_refusal` arm, which also covers a refusal by the address
 /// pin: the effect only rises, so the second raise changes nothing.
 fn note_redirect_refusal(error: &reqwest::Error) {

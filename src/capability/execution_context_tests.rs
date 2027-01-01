@@ -40,7 +40,8 @@ async fn recorded_effect(error: Error, test: RefusalTest<'_>) -> Option<serde_js
 /// The shared guard records a policy refusal and nothing else: an SSRF
 /// refusal under `Destination`, a cleartext refusal of a URL that names a
 /// host under `Cleartext`. A configuration error records no refusal under
-/// either, on every site that uses it, the token endpoint included.
+/// either, on every site that uses it, the token endpoint included. Under
+/// `AnotherHost` every error is a refusal.
 #[tokio::test]
 async fn the_refusal_guard_records_only_a_policy_refusal() {
     let ssrf = || {
@@ -83,6 +84,7 @@ async fn the_refusal_guard_records_only_a_policy_refusal() {
             RefusalTest::Cleartext("http://[::1/x"),
             false,
         ),
+        ("another host", config(), RefusalTest::AnotherHost, true),
     ];
     let mut fails = Vec::new();
     for (case, error, test, expect) in cases {

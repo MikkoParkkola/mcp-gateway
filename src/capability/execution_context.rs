@@ -310,6 +310,11 @@ pub(crate) enum RefusalTest<'a> {
     /// [`require_tls_for_credentials`] (or a check built on it) for this same
     /// URL, whose only failure for a URL naming a host is the cleartext refusal.
     Cleartext(&'a str),
+    /// The checks that a filled path stays on the server of `base_url` and
+    /// inside the path the file names, and that the file fixes the `Host`
+    /// header: their only failure is a refusal. A faulty file and a caller's
+    /// value look the same.
+    AnotherHost,
 }
 
 /// Record `refused` on the open delivery when `error` is a policy refusal
@@ -327,6 +332,7 @@ pub(crate) fn record_refusal(error: &Error, test: RefusalTest<'_>) {
     let refused = match test {
         RefusalTest::Destination => crate::security::ssrf::is_ssrf_refusal(error),
         RefusalTest::Cleartext(url) => names_a_host(url),
+        RefusalTest::AnotherHost => true,
     };
     if refused {
         crate::gateway::delivery_facts::refused_while_vouched();

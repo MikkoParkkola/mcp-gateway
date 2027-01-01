@@ -185,6 +185,36 @@ fn every_tracked_section_is_covered() {
     }
 }
 
+/// The key is read once, for every backend there is.
+#[test]
+fn another_key_for_sign_ins_needs_a_restart() {
+    let running = Config::default();
+    let mut wanted = Config::default();
+    wanted.secrets.sign_in_key = Some("env:SIGN_IN_KEY".to_owned());
+    let pending = super::pending_restart_fields(&running, &wanted);
+    assert_eq!(pending, ["secrets.sign_in_key"]);
+}
+
+/// Whether the gateway may make a key for sign-ins is settled at its start. The
+/// other two values do not differ in that.
+#[test]
+fn a_store_changed_to_or_from_files_needs_a_restart() {
+    use crate::config::SecretStoreChoice::{Auto, Files, Keychain};
+    for (from, to, pending) in [
+        (Auto, Files, &["secrets.store"][..]),
+        (Files, Keychain, &["secrets.store"][..]),
+        (Auto, Keychain, &[][..]),
+        (Files, Files, &[][..]),
+    ] {
+        let mut running = Config::default();
+        running.secrets.store = from;
+        let mut wanted = Config::default();
+        wanted.secrets.store = to;
+        let found = super::pending_restart_fields(&running, &wanted);
+        assert_eq!(found, pending, "{from:?} to {to:?}");
+    }
+}
+
 #[test]
 fn no_pending_restart_when_the_file_matches_the_running_process() {
     let live = LiveConfig::new(with_auth(false));
