@@ -137,9 +137,13 @@ fn paths_named_in(page: &str) -> Vec<String> {
 
 fn route_of(literal: &str) -> String {
     let path = literal.split('?').next().unwrap_or(literal);
+    // What follows the name belongs to the path, as in `imports/{name}/access`.
     let path = path
-        .find("${")
-        .map_or(path.to_owned(), |at| format!("{}{{name}}", &path[..at]));
+        .split_once("${")
+        .map_or(path.to_owned(), |(head, rest)| {
+            let tail = rest.split_once('}').map_or("", |(_, tail)| tail);
+            format!("{head}{{name}}{tail}")
+        });
     if path.ends_with('/') {
         format!("{path}{{name}}")
     } else {

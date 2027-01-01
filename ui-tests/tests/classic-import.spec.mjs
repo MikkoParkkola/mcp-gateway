@@ -103,8 +103,9 @@ test('each import starts read only, whatever the one before was', async ({ page 
   const seen = await capabilitiesPage(page);
   for (const access of ['read-write', null]) {
     await page.locator('#import-url').fill(SPEC_URL);
-    if (access) await page.locator('#import-access').selectOption(access);
     await page.locator('#preview-btn').click();
+    // The setting shows with the preview.
+    if (access) await page.locator('#import-access').selectOption(access);
     await page.getByRole('button', { name: 'Import Selected' }).click();
     await expect(page.locator('#import-modal')).not.toHaveClass(/open/);
     await page.getByRole('button', { name: 'Import OpenAPI' }).click();
