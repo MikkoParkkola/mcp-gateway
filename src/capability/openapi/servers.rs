@@ -33,6 +33,8 @@ pub(crate) struct Entry {
     filled: bool,
     /// The default of the variable `region`.
     region: Option<String>,
+    /// Whether a Swagger 2 document asks for https and leaves the host open.
+    asks_https: bool,
 }
 
 /// An address that tools can call.
@@ -99,16 +101,19 @@ pub(crate) struct Source {
 impl Source {
     /// A document asked for at `typed` and read from `last`.
     ///
-    /// A redirect on one host, to https say, is what the user meant. Another
-    /// host is one the user never saw, and a step down from https would send
-    /// every call in clear text: no tool is made to do either.
+    /// A redirect on one server, or to its https on the usual ports, is what the
+    /// user meant. Another host or port is one the user never saw, and a step
+    /// down from https would send every call in clear text: no tool is made to
+    /// do either.
     pub(crate) fn fetched(typed: &str, last: &str) -> Self {
-        let read = |url: &str| {
-            let url = Url::parse(url).ok()?;
-            Some((url.host_str()?.to_string(), url.scheme() == "https"))
-        };
-        let same = match (read(typed), read(last)) {
-            (Some((asked, secure)), Some((found, still))) => asked == found && (still || !secure),
+        let same = match (Url::parse(typed), Url::parse(last)) {
+            (Ok(asked), Ok(found)) => {
+                let step_up = (asked.scheme(), found.scheme()) == ("http", "https")
+                    && (asked.port(), found.port()) == (None, None);
+                asked.host_str().is_some()
+                    && asked.host_str() == found.host_str()
+                    && (asked.origin() == found.origin() || step_up)
+            }
             _ => false,
         };
         if same {
@@ -202,7 +207,8 @@ pub(super) fn with_own_schemes(
         return Ok(None);
     };
     let entry = swagger(document, Some(own))?;
-    let same = matches!(shared, Ok(Some(shared)) if shared.url == entry.url);
+    let same = matches!(shared, Ok(Some(shared))
+        if shared.url == entry.url && shared.asks_https == entry.asks_https);
     Ok((!same).then_some(entry))
 }
 
@@ -238,6 +244,7 @@ pub(super) fn swagger(document: &Value, own: Option<&Value>) -> Found<Entry> {
     };
     Ok(Entry {
         url,
+        asks_https: host.is_empty() && scheme == "https:",
         ..Entry::default()
     })
 }
@@ -301,16 +308,31 @@ fn keeps_host(template: &str, filled: &str) -> bool {
     if host.contains('@') && !written.contains('@') {
         return false;
     }
-    let (Some(open), Some(close)) = (written.find('{'), written.rfind('}')) else {
+    let mut pieces = written.split('{');
+    let head = pieces.next().unwrap_or_default();
+    // What follows each variable. None for a name that holds a slash itself.
+    let fixed = pieces.map(|piece| piece.split_once('}').map(|(_, behind)| behind));
+    let (Some(mut fixed), Some(mut rest)) =
+        (fixed.collect::<Option<Vec<_>>>(), host.strip_prefix(head))
+    else {
+        return false;
+    };
+    let Some(tail) = fixed.pop() else {
         return host == written;
     };
-    let (head, tail) = (&written[..open], &written[close + 1..]);
-    let ends = if tail.is_empty() {
-        head.is_empty() || host == head || head.ends_with(['.', ':', '-'])
-    } else {
-        host.ends_with(tail)
-    };
-    host.starts_with(head) && ends
+    for name in &fixed {
+        let Some((_, behind)) = rest.split_once(name) else {
+            return false;
+        };
+        rest = behind;
+    }
+    if !tail.is_empty() {
+        return rest.ends_with(tail);
+    }
+    // The last name that is written out, if there is one.
+    let before = fixed.iter().rev().find(|name| !name.is_empty());
+    let before = before.copied().unwrap_or(head);
+    before.is_empty() || rest.is_empty() || before.ends_with(['.', ':', '-'])
 }
 
 impl Entry {
@@ -340,7 +362,10 @@ impl Entry {
                 "the document gives only a path"
             };
             self.choices.push(why.to_string());
-            format!("{origin}{raw}")
+            match origin.strip_prefix("http://") {
+                Some(host) if self.asks_https => format!("https://{host}{raw}"),
+                _ => format!("{origin}{raw}"),
+            }
         } else {
             return Err(NO_FIXED_ADDRESS);
         };
