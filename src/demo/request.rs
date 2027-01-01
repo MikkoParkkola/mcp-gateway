@@ -48,17 +48,17 @@ fn path_difference(template: &str, path: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether a segment has text in it and none of its `%` codes stands for a
-/// sign with a meaning in an address, or for no character at all. The address
-/// parser has already resolved `.` and `..`.
+/// Whether a segment, read as text, is a name and holds no sign with a meaning
+/// in an address. Some servers drop what follows a `;` and then resolve `.` and
+/// `..`, so the part before it must be a name by itself.
 fn is_plain(segment: &str) -> bool {
-    let name_sign = |code: &str| {
-        let byte = code
-            .get(..2)
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        byte.is_some_and(|b| !b.is_ascii_control() && !b"/\\%?#".contains(&b))
+    // A broken code stays as it is, with its `%`.
+    let Ok(text) = percent_encoding::percent_decode_str(segment).decode_utf8() else {
+        return false;
     };
-    !segment.is_empty() && segment.split('%').skip(1).all(name_sign)
+    let name = text.split(';').next().unwrap_or_default();
+    let odd = |c: char| c.is_control() || "/\\%?#".contains(c);
+    !matches!(name, "" | "." | "..") && !text.contains(odd)
 }
 
 /// Whether `segment` is `template` with every `{name}` filled in.
