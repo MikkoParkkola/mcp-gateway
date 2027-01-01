@@ -158,6 +158,18 @@ fn a_header_with_the_name_of_a_credential_counts_as_sent() {
     assert_eq!(found, ["authorization", "x-api-key"]);
 }
 
+/// An answer can repeat the value of one cookie without the rest of the line.
+#[test]
+fn each_cookie_of_a_written_header_counts_as_sent() {
+    let mut headers = axum::http::HeaderMap::new();
+    let line = axum::http::HeaderValue::from_static("sid=first-key; token=second=key");
+    headers.insert("cookie", line);
+    let found = crate::capability::executor::sent_keys::keys_in(&headers);
+    for key in ["sid=first-key; token=second=key", "first-key", "second=key"] {
+        assert!(found.iter().any(|one| one == key), "{key}: {found:?}");
+    }
+}
+
 /// A key of no or hardly any letters leaves the message readable.
 #[tokio::test]
 async fn a_very_short_key_does_not_hide_the_message() {

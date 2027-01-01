@@ -164,6 +164,27 @@ fn a_forced_write_never_leaves_a_writing_tool_on_unasked() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Row 12b. A tool file may end in `.yml` as well, and then the gateway would
+/// load the old tool beside the new one.
+#[test]
+fn a_forced_write_replaces_a_yml_file_too() {
+    let mut wrong = Vec::new();
+    for old in ["a.yml", "a.yml.off"] {
+        for (method, wanted) in [("delete", "a.yaml.off"), ("get", "a.yaml")] {
+            let folder = TempDir::new().unwrap();
+            let folder = folder.path();
+            std::fs::write(folder.join(old), "name: a\n").unwrap();
+            let document = api("T", ADDRESS, &[(method, "a")]);
+            let (code, said) = apply("openapi", &document, folder, &["--force"]);
+            let left = [old, wanted].map(|name| folder.join(name).exists());
+            if code != Some(0) || left != [false, true] {
+                wrong.push(format!("{old}, then {method}: {code:?} {left:?}\n{said}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Row 14. The printed command works before a switch and after it.
 #[cfg(unix)]
 #[test]
