@@ -83,7 +83,6 @@ impl ResolvedAuth {
         Self {
             auth_type: "api_key".to_string(),
             description: format!("The Authorization header: {WHOLE_VALUE}"),
-            prefix: None,
             ..Self::bearer("Authorization")
         }
     }

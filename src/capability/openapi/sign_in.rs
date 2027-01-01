@@ -146,7 +146,7 @@ impl<'a> SignIns<'a> {
         let wants_header = operation
             .parameters
             .iter()
-            .any(|parameter| parameter.required && parameter.is_authorization_header());
+            .any(|parameter| parameter.is_authorization_header());
         let SignIn { mut keys, reason } = match own {
             Some(own) => choose(self.declared, own)?,
             None => self.shared.clone()?,
@@ -155,7 +155,10 @@ impl<'a> SignIns<'a> {
             let auth = ResolvedAuth::whole_header().owned_by(&server.url);
             let set = format!("{} ({WHOLE_VALUE})", auth.to_set());
             notes.needed("Authorization", &[set]);
-            return Ok(Carried::default());
+            return Ok(Carried {
+                block: Some(auth),
+                ..Carried::default()
+            });
         }
         if reason == Reason::Undeclared {
             // The user knows what the document does not say.

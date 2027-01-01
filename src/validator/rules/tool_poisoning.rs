@@ -140,7 +140,7 @@ fn upload_to_address_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?ix) upload\ to (?:\s+|\S){0,40}?
+            r"(?ix) upload\ to [^\n]{0,40}?
               (?: [a-z][a-z0-9+.-]*://
                 | @
                 | \b(?:[\w-]+\.)+\p{L}{2,}
@@ -384,8 +384,7 @@ fn scan_text(text: &str, field_path: &str, findings: &mut Vec<Finding>) {
 
     // --- HIGH before an address, MEDIUM without one: "upload to" ---
     if lower.contains("upload to") {
-        let found = upload_to_address_re().is_match(text);
-        let (severity, pattern) = if found || !found {
+        let (severity, pattern) = if upload_to_address_re().is_match(text) {
             (Severity::Fail, "upload to <address>")
         } else {
             (Severity::Warn, "upload to")

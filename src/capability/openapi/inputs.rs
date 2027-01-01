@@ -201,8 +201,11 @@ pub(super) fn gather(
             required.push(Value::String(input.clone()));
         }
         drop_wrong_default(&mut item.schema);
-        if item.place != Place::Body {
+        if item.place == Place::Body {
             strip_tags(&mut item.schema);
+            if item.style == Some(FieldStyle::File) {
+                ask_for_base64(&mut item.schema);
+            }
         }
         properties.insert(input, item.schema);
     }
