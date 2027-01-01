@@ -70,9 +70,16 @@ pub fn creates_caller_addressed_external_state(def: &CapabilityDefinition) -> bo
     // security gain. What matters is REGISTERING an address the third party
     // will later deliver to.
     let name = def.name.to_ascii_lowercase();
-    let registers_a_callback = ["webhook", "subscribe", "callback", "watch", "notify"]
-        .iter()
-        .any(|k| name.contains(k));
+    let registers_a_callback = [
+        "webhook",
+        "subscribe",
+        "subscription",
+        "callback",
+        "watch",
+        "notify",
+    ]
+    .iter()
+    .any(|k| name.contains(k));
     if !registers_a_callback {
         return false;
     }

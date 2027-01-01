@@ -118,6 +118,18 @@ fn a_destination_is_known_in_every_spelling() {
     assert!(missed.is_empty(), "{missed:?}");
 }
 
+/// "Subscription" does not contain "subscribe".
+#[test]
+fn a_subscription_with_a_destination_is_a_registration() {
+    for (field, registers) in [("notificationUrl", true), ("plan", false)] {
+        let fields = serde_json::json!({ field: { "type": "string" } });
+        let input = serde_json::json!({ "properties": fields });
+        let tool = named_def("createSubscription", "POST", &input);
+        let found = creates_caller_addressed_external_state(&tool);
+        assert_eq!(found, registers, "{field}");
+    }
+}
+
 #[test]
 fn a_destination_is_found_inside_other_inputs() {
     let url = serde_json::json!({"type": "object", "properties": {"url": {"type": "string"}}});
