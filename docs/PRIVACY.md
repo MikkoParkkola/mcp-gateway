@@ -29,6 +29,14 @@ Through a proxy you set (`capabilities.egress_proxy` for capabilities,
 `HTTPS_PROXY` where the environment proxy is used), the proxy resolves them
 (`src/capability/executor/client.rs`).
 
+When a service redirects a tool's read to another address, the gateway asks
+there without the tool's headers. It cannot recognise a key that is typed under
+a harmless name or into the path of an address. If the service copies such a key
+into the address it redirects to, the key goes along. A read stays refused
+through `capabilities.egress_proxy`, from `https` to `http`, and for a tool
+whose file says `destructive` or `registers_external_callback`; a refusal does
+not show the new address when that repeats something the tool sends.
+
 ## How this list is kept honest
 
 `scripts/dev/check-outbound-clients.py` runs in CI. It looks for a fixed set of
