@@ -182,8 +182,72 @@ fn named_fields_do_not_close_an_input_that_takes_more() {
     }
     // What only describes the input holds no schema.
     let described = with("x-note", serde_json::json!({"a": 1}));
-    let described = serde_json::json!({"body": described, "kind": {"enum": [{"b": 1}]}});
+    let described = serde_json::json!({"body": described, "kind": {"enum": ["a", {}]}});
     assert!(!flags(&described), "{described}");
+}
+
+/// Every schema word by which the check of a call (`closed_keys`) lets a field
+/// through, each with a place for an address that only this word opens.
+#[test]
+fn every_word_the_check_of_a_call_follows_is_followed_here() {
+    let text = serde_json::json!({"type": "string"});
+    let address = serde_json::json!({
+        "type": "object", "properties": {"callback_url": text}, "additionalProperties": false,
+    });
+    let mut missed = Vec::new();
+    for (word, body) in [
+        ("type", serde_json::json!({"type": ["object", "null"]})),
+        ("properties", address.clone()),
+        (
+            "patternProperties",
+            serde_json::json!({"patternProperties": {"_url$": text}}),
+        ),
+        (
+            "additionalProperties",
+            serde_json::json!({"additionalProperties": address}),
+        ),
+        ("items", serde_json::json!({"items": address})),
+        (
+            "prefixItems",
+            serde_json::json!({"prefixItems": [address], "items": text}),
+        ),
+        (
+            "additionalItems",
+            serde_json::json!({"items": [text], "additionalItems": address}),
+        ),
+        ("allOf", serde_json::json!({"allOf": [address]})),
+        ("anyOf", serde_json::json!({"anyOf": [text, address]})),
+        ("oneOf", serde_json::json!({"oneOf": [text, address]})),
+        // The check looks at the names in a listed object, not at what they hold.
+        ("enum", serde_json::json!({"enum": [{"kind": "a"}]})),
+        ("const", serde_json::json!({"const": {"kind": "a"}})),
+        (
+            "$ref",
+            serde_json::json!({"$ref": "#/properties/body/x-other", "x-other": address}),
+        ),
+        (
+            "$ref, past a definition",
+            serde_json::json!({"$ref": "#/$defs/a/x-other"}),
+        ),
+        (
+            "$ref, an escaped name",
+            serde_json::json!({"$ref": "#/$defs/a%2Fx-other"}),
+        ),
+    ] {
+        if !flags(&serde_json::json!({ "body": body })) {
+            missed.push(word);
+        }
+    }
+    assert!(missed.is_empty(), "{missed:?}");
+
+    // A definition is looked at itself, whoever names it.
+    for (part, expected) in [(&address, true), (&text, false)] {
+        let input = serde_json::json!({
+            "properties": {"body": {"$ref": "#/$defs/part"}}, "$defs": {"part": part},
+        });
+        let found = creates_caller_addressed_external_state(&def("POST", &input));
+        assert_eq!(found, expected, "{input}");
+    }
 }
 
 /// A call may put any field into an input whose fields are not named.

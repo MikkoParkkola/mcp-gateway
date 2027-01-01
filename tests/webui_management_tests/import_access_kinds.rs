@@ -38,9 +38,44 @@ async fn an_undo_leaves_what_is_not_from_this_import() {
     std::fs::write(folder.join("good.yaml"), "name: mine\n").unwrap();
     let undo = said.split_once("ROLLBACK: ").expect("a command").1;
     let undo = undo.lines().next().unwrap();
-    let ran = std::process::Command::new("sh").args(["-c", undo]).status();
-    assert!(ran.unwrap().success(), "{undo}");
+    let ran = std::process::Command::new("sh").args(["-c", undo]).output();
+    let ran = ran.unwrap();
+    assert!(ran.status.success(), "{undo}");
     assert_eq!(tools(folder), [ON, "good.yaml"], "{undo}");
+    let told = String::from_utf8(ran.stdout).unwrap();
+    let kept: Vec<_> = told.lines().collect();
+    assert_eq!(kept.len(), 1, "{told}");
+    assert!(
+        kept[0].contains("good.yaml: it changed after this import"),
+        "{told}"
+    );
+}
+
+/// Without a program for the check nothing says whose the files are.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_undo_that_cannot_check_keeps_the_files_and_says_so() {
+    let folder = TempDir::new().unwrap();
+    let folder = folder.path();
+    let (code, said) = apply("openapi", &pet_store(), folder, &[]);
+    assert_eq!(code, Some(0), "{said}");
+    let undo = said.split_once("ROLLBACK: ").expect("a command").1;
+    let undo = undo.lines().next().unwrap();
+    // Programs the command needs besides, and no other.
+    let few = TempDir::new().unwrap();
+    for name in ["cut", "rm"] {
+        let there = [Path::new("/bin"), Path::new("/usr/bin")].map(|dir| dir.join(name));
+        let there = there.iter().find(|path| path.exists()).unwrap();
+        std::os::unix::fs::symlink(there, few.path().join(name)).unwrap();
+    }
+    let ran = std::process::Command::new("/bin/sh")
+        .args(["-c", undo])
+        .env("PATH", few.path())
+        .output()
+        .unwrap();
+    let told = String::from_utf8(ran.stdout).unwrap();
+    assert_eq!(tools(folder), [OFF, "good.yaml"], "{told}");
+    assert_eq!(told.matches("sha256sum and shasum").count(), 2, "{told}");
 }
 
 /// `import apply` of `document`, one of `kind`, into `folder`.

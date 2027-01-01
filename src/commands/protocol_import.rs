@@ -453,7 +453,10 @@ fn rollback(written: &[WrittenFile], manifest: &str) -> ImportApplyRollback {
     // Linux has the first program, macOS the second.
     let mut command =
         "sum() { { sha256sum || shasum -a 256; } 2>/dev/null <\"$1\" | cut -c1-64; }; \
-                       undo() { if [ \"$(sum \"$2\")\" = \"$1\" ]; then rm -f -- \"$2\"; fi; }; "
+         undo() { [ -e \"$2\" ] || return 0; now=$(sum \"$2\"); \
+         if [ \"$now\" = \"$1\" ]; then rm -f -- \"$2\"; \
+         elif [ -n \"$now\" ]; then echo \"kept $2: it changed after this import\"; \
+         else echo \"kept $2: it cannot be read, or sha256sum and shasum are missing\"; fi; }; "
             .to_string();
     for file in written {
         for name in &file.names {

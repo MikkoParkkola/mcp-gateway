@@ -146,6 +146,12 @@ fn takes_a_destination(input: &Value) -> bool {
                     left.extend(parts.iter().map(|part| (part, false)));
                 }
                 ("additionalProperties", part) => left.push((part, false)),
+                // A target in a definition is looked at there.
+                ("$ref", Value::String(target)) if !is_a_definition(target) => return true,
+                // The check of a call takes any value in a field of a listed
+                // object.
+                ("enum", Value::Array(listed)) if listed.iter().any(has_a_field) => return true,
+                ("const", listed) if has_a_field(listed) => return true,
                 // Whatever else holds a schema could hold any field.
                 (key, Value::Object(_) | Value::Array(_)) if !holds_no_schema(key) => return true,
                 _ => {}
@@ -153,6 +159,19 @@ fn takes_a_destination(input: &Value) -> bool {
         }
     }
     false
+}
+
+fn has_a_field(value: &Value) -> bool {
+    value.as_object().is_some_and(|fields| !fields.is_empty())
+}
+
+/// Whether a `$ref` names one whole definition. An escaped name counts as
+/// another place: unescaped it can lead into a part that nobody looks at.
+fn is_a_definition(target: &str) -> bool {
+    ["#/$defs/", "#/definitions/"]
+        .iter()
+        .filter_map(|place| target.strip_prefix(place))
+        .any(|name| !name.contains(['/', '%']))
 }
 
 /// Whether `keyword` can have an object or a list as its value, and that says

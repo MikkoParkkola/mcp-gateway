@@ -23,7 +23,7 @@ fn a_second_change_to_a_folder_waits_for_the_first() {
         began.send("has it").unwrap();
     });
     assert_eq!(second.recv(), Ok("asks"));
-    let early = second.recv_timeout(Duration::from_millis(300));
+    let early = second.recv_timeout(Duration::from_secs(1));
     assert!(early.is_err(), "the second did not wait");
     drop(first);
     assert_eq!(second.recv_timeout(Duration::from_secs(20)), Ok("has it"));
