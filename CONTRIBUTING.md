@@ -338,7 +338,7 @@ Hosted repeats re-run one filtered lib test on the binary CI already built. Push
 `throwaway/repeat-<name>` as the commit under test plus one commit that adds only
 `.repeat/spec.json` (`sha`, `filter`, `runs`, `parallel`, `exact`). CI for that sha must
 have finished; its binary artifact lives 1 day. The job reuses that binary and compiles
-nothing. Read the verdict as PASSED/TOTAL in the job summary. Limits: `runs` <= 50,
+nothing. The filter must select tests of one lib test part only; the job names the parts if not. Read the verdict as PASSED/TOTAL in the job summary. Limits: `runs` <= 50,
 `parallel` <= 4. One queue is shared with other lanes (concurrency group `repeat-linux-hosted`).
 
 ### Moving code between files
