@@ -99,6 +99,10 @@ Every line below is about one operation, unless it says otherwise. The other ope
 | The document has a fault: an operation that cannot be read, a parameter that is not there, a `{name}` in the path that nothing describes | Skipped, with the fault | Correct the document and import again |
 | The gateway would not load the file it gives | Skipped: "the gateway would not load its file" | Nothing yet |
 | `servers`, `security` or `securitySchemes` cannot be read | The import is refused | Correct the document and import again |
+| The document is neither OpenAPI 3 nor Swagger 2, or says it is both | The import is refused | Convert it to OpenAPI 3, or remove the wrong version line |
+| The document describes the answer in Swagger 2, or with a `$ref` | The tool works, but does not tell the client what its answer looks like | Nothing yet |
+| OpenAPI 3.1 puts other fields beside the `$ref` of an input, such as `maxLength` | The tool does not have them | Nothing yet. The service still checks the value |
+| A `default` or an `enum` holds data with a field called `$ref` | That field is read as a reference and replaced | Correct the value in the tool file |
 | It has a server of its own, and you gave `--auth-key` | Skipped: your key is only sent to the document's server | Import again without `--auth-key` |
 | The document describes a field and forbids it at the same time: `additionalProperties: false` beside an `allOf` that brings the fields | The tool is there, but a correct call is refused with "unknown parameter" | Delete that `additionalProperties: false` in the tool file |
 | Its input is very large, over 2,000 values | "a shortened input", with the tool's name | Usually nothing. Parts the caller can leave out go first; a part left out takes any value |
@@ -225,7 +229,7 @@ You can change it by hand; check it afterwards with `mcp-gateway cap validate <f
 | Path and method | `config.path`, `config.method`; `metadata.read_only: true` for GET, HEAD, OPTIONS and QUERY |
 | `parameters` | `config.params` (query), `config.headers` (header, and cookies in its `Cookie` line) |
 | `requestBody`, or `in: body` and `in: formData` in Swagger 2 | `config.body`. A POST, PUT or PATCH without a body gets `body: ""`, which sends none |
-| `responses.200` schema | `schema.output` |
+| `responses.200` schema for JSON, without a `$ref` | `schema.output`; left out otherwise |
 | `security` with `securitySchemes`, or `securityDefinitions` in Swagger 2 | `auth`; a second key or a cookie goes into `config.headers` or `config.params` |
 
 `config` is `providers.primary.config`.
