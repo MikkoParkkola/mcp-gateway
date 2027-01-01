@@ -148,10 +148,26 @@ fn a_gateway_without_a_sign_in_folder_starts_with_any_key() {
 fn a_lookup_that_had_to_wait_uses_the_key_already_found() {
     let place = Place::new();
     let path = place.file("key", &text_of(&KEY));
-    let key = place.key(&file_ref(&path), EnvOverlay::none());
-    assert!(is_ready(&key.look_up()), "the first finds none");
-    std::fs::remove_file(&path).expect("the file goes");
-    assert!(is_ready(&key.look_up()), "the later one looked again");
+    let key = &place.key(&file_ref(&path), EnvOverlay::none());
+    let first = key.lookup.lock();
+    let later = std::thread::scope(|sign_ins| {
+        let (asks, asked) = std::sync::mpsc::channel();
+        let later = sign_ins.spawn(move || {
+            asks.send(()).expect("the first listens");
+            key.look_up()
+        });
+        asked.recv().expect("the later one asks");
+        // Time to reach the lock; too little of it fails no correct lookup.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let Ok(found) = read(&key.reference, &key.env, &key.folder) else {
+            panic!("the first finds none");
+        };
+        assert!(key.ready.set(Arc::new(found)).is_ok(), "nobody was first");
+        std::fs::remove_file(&path).expect("the file goes");
+        drop(first);
+        later.join().expect("the later one is answered")
+    });
+    assert!(is_ready(&later), "the later one looked again");
 }
 
 /// The gateway's own sign-in folder: whoever copies it would have the key too.
