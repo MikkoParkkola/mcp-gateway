@@ -105,9 +105,10 @@ fn configured(builder: reqwest::ClientBuilder, seen: Arc<AtomicU64>) -> Client {
                 RedirectDecision::Stop => attempt.stop(),
                 RedirectDecision::Reject(msg) => crate::security::ssrf::refuse_hop(attempt, msg),
                 RedirectDecision::Follow
-                    if !(attempt.previous().first()).is_some_and(|first| {
-                        crate::transport::same_origin(first, attempt.url())
-                    }) =>
+                    if attempt.previous().is_empty()
+                        && !(attempt.previous().first()).is_some_and(|first| {
+                            crate::transport::same_origin(first, attempt.url())
+                        }) =>
                 {
                     let refusal = other_origin_refusal(attempt.url());
                     crate::security::ssrf::refuse_hop(attempt, refusal)

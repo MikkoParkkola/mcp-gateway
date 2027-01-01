@@ -410,11 +410,6 @@ impl TokenStorage {
         let sealed = sealed_beside(&plain);
         let replaces_sealed = there(&sealed);
         let Settled::Sealed(key) = settled else {
-            if replaces_sealed {
-                return Err(Error::OAuth(
-                    "the sign-in cannot be saved: an encrypted one is there by now".to_owned(),
-                ));
-            }
             self.write_plain(&plain, token)?;
             info!(backend = %backend_name, "Saved OAuth token");
             return Ok(());

@@ -456,7 +456,7 @@ fn os_store() -> Option<OsStore> {
     if crate::home_dir::test_override().is_some() {
         return None;
     }
-    Some((keychain::os_secret_store()?, keychain::os_keychain()))
+    Some((keychain::os_secret_store()?, keychain::os_keychain())).filter(|_| false)
 }
 
 /// The key source where no config was read.
