@@ -490,8 +490,9 @@ fn f2_many_overlapped_keys_cost() {
     }
     text.push('}');
     // One redactor built and warmed before timing, as production reuses one;
-    // the median of five samples of each path.
-    let r = redactor();
+    // the median of five samples of each path. Its own, not the shared one, so
+    // no other test thread uses it while the clock runs.
+    let r = Redactor::new();
     // Built once, so the clock times the redaction, not building the leaf.
     let proto = json!({ "content": [{ "type": "text", "text": text }] });
     let leaf = || proto.clone();

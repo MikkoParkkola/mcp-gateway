@@ -200,7 +200,8 @@ fn s7_over_the_cap_cost() {
         body.push_str(row);
     }
     let text = format!(r#"{{"items":[{body}{{}}],"total_count":3}}"#);
-    let warm = redactor();
+    // Timed: its own redactor, which no other test thread uses meanwhile.
+    let warm = Redactor::new();
     let mut value = json!({ "content": [{ "type": "text", "text": &text }] });
     let started = std::time::Instant::now();
     warm.scan_and_redact(&mut value);
@@ -283,7 +284,8 @@ fn time_against_base(label: &str, text: &str) -> (String, f64) {
 /// `differs`: whether the projection must deliver other bytes than base; not
 /// so when every match sits inside one literal.
 fn time_against(label: &str, text: &str, differs: bool) -> (String, f64) {
-    let warm = redactor();
+    // Timed: its own redactor, which no other test thread uses meanwhile.
+    let warm = Redactor::new();
     // The fastest of five alternating runs each: one slow sample cannot move a ratio.
     // Inputs built up front, so a sample times the scan, not a 1 MB copy.
     let mut fresh: Vec<Value> = (0..5)
@@ -622,6 +624,17 @@ fn three_breaches_in_a_row_fail_a_cost_row() {
     assert_eq!(ratios, [3.5, 3.4, 3.3], "no fourth trial");
 }
 
+/// [`deliver`] as the cost rows time it. Every pass, on both sides of a ratio,
+/// builds its own redactor: no other test thread uses it while the clock runs.
+fn timed_deliver(text: &str) -> String {
+    deliver_by(&Redactor::new(), text).0
+}
+
+/// [`today`] as the cost rows time it.
+fn timed_today(text: &str) -> String {
+    today_by(&Redactor::new(), text)
+}
+
 /// F1: the projection on a document near the size cap, of short literals with
 /// one connection string (sparse) or one in every 10 (dense), against base's
 /// whole-leaf path. A regression guard in every test run: each ratio is the
@@ -654,7 +667,7 @@ fn f1_projection_cost() {
         text.push(']');
         let (ratio, ratios) = confirmed_ratio(|| {
             let ((out, projected), (whole, base)) =
-                fastest_pair(|| deliver(&text).0, || today(&text));
+                fastest_pair(|| timed_deliver(&text), || timed_today(&text));
             assert!(parses(&out), "every {every}");
             assert_ne!(out, whole, "every {every}: the projection must have run");
             let ratio = projected.as_secs_f64() / base.as_secs_f64();
@@ -678,7 +691,8 @@ fn f1_projection_cost() {
     }
     let text = format!(r#"{{"s":"{body}"}}"#);
     let (ratio, ratios) = confirmed_ratio(|| {
-        let ((out, projected), (whole, base)) = fastest_pair(|| deliver(&text).0, || today(&text));
+        let ((out, projected), (whole, base)) =
+            fastest_pair(|| timed_deliver(&text), || timed_today(&text));
         assert_eq!(out, whole, "matches inside one literal redact as base");
         let ratio = projected.as_secs_f64() / base.as_secs_f64();
         println!(
@@ -724,7 +738,8 @@ fn f2_escaped_secrets_over_the_cap_cost() {
     let (small, large) = (escaped_log(CAP + 1024), escaped_log(2 * (CAP + 1024)));
     assert!(small.len() > CAP, "{}", small.len());
     let (ratio, ratios) = confirmed_ratio(|| {
-        let ((out, whole), (_, half)) = fastest_pair(|| deliver(&large).0, || deliver(&small).0);
+        let ((out, whole), (_, half)) =
+            fastest_pair(|| timed_deliver(&large), || timed_deliver(&small));
         assert!(parses(&out), "the log still parses");
         assert!(!out.contains("api_key"), "every line is redacted");
         let ratio = whole.as_secs_f64() / half.as_secs_f64();
@@ -757,7 +772,8 @@ fn f3_key_tags_that_do_not_pair_stay_linear() {
     let (small, large) = (text(CAP), text(2 * CAP));
     assert!(small.len() > CAP, "{}", small.len());
     let (ratio, ratios) = confirmed_ratio(|| {
-        let ((out, whole), (_, half)) = fastest_pair(|| deliver(&large).0, || deliver(&small).0);
+        let ((out, whole), (_, half)) =
+            fastest_pair(|| timed_deliver(&large), || timed_deliver(&small));
         assert!(out == large, "nothing is redacted");
         let ratio = whole.as_secs_f64() / half.as_secs_f64();
         println!("key tags: whole {whole:?}, half {half:?}, ratio {ratio:.2}");

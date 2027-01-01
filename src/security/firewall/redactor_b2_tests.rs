@@ -13,16 +13,13 @@
 //! redacted key taking the first free `#n` in its object; other keys,
 //! quotes, punctuation, numbers and keywords are kept.
 
+use super::awssk_fixtures::redactor;
 use super::*;
 use serde_json::json;
 
 const MARK: &str = "[REDACTED:credential]";
 /// The design's `B2_MAX_LEAF_BYTES`.
 const CAP: usize = 1 << 20;
-
-fn redactor() -> Redactor {
-    Redactor::new()
-}
 
 /// A connection string built from parts, so no literal one sits in source.
 fn db_url(scheme: &str, userinfo: &str, rest: &str) -> String {
@@ -40,8 +37,12 @@ fn pg_url() -> String {
 /// Deliver `text` as a tool answer's text block; return the delivered text
 /// and the finding descriptions, sorted.
 fn deliver(text: &str) -> (String, Vec<String>) {
+    deliver_by(redactor(), text)
+}
+
+fn deliver_by(redactor: &Redactor, text: &str) -> (String, Vec<String>) {
     let mut value = json!({ "content": [{ "type": "text", "text": text }] });
-    let findings = redactor().scan_and_redact(&mut value);
+    let findings = redactor.scan_and_redact(&mut value);
     let out = value["content"][0]["text"]
         .as_str()
         .expect("text")
@@ -53,7 +54,11 @@ fn deliver(text: &str) -> (String, Vec<String>) {
 
 /// The base behaviour: every merged span over the whole leaf replaced.
 fn today(text: &str) -> String {
-    splice(text, &redactor().credential_spans(text))
+    today_by(redactor(), text)
+}
+
+fn today_by(redactor: &Redactor, text: &str) -> String {
+    splice(text, &redactor.credential_spans(text))
 }
 
 /// The product's splice, so the oracle writes the barrier where the code

@@ -6,7 +6,8 @@
 
 use serde_json::json;
 
-use super::{REDACTED, Redactor};
+use super::REDACTED;
+use super::awssk_fixtures::redactor;
 use crate::security::response_inspect::inspect_response;
 
 /// What a fixture must produce.
@@ -78,7 +79,7 @@ pub(super) fn ids_in(text: &str) -> Vec<String> {
 /// the redacted text.
 pub(super) fn redactor_on(text: &str) -> (Vec<String>, String) {
     let mut value = json!(text);
-    let found = Redactor::new().scan_and_redact(&mut value);
+    let found = redactor().scan_and_redact(&mut value);
     (
         found.into_iter().map(|f| f.description).collect(),
         value
