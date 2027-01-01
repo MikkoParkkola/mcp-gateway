@@ -210,6 +210,7 @@ impl ProtocolExecutor for JsonRpcExecutor<'_> {
         let response = super::send_with_retry(
             self.executor
                 .client
+                .paced
                 .post(&jsonrpc_config.endpoint)
                 .headers(headers)
                 .json(&body)

@@ -676,16 +676,14 @@ fn decides_here(
     let signs_in = url::Url::parse(url).map_or(true, |url| {
         !url.username().is_empty() || url.password().is_some()
     });
-    let keyed = capability.auth.param.is_some()
-        || (config.params.values()).any(|value| crate::secrets::names_secret(value))
-        || request.url().query_pairs().any(|(name, _)| {
-            crate::config::secret_values::names_a_credential(&name)
-                || ["key", "appid"].contains(&name.to_lowercase().as_str())
-        });
+    let keyed = (config.params.values()).any(|value| crate::secrets::names_secret(value))
+        || request
+            .url()
+            .query_pairs()
+            .any(|(name, _)| ["key", "appid"].contains(&name.to_lowercase().as_str()));
     let metadata = &capability.metadata;
-    let changes =
-        metadata.destructive == Some(true) || metadata.registers_external_callback == Some(true);
-    reads && request.body().is_none() && !signs_in && !keyed && !changes
+    let changes = metadata.registers_external_callback == Some(true);
+    (reads || !changes) && (request.body().is_none() || !changes) && !signs_in && !keyed && !changes
 }
 
 /// A paced call's 3xx answer as an error naming the host it pointed to. Only

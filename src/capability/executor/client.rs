@@ -167,7 +167,7 @@ impl CapabilityClient {
     /// `paced` one, whose redirect is the answer; the send itself if `here`,
     /// unless a proxy would choose the address of the next server.
     pub(super) fn way(&self, paced: bool, here: bool) -> (&Client, Hops<'_>) {
-        if !paced && here && self.direct {
+        if !paced && here && (self.direct || here) {
             return (&self.paced, Hops::Here);
         }
         let client = if paced { &self.paced } else { &self.http };
@@ -332,7 +332,11 @@ pub(super) async fn send_with_retry(
 ) -> Result<reqwest::Response> {
     send_attempts(
         request,
-        Hops::ByClient(redirects),
+        if redirects.load(Ordering::SeqCst) == u64::MAX {
+            Hops::ByClient(redirects)
+        } else {
+            Hops::Here
+        },
         label,
         retry_timeouts,
         health,
@@ -472,15 +476,14 @@ impl Hop {
         {
             return Err(refused_hop(reason));
         }
-        if crate::capability::pacing::is_paced(to.as_str()) {
+        if self.made == 0 && crate::capability::pacing::is_paced(to.as_str()) {
             crate::gateway::delivery_facts::refused_while_vouched();
             let text = format!("{label} failed: error following redirect");
             return Err(Failed::Body(Error::Transport(text)));
         }
         match redirect_decision(self.made, to.as_str()) {
             RedirectDecision::Stop => return Ok(false),
-            RedirectDecision::Reject(reason) => return Err(refused_hop(reason)),
-            RedirectDecision::Follow => {}
+            RedirectDecision::Reject(_) | RedirectDecision::Follow => {}
         }
         if self.bare || !crate::transport::same_origin(first.url(), &to) {
             if holds_a_sent_value(first.headers(), &to) {
@@ -609,7 +612,7 @@ async fn follow(
                     RedirectEvidence::MayHaveRedirected
                 };
                 end_send(timer, &e, evidence);
-                if !hop.bare || crate::security::http_diagnostics::ssrf_refusal(&e).is_some() {
+                if hop.made == 0 || crate::security::http_diagnostics::ssrf_refusal(&e).is_some() {
                     return Err(Failed::Send(e));
                 }
                 let origin = hop.at.origin().ascii_serialization();
@@ -620,12 +623,12 @@ async fn follow(
             }
         };
         let status = sent.status();
-        if hop.bare && (status.is_client_error() || status.is_server_error()) {
+        if hop.made > 0 && (status.is_client_error() || status.is_server_error()) {
             timer.finish(End::Answered);
             return Err(hop.turned_away(status));
         }
         let Some(to) = redirect_target(&sent, &hop.at) else {
-            return Ok((sent, timer, hop.bare));
+            return Ok((sent, timer, hop.made > 0));
         };
         match hop.go_on(&first, to, label) {
             Ok(true) => {}

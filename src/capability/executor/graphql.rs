@@ -252,6 +252,7 @@ impl ProtocolExecutor for GraphqlExecutor<'_> {
         let response = super::send_with_retry(
             self.executor
                 .client
+                .paced
                 .post(&graphql_config.endpoint)
                 .headers(headers)
                 .json(&body)
