@@ -591,17 +591,24 @@ impl CapabilityExecutor {
         // redirects, no protocol retries) and the attempts together, taken
         // immediately before the send: nothing between can fail or wait.
         let (paced, max_answer) = self.permit(capability, &request, &url, config)?;
-        let client = if paced {
-            &self.client.paced
+        let here = !paced && decides_here(capability, config, &url, &request);
+        let (client, hops) = if here {
+            (&self.client.paced, client::Hops::Here)
         } else {
-            &self.client.http
+            let by_client = client::Hops::ByClient(&self.client.redirects);
+            let client = if paced {
+                &self.client.paced
+            } else {
+                &self.client.http
+            };
+            (client, by_client)
         };
         // Retry timeouts only for idempotent HTTP methods; a timeout on a
         // mutating method may have already been processed upstream.
         let idempotent = matches!(method_upper.as_str(), "GET" | "HEAD" | "OPTIONS" | "TRACE");
         let response = send_attempts(
             request::with_plain_commas(client, request, &config.styles),
-            &self.client.redirects,
+            hops,
             "Request",
             idempotent,
             &self.health,
@@ -669,6 +676,17 @@ impl CapabilityExecutor {
     }
 }
 
+/// Whether the send itself decides on the redirects of this call, whose
+/// address the tool file gives as `url`. Never yet.
+fn decides_here(
+    _capability: &CapabilityDefinition,
+    _config: &RestConfig,
+    _url: &str,
+    _request: &reqwest::Request,
+) -> bool {
+    false
+}
+
 /// A paced call's 3xx answer as an error naming the host it pointed to. Only
 /// the host: a Location can carry a signed token or a credential in its path
 /// or query.
@@ -691,6 +709,10 @@ fn paced_redirect_error(request_url: &str, response: &reqwest::Response) -> Erro
 #[cfg(tp4)]
 #[cfg(test)]
 mod answer_cap_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+mod bare_hop_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]
