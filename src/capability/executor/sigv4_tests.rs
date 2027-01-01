@@ -329,6 +329,8 @@ async fn call(yaml: &str, env: &str, arguments: Value, answers: Answers) -> Outc
     let record = Arc::clone(&seen);
     let app = Router::new().fallback(
         move |method: axum::http::Method, uri: Uri, headers: HeaderMap, body: Bytes| {
+            // As Amazon does when a signature does not fit.
+            let repeated = format!("{headers:?}");
             let first = {
                 let mut seen = record.lock().unwrap();
                 seen.push(Got {
@@ -350,7 +352,11 @@ async fn call(yaml: &str, env: &str, arguments: Value, answers: Answers) -> Outc
                 } else {
                     StatusCode::OK
                 };
-                let mut response = (status, Json(json!({ "ok": true }))).into_response();
+                let mut said = json!({ "ok": true });
+                if refused {
+                    said["repeated"] = json!(repeated);
+                }
+                let mut response = (status, Json(said)).into_response();
                 if let Answers::Moved(port) = answers {
                     let to = format!("http://second.test:{port}/landed");
                     *response.status_mut() = StatusCode::TEMPORARY_REDIRECT;
@@ -533,6 +539,8 @@ fn the_secret_key_is_never_sent() {
         runtime.block_on(call(&yaml, &env, json!({ "Name": "n" }), Answers::Refused))
     });
     let error = got.answer.expect_err("the server refuses");
+    assert!(error.contains("x-amz-date"), "premise: {error}");
+    assert!(!error.contains(TOKEN), "{error}");
     let [request] = &got.seen[..] else {
         panic!("one request: {error} {:?}", got.seen);
     };

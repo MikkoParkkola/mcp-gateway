@@ -29,6 +29,75 @@ fn a_secret_reference_in_a_caller_value_is_not_expanded() {
     assert!(!value.contains("gateway-owned"));
 }
 
+/// A service may repeat the refused request in its answer, keys included.
+#[tokio::test]
+async fn an_answer_that_repeats_the_request_shows_no_key() {
+    const KEY: &str = "sk/live+4711=";
+    let repeat = |request: axum::extract::Request| async move {
+        let (parts, body) = request.into_parts();
+        let body = axum::body::to_bytes(body, 9_000).await.unwrap();
+        let text = format!("no right: {} {:?} {body:?}", parts.uri, parts.headers);
+        (axum::http::StatusCode::FORBIDDEN, text)
+    };
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = socket.local_addr().unwrap().port();
+    let service = axum::Router::new().fallback(repeat);
+    tokio::spawn(async move { axum::serve(socket, service).await });
+
+    let (_dir, mut executor) = executor_holding(&format!("THE_KEY={KEY}\n"));
+    executor.client = reqwest::Client::new().into();
+    for (place, config, auth) in [
+        ("a bearer", json!({}), json!({ "type": "bearer" })),
+        (
+            "a header",
+            json!({}),
+            json!({ "type": "api_key", "header": "X-Key" }),
+        ),
+        (
+            "the query",
+            json!({}),
+            json!({ "type": "api_key", "param": "key" }),
+        ),
+        (
+            "a header of the file",
+            json!({ "headers": { "X-Key": "Token {env.THE_KEY}" } }),
+            json!(null),
+        ),
+        (
+            "a query field of the file",
+            json!({ "params": { "key": "{env.THE_KEY}" } }),
+            json!(null),
+        ),
+        (
+            "the body",
+            json!({ "body": { "key": "{env.THE_KEY}" } }),
+            json!(null),
+        ),
+    ] {
+        let mut tool = json!({
+            "name": "refused",
+            "description": "d",
+            "providers": { "primary": { "service": "rest", "config": config } },
+        });
+        let called = &mut tool["providers"]["primary"]["config"];
+        called["base_url"] = json!(format!("http://127.0.0.1:{port}"));
+        called["path"] = json!("/x");
+        called["method"] = json!("POST");
+        if auth.is_object() {
+            tool["auth"] = auth;
+            tool["auth"]["required"] = json!(true);
+            tool["auth"]["key"] = json!("env:THE_KEY");
+        }
+        let tool = crate::capability::parse_capability(&tool.to_string()).expect(place);
+        let context = crate::capability::CapabilityExecutionContext::default()
+            .with_isolated_loopback_egress();
+        let answer = executor.execute_with_context(&tool, json!({}), context);
+        let error = answer.await.expect_err(place).to_string();
+        assert!(error.contains("no right"), "{place}: {error}");
+        assert!(!error.contains("4711"), "{place}: {error}");
+    }
+}
+
 #[test]
 fn a_secret_reference_in_the_template_still_resolves() {
     let (_dir, executor) = executor_holding("MIK7787_TEST_SECRET=gateway-owned\n");

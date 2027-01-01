@@ -183,6 +183,35 @@ fn an_input_without_named_fields_can_hold_a_destination() {
         (
             "one part",
             serde_json::json!({"allOf": [{"type": "object"}]}),
+            false,
+        ),
+        (
+            "one open part",
+            serde_json::json!({"allOf": [named, {"additionalProperties": true}]}),
+            true,
+        ),
+        (
+            "a part that is a list of anything",
+            serde_json::json!({"allOf": [{"type": "array"}]}),
+            true,
+        ),
+        (
+            "a choice beside named fields",
+            serde_json::json!({
+                "type": "object", "properties": {"title": text}, "oneOf": [{"type": "object"}],
+            }),
+            true,
+        ),
+        (
+            "every name of one form",
+            serde_json::json!({
+                "type": "object", "properties": {"title": text}, "patternProperties": {"_url$": text},
+            }),
+            true,
+        ),
+        (
+            "the first of a list",
+            serde_json::json!({"type": "array", "items": text, "prefixItems": [{"type": "object"}]}),
             true,
         ),
         (
@@ -200,7 +229,8 @@ fn an_input_without_named_fields_can_hold_a_destination() {
             serde_json::json!({"type": "array"}),
             true,
         ),
-        ("which go together", together, false),
+        // The check of a call's inputs takes any field here.
+        ("which go together", together, true),
         (
             "closed",
             serde_json::json!({"type": "object", "additionalProperties": false}),
@@ -224,6 +254,13 @@ fn an_input_without_named_fields_can_hold_a_destination() {
             if flags(&serde_json::json!({ "body": field })) != expected {
                 wrong.push(format!("{row}, {place}"));
             }
+        }
+        // What is called closed here must be closed for a call as well.
+        let inputs = serde_json::json!({"type": "object", "properties": {"body": schema}});
+        let call = serde_json::json!({"body": {"callback_url": "https://own.test"}});
+        let taken = crate::capability::schema_validator::validate_arguments(&call, &inputs);
+        if !expected && taken.is_valid() {
+            wrong.push(format!("{row}, in a call"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
