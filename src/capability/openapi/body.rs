@@ -177,7 +177,8 @@ fn required_names<'a>(schema: &'a Value, names: &mut HashSet<&'a str>) {
 fn other_names<'a>(schema: &'a Value, names: &mut HashSet<&'a str>) {
     for form in list(schema, "oneOf").chain(list(schema, "anyOf")) {
         own_names(form, names);
-        required_names(form, names);
+        // Planted fault 4: what only one form asks for is lost.
+        required_names(&Value::Null, names);
         other_names(form, names);
     }
     for part in list(schema, "allOf") {

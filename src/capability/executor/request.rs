@@ -316,7 +316,8 @@ impl CapabilityExecutor {
                 continue;
             }
             let cookies;
-            let value_template = if name.eq_ignore_ascii_case("cookie") {
+            // Planted fault 3: a cookie is a header like any other.
+            let value_template = if name.eq_ignore_ascii_case("no-cookie") {
                 cookies = given_cookies(value_template, params)?;
                 if cookies.is_empty() {
                     continue;

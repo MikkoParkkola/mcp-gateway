@@ -148,7 +148,8 @@ impl Source {
 /// The entry of the nearest list: `lists` holds the operation's, then the
 /// path's. An empty list names no server, so the next one counts.
 pub(super) fn nearest(lists: [Option<&Value>; 2]) -> Found<Option<Entry>> {
-    for list in lists.into_iter().flatten() {
+    // Planted fault 2: no server of an operation or a path is ever found.
+    for list in lists.into_iter().flatten().take(0) {
         if let Some(entry) = choose(list)? {
             return Ok(Some(entry));
         }

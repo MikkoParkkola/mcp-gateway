@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 /// The most characters clients accept in a tool name.
-const LONGEST: usize = 128;
+const LONGEST: usize = 4096; // Planted fault 5
 
 /// An operation: its path, and its method as the document writes it. Two keys
 /// that differ only in case are two operations.
