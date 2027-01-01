@@ -225,9 +225,7 @@ fn listed(table: &Table) -> (Listed, Vec<String>) {
 /// that stopped marking, or a stale row fails and prints the row to fix.
 #[test]
 fn every_pre_send_refusal_exit_is_marked_or_excluded() {
-    let mut exits = Exits::default();
-    walk(crate_root(), &ROOTS, &mut exits).expect("the walk reads every module");
-    let wrong = differences(&exits.found, &pin_table("presend_exits"));
+    let wrong = differences(&found(), &pin_table("presend_exits"));
     assert!(
         wrong.is_empty(),
         "pre-send refusal exits differ from presend_exits.tsv ({}):\n{}",
@@ -376,11 +374,15 @@ fn only_a_refused_note_is_a_refusal_mark() {
     );
 }
 
-/// Every pre-send refusal exit the walk finds, by (file, function).
+/// Every pre-send refusal exit the walk finds, by (file, function). The crate is
+/// walked once; each caller gets its own copy.
 fn found() -> Found {
-    let mut exits = Exits::default();
-    walk(crate_root(), &ROOTS, &mut exits).expect("the walk reads every module");
-    exits.found
+    static SCAN: std::sync::LazyLock<Found> = std::sync::LazyLock::new(|| {
+        let mut exits = Exits::default();
+        walk(crate_root(), &ROOTS, &mut exits).expect("the walk reads every module");
+        exits.found
+    });
+    SCAN.clone()
 }
 
 /// FRAG.2 through the real comparison: a real row held only by a fragment
