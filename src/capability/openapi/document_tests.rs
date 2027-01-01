@@ -323,3 +323,20 @@ fn an_answer_is_declared_only_where_it_is_known() {
     });
     assert_eq!(declared.collect::<Vec<_>>(), [Some(known), None, None]);
 }
+
+/// Beside another good answer `default` describes the errors. Declared as the
+/// answer, it would make a client refuse the good one.
+#[test]
+fn the_default_answer_counts_only_without_a_good_one() {
+    let described = json!({ "content": { "application/json": { "schema": {
+        "type": "object", "required": ["error"],
+    } } } });
+    for (good, declared) in [("204", false), ("2XX", false), ("404", true)] {
+        let responses = json!({ good: { "description": "d" }, "default": described });
+        let operation = json!({ "operationId": "a", "responses": responses });
+        let made = convert(&with_paths(&json!({ "/a": { "delete": operation } })));
+        let yaml = &made.expect("converts")[0].yaml;
+        let tool: Value = crate::yaml::from_str(yaml).expect("generated YAML");
+        assert_eq!(tool["schema"].get("output").is_some(), declared, "{good}");
+    }
+}

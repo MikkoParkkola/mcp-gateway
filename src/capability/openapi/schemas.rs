@@ -52,11 +52,12 @@ pub(super) fn build_output_schema(
     responses: &HashMap<String, OpenApiResponse>,
     spent: &mut Meter,
 ) -> Result<Option<Value>, Error> {
-    // Look for 200 or 2xx response
+    // Beside a good answer of its own, `default` describes the errors.
+    let names_a_good_one = responses.keys().any(|status| status.starts_with('2'));
     let response = responses
         .get("200")
         .or_else(|| responses.get("201"))
-        .or_else(|| responses.get("default"));
+        .or_else(|| responses.get("default").filter(|_| !names_a_good_one));
 
     if let Some(resp) = response
         && let Some(ref content) = resp.content
