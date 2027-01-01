@@ -208,8 +208,8 @@ fn chosen() -> (Value, [&'static str; 2]) {
         document["paths"][path] = json!({ "get": { "servers": own } });
     }
     let lines = [
-        "https://us-east-1.main.test (region = us-east-1; https instead of http)",
-        "https://HOSTNAME/api (host = HOSTNAME)",
+        r#"https://us-east-1.main.test (region = "us-east-1"; https instead of http)"#,
+        r#"https://HOSTNAME/api (host = "HOSTNAME")"#,
     ];
     (document, lines)
 }

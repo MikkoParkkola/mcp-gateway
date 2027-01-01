@@ -403,11 +403,11 @@ fn an_optional_signature_is_left_out() {
             key: "env:AWS".to_string(),
             description: "mine".to_string(),
         };
-        let converter = OpenApiConverter::new().with_default_auth(given);
-        let converted = converter.report_string(&document.to_string()).unwrap();
+        let importer = OpenApiConverter::new().with_default_auth(given);
+        let converted = importer.report_string(&document.to_string()).unwrap();
         let tool = converted.tools.first();
         let auth = tool.map(|tool| parse_capability(&tool.yaml).unwrap().auth);
-        if !auth.as_ref().is_some_and(|auth| !auth.required) {
+        if auth.as_ref().is_none_or(|auth| auth.required) {
             wrong.push(format!("{host}: {auth:?} {}", converted.not_imported));
         }
     }
