@@ -92,6 +92,12 @@ pub(crate) struct OpenApiParameter {
     pub(crate) collection_format: Option<Value>,
 }
 
+impl OpenApiParameter {
+    pub(super) fn is_authorization_header(&self) -> bool {
+        self.location == "header" && self.name.eq_ignore_ascii_case("authorization")
+    }
+}
+
 #[derive(Debug, Deserialize, Clone)]
 pub(crate) struct OpenApiRequestBody {
     #[serde(default)]

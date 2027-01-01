@@ -82,12 +82,9 @@ impl ResolvedAuth {
     pub(super) fn whole_header() -> Self {
         Self {
             auth_type: "api_key".to_string(),
-            key: format!("env:{}", env_var_from_scheme("Authorization")),
             description: format!("The Authorization header: {WHOLE_VALUE}"),
-            header: Some("Authorization".to_string()),
-            query_param: None,
             prefix: None,
-            scopes: Vec::new(),
+            ..Self::bearer("Authorization")
         }
     }
 

@@ -201,9 +201,11 @@ pub(super) fn gather(
             required.push(Value::String(input.clone()));
         }
         drop_wrong_default(&mut item.schema);
-        strip_tags(&mut item.schema);
-        if item.place == Place::Body && item.style == Some(FieldStyle::File) {
-            ask_for_base64(&mut item.schema);
+        if item.place == Place::Body {
+            strip_tags(&mut item.schema);
+            if item.style == Some(FieldStyle::File) {
+                ask_for_base64(&mut item.schema);
+            }
         }
         properties.insert(input, item.schema);
     }
@@ -370,7 +372,7 @@ fn parameters(
         spent.charge(INPUT_COST)?;
         spent.charge_text(name.len())?;
         spent.charge_text(param.description.as_deref().map_or(0, str::len))?;
-        let schema = match &param.schema {
+        let mut schema = match &param.schema {
             Some(schema) => resolve_schema_refs(schema, components, spent, shortened)?,
             None => serde_json::json!({"type": "string"}),
         };
@@ -388,6 +390,9 @@ fn parameters(
         if !body::can_be_sent(in_query, &schema, param.style.as_ref(), style) {
             return Err(Fault::Skip(NO_PLACE));
         }
+        // Before the parameter's own text is added, which is cleaned by itself:
+        // a second pass would hide what the first one puts together.
+        strip_tags(&mut schema);
         let mut schema = match schema {
             Value::Object(map) => map,
             _ => Map::new(),

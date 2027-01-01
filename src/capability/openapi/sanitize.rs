@@ -96,6 +96,12 @@ pub(super) fn strip_tags(schema: &mut Value) {
             for (name, value) in fields {
                 match (name.as_str(), value) {
                     ("description", Value::String(text)) => *text = without_tags(text),
+                    // The document chose the names in these, `default` for example.
+                    (
+                        "properties" | "patternProperties" | "dependentSchemas" | "$defs"
+                        | "definitions",
+                        Value::Object(named),
+                    ) => named.values_mut().for_each(strip_tags),
                     ("default" | "const" | "enum" | "example" | "examples", _) => {}
                     (_, value) => strip_tags(value),
                 }

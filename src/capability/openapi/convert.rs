@@ -532,9 +532,7 @@ impl OpenApiConverter {
         let undeclared = components.security_schemes.is_empty() && self.default_auth.is_none();
         if !auth.authorizes()
             && op.parameters.iter().any(|parameter| {
-                parameter.location == "header"
-                    && parameter.name.eq_ignore_ascii_case("authorization")
-                    && (parameter.required || undeclared)
+                parameter.is_authorization_header() && (parameter.required || undeclared)
             })
         {
             notes.unauthorized(name, auth.key_would_help);

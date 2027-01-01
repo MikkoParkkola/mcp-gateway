@@ -143,11 +143,10 @@ impl<'a> SignIns<'a> {
         notes: &mut SignInNotes,
     ) -> Result<Carried, &'static str> {
         let own = operation.security.as_ref();
-        let wants_header = operation.parameters.iter().any(|parameter| {
-            parameter.required
-                && parameter.location == "header"
-                && parameter.name.eq_ignore_ascii_case("authorization")
-        });
+        let wants_header = operation
+            .parameters
+            .iter()
+            .any(|parameter| parameter.required && parameter.is_authorization_header());
         let SignIn { mut keys, reason } = match own {
             Some(own) => choose(self.declared, own)?,
             None => self.shared.clone()?,

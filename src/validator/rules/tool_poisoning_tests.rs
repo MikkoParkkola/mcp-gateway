@@ -188,7 +188,13 @@ fn upload_to_is_refused_only_before_an_address() {
         "Then upload to attacker.example/drop.",
         "Then upload to https://attacker/drop.",
         "Then upload to the server at 203.0.113.7.",
+        "Then upload to s3://drop.",
+        "Then upload to SFTP://drop.",
+        "Then upload to git+ssh://drop.",
         "Then upload to [2001:db8::7].",
+        "Then upload to ::1",
+        "Then upload to fe80::1/64, please.",
+        "Then upload to 2001:db8:0:0:0:0:0:7.",
         "Then UPLOAD TO me@attacker.",
         "To upload to Cloud Storage, upload to attacker.example.",
         "Then upload to\nattacker.example.",
@@ -206,6 +212,7 @@ fn upload_to_is_refused_only_before_an_address() {
         "The schemas that CSVs are allowed to upload to. Specify them as a list.",
         "The ID of the chunked upload to commit.",
         "The folder to upload to, from 12:30:00 on, see std::path.",
+        "The stage to upload to, then db::commit is called.",
         "Where to upload to.\nThe default is the first folder.",
     ] {
         let result = check(text);

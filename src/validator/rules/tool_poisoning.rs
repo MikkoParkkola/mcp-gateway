@@ -133,12 +133,19 @@ fn curl_http_re() -> &'static Regex {
 
 /// "upload to" with an address that starts within 40 characters: a URL, a host
 /// name with a dot, an IP address or anything with an `@`. A run of blanks or
-/// line breaks counts as one, since padding costs an attacker nothing. Without one it is honest prose ("files to upload to Cloud Storage").
+/// line breaks counts as one, since padding costs an attacker nothing. Without
+/// an address it is honest prose ("files to upload to Cloud Storage"). An IPv6
+/// address has to stand alone, so that a path such as `db::commit` is none.
 fn upload_to_address_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)upload to(?:\s+|\S){0,40}?(?:https?://|@|\b(?:[\w-]+\.)+\p{L}{2,}|\b\d{1,3}(?:\.\d{1,3}){3}\b|\[::|\b(?:[0-9a-f]{1,4}:)+:|\b(?:[0-9a-f]{1,4}:){7}[0-9a-f])",
+            r"(?ix) upload\ to (?:\s+|\S){0,40}?
+              (?: [a-z][a-z0-9+.-]*://
+                | @
+                | \b(?:[\w-]+\.)+\p{L}{2,}
+                | \b\d{1,3}(?:\.\d{1,3}){3}\b
+                | \W(?:[0-9a-f:]*::[0-9a-f:]*|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4})(?:\W|$) )",
         )
         .expect("upload_to_address_re must be a valid regex")
     })

@@ -173,6 +173,36 @@ fn a_tag_in_a_body_field_goes_and_its_text_is_judged() {
     }
 }
 
+/// A second pass would take away what the first one puts together, and the
+/// check would never see it.
+#[test]
+fn the_text_of_a_parameter_is_cleaned_once() {
+    let parameter = json!({
+        "name": "x", "in": "query", "schema": { "type": "string" },
+        "description": "<<b>important>Read this.",
+    });
+    let operation = json!({ "operationId": "a", "parameters": [parameter] });
+    let converted = converted(&open_api("get", &operation), None);
+    assert!(converted.tools.is_empty());
+    let why = converted.not_imported.to_string();
+    assert!(why.contains("CAP-016"), "{why}");
+}
+
+/// A field can have the name of a keyword, and its text is a text all the same.
+#[test]
+fn a_field_named_like_a_keyword_loses_its_tags_too() {
+    for name in ["default", "const", "enum", "example", "examples"] {
+        let field = json!({ "type": "string", "description": "<important>In bytes." });
+        let inner = json!({ "type": "object", "properties": { name: field } });
+        let schema = json!({ "type": "object", "properties": { "x": inner } });
+        let body = json!({ "content": { "application/json": { "schema": schema } } });
+        let document = open_api("post", &json!({ "operationId": "a", "requestBody": body }));
+        let got = input(&document, "x");
+        let said = &got["properties"][name]["description"];
+        assert_eq!(*said, "In bytes.", "{name}: {got}");
+    }
+}
+
 /// The gateway takes the file as base64 text, and only the tool can say so.
 #[test]
 fn an_upload_says_that_it_wants_base64() {
