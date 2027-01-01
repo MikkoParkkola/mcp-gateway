@@ -6,7 +6,10 @@ A tool file gives a tool's description, schemas, address and query. Its pace, cr
 mark come from the lists, whatever the file says.
 
   build_demo_pack.py FOLDER       make the pack from the tool files in FOLDER
-  build_demo_pack.py --hashes LOG fill in the hashes a test run printed for new or changed tools"""
+  build_demo_pack.py --hashes LOG fill in the hashes a test run printed for new or changed tools
+  build_demo_pack.py --join DESCRIPTION NEW
+                                  before the tool files are made: write NEW, the JSON description with our own
+                                  definition (OUTSIDE) for each input that it takes from another file"""
 
 import collections
 import csv
@@ -29,6 +32,21 @@ FIELDS = {
     "providers": {"primary"},
     "providers/primary": {"service", "timeout", "rate_limit", "config"},
     "providers/primary/config": {"base_url", "path", "method", "headers", "params"},
+}
+# The importer reads one document and leaves out a tool with an input from another file. These are our own short
+# definitions of the inputs that ca-geomet and usgs-water take from other files. A list is sent as one value: a,b
+OUTSIDE = {
+    "ogcapi-features-1.yaml#/components/parameters/datetime":
+        {"name": "datetime", "in": "query", "description": "A time or a time range.", "schema": {"type": "string"}},
+    "ogcapi-features-1.yaml#/components/parameters/featureId":
+        {"name": "featureId", "in": "path", "description": "The id of one record.", "required": True,
+         "schema": {"type": "string"}},
+    "ogcapi-features-1.yaml#/components/parameters/limit":
+        {"name": "limit", "in": "query", "description": "How many records to return at most.",
+         "schema": {"type": "integer", "default": 10}},
+    "sortby.yaml#":
+        {"name": "sortby", "in": "query", "description": "The fields to sort the records by.", "explode": False,
+         "schema": {"type": "array", "items": {"type": "string"}}},
 }
 
 
@@ -190,7 +208,26 @@ def with_hashes(pack, log):
     return {**pack, "entries": entries}
 
 
+def joined(document):
+    """`document` with our definition for each input from another file, and how many there were. The rest stays."""
+    count = 0
+    for item in document["paths"].values():
+        for place in [item, *(part for part in item.values() if isinstance(part, dict))]:
+            for at, one in enumerate(place.get("parameters", [])):
+                address, _, part = one.get("$ref", "").partition("#")
+                if address:
+                    if not (ours := OUTSIDE.get(f"{address.rsplit('/', 1)[-1]}#{part}")):
+                        raise Refused(f"{one['$ref']}: there is no definition for this input")
+                    place["parameters"][at] = ours
+                    count += 1
+    return document, count
+
+
 def main(arguments):
+    if arguments[:1] == ["--join"] and len(arguments) == 3:
+        document, count = joined(json.loads(pathlib.Path(arguments[1]).read_text(encoding="utf-8")))
+        pathlib.Path(arguments[2]).write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+        return print(f"{count} inputs written in")
     old = json.loads(PACK.read_text(encoding="utf-8"))
     if arguments[:1] == ["--hashes"] and len(arguments) == 2:
         pack = with_hashes(old, pathlib.Path(arguments[1]).read_text(encoding="utf-8"))

@@ -565,6 +565,32 @@ async fn only_the_reviewed_headers_arrive() {
     assert_eq!(arrived["digitraffic-user"], "mcp-gateway-demo");
 }
 
+/// A service that asks for no name gets none: nothing that arrives says which
+/// program is calling, or whose.
+#[tokio::test]
+async fn a_tool_without_headers_sends_no_name() {
+    let host = "nameless.demo.test";
+    let (stub, ca) = Stub::start_tls(Reply::json("{}"), &[host]).await;
+    let header = "      headers:\n        Digitraffic-User: mcp-gateway-demo\n";
+    let text = changed(host, header, "");
+    let mut reviewed = manifest_of(host, &text);
+    let entry = reviewed.entries.get_mut(TOOL).expect("the entry");
+    entry.headers.clear();
+    let (backend, _) = running(reviewed, &[&text], &[(host, stub.port)], &ca);
+    call(&backend, TOOL, "a")
+        .await
+        .expect("the call goes through");
+
+    let arrived = &stub.seen()[0].headers;
+    let mut names: Vec<&str> = arrived
+        .keys()
+        .map(reqwest::header::HeaderName::as_str)
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["accept", "accept-encoding", "host"]);
+    assert_eq!(arrived["accept"], "*/*");
+}
+
 /// Row R1. A new or changed tool fails here, by name, until somebody has read
 /// it and given the build script this row's output.
 #[test]

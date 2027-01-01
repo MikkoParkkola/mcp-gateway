@@ -158,6 +158,18 @@ class Script(unittest.TestCase):
         pack, left_out = make({**GOOD, "c.yaml": files["a.yaml"]})
         self.assertEqual((pack, left_out), (make()[0], {"files not on the list": 1}))
 
+    def test_p17_an_input_from_another_file_gets_our_definition(self):
+        def document(one, two):
+            return {"paths": {"/birds": {"parameters": [one], "get": {"parameters": [own, two], "summary": "Birds"}}}}
+
+        own = {"$ref": "#/components/parameters/q"}
+        limit, sort = list(build.OUTSIDE)[2:]
+        made = build.joined(document({"$ref": f"{HOST}/{limit}"}, {"$ref": f"{HOST}/{sort}"}))
+        self.assertEqual(made, (document(build.OUTSIDE[limit], build.OUTSIDE[sort]), 2))
+        for other in [f"{HOST}/{limit}s", f"{HOST}/other.yaml#/components/parameters/limit"]:
+            with self.subTest(other), self.assertRaisesRegex(build.Refused, "no definition"):
+                build.joined(document(own, {"$ref": other}))
+
     def test_p16_a_malformed_hash_line_is_refused(self):
         old, _ = make()
         for line in ["birds_list", "birds_list 11", f"birds_list {'g' * 64}", f"birds_list {'1' * 64} more"]:
@@ -206,11 +218,32 @@ class Lists(unittest.TestCase):
         for group, limit in limits.items():
             self.assertLessEqual(sum(3_600_000 / ms for ms in hosts[group].values()), limit, group)
 
-    def test_l5_the_pack_in_the_program_is_what_the_script_makes(self):
-        shipped = json.loads(build.PACK.read_text())
-        operations = [row for row in build.operations() if row[3] in shipped["entries"]]
-        made, left_out = build.build(build.LISTS / "tools", operations, build.services(), shipped)
-        self.assertEqual((build.written(made), left_out), (build.PACK.read_text(), {}))
+    def again(self, pack):
+        """`pack` made once more from its own tool texts and the lists."""
+        with tempfile.TemporaryDirectory() as folder:
+            for name, text in pack["files"].items():
+                (pathlib.Path(folder) / f"{name}.yaml").write_text(text, encoding="utf-8")
+            operations = [row for row in build.operations() if row[3] in pack["entries"]]
+            return build.build(pathlib.Path(folder), operations, build.services(), pack)
+
+    def test_l5_the_entries_follow_from_the_tool_texts_in_the_pack(self):
+        """This does not show where the texts came from. Words changed in a text leave its entry as it is: the hash
+        row in src/demo/check_tests.rs finds those."""
+        shipped = json.loads(build.PACK.read_text(encoding="utf-8"))
+        made, left_out = self.again(shipped)
+        self.assertEqual((build.written(made), left_out), (build.PACK.read_text(encoding="utf-8"), {}))
+
+        name = min(shipped["entries"])
+        one = {part: {name: shipped[part][name]} for part in ("entries", "files")}
+        self.assertEqual(self.again(one), (one, {}), "premise")
+        entry, text = copy.deepcopy(one), copy.deepcopy(one)
+        entry["entries"][name]["query"].append("added")
+        self.assertNotEqual(self.again(entry)[0], entry, "an entry changed without its text")
+        tool = yaml.safe_load(text["files"][name])
+        tool["providers"]["primary"]["config"].setdefault("params", {})["added"] = "{added}"
+        tool["schema"]["input"]["properties"]["added"] = {"type": "string"}
+        text["files"][name] = yaml.safe_dump(tool, sort_keys=False, allow_unicode=True, width=1000)
+        self.assertNotEqual(self.again(text)[0], text, "a text changed without its entry")
 
 
 if __name__ == "__main__":

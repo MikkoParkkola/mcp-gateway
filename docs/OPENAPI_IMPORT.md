@@ -101,6 +101,7 @@ Every line below is about one operation, unless it says otherwise. The other ope
 | It uploads a file, and its body is one of several forms (`oneOf`) | Skipped: "it uploads a file, and its body has no fixed fields" | Nothing yet |
 | It wants a list with spaces, tabs or `\|` between the entries | Skipped: "a list in it is written in a way that is not supported" | Nothing yet |
 | It wants a list or an object in the path, a header or a cookie, or an object in the query that is not `deepObject` | Skipped: "a parameter of it is written in a way that is not supported" | Nothing yet |
+| An input of it is defined in another file | Skipped: "the reference of one of its parameters leads nowhere" | Write the definition into the document and import again |
 | The document has a fault: an operation that cannot be read, a parameter that is not there, a `{name}` in the path that nothing describes | Skipped, with the fault | Correct the document and import again |
 | One of its texts reads like an instruction to the AI model, or names a file that usually holds secrets, such as `.env` | Skipped: "the gateway would not load its file (CAP-016)" | Read the text in the document. If it is harmless, reword it in your own copy and import that copy. If you are not sure, leave the operation out |
 | The gateway would not load its file for another reason | Skipped: "the gateway would not load its file", mostly with another code | Nothing yet |
