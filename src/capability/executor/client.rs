@@ -313,7 +313,7 @@ pub(super) async fn send_with_retry(
 ) -> Result<reqwest::Response> {
     send_attempts(
         request,
-        redirects,
+        Hops::ByClient(redirects),
         label,
         retry_timeouts,
         health,
@@ -328,6 +328,25 @@ pub(super) async fn send_with_retry(
 /// saves a file adds the file's own declared size (`save_file::answer_limit`).
 pub(super) const MAX_ANSWER_BYTES: usize = crate::transport::DEFAULT_MAX_FRAME_BYTES;
 
+/// Who decides on a call's redirects.
+#[derive(Clone, Copy)]
+pub(super) enum Hops<'a> {
+    /// The client's own policy, which counts them here.
+    ByClient(&'a AtomicU64),
+    /// The send itself.
+    Here,
+}
+
+impl Hops<'_> {
+    /// The redirects the client has counted so far.
+    fn counted(self) -> u64 {
+        match self {
+            Self::ByClient(redirects) => redirects.load(Ordering::SeqCst),
+            Self::Here => 0,
+        }
+    }
+}
+
 /// [`send_with_retry`] with at most `max_attempts` attempts: a call to a
 /// paced host makes one, since a second attempt is a request its pacer never
 /// admitted. An answer over `max_answer` bytes is refused while it is read.
@@ -335,7 +354,7 @@ pub(super) const MAX_ANSWER_BYTES: usize = crate::transport::DEFAULT_MAX_FRAME_B
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn send_attempts(
     request: reqwest::RequestBuilder,
-    redirects: &AtomicU64,
+    hops: Hops<'_>,
     label: &str,
     retry_timeouts: bool,
     health: &crate::failsafe::HealthTracker,
@@ -363,7 +382,7 @@ pub(super) async fn send_attempts(
             Some(signer) => signer.signed(this)?,
             None => this,
         };
-        let e = match timed_attempt(this, redirects, label, max_answer).await {
+        let e = match timed_attempt(this, hops, label, max_answer).await {
             Ok(resp) => {
                 health.record_success(started.elapsed());
                 return Ok(resp);
@@ -422,18 +441,18 @@ enum Failed {
 /// answer cannot unpack past the limit.
 async fn timed_attempt(
     request: reqwest::RequestBuilder,
-    redirects: &AtomicU64,
+    hops: Hops<'_>,
     label: &str,
     max_answer: usize,
 ) -> std::result::Result<reqwest::Response, Failed> {
     let (client, built) = request.build_split();
     let request = built.map_err(Failed::Send)?;
-    let before = redirects.load(Ordering::SeqCst);
+    let before = hops.counted();
     let timer = SendTimer::start();
     let sent = match client.execute(request).await {
         Ok(sent) => sent,
         Err(e) => {
-            let evidence = if redirects.load(Ordering::SeqCst) == before {
+            let evidence = if hops.counted() == before {
                 RedirectEvidence::NoRedirectFollowed
             } else {
                 RedirectEvidence::MayHaveRedirected
