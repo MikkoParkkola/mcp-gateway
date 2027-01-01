@@ -600,6 +600,13 @@ pub(crate) struct Placed {
     reads: bool,
 }
 
+impl Placed {
+    /// The name the file has after a switch.
+    pub(crate) fn other(&self) -> PathBuf {
+        other_name(Path::new(&self.file))
+    }
+}
+
 /// One import into a folder: every route asks it where a tool goes and tells
 /// it what was written, so all of them say and do the same.
 pub(crate) struct Import {

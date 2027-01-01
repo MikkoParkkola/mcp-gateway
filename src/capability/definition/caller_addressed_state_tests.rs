@@ -171,6 +171,8 @@ fn named_fields_do_not_close_an_input_that_takes_more() {
         with("patternProperties", serde_json::json!({"_url$": text})),
         serde_json::json!({"allOf": [{"type": "array"}]}),
         list,
+        serde_json::json!({"type": "array", "items": [object], "additionalItems": false}),
+        serde_json::json!({"type": "array", "items": [text]}),
     ] {
         assert!(flags(&serde_json::json!({ "body": schema })), "{schema}");
     }

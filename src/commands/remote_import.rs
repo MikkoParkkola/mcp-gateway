@@ -165,6 +165,17 @@ pub(crate) fn has_errors(body: &Value) -> bool {
         .is_some_and(|errors| !errors.is_empty())
 }
 
+/// The stderr line of an import that left every operation out.
+pub(crate) const NO_TOOL_NOTE: &str =
+    "cap import: no operation of this document gave a tool; see not_imported in the body.\n";
+
+/// Whether an import gave no tool and says what it left out, which fails on
+/// this machine too. A choice of tools that were not there is none of that.
+pub(crate) fn gave_no_tool(body: &Value) -> bool {
+    let none = |field: &str| body[field].as_array().is_some_and(Vec::is_empty);
+    none("imported") && none("skipped") && body.get("not_imported").is_some()
+}
+
 /// `backends preview`: the describe request, whose answer says what a run
 /// would do and carries the confirmation that admits it.
 pub(crate) fn preview_route(cmd: &BackendsCommand) -> Route<'_> {

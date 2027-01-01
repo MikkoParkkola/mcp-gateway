@@ -4,7 +4,8 @@
 
 use crate::cli::stdout::{print, println};
 
-use std::path::{Path, PathBuf};
+use std::fmt::Write as _;
+use std::path::Path;
 use std::process::ExitCode;
 
 use mcp_gateway::{
@@ -184,7 +185,13 @@ async fn apply_plan_from_file(
 }
 
 /// A draft that gets a file, its tool, and the file's name when it is on.
-type Writable<'a> = (&'a CapabilityDraft, GeneratedCapability, PathBuf);
+type Writable<'a> = (&'a CapabilityDraft, GeneratedCapability);
+
+/// What the undo looks for: a switch gives the file its second name.
+struct WrittenFile {
+    names: [String; 2],
+    sha256: String,
+}
 
 /// The drafts that can be written into `output`, why the others cannot, and
 /// the first of those that the gateway would not load.
@@ -239,34 +246,38 @@ fn writable_drafts<'a>(
             });
             continue;
         }
-        writable.push((draft, tool, path));
+        writable.push((draft, tool));
     }
 
     (writable, skipped, refused)
 }
 
-/// Writes one tool and removes its other name, which only a forced run finds.
-/// That goes last: stopped in between, the older tool is still on, and never
-/// the new one unasked.
+/// Writes one tool. With `force` it replaces what is there, so the file with
+/// the tool's other name goes too. That goes last: stopped in between, the older
+/// tool is still on, and never the new one unasked.
 async fn write_draft(
     plan: &ImportPlan,
-    (draft, tool, on): &Writable<'_>,
+    (draft, tool): &Writable<'_>,
     output: &Path,
+    force: bool,
     import: &mut Import,
-) -> Result<PathBuf, String> {
+) -> Result<WrittenFile, String> {
     let placed = import.place(tool);
     let path = output.join(&placed.file);
-    write_atomic(&path, &render_applied_draft_yaml(plan, draft, &placed.yaml)).await?;
-    let off = off_name(on);
-    let other = if path == *on { &off } else { on };
-    match tokio::fs::remove_file(other).await {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!("failed to remove {}: {e}", other.display()));
-        }
-        _ => {}
+    let other = output.join(placed.other());
+    let content = render_applied_draft_yaml(plan, draft, &placed.yaml);
+    write_atomic(&path, &content).await?;
+    if force
+        && let Err(e) = tokio::fs::remove_file(&other).await
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(format!("failed to remove {}: {e}", other.display()));
     }
     import.wrote(&tool.name, &placed, output);
-    Ok(path)
+    Ok(WrittenFile {
+        names: [path, other].map(|path| path.display().to_string()),
+        sha256: crate::hashing::sha256_hex(content.as_bytes()),
+    })
 }
 
 async fn apply_plan_to_directory(
@@ -305,7 +316,7 @@ async fn apply_plan_to_directory(
         }
         let taken = writable
             .iter()
-            .filter_map(|(_, tool, _)| held_by(output, &tool.name));
+            .filter_map(|(_, tool)| held_by(output, &tool.name));
         let taken: Vec<_> = taken
             .map(|file| output.join(file).display().to_string())
             .collect();
@@ -324,22 +335,25 @@ async fn apply_plan_to_directory(
         )
     })?;
 
-    let mut written = Vec::new();
+    let (mut written, mut files) = (Vec::new(), Vec::new());
     for writable in writable {
-        let path = write_draft(plan, &writable, output, &mut import).await?;
+        let file = write_draft(plan, &writable, output, force, &mut import).await?;
         let draft = writable.0;
         written.push(AppliedDraft {
             draft_id: draft.id.clone(),
             name: draft.name.clone(),
-            path: path.display().to_string(),
+            path: file.names[0].clone(),
             draft_digest_sha256: draft.trust_card.draft_digest_sha256.clone(),
             enabled: draft.enabled,
             risk_count: draft.risks.len(),
             review_gate_count: draft.review_gates.len(),
         });
+        files.push(file);
     }
 
-    let report = build_apply_report(plan, output, &manifest_path, written, skipped, &import);
+    let rollback = rollback(&files, &manifest_path.display().to_string());
+    let paths = (output, manifest_path.as_path());
+    let report = build_apply_report(plan, paths, rollback, written, skipped, &import);
     let manifest_body = serde_json::to_string_pretty(&report)
         .map_err(|e| format!("failed to serialize apply manifest: {e}"))?;
     write_atomic(&manifest_path, &format!("{manifest_body}\n")).await?;
@@ -349,21 +363,12 @@ async fn apply_plan_to_directory(
 
 fn build_apply_report(
     plan: &ImportPlan,
-    output: &Path,
-    manifest_path: &Path,
+    (output, manifest_path): (&Path, &Path),
+    rollback: ImportApplyRollback,
     written: Vec<AppliedDraft>,
     skipped: Vec<SkippedDraft>,
     import: &Import,
 ) -> ImportApplyReport {
-    // Both names of each: the undo must work after a switch as well.
-    let rollback_files = written
-        .iter()
-        .map(|draft| output.join(format!("{}.yaml", draft.name)))
-        .flat_map(|on| [off_name(&on), on])
-        .map(|path| path.display().to_string())
-        .chain(std::iter::once(manifest_path.display().to_string()))
-        .collect::<Vec<_>>();
-
     ImportApplyReport {
         schema_version: "protocol_import.apply_report.v1",
         source_name: plan.source.name.clone(),
@@ -380,10 +385,7 @@ fn build_apply_report(
         written,
         skipped,
         not_imported: plan.not_imported.clone(),
-        rollback: ImportApplyRollback {
-            command: rollback_command(&rollback_files),
-            files: rollback_files,
-        },
+        rollback,
         next_steps: vec![
             "Review each draft YAML and the risk gates in this manifest.".to_string(),
             "Run mcp-gateway cap validate <draft-file> after any manual edits.".to_string(),
@@ -419,11 +421,6 @@ fn render_applied_draft_yaml(
     )
 }
 
-/// The name of the tool file `on` when the tool is off.
-fn off_name(on: &Path) -> PathBuf {
-    on.with_extension("yaml.off")
-}
-
 async fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
     let parent = path
         .parent()
@@ -447,15 +444,25 @@ fn manifest_file_name(plan: &ImportPlan) -> String {
     format!("import-plan-{digest}.manifest.json")
 }
 
-fn rollback_command(files: &[String]) -> String {
-    format!(
-        "rm -f -- {}",
-        files
-            .iter()
-            .map(|path| shell_quote(path))
-            .collect::<Vec<_>>()
-            .join(" ")
-    )
+/// Removes a file only while it holds what this import wrote: since then it may
+/// have been edited, or a later import may have put its own there.
+fn rollback(written: &[WrittenFile], manifest: &str) -> ImportApplyRollback {
+    // Linux has the first program, macOS the second.
+    let mut command =
+        "sum() { { sha256sum || shasum -a 256; } 2>/dev/null <\"$1\" | cut -c1-64; }; \
+                       undo() { if [ \"$(sum \"$2\")\" = \"$1\" ]; then rm -f -- \"$2\"; fi; }; "
+            .to_string();
+    for file in written {
+        for name in &file.names {
+            let _ = write!(command, "undo {} {}; ", file.sha256, shell_quote(name));
+        }
+    }
+    let _ = write!(command, "rm -f -- {}", shell_quote(manifest));
+    let names = written.iter().flat_map(|file| file.names.iter().cloned());
+    ImportApplyRollback {
+        command,
+        files: names.chain([manifest.to_string()]).collect(),
+    }
 }
 
 pub(super) fn shell_quote(value: &str) -> String {

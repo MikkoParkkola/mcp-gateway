@@ -365,6 +365,23 @@ async fn a_lost_import_reply_is_uncertain_and_sent_once() {
 
 // ── backends preview: describe, consent, then confirm ──────────────────────
 
+/// The same document fails on this machine, so it fails from afar.
+#[tokio::test]
+async fn an_import_that_gives_no_tool_is_no_success() {
+    let left_out = json!({"total": 1, "reasons": []});
+    for (skipped, exit) in [
+        (json!([]), CliExit::LocalFailure),
+        (json!(["other"]), CliExit::Ok),
+    ] {
+        let body = json!({
+            "imported": [], "skipped": skipped, "errors": [], "not_imported": left_out,
+        });
+        let argv = ["cap", "import", URL, "--digest", D, "--gateway", GW];
+        let (_, outcome) = drive(&argv, b"", || answer(StatusCode::OK, &body)).await;
+        assert_eq!(outcome.exit(), exit, "{body}");
+    }
+}
+
 use super::confirm::Answer;
 use super::remote_import::run_preview_with;
 

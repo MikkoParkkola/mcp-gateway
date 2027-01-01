@@ -181,6 +181,9 @@ fn checked(outcome: CliOutcome, after: After, body: Option<&Value>) -> CliOutcom
         After::Import if body.is_some_and(super::remote_import::has_errors) => {
             outcome.amend_success(super::remote_import::IMPORT_ERRORS_NOTE, CliExit::Gateway)
         }
+        After::Import if body.is_some_and(super::remote_import::gave_no_tool) => {
+            outcome.amend_success(super::remote_import::NO_TOOL_NOTE, CliExit::LocalFailure)
+        }
         After::Snapshot => outcome.amend_success(SNAPSHOT_NOTE, CliExit::Ok),
         After::Plain | After::Revive | After::Passthrough | After::Import | After::Describe => {
             outcome

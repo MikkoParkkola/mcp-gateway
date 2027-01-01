@@ -117,7 +117,7 @@ fn takes_a_destination(input: &Value) -> bool {
                 {
                     return true;
                 }
-                let named = ["properties", "$defs", "definitions"]
+                let named = ["properties", "patternProperties", "$defs", "definitions"]
                     .iter()
                     .filter_map(|key| map.get(*key)?.as_object())
                     .flat_map(Map::values);
@@ -126,8 +126,13 @@ fn takes_a_destination(input: &Value) -> bool {
                 // and is looked at with it.
                 let either = ["anyOf", "oneOf"].into_iter().filter_map(listed);
                 let either = either.flatten().filter(|one| one.get("type").is_some());
-                let first = listed("prefixItems").into_iter().flatten();
-                let each = map.get("items").filter(|items| items.is_object());
+                // `items` is one schema for all, or a list with one for each.
+                let first = ["prefixItems", "items"].into_iter().filter_map(listed);
+                let first = first.flatten();
+                let each = ["items", "additionalItems"].into_iter();
+                let each = each
+                    .filter_map(|key| map.get(key))
+                    .filter(|one| !one.is_array());
                 let mut parts = named.chain(either).chain(first).chain(each);
                 if takes_any_item(map) || parts.any(takes_unnamed_fields) {
                     return true;
@@ -152,7 +157,12 @@ fn says_it_is(schema: &Map<String, Value>, wanted: &str) -> Option<bool> {
 /// Whether this is a list that does not say of what: it can hold an object with
 /// any fields.
 fn takes_any_item(schema: &Map<String, Value>) -> bool {
-    says_it_is(schema, "array") == Some(true) && !schema.contains_key("items")
+    // A list of schemas, one for each item, leaves the ones after them open.
+    let leaves_open = match schema.get("items") {
+        None => true,
+        Some(items) => items.is_array() && !schema.contains_key("additionalItems"),
+    };
+    says_it_is(schema, "array") == Some(true) && leaves_open
 }
 
 /// Whether the caller can put fields into this input that the schema does not

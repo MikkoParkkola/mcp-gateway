@@ -9,6 +9,24 @@ use super::import_access::{ADDRESS, OFF, ON, access, api, entry, import, pet_sto
 use super::import_access::{text, tools};
 use super::*;
 
+/// The undo is for the files of one import, as it wrote them.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_undo_leaves_what_is_not_from_this_import() {
+    let folder = TempDir::new().unwrap();
+    let folder = folder.path();
+    let (code, said) = apply("openapi", &pet_store(), folder, &[]);
+    assert_eq!(code, Some(0), "{said}");
+    // A later import put its own tool there, and one file was edited.
+    std::fs::write(folder.join(ON), "name: later\n").unwrap();
+    std::fs::write(folder.join("good.yaml"), "name: mine\n").unwrap();
+    let undo = said.split_once("ROLLBACK: ").expect("a command").1;
+    let undo = undo.lines().next().unwrap();
+    let ran = std::process::Command::new("sh").args(["-c", undo]).status();
+    assert!(ran.unwrap().success(), "{undo}");
+    assert_eq!(tools(folder), [ON, "good.yaml"], "{undo}");
+}
+
 /// `import apply` of `document`, one of `kind`, into `folder`.
 fn apply(kind: &str, document: &Value, folder: &Path, more: &[&str]) -> (Option<i32>, String) {
     let work = TempDir::new().unwrap();
