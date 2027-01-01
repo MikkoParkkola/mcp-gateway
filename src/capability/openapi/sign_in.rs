@@ -335,9 +335,12 @@ fn without(reason: Reason) -> SignIn {
 
 /// What an operation with this `security` list needs.
 fn choose(declared: &HashMap<String, OpenApiSecurityScheme>, ways: &Ways) -> Choice {
-    // Also when no scheme is declared: an empty list says that there is none.
     if ways.is_empty() {
-        return Ok(without(Reason::NotWanted));
+        return Ok(without(if declared.is_empty() {
+            Reason::Undeclared
+        } else {
+            Reason::NotWanted
+        }));
     }
     let doable = ways.iter().filter_map(|way| together(declared, way));
     if ways.iter().any(HashMap::is_empty) {

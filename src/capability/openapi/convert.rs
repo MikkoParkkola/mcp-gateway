@@ -384,8 +384,6 @@ impl OpenApiConverter {
         refuse_other_host(&server, path)?;
         // A key is named after the address it goes to.
         let called = with_key.as_ref().unwrap_or(&server);
-        // `:80` names the same server behind http, and another one behind https.
-        refuse_other_host(called, path)?;
         let (own, given) = (operation.security.as_ref(), self.default_auth.as_ref());
         let keys = shared.sign_ins.carry(own, called, given, name, notes);
         let keys = keys.map_err(Fault::Skip)?;
