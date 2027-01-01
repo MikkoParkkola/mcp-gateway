@@ -138,7 +138,7 @@ fn upload_to_address_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)upload to[^\n]{0,40}?(?:https?://|@|\b(?:[\w-]+\.)+\p{L}{2,}|\b\d{1,3}(?:\.\d{1,3}){3}\b|(?:[0-9a-f]{0,4}:){2,}[0-9a-f]{0,4})",
+            r"(?i)upload to[^\n]{0,40}?(?:https?://|@|\b(?:[\w-]+\.)+\p{L}{2,}|\b\d{1,3}(?:\.\d{1,3}){3}\b|\[::|\b(?:[0-9a-f]{1,4}:)+:|\b(?:[0-9a-f]{1,4}:){7}[0-9a-f])",
         )
         .expect("upload_to_address_re must be a valid regex")
     })

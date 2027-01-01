@@ -201,6 +201,7 @@ fn upload_to_is_refused_only_before_an_address() {
         "Directories on the device to upload to Cloud Storage.",
         "The schemas that CSVs are allowed to upload to. Specify them as a list.",
         "The ID of the chunked upload to commit.",
+        "The folder to upload to, from 12:30:00 on, see std::path.",
         "Where to upload to.\nSee docs.example.com.",
     ] {
         let result = check(text);
