@@ -4229,6 +4229,10 @@ The nested schema is given an `$id` of the form
 scopes references with `id` rather than `$id`, is not covered. A root with `properties` and no `type` is
 advertised with `type: "object"` added and is otherwise unchanged.
 
+A tool file imported from an OpenAPI document with beta 6 or older may declare an
+answer it does not know, and some AI apps can refuse the real one. Remove the file and
+import the document again: an import now writes `output:` only where it knows it.
+
 ## 148. An `http_url` backend detects its transport when `streamable_http` is unset
 
 **Startup:** no notice, decided per backend at connect, with one warning when a configured transport is refused and the other answers

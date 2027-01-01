@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use reqwest::header::HeaderName;
 use serde_json::{Map, Value};
 
 use super::body::{self, Shape, Styles};
@@ -29,6 +30,7 @@ const INPUT_COST: u64 = 800 + 3 * 96;
 const NOT_PARAMETERS: [&str; 4] = ["Accept", "Content-Type", "Authorization", "Host"];
 
 const NO_BODY: &str = "it needs a body, and the gateway sends no body with this method";
+const NO_PLACE: &str = "a parameter of it is written in a way that is not supported";
 
 /// Why an operation gives no tool.
 pub(super) enum Fault {
@@ -124,8 +126,6 @@ struct BodyKind {
     whole: bool,
     /// Its fields are written in styles.
     styled: bool,
-    /// Names of fields that nothing else is known about.
-    only_required: Vec<Value>,
 }
 
 /// The inputs of the operation `method` `path` at `base_url`.
@@ -149,7 +149,7 @@ pub(super) fn gather(
     };
     let mut items = parameters(operation, components, auth, spent, &mut inputs.shortened)?;
     let declared = operation.request_body.as_ref();
-    let mut kind = match declared {
+    let kind = match declared {
         Some(declared) if sends_all || deletes => {
             add_body(declared, components, &mut inputs, &mut items, spent)?
         }
@@ -157,11 +157,6 @@ pub(super) fn gather(
         // Listed, its fields would be inputs that are never sent.
         _ => BodyKind::default(),
     };
-    if deletes && !kind.only_required.is_empty() {
-        return Err(Fault::Skip(
-            "its body has fields the document does not describe",
-        ));
-    }
     // Stable, so each place keeps the order of the document.
     items.sort_by_key(|item| item.place);
 
@@ -214,7 +209,7 @@ pub(super) fn gather(
     inputs.styles = styles.named();
     add_cookies(&mut inputs.headers, auth, cookies);
 
-    if kind.only_required.is_empty() && (kind.declared || sends_all) {
+    if kind.declared || sends_all {
         // An empty text says that there is no body. Without a template every
         // input would go into it.
         inputs.body = Some(if kind.whole || !kind.declared {
@@ -224,7 +219,6 @@ pub(super) fn gather(
             Template::Fields(fields)
         });
     }
-    required.append(&mut kind.only_required);
     inputs.schema = schema_of(properties, required);
     require_address_inputs(&mut inputs.schema, address);
     Ok(inputs)
@@ -271,7 +265,6 @@ fn add_body(
                 style: None,
             });
         }
-        Shape::OnlyRequired(names) => kind.only_required = names,
     }
     Ok(kind)
 }
@@ -324,8 +317,7 @@ fn ask_for_base64(schema: &mut Value) {
     schema.insert("description".to_string(), Value::String(text));
 }
 
-fn schema_of(properties: Map<String, Value>, mut required: Vec<Value>) -> Value {
-    keep_each_once(&mut required);
+fn schema_of(properties: Map<String, Value>, required: Vec<Value>) -> Value {
     let mut schema = Map::new();
     schema.insert("type".to_string(), Value::from("object"));
     schema.insert("properties".to_string(), Value::Object(properties));
@@ -364,7 +356,9 @@ fn parameters(
         if name.is_empty() || not_the_callers || !seen.insert((place, name)) {
             continue;
         }
-        if place == Place::Cookie && !is_token(name) {
+        // The same letters are allowed as in a header's name. Any other could
+        // add a second cookie, or be read as a reference.
+        if place == Place::Cookie && HeaderName::from_bytes(name.as_bytes()).is_err() {
             return Err(Fault::Skip("the name of one of its cookies cannot be sent"));
         }
         // Its name and description are copied into every operation.
@@ -375,7 +369,8 @@ fn parameters(
             Some(schema) => resolve_schema_refs(schema, components, spent, shortened)?,
             None => serde_json::json!({"type": "string"}),
         };
-        let style = if place == Place::Query {
+        let in_query = place == Place::Query;
+        let style = if in_query {
             let written = Encoding {
                 style: param.style.clone(),
                 explode: param.explode.clone(),
@@ -385,6 +380,9 @@ fn parameters(
         } else {
             None
         };
+        if !body::can_be_sent(in_query, &schema, param.style.as_ref(), style) {
+            return Err(Fault::Skip(NO_PLACE));
+        }
         let mut schema = match schema {
             Value::Object(map) => map,
             _ => Map::new(),
@@ -466,13 +464,6 @@ fn take_only_choice(schema: &mut Value) -> Option<Value> {
     (!choice.is_null()).then(|| choice.take())
 }
 
-/// What a cookie's name may hold. Anything else could add a second cookie, or
-/// be read as a reference.
-fn is_token(name: &str) -> bool {
-    name.bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
-}
-
 /// Whether a key goes into the cookie `name`.
 fn has_cookie(auth: &Carried, name: &str) -> bool {
     let lines = auth.headers.iter().filter(|(header, _)| is_cookie(header));
@@ -490,8 +481,12 @@ fn add_cookies(headers: &mut Vec<(String, String)>, auth: &Carried, cookies: Vec
         headers.extend(auth.headers.iter().cloned());
         return;
     }
-    headers.retain(|(name, _)| !is_cookie(name));
+    // A `Cookie` header that the document lists beside them is part of the line.
+    let all = std::mem::take(headers).into_iter();
+    let (listed, others): (Vec<_>, Vec<_>) = all.partition(|(name, _)| is_cookie(name));
+    *headers = others;
     let mut line = cookies;
+    line.extend(listed.into_iter().map(|(_, template)| template));
     for (name, text) in &auth.headers {
         if is_cookie(name) {
             line.insert(0, text.clone());
@@ -500,15 +495,4 @@ fn add_cookies(headers: &mut Vec<(String, String)>, auth: &Carried, cookies: Vec
         }
     }
     headers.push(("Cookie".to_string(), line.join("; ")));
-}
-
-/// Each name once, where it came first. The set borrows the names: a copy of
-/// them would not be charged.
-fn keep_each_once(required: &mut Vec<Value>) {
-    let first: Vec<bool> = {
-        let mut seen = HashSet::new();
-        required.iter().map(|name| seen.insert(name)).collect()
-    };
-    let mut first = first.into_iter();
-    required.retain(|_| first.next().unwrap_or(true));
 }

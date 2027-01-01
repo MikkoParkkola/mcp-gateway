@@ -316,6 +316,31 @@ async fn a_body_without_named_fields_is_one_input() {
     assert_eq!(got.unwrap().json(), given);
 }
 
+/// The tool would refuse a name it does not list, and without a body of its own
+/// it would send the query along.
+#[tokio::test]
+async fn a_body_that_only_names_its_fields_holds_those() {
+    let body = json!({ "type": "object", "required": ["id"] });
+    let operation = takes_body(&json!([parameter("q", "query")]), JSON, &body);
+    assert_eq!(inputs("/t", &operation), ["id", "q"]);
+    let arguments = json!({ "id": "1", "q": "2" });
+    let got = sent("/t", &operation, arguments).await.unwrap();
+    assert_eq!(got.json(), json!({ "id": "1" }));
+    assert_eq!(got.query, [("q".to_string(), "2".to_string())]);
+}
+
+/// JSON is sent for both, so the schema is the one that is named for it.
+#[test]
+fn json_by_its_name_counts_before_any_type() {
+    let text = json!({ "schema": { "type": "string" } });
+    let named = json!({ "schema": object(&json!({ "n": { "type": "string" } })) });
+    for any in ["application/*", "*/*"] {
+        let mut operation = takes(&json!([]));
+        operation["requestBody"] = json!({ "content": { any: text, JSON: named } });
+        assert_eq!(inputs("/t", &operation), ["n"], "{any}");
+    }
+}
+
 /// Guard.
 #[tokio::test]
 async fn only_given_fields_are_sent_and_empty_ones_count_as_given() {
@@ -347,6 +372,15 @@ async fn a_cookie_input_is_sent_beside_the_sign_ins_cookie() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A document may list the whole header beside single cookies.
+#[tokio::test]
+async fn a_cookie_header_is_sent_beside_the_cookies() {
+    let parameters = json!([parameter("lang", "cookie"), parameter("Cookie", "header")]);
+    let arguments = json!({ "lang": "fi", "Cookie": "a=1" });
+    let got = sent("/t", &takes(&parameters), arguments).await.unwrap();
+    assert_eq!(got.cookies(), ["a=1", "lang=fi"]);
 }
 
 /// The standard says that these three are not parameters.

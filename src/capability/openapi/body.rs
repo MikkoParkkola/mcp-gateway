@@ -14,6 +14,8 @@ use crate::capability::definition::FieldStyle;
 use crate::yaml::Meter;
 
 const STYLE: &str = "a list in it is written in a way that is not supported";
+const NO_TEXT: &str = "its body is in a format the gateway cannot write";
+const LOOSE_FILE: &str = "it uploads a file, and its body has no fixed fields";
 
 /// The types a body can be sent in, the first one preferred.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -52,8 +54,6 @@ pub(super) enum Shape {
     Fields(Vec<Field>),
     /// One value of this schema.
     Whole(Value),
-    /// An object of which only the names of required fields are known.
-    OnlyRequired(Vec<Value>),
 }
 
 pub(super) struct Field {
@@ -75,18 +75,31 @@ pub(super) fn read(
         let media = Media::of(name);
         (media, name, content)
     });
-    let Some((media, name, content)) = types.min_by_key(|(media, name, _)| (*media, *name)) else {
+    // `application/json` before `application/*`: JSON is sent for both, and the
+    // two may have different schemas.
+    let first = types.min_by_key(|(media, name, _)| (*media, name.contains('*'), *name));
+    let Some((media, name, content)) = first else {
         return Ok(None);
     };
+    if media != Media::Json && name.contains('*') {
+        return Err(Fault::Skip(NO_TEXT));
+    }
     let schema = match &content.schema {
         Some(schema) => resolve_schema_refs(schema, components, spent, shortened)?,
         None => Value::Object(Map::new()),
     };
-    let shape = if media == Media::Text {
-        Shape::Whole(schema)
-    } else {
-        shape(schema, media, content, spent)?
+    let shape = match media {
+        Media::Text if !is_text(name, &schema) => return Err(Fault::Skip(NO_TEXT)),
+        Media::Text => Shape::Whole(schema),
+        _ => shape(schema, media, content, spent)?,
     };
+    // Only a field can say that its text is a file to be decoded.
+    if let Shape::Whole(whole) = &shape
+        && media == Media::Upload
+        && holds_file(whole)
+    {
+        return Err(Fault::Skip(LOOSE_FILE));
+    }
     if media != Media::Json {
         spent.charge_text(name.len())?;
     }
@@ -114,13 +127,10 @@ fn shape(
         let bare = ["oneOf", "anyOf", "allOf"]
             .iter()
             .all(|key| schema.get(key).is_none());
-        if bare
-            && let Some(Value::Array(names)) = schema.get_mut("required")
-            && !names.is_empty()
-        {
-            return Ok(Shape::OnlyRequired(std::mem::take(names)));
+        // An object that only names its required fields has those.
+        if !bare || !list(&schema, "required").any(Value::is_string) {
+            return Ok(Shape::Whole(schema));
         }
-        return Ok(Shape::Whole(schema));
     }
 
     let (mut properties, mut required) = (Map::new(), Vec::new());
@@ -210,6 +220,42 @@ fn is_file(schema: &Value) -> bool {
         || schema
             .get("contentMediaType")
             .is_some_and(|media| media == "application/octet-stream")
+}
+
+fn holds_file(value: &Value) -> bool {
+    is_file(value)
+        || match value {
+            Value::Object(map) => map.values().any(holds_file),
+            Value::Array(items) => items.iter().any(holds_file),
+            _ => false,
+        }
+}
+
+/// Whether the text a caller gives can be a body of the type `name`. What the
+/// document describes as an object would go out as JSON, and a file as base64.
+fn is_text(name: &str, schema: &Value) -> bool {
+    let described = ["properties", "allOf", "oneOf", "anyOf", "items"];
+    let single = match schema.get("type") {
+        Some(_) => !is_a(schema, "object") && !is_a(schema, "array"),
+        None => name.to_ascii_lowercase().starts_with("text/"),
+    };
+    single && !is_file(schema) && described.iter().all(|key| schema.get(key).is_none())
+}
+
+/// Whether the gateway can write a parameter of this kind: in the query a list,
+/// and an object with a style of its own, elsewhere a single value only.
+pub(super) fn can_be_sent(
+    in_query: bool,
+    schema: &Value,
+    written: Option<&Value>,
+    style: Option<FieldStyle>,
+) -> bool {
+    let object = is_a(schema, "object") || schema.get("properties").is_some();
+    if in_query {
+        return !object || style.is_some();
+    }
+    let marked = written.is_some_and(|style| style == "matrix" || style == "label");
+    !object && !is_a(schema, "array") && !marked
 }
 
 fn style_of_field(

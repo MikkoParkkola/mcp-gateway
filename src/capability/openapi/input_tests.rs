@@ -66,6 +66,62 @@ fn a_default_of_another_type_is_left_out() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// Sent some other way, such a call would reach the service with a wrong value,
+/// so each gives no tool, and the import says why.
+#[test]
+fn what_cannot_be_written_gives_no_tool() {
+    let object = json!({ "type": "object", "properties": { "n": { "type": "string" } } });
+    let list = json!({ "type": "array", "items": { "type": "string" } });
+    let file = json!({ "type": "string", "format": "binary" });
+    let files = json!({ "properties": { "f": { "type": "array", "items": file } } });
+    let parameter = |place: &str, style: Value, schema: &Value| {
+        let parameter = json!({
+            "name": "x", "in": place, "required": true, "style": style, "schema": schema,
+        });
+        json!({ "parameters": [parameter] })
+    };
+    let body = |media: &str, schema: &Value| {
+        let content = json!({ media: { "schema": schema } });
+        json!({ "requestBody": { "required": true, "content": content } })
+    };
+    let text = json!({ "type": "string" });
+    let none = Value::Null;
+    let way = "a parameter of it is written in a way";
+    let format = "its body is in a format the gateway cannot write";
+    let mut wrong = Vec::new();
+    for (operation, why) in [
+        (parameter("path", json!("matrix"), &text), way),
+        (parameter("path", none.clone(), &list), way),
+        (parameter("query", json!("form"), &object), way),
+        (parameter("query", none.clone(), &object), way),
+        (parameter("header", none.clone(), &list), way),
+        (parameter("cookie", none.clone(), &object), way),
+        (body("application/xml", &object), format),
+        (body("text/xml", &list), format),
+        (body("application/octet-stream", &file), format),
+        (body("application/octet-stream", &json!({})), format),
+        (body("text/*", &text), format),
+        (
+            body("multipart/form-data", &json!({ "oneOf": [files] })),
+            "it uploads a file, and",
+        ),
+        // Guards: these can be written.
+        (parameter("path", none.clone(), &text), ""),
+        (parameter("query", json!("deepObject"), &object), ""),
+        (parameter("query", none, &list), ""),
+        (body("application/xml", &text), ""),
+        (body("text/plain", &json!({})), ""),
+    ] {
+        let converted = converted(&open_api("post", &operation), None);
+        let said = converted.not_imported.to_string();
+        let skipped = converted.tools.is_empty() && !why.is_empty() && said.contains(why);
+        if skipped == why.is_empty() || (why.is_empty() && converted.tools.len() != 1) {
+            wrong.push(format!("{operation}: {said}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The gateway takes the file as base64 text, and only the tool can say so.
 #[test]
 fn an_upload_says_that_it_wants_base64() {

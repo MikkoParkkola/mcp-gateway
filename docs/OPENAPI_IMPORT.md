@@ -95,7 +95,10 @@ Every line below is about one operation, unless it says otherwise. The other ope
 | It needs Amazon's request signing, and the gateway cannot sign it: S3, a server that is not Amazon's, an address without a region, a service the document does not name, or a second sign-in the gateway cannot do | Skipped, with that reason | Nothing yet for S3. For a missing region, give the address in `servers` a variable `{region}` with your region as its default, and import again |
 | It uploads several files in one field | Skipped: "it uploads several files in one field" | Nothing yet. One file per field works, as base64 text |
 | It needs a body with a method that has none, such as GET | Skipped: "it needs a body, and the gateway sends no body with this method" | Nothing yet. An optional body is left out |
+| Its body is a file, or an object in a format such as XML | Skipped: "its body is in a format the gateway cannot write" | Nothing yet. Plain text works, and so does JSON |
+| It uploads a file, and its body is one of several forms (`oneOf`) | Skipped: "it uploads a file, and its body has no fixed fields" | Nothing yet |
 | It wants a list with spaces, tabs or `\|` between the entries | Skipped: "a list in it is written in a way that is not supported" | Nothing yet |
+| It wants a list or an object in the path, a header or a cookie, or an object in the query that is not `deepObject` | Skipped: "a parameter of it is written in a way that is not supported" | Nothing yet |
 | The document has a fault: an operation that cannot be read, a parameter that is not there, a `{name}` in the path that nothing describes | Skipped, with the fault | Correct the document and import again |
 | The gateway would not load the file it gives | Skipped: "the gateway would not load its file" | Nothing yet |
 | `servers`, `security` or `securitySchemes` cannot be read | The import is refused | Correct the document and import again |
