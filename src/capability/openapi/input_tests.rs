@@ -390,13 +390,22 @@ fn a_declared_authorization_header_is_named() {
 /// known: the user gives all of it, and it goes only to the document's server.
 #[test]
 fn a_required_authorization_header_without_a_sign_in_takes_its_whole_value() {
-    for name in ["Authorization", "authorization"] {
-        let header = json!({
+    let header = |name: &str| {
+        json!([{
             "name": name, "in": "header", "required": true, "schema": { "type": "string" },
-        });
-        let operation = json!({ "operationId": "a", "parameters": [header] });
-        let document = open_api("get", &operation);
-
+        }])
+    };
+    let on_operation = |name| {
+        let operation = json!({ "operationId": "a", "parameters": header(name) });
+        open_api("get", &operation)
+    };
+    let mut on_path = open_api("get", &json!({ "operationId": "a" }));
+    on_path["paths"]["/a"]["parameters"] = header("Authorization");
+    for document in [
+        on_operation("Authorization"),
+        on_operation("authorization"),
+        on_path,
+    ] {
         let without = converted(&document, None);
         let file: Value = crate::yaml::from_str(&without.tools[0].yaml).expect("YAML");
         let auth = &file["auth"];

@@ -26,7 +26,11 @@ fn executor_for(yaml: &str, unset: &str) -> (tempfile::TempDir, CapabilityExecut
     let lines: Vec<_> = variables(yaml)
         .iter()
         .filter(|name| owner(name) != unset)
-        .map(|name| format!("{name}={}\n", owner(name)))
+        .map(|name| match owner(name) {
+            // The user's whole header, with a word in front.
+            "AUTHORIZATION" => format!("{name}=\"Token AUTHORIZATION\"\n"),
+            own => format!("{name}={own}\n"),
+        })
         .collect();
     let lines = lines.concat();
     let dir = tempfile::tempdir().unwrap();
@@ -134,6 +138,39 @@ async fn both_keys_go_to_the_operations_own_server_only() {
     for key in ["x-first: FIRST", "?key=ASKED"] {
         assert!(seen[0].iter().any(|line| line == key), "{key}: {seen:?}");
     }
+}
+
+/// The document requires `Authorization` for a whole path and defines no
+/// sign-in: the user's value is all of the header, and only the server of the
+/// operation sees it.
+#[tokio::test]
+async fn a_whole_authorization_value_goes_unchanged_to_its_own_server_only() {
+    let ((main, at_main), (own, at_own)) = (listen(200).await, listen(200).await);
+    let api = Api {
+        schemes: json!({}),
+        ..api(OpenApi3)
+    };
+    let mut document: Value = serde_json::from_str(&api.at(&main)).unwrap();
+    let header = json!([{
+        "name": "Authorization", "in": "header", "required": true, "schema": { "type": "string" },
+    }]);
+    for path in ["/a", "/b"] {
+        document["paths"][path]["parameters"] = header.clone();
+    }
+    document["paths"]["/a"]["get"]["servers"] = json!([{ "url": format!("http://{own}") }]);
+    let tools = converter(None)
+        .convert_string(&document.to_string())
+        .unwrap();
+    let (a, b) = (variables(&tools[0].yaml), variables(&tools[1].yaml));
+    assert_eq!((a.len(), b.len()), (1, 1), "{a:?} {b:?}");
+    assert!(a.is_disjoint(&b), "{a:?} {b:?}");
+
+    send(&tools[0].yaml).await.expect("the call works");
+    assert!(at_main.lock().unwrap().is_empty());
+    let seen = at_own.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    let whole = "authorization: Token AUTHORIZATION";
+    assert!(seen[0].iter().any(|line| line == whole), "{seen:?}");
 }
 
 /// Guard: `required: false` in a file still means that its key is not sent.
