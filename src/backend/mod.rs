@@ -310,6 +310,9 @@ pub struct Backend {
     /// Where this backend's transports may connect; stamped by its registry.
     /// Unstamped means `Configured`: a backend no config governs.
     destination: std::sync::OnceLock<crate::security::ssrf::DestinationPolicy>,
+    /// Whether `security.hardened.private_backends` lists this backend. Not
+    /// kept under `Public`, where `destination` says it.
+    listed_private: std::sync::atomic::AtomicBool,
     /// Resolves this backend's `secrets:` values; stamped by its registry.
     /// Unstamped, a call a rule applies to is refused: it never resolves
     /// against the process environment in place of the gateway's own.
@@ -409,6 +412,7 @@ pub struct Backend {
 #[derive(Clone)]
 pub(crate) struct OAuthTestSeam {
     pub(crate) storage_dir: std::path::PathBuf,
+    pub(crate) keys: Option<Arc<dyn crate::oauth::SignInKeys>>,
     pub(crate) open_browser: Arc<dyn Fn(&str) -> bool + Send + Sync>,
 }
 
@@ -438,6 +442,14 @@ impl Backend {
     /// Set by [`BackendRegistry`]; the first stamp wins.
     pub(crate) fn stamp_destination(&self, policy: crate::security::ssrf::DestinationPolicy) {
         let _ = self.destination.set(policy);
+    }
+
+    /// Set by [`BackendRegistry`] from `security.hardened.private_backends`.
+    fn note_listed_private(&self, listed: &std::collections::HashSet<String>) {
+        self.listed_private.store(
+            listed.contains(&self.name),
+            std::sync::atomic::Ordering::SeqCst,
+        );
     }
 
     /// How long this backend's catalogue lists stay fresh (`meta_mcp.cache_ttl`).

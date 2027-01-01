@@ -99,6 +99,7 @@
 //! - [`redirect`] — redirect-chain SSRF re-validation policy
 
 mod destination;
+pub(crate) mod env_proxy;
 mod ranges;
 mod redirect;
 mod resolver;

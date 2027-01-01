@@ -7,18 +7,15 @@ use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tracing::{debug, info, warn};
 
-use super::BuiltMetaMcp;
-use super::Gateway;
-use super::persistence;
 use super::stdio_refusal::{
     admit_stdio_request, answer_parse_error, refuse_busy, refuse_busy_batch,
 };
-use super::warmstart::build_warm_start_list;
-use super::warmstart::{WarmStartMode, WarmerGuard};
+use super::warmstart::{WarmStartMode, WarmerGuard, build_warm_start_list};
 use super::{
     AbortOnDrop, MAX_CONCURRENT_STDIO_DISPATCHES, MAX_INFLIGHT_STDIO_REQUESTS, STDIO_DRAIN_TIMEOUT,
     STDIO_SESSION_ID, StdioClient, StdioTelemetry, stdio_channel, stdio_shutdown, stdio_tasks,
 };
+use super::{BuiltMetaMcp, Gateway, persistence};
 use super::{StdioNonce, identity_grants, spawn_health_loop, spawn_idle_reaper, stdio_dispatches};
 use crate::Result;
 
@@ -239,6 +236,7 @@ impl Gateway {
             ))
         });
 
+        let sign_in_sweep = AbortOnDrop::new(self.encrypt_saved_sign_ins(None));
         info!("MCP Gateway stdio mode ready — reading JSON-RPC from stdin");
 
         // ── Read → dispatch → write loop ────────────────────────────────────
@@ -652,6 +650,7 @@ impl Gateway {
             }
         }
 
+        drop(sign_in_sweep); // The stop begins: no further file is encrypted.
         // A signal that wins the select hides an EOF that arrived with it: a
         // parent with no time left closes stdin and signals in one instant. A
         // signal after EOF hurries the stop, so count that EOF.

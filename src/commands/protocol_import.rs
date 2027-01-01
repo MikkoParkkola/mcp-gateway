@@ -312,7 +312,8 @@ fn render_applied_draft_yaml(
          # draft_digest_sha256: {}\n\
          # review_gates: {}\n\
          # risks: {}\n\n{}",
-        plan.source.name,
+        // The document's own text: a line break in it would end the comment.
+        crate::yaml::double_quoted(&plan.source.name),
         source_kind_label(plan.source.kind),
         plan.plan_digest_sha256,
         draft.trust_card.draft_digest_sha256,

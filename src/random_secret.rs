@@ -12,14 +12,21 @@
 /// `prefix` followed by 32 random bytes as base64url without padding: 256
 /// bits of entropy in 43 characters.
 pub(crate) fn random_secret(prefix: &'static str) -> String {
+    format!(
+        "{prefix}{}",
+        base64::Engine::encode(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            random_key()
+        )
+    )
+}
+
+/// 32 random bytes, for a key that encrypts.
+pub(crate) fn random_key() -> [u8; 32] {
     use rand::RngExt as _;
     #[allow(
         clippy::disallowed_methods,
         reason = "credential: the one generator of a random credential"
     )]
-    let bytes: [u8; 32] = rand::rng().random();
-    format!(
-        "{prefix}{}",
-        base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes)
-    )
+    rand::rng().random()
 }

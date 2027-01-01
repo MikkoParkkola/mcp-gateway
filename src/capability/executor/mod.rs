@@ -186,9 +186,16 @@ impl CapabilityExecutor {
     }
 
     /// Resolve credential names against `env` instead of the process
-    /// environment.
+    /// environment, and encrypt sign-ins with the keys of its config, if one
+    /// was read.
     #[must_use]
     pub fn with_env(mut self, env: Arc<crate::config::LiveEnv>) -> Self {
+        if let Some(keys) = env.chosen_sign_in_keys() {
+            let open = self.token_storage.take();
+            self.token_storage = open
+                .and_then(|open| open.sealed_by(keys).ok())
+                .map(Arc::new);
+        }
         self.secret_resolver = Arc::new(SecretResolver::new().with_env(Arc::clone(&env)));
         self.env = env;
         self
@@ -502,7 +509,7 @@ impl CapabilityExecutor {
             params::with_url_defaults(config, &capability.schema.input, merged.as_ref());
         let params = effective_params.as_ref();
 
-        let url = self.build_url(config, params)?;
+        let url = self.build_url_for(config, &capability.schema.input, params)?;
         // Each refusal here is the call's answer: its record says so.
         super::require_tls_for_rest(&url, &capability.auth, config)
             .inspect_err(|e| record_refusal(e, RefusalTest::Cleartext(&url)))?;
@@ -685,6 +692,9 @@ mod redirect_tests;
 #[cfg(tp4)]
 #[cfg(test)]
 mod proxy_ssrf_tests;
+#[cfg(tp4)]
+#[cfg(test)]
+mod sealed_sign_in_tests;
 #[cfg(tp4)]
 #[cfg(test)]
 mod send_latency_tests;

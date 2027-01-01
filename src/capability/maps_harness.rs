@@ -42,6 +42,8 @@ pub(crate) enum Reply {
     },
     /// 302 to `location`.
     Redirect(String),
+    /// 302 to `/t` on the stub itself, under this host name.
+    RedirectSelf(String),
     /// Never sends headers.
     Stall,
 }
@@ -72,12 +74,16 @@ pub(crate) struct Stub {
 
 impl Stub {
     pub(crate) async fn start(reply: Reply) -> Self {
-        let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
-        let app = Self::app(reply, Arc::clone(&seen));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind");
         let port = listener.local_addr().expect("addr").port();
+        let reply = match reply {
+            Reply::RedirectSelf(host) => Reply::Redirect(format!("http://{host}:{port}/t")),
+            other => other,
+        };
+        let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
+        let app = Self::app(reply, Arc::clone(&seen));
         tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
         Self { port, seen }
     }
@@ -130,6 +136,7 @@ impl Stub {
                         .header(header::CONTENT_TYPE, content_type)
                         .body(Body::from(body))
                         .expect("response"),
+                    Reply::RedirectSelf(_) => unreachable!("only `start` takes it"),
                     Reply::Redirect(location) => Response::builder()
                         .status(StatusCode::FOUND)
                         .header(header::LOCATION, location)

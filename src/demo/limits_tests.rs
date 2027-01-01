@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::body::{Body, Bytes};
-use axum::http::{HeaderMap, header};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::routing::get;
 
 use super::small_pack::{TOOL, backend, call, changed, manifest, manifest_of, running, tool};
 use crate::capability::maps_harness::{Reply, Stub};
@@ -20,30 +21,46 @@ const LIMIT: usize = 1024 * 1024;
 /// redirects.
 #[tokio::test]
 async fn a_redirect_is_not_followed() {
-    let (from, to) = ("moved.demo.test", "target.demo.test");
-    let (target, target_ca) = Stub::start_tls(Reply::json("{}"), &[to]).await;
-    let away = Reply::Redirect(format!("https://{to}/items/z?q=x&format=json"));
-    let (moved, moved_ca) = Stub::start_tls(away, &[from]).await;
-    let servers = [(from, moved.port), (to, target.port)];
-    let ca = format!("{moved_ca}\n{target_ca}");
+    let host = "moved.demo.test";
+    let asked: Arc<[AtomicUsize; 2]> = Arc::default();
+    let counts = || [0, 1].map(|at: usize| asked[at].load(Ordering::SeqCst));
+    let (first, second) = (Arc::clone(&asked), Arc::clone(&asked));
+    let app = axum::Router::new()
+        .route(
+            "/items/a",
+            get(move || {
+                first[0].fetch_add(1, Ordering::SeqCst);
+                let to = [(header::LOCATION, "/items/z?q=x&format=json")];
+                async move { (StatusCode::FOUND, to) }
+            }),
+        )
+        .route(
+            "/items/z",
+            get(move || {
+                second[1].fetch_add(1, Ordering::SeqCst);
+                async { axum::Json(serde_json::json!({ "found": "second path" })) }
+            }),
+        );
+    let (port, ca) = crate::test_tls::https_server_for(app, &[host]).await;
+    let servers = [(host, port)];
 
-    // An ordinary tool without a limit follows this very redirect. The target
-    // never gets a limit: the ordinary client enters no limited host, which
-    // would hide the client the demo's call leaves on.
-    let unpaced = changed(from, "    rate_limit:\n      interval_ms: 60000\n", "");
+    // An ordinary tool without a limit follows this very redirect.
+    let unpaced = changed(host, "    rate_limit:\n      interval_ms: 60000\n", "");
     let ordinary = backend(None, &[&unpaced], &servers, &ca);
-    call(&ordinary, TOOL, "a")
-        .await
-        .expect("the target answers");
-    assert_eq!((moved.count(), target.count()), (1, 1));
+    let answer = call(&ordinary, TOOL, "a").await.expect("an answer");
+    assert!(answer.to_string().contains("second path"), "{answer}");
+    assert_eq!(counts(), [1, 1]);
 
-    let (backend, demo) = running(manifest(from), &[&tool(from)], &servers, &ca);
-    call(&backend, TOOL, "a")
+    let (backend, demo) = running(manifest(host), &[&tool(host)], &servers, &ca);
+    let refused = call(&backend, TOOL, "a")
         .await
-        .expect_err("a redirect is no answer");
+        .expect_err("a redirect is no answer")
+        .to_string();
+    // The host has a limit now, so the client that follows redirects would
+    // stop here too: only the text tells which one the call left on.
+    assert!(refused.contains("does not follow redirects"), "{refused}");
     assert_eq!(demo.handed.lock().len(), 1);
-    assert_eq!(moved.count(), 2);
-    assert_eq!(target.count(), 1, "the redirect was followed");
+    assert_eq!(counts(), [2, 1], "the redirect was followed");
 }
 
 /// Control, passes without the demo's own code: the tool's one-call-a-minute

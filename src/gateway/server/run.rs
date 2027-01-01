@@ -545,6 +545,9 @@ impl Gateway {
             Some(shutdown_tx.subscribe()),
         );
 
+        // Not awaited: it ends on the shutdown broadcast, as in stdio mode.
+        drop(self.encrypt_saved_sign_ins(Some(shutdown_tx.subscribe())));
+
         // Ends on the shutdown broadcast; awaited before the shutdown save.
         #[cfg(feature = "cost-governance")]
         let cost_saver = meta_mcp_for_shutdown

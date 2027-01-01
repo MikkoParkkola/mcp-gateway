@@ -153,6 +153,19 @@ async fn a_capability_naming_the_loopback_literal_is_refused_through_the_proxy()
     assert!(!ok, "the call succeeded");
 }
 
+/// `cap test` and `tool invoke` send their calls where the gateway would.
+#[tokio::test]
+async fn a_call_from_the_command_line_goes_through_the_proxy() {
+    let (proxy, via_proxy) = counting_listener().await;
+    let mut config = crate::config::Config::default();
+    config.capabilities.egress_proxy = Some(format!("http://127.0.0.1:{proxy}"));
+    let env = Arc::new(crate::config::LiveEnv::default());
+    let executor = CapabilityExecutor::for_command_line(&config, env);
+    let arrived = call(&executor, "http://api.capability-fixture.test").await;
+    assert_eq!(via_proxy.load(Ordering::SeqCst), 1, "not sent to the proxy");
+    assert!(arrived, "the proxy's answer did not arrive");
+}
+
 /// A proxy at `localhost` (a local egress proxy, `localhost:3128`): a target
 /// naming `localhost` is still refused, while a public name in the same
 /// executor still reaches the proxy. The proxy's name must exempt nothing.

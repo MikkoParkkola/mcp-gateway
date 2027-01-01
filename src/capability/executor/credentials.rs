@@ -354,7 +354,7 @@ impl CapabilityExecutor {
 
         // 2. Disk storage
         if let Some(ref storage) = self.token_storage
-            && let Some(token) = storage.load(provider, provider)
+            && let Some(token) = Self::saved_sign_in(storage, provider).await?
         {
             if !token.is_expired() {
                 let tokens = self.oauth_tokens.read();
@@ -389,9 +389,7 @@ impl CapabilityExecutor {
                 );
             }
 
-            return Err(Error::Config(format!(
-                "OAuth token for '{provider}' is expired. Re-authenticate using the gateway OAuth flow or refresh the token."
-            )));
+            return Err(Self::expired_sign_in(storage, provider));
         }
 
         Err(Error::Config(format!(
@@ -543,7 +541,6 @@ impl crate::oauth::client::RefreshCaller for ProviderRefresh<'_> {
             endpoint,
             params,
             destination: self.executor.refresh.destination,
-            route: crate::oauth::client::destination::RefreshRoute::Owned,
             // What this request sent is what the record keeps.
             finish: Box::new(move |mut token| {
                 token.token_endpoint = Some(kept_endpoint.clone());

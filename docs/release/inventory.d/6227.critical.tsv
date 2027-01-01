@@ -6,7 +6,38 @@ src/oauth/client/grants/removal.rs	end_unsaved	1	critical	d	OAuthClient::end_uns
 src/oauth/client/grants/removal.rs	end_sign_in	1	critical	d	OAuthClient::end_sign_in	Deletes a removed server's token before asking the provider and reports StillThere when the delete failed, so a kept token is never reported as deleted
 src/oauth/client/grants/removal.rs	take_stored	1	critical	d	OAuthClient::take_stored	Writes the removal marker and deletes the token under both credential locks; a mistake would leave the token usable or let an open login or refresh write one back
 src/oauth/client/grants/removal.rs	end_at_provider	1	critical	d	OAuthClient::end_at_provider	Applies the Google rule and sends the tokens only to a listed address the gateway may use
-src/oauth/client/grants/removal.rs	revocation_client	1	critical	d	OAuthClient::revocation_client	Lets tokens go only to the token endpoint's own scheme, host and port or to a public https address, with no redirect followed
+src/oauth/client/grants/removal.rs	revocation_client	1	critical	d	OAuthClient::revocation_client	Lets tokens go only to the token endpoint's own scheme, host and port, with no redirect followed
+src/oauth/client/grants/removal.rs	end_sign_in_at	1	critical	d	OAuthClient::end_sign_in_at	Deletes the saved sign-in of a removed server and reports StillThere when it could not, so the person never reads that a token still on disk is gone
+src/oauth/client/binding.rs	issuer_record	1	critical	d	OAuthClient::issuer_record	Decides whether a client is held to a recorded sign-in server, which is every one with a configured id or a secret; a mistaken none drops the check
+src/oauth/client/binding.rs	recorded_issuer	1	critical	d	OAuthClient::recorded_issuer	Reads which sign-in server a configured client id belongs to; a record that cannot be read refuses instead of counting as none
+src/oauth/client/binding.rs	read_record	1	critical	d	OAuthClient::read_record	Turns an unreadable record into a refusal that names the file; read as absent, the next server asked would be recorded as the right one
+src/oauth/client/binding.rs	hold_to_records	1	critical	d	OAuthClient::hold_to_records	Judges the sign-in server and the token host before either is recorded, and before a discovered document is kept or its addresses used
+src/oauth/client/binding.rs	hold_to_issuer	1	critical	d	OAuthClient::hold_to_issuer	Records the first sign-in server of a configured client id and reads it back, so of two gateways starting at once only the recorded one goes on
+src/oauth/client/binding.rs	issuer_is_recorded	1	critical	d	OAuthClient::issuer_is_recorded	Refuses a sign-in server other than the recorded one, which would otherwise receive the configured client secret
+src/oauth/client/binding.rs	token_host_record	1	critical	d	OAuthClient::token_host_record	Names the token host's record by backend, issuer and address; a wrong name would find no record and trust the next host
+src/oauth/client/binding.rs	token_host_is_recorded	1	critical	d	OAuthClient::token_host_is_recorded	Refuses token requests to a host other than the recorded one, where the refresh token and secret would go
+src/oauth/client/binding.rs	end_recorded_sign_in	1	critical	d	OAuthClient::end_recorded_sign_in	Ends a removed server's sign-in found through its record, and lets the provider be asked only when the token host is the recorded one
+src/oauth/client/binding.rs	issuer_documents	1	critical	d	OAuthClient::issuer_documents	Fetches the recorded issuer's document with a public server's rights and refuses addresses those do not allow, before a removal uses it
+src/oauth/client/binding.rs	token_host	1	critical	d	token_host	Reduces the token address to scheme, host and port, the value that is recorded and compared
+src/oauth/client/destination.rs	check_transport	1	critical	d	check_transport	Refuses a cleartext sign-in address off this machine, which would carry a secret, code or token in the open
+src/oauth/client/destination.rs	is_loopback_cleartext	1	critical	d	is_loopback_cleartext	Decides which requests skip the environment's proxy; a missed one would leave this machine in cleartext through it
+src/oauth/client/judged.rs	build	1	critical	d	build	Builds the sign-in client: names judged as they resolve, and no redirect followed
+src/oauth/client/judged.rs	judges_sources	1	critical	d	OAuthClient::judges_sources	Decides whether sign-in addresses are judged by where they were named; a mistaken no drops that check
+src/oauth/client/judged.rs	named_from	1	critical	d	OAuthClient::named_from	Derives what a document may name from the connection it came over; an unknown peer or a proxy counts as public
+src/oauth/client/judged.rs	probe_client	1	critical	d	OAuthClient::probe_client	Chooses the client of the first request to the configured server, held to the backend's own policy
+src/oauth/client/judged.rs	judged_client	1	critical	d	OAuthClient::judged_client	Keeps one client per policy and route, so one built for an internal source never serves a public one
+src/oauth/client/judged.rs	check_named	1	critical	d	OAuthClient::check_named	The check every named sign-in address passes before its first use
+src/oauth/client/judged.rs	check_beside	1	critical	d	OAuthClient::check_beside	Refuses a named address that is cleartext, the proxy's own host name, or internal where its source may not name one
+src/oauth/client/judged.rs	fetch_document	1	critical	d	OAuthClient::fetch_document	Follows a document's redirects one by one, checks each address and only ever narrows what the next may reach
+src/oauth/client/mod.rs	find_documents	1	critical	d	OAuthClient::find_documents	Fetches the sign-in documents, checking the authorization server's address first; its answer is unjudged and good only for the issuer's name
+src/oauth/metadata.rs	read	1	critical	d	AuthorizationServerMetadata::read	Accepts a sign-in document only if the issuer in it fits the address it was fetched for
+src/oauth/storage.rs	save_client_id_locked	1	standard	borderline	TokenStorage::save_client_id_locked	Adopts the client id already on disk instead of replacing it; a mistake would let two gateways change each other's registration
+src/oauth/storage.rs	lease	1	standard	borderline	lease	Takes the lock of a save and gives up after a bound; without it two first sign-ins could each record their own server
+src/oauth/storage.rs	write_locked	1	standard	borderline	write_locked	Writes a client id or sign-in record in one step with private access, so a reader never sees half of it
+src/oauth/storage/issuer_record.rs	issuer_path	1	critical	d	TokenStorage::issuer_path	Names the sign-in server's record; a changed name would lose every existing record and trust the next server
+src/oauth/storage/issuer_record.rs	token_host_path	1	critical	d	TokenStorage::token_host_path	Names the token host's record; a changed name would lose every existing record and trust the next host
+src/oauth/storage/issuer_record.rs	load_record	1	critical	d	TokenStorage::load_record	Answers none only when there is no file; a damaged record is an error, never a first sign-in
+src/oauth/storage/issuer_record.rs	save_first	1	critical	d	TokenStorage::save_first	Writes a record under its lock only when none is there, so the first one recorded stays
 src/personal_accounts/provider/grant_flow.rs	revoke_tokens	1	critical	d	revoke_tokens	Sends every token even after a failure and answers Confirmed only when all were confirmed; stopping early would leave a token usable at the provider
 src/personal_accounts/provider/grant_flow.rs	revoke_each	1	critical	d	PersonalOAuthRefresh::revoke_each	Sends an account's tokens only to the configured or advertised pinned revocation endpoint
 src/personal_accounts/revoke.rs	possible_if	1	critical	d	GoogleElsewhere::possible_if	Turns the answer about other Google use into the value that holds a revoke back; inverted, it would revoke a grant still in use

@@ -59,8 +59,9 @@ const HTTP_TARGET: &str = module_path!();
 
 /// Origin equality per WHATWG (scheme + host + effective port). Used to enforce
 /// that an SSE-advertised message endpoint is same-origin as the SSE stream
-/// before any per-user credential is sent to it (SSRF + credential-exfil guard).
-fn same_origin(a: &Url, b: &Url) -> bool {
+/// before any per-user credential is sent to it (SSRF + credential-exfil guard),
+/// and that a redirect of this transport or of a capability call stays on it.
+pub(crate) fn same_origin(a: &Url, b: &Url) -> bool {
     a.scheme() == b.scheme()
         && a.host_str() == b.host_str()
         && a.port_or_known_default() == b.port_or_known_default()

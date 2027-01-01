@@ -4,17 +4,179 @@
 //! parameters, the headers with injected credentials, and the static query
 //! parameters (moved from `mod.rs`).
 
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::Value;
 
 use super::{CapabilityExecutor, RestConfig};
 use crate::capability::CapabilityExecutionContext;
+use crate::capability::execution_context::{RefusalTest, record_refusal};
 use crate::{Error, Result};
 
+/// `base_url` says where a call and its credential go. The path is appended
+/// to it as text, so one that starts with `@` or `.` would change the host.
+/// A URL that does not parse, or names no web server (`file:///x`), is left to
+/// the checks and the request after this one, which fail on it.
+fn refuse_another_host(base_url: &str, url: &str) -> Result<()> {
+    let origin = |text: &str| {
+        let origin = url::Url::parse(text).ok()?.origin();
+        origin.is_tuple().then_some(origin)
+    };
+    let Some(called) = origin(url) else {
+        return Ok(());
+    };
+    let expected = origin(base_url);
+    if expected.as_ref() == Some(&called) {
+        return Ok(());
+    }
+    // Names the expected server only: the other one can hold a caller's value.
+    let expected = expected.map_or_else(String::new, |o| format!(", {}", o.ascii_serialization()));
+    Err(Error::Config(format!(
+        "the path takes this call away from the server in base_url{expected}; correct the path"
+    )))
+}
+
+/// Refuses a tool whose `Host` header a caller could fill: on a shared server
+/// that header, not the address, says whose site gets the key. The operator
+/// sets the gateway's own secrets, so `{env.NAME}` may stand there.
+pub(super) fn refuse_open_host(headers: &HashMap<String, String>) -> Result<()> {
+    let open = |(name, template): (&String, &String)| {
+        name.eq_ignore_ascii_case("host") && !crate::secrets::only_secrets(template)
+    };
+    if !headers.iter().any(open) {
+        return Ok(());
+    }
+    let refusal = Error::Config(
+        "the Host header of this tool has a placeholder a caller could fill with another \
+         server; write the host in the tool file or remove the header"
+            .to_string(),
+    );
+    record_refusal(&refusal, RefusalTest::AnotherHost);
+    Err(refusal)
+}
+
+/// Splits a URL template before its path, query or fragment. An argument that
+/// stands for the whole address (`{video_url}`, `{base}/x`) is in the first part.
+fn split_address(template: &str) -> (&str, &str) {
+    // A URL parser ends the server's name at a `\` too.
+    let delimiter = ['/', '\\', '?', '#'];
+    let host = template
+        .find("://")
+        .filter(|&at| !template[..at].contains(delimiter))
+        .map_or(0, |at| at + 3);
+    let end = template[host..]
+        .find(delimiter)
+        .map_or(template.len(), |at| host + at);
+    template.split_at(end)
+}
+
+/// Percent-encodes all but the characters every part of a URL leaves alone.
+fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+/// Fills `template` in one pass from caller parameters only: a value holding
+/// `{other}` is text, and the URL never resolves a secret.
+///
+/// A value in the path or query is encoded, so it cannot end the piece it
+/// fills. Encoding leaves dots alone, and a URL parser resolves `.` and `..`,
+/// so a segment that becomes one is refused, as is an empty path value: both
+/// would call another path with the tool's own credential. An empty value goes
+/// through where `input_schema` has an empty default for it: the file's author
+/// wrote a path that works without it.
+///
+/// A value inside the server's address may hold only what a host name does, so
+/// it cannot end the name before the part the file's author wrote after it. An
+/// argument with no other text before the path is the address itself and stays
+/// as given.
+fn fill_url(template: &str, input_schema: &Value, params: &Value) -> Result<String> {
+    let text = |key: &str| {
+        params.get(key).map(|value| match value {
+            Value::String(s) => s.clone(),
+            Value::Number(n) => n.to_string(),
+            Value::Bool(b) => b.to_string(),
+            _ => serde_json::to_string(value).unwrap_or_default(),
+        })
+    };
+    // A URL parser drops tabs and line breaks anywhere, and spaces and control
+    // characters at both ends. Drop them first, or `..` before a line break
+    // passes the check below and still climbs.
+    let template = template.replace(['\t', '\n', '\r'], "");
+    let template = template.trim_matches(|c: char| c <= ' ');
+    let (address, rest) = split_address(template);
+    let (path, query) = rest.split_at(rest.find(['?', '#']).unwrap_or(rest.len()));
+
+    let mut url = crate::secrets::fill_placeholders(address, |key| {
+        let value = text(key);
+        if address.len() == key.len() + "{}".len() {
+            return Ok(value);
+        }
+        let in_a_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.');
+        let fits = |t: &String| {
+            !t.is_empty() && t.chars().all(in_a_name) && !t.starts_with('.') && !t.ends_with('.')
+        };
+        if params.get(key).is_some_and(Value::is_null) || !value.as_ref().is_none_or(fits) {
+            return Err(Error::Config(format!(
+                "the argument {{{key}}} is part of the server's address: only letters, digits, \
+                 hyphens and dots, and no dot at either end"
+            )));
+        }
+        Ok(value)
+    })?;
+    let filled = crate::secrets::fill_placeholders(path, |key| {
+        let empty = text(key).is_some_and(|t| t.is_empty());
+        let may_be_empty = input_schema["properties"][key]["default"] == "";
+        if matches!(params.get(key), Some(Value::Null)) || (empty && !may_be_empty) {
+            return Err(Error::Config(format!(
+                "the path argument {{{key}}} is empty; give it a value"
+            )));
+        }
+        Ok(text(key).map(|t| encode(&t)))
+    })?;
+    // A URL parser reads `\` as `/` too. An encoded value holds neither, so
+    // the segments still pair up.
+    let slash = ['/', '\\'];
+    for (written, segment) in path.split(slash).zip(filled.split(slash)) {
+        // A URL parser reads an author's `%2e` as a dot too.
+        let read = segment.to_ascii_lowercase().replace("%2e", ".");
+        if written != segment && matches!(read.as_str(), "." | "..") {
+            return Err(Error::Config(format!(
+                "the path argument {written} cannot be `.` or `..`: that is another path"
+            )));
+        }
+    }
+    url.push_str(&filled);
+    url.push_str(&crate::secrets::fill_placeholders(query, |key| {
+        Ok(text(key).map(|t| encode(&t)))
+    })?);
+    Ok(url)
+}
+
 impl CapabilityExecutor {
+    /// [`Self::build_url_for`] a tool that declares no inputs.
+    #[cfg(test)]
+    pub(super) fn build_url(&self, config: &RestConfig, params: &Value) -> Result<String> {
+        self.build_url_for(config, &Value::Null, params)
+    }
+
     /// Build URL with path parameter substitution.
     #[allow(clippy::unused_self)]
-    pub(super) fn build_url(&self, config: &RestConfig, params: &Value) -> Result<String> {
+    pub(super) fn build_url_for(
+        &self,
+        config: &RestConfig,
+        input_schema: &Value,
+        params: &Value,
+    ) -> Result<String> {
         let url = if config.uses_endpoint() {
             config.endpoint.clone()
         } else {
@@ -44,16 +206,18 @@ impl CapabilityExecutor {
             format!("{}{path}", config.base_url)
         };
 
-        // One pass, caller parameters only: a value holding `{other}` is sent
-        // as written, and the URL never resolves a secret.
-        crate::secrets::fill_placeholders(&url, |key| {
-            Ok(params.get(key).map(|value| match value {
-                Value::String(s) => s.clone(),
-                Value::Number(n) => n.to_string(),
-                Value::Bool(b) => b.to_string(),
-                _ => serde_json::to_string(value).unwrap_or_default(),
-            }))
-        })
+        let fill = |template: &str| {
+            fill_url(template, input_schema, params)
+                .inspect_err(|e| record_refusal(e, RefusalTest::AnotherHost))
+        };
+        let filled = fill(&url)?;
+        // An empty base_url promises no address: the path is then the whole
+        // URL, written by the file's author. The importer never leaves it empty.
+        if !config.uses_endpoint() && !config.base_url.is_empty() {
+            refuse_another_host(&fill(&config.base_url)?, &filled)
+                .inspect_err(|e| record_refusal(e, RefusalTest::AnotherHost))?;
+        }
+        Ok(filled)
     }
 
     /// Build headers with credential injection.
@@ -64,6 +228,7 @@ impl CapabilityExecutor {
         params: &Value,
         context: &CapabilityExecutionContext,
     ) -> Result<HeaderMap> {
+        refuse_open_host(&config.headers)?;
         let mut headers = HeaderMap::new();
 
         for (name, value_template) in &config.headers {

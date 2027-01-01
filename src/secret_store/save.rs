@@ -22,6 +22,9 @@ use crate::fs_lock::ExclusiveFileLock;
 /// How long a synchronous save waits for another save holding the vault lock.
 pub(crate) const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// The vault lock's file, in the home directory.
+pub(crate) const VAULT_LOCK_FILE: &str = ".mcp-gateway-secrets.lock";
+
 /// The vault lock, through the config lock's owner-only sidecar, waiting no
 /// later than `deadline`.
 fn take_lock(lock_path: &Path, deadline: Instant) -> Result<ExclusiveFileLock, StoreError> {
@@ -53,10 +56,7 @@ impl Vault {
         let home = crate::home_dir::home_dir().ok_or_else(|| {
             StoreError::Failed("there is no home directory for the vault lock".to_owned())
         })?;
-        Ok(Self::with_lock(
-            config_dir,
-            home.join(".mcp-gateway-secrets.lock"),
-        ))
+        Ok(Self::with_lock(config_dir, home.join(VAULT_LOCK_FILE)))
     }
 
     /// The entry index this vault guards.

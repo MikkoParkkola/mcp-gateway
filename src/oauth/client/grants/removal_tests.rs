@@ -5,6 +5,7 @@
 
 use std::io::ErrorKind;
 use std::net::TcpListener;
+use std::path::PathBuf;
 
 use crate::oauth::client::sign_in::SignInEnd;
 use crate::oauth::client::token_server_fixture::client_with_metadata;
@@ -18,19 +19,29 @@ const TOKEN_ENDPOINT: &str = "https://auth.example.com/token";
 struct Rig {
     client: OAuthClient,
     provider: TcpListener,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
+
+#[path = "sealed_removal_tests.rs"]
+mod sealed_removal_tests;
 
 impl Rig {
     /// A client whose provider lists `revocation`, with `{at}` standing for
     /// the socket's address.
     fn listing(revocation: &str) -> Self {
+        Self::over(revocation, |dir| {
+            TokenStorage::new(dir).expect("a token folder")
+        })
+    }
+
+    /// [`Self::listing`] over the storage `open` makes.
+    fn over(revocation: &str, open: impl FnOnce(PathBuf) -> TokenStorage) -> Self {
         let provider = TcpListener::bind("127.0.0.1:0").expect("a free port");
         provider.set_nonblocking(true).expect("a socket to poll");
         let at = provider.local_addr().expect("an address").to_string();
         let dir = tempfile::tempdir().expect("a folder");
         let client = client_with_metadata(
-            TokenStorage::new(dir.path().to_path_buf()).expect("a token folder"),
+            open(dir.path().to_path_buf()),
             "refusals",
             "https://mcp.example.com/mcp",
             OAuthClientConfig {
@@ -42,12 +53,13 @@ impl Rig {
                 "authorization_endpoint": format!("http://{at}/authorize"),
                 "token_endpoint": format!("http://{at}/token"),
                 "revocation_endpoint": revocation.replace("{at}", &at),
+                "code_challenge_methods_supported": ["S256"],
             }),
         );
         Self {
             client,
             provider,
-            _dir: dir,
+            dir,
         }
     }
 
@@ -132,14 +144,35 @@ async fn an_empty_token_leaves_nothing_to_revoke() {
     rig.assert_not_contacted();
 }
 
+/// A document that changes only this address would collect the refresh token and
+/// the secret when the user removes the server. The first name exists nowhere,
+/// so an attempt there reads as `Failed`; the second is the socket's own.
+#[tokio::test]
+async fn removal_sends_nothing_to_a_revocation_address_elsewhere() {
+    for listed in ["https://revoke.invalid/revoke", "https://{at}/revoke"] {
+        let rig = Rig::listing(listed);
+        let key = rig.signed_in();
+        let ended = rig.client.end_sign_in(GoogleElsewhere::None).await;
+        let only_here = SignInEnd::Deleted(ProviderOutcome::Unsupported);
+        assert_eq!(ended, Some(only_here), "{listed}");
+        rig.assert_not_contacted();
+        assert_eq!(rig.stored(&key), None, "{listed}: still saved");
+    }
+}
+
 #[test]
-fn a_plain_http_revocation_address_elsewhere_is_refused() {
+fn a_revocation_address_away_from_the_token_host_gets_no_client() {
     let rig = Rig::new();
-    let refused = rig
-        .client
-        .revocation_client("http://127.0.0.1:9/revoke", TOKEN_ENDPOINT)
-        .expect_err("plain http on another origin");
-    assert!(refused.to_string().contains("not https"));
+    for elsewhere in [
+        "https://revoke.example.net/revoke",
+        "https://auth.example.com:8443/revoke",
+        "http://127.0.0.1:9/revoke",
+    ] {
+        let client = rig.client.revocation_client(elsewhere, TOKEN_ENDPOINT);
+        assert!(client.is_err(), "{elsewhere}");
+    }
+    let beside = "https://auth.example.com/revoke";
+    assert!(rig.client.revocation_client(beside, TOKEN_ENDPOINT).is_ok());
 }
 
 /// The last one is on the machine itself, where the socket would see it.
@@ -154,20 +187,4 @@ async fn a_revocation_address_on_a_private_number_gets_no_token() {
         assert_eq!(ended, Some(ProviderOutcome::Unsupported), "{listed}");
         rig.assert_not_contacted();
     }
-}
-
-/// Only built, never sent to the public address. It takes no plain http
-/// address either, which it refuses before it connects.
-#[tokio::test]
-async fn a_public_https_revocation_address_elsewhere_gets_a_client_for_https_only() {
-    let rig = Rig::new();
-    let client = rig
-        .client
-        .revocation_client("https://revoke.example.net/revoke", TOKEN_ENDPOINT)
-        .expect("a public https address will do");
-    let at = rig.provider.local_addr().expect("an address");
-    let refused = client.post(format!("http://{at}/revoke")).send().await;
-    let refused = refused.expect_err("plain http");
-    assert!(refused.is_builder(), "{refused:?}");
-    rig.assert_not_contacted();
 }

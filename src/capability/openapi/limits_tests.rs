@@ -80,7 +80,22 @@ fn references_that_multiply_are_refused() {
     let schemas = json!({"schemas": {"A": fan("B"), "B": fan("C"), "C": fan("D")}});
     let text = spec(&paths, &schemas);
     assert!(text.len() < 20_000, "premise: small, {}", text.len());
-    assert_over_budget(convert(&text), "multiplying references");
+    let refused = convert(&text).expect_err("over the budget").to_string();
+    let reason = "Failed to expand OpenAPI spec: ";
+    assert!(refused.contains(reason), "{refused}");
+    assert!(refused.contains(BUDGET), "{refused}");
+}
+
+/// A refusal for what a name would do says so, and nothing about size.
+#[test]
+fn only_a_document_that_costs_too_much_is_said_to_expand() {
+    let named = json!([{"name": "env.OTHER_TOKEN", "in": "query"}]);
+    let paths = json!({"/a": {"get": {"operationId": "a", "parameters": named}}});
+    let refused = convert(&spec(&paths, &json!({})))
+        .expect_err("the name is refused")
+        .to_string();
+    assert!(refused.contains("own secrets"), "{refused}");
+    assert!(!refused.contains("Failed to expand"), "{refused}");
 }
 
 #[test]
@@ -155,7 +170,7 @@ fn ordinary_shared_schemas_still_expand_to_the_same_input() {
             "required": ["id", "name"],
         })
     );
-    let header = "        X-Trace: \"{X-Trace}\"\n";
+    let header = "        \"X-Trace\": \"{X-Trace}\"\n";
     assert!(made[0].yaml.contains(header), "{}", made[0].yaml);
 }
 

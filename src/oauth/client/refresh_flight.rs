@@ -16,16 +16,20 @@ use sha2::{Digest, Sha256};
 use tracing::warn;
 
 use super::TokenResponse;
-use super::destination::{Hop, RefreshRoute, hop};
+use super::destination::{Hop, hop};
 use crate::Error;
 use crate::fs_lock::ExclusiveFileLock;
 use crate::oauth::answer;
-use crate::oauth::storage::{RefreshState, TokenInfo, TokenStorage};
+use crate::oauth::storage::{
+    RefreshState, SaveFor, Settled, Stored, TokenInfo, TokenStorage, there,
+};
 use crate::security::http_diagnostics::oauth_request_error;
 use crate::security::safe_oauth_http_error;
 use crate::security::ssrf::{
     DestinationPolicy, PinningResolver, SystemResolver, is_ssrf_refusal, ssrf_denial,
 };
+
+pub(crate) mod takeover;
 
 /// The refresh coordination of one stored credential.
 #[derive(Default)]
@@ -251,7 +255,6 @@ pub(crate) struct RefreshRequest {
     pub(crate) endpoint: String,
     pub(crate) params: Vec<(&'static str, String)>,
     pub(crate) destination: DestinationPolicy,
-    pub(crate) route: RefreshRoute,
     /// What the caller keeps beside the issued token, filled in before the
     /// save.
     pub(crate) finish: Box<dyn Fn(TokenInfo) -> TokenInfo + Send + Sync>,
@@ -321,7 +324,10 @@ pub(super) async fn refresh_stored_with(
         };
     let across = hold_across_processes(&token_path, deadline).await?;
 
-    let stored = storage.load(key, resource_url);
+    let stored = match storage.stored(key, resource_url) {
+        Stored::Unreadable(why) => return Err(Error::OAuth(why.to_string())),
+        found => found.token(),
+    };
     if let Some(access) = caller.adopt(stored.as_ref()) {
         return Ok(Refreshed::Adopted(access));
     }
@@ -351,6 +357,15 @@ pub(super) async fn refresh_stored_with(
         retire_unsettled(&flight, storage, (key, resource_url), label, &sent, state);
         return Ok(Refreshed::LoginRequired);
     }
+    // Before the refresh token is used up: its answer must be one that can be
+    // saved, so its form is settled here, key included, and an old file is
+    // sealed first.
+    let save_as = storage.settle(key, resource_url, SaveFor::Renewal)?;
+    let sealing = match &save_as {
+        Settled::Sealed(key) => Some(&**key),
+        Settled::Plain => None,
+    };
+    storage.take_over_with(&token_path, sealing)?;
     let request = caller.request(&stored, &sent)?;
     // Written before sending, so a process that stops mid-exchange leaves
     // a mark the next refresh reads (FU-A.4). Without it, nothing is sent.
@@ -371,10 +386,10 @@ pub(super) async fn refresh_stored_with(
         storage: Arc::clone(storage),
         key: key.to_string(),
         resource_url: resource_url.to_string(),
+        save_as,
         backend: label.to_string(),
         state,
         destination: request.destination,
-        route: request.route,
         finish: request.finish,
         settled: request.settled,
         across,
@@ -422,10 +437,11 @@ pub(super) struct Exchange {
     pub(super) storage: Arc<TokenStorage>,
     pub(super) key: String,
     pub(super) resource_url: String,
+    /// The form of the save, settled before anything is sent.
+    pub(super) save_as: Settled,
     pub(super) backend: String,
     pub(super) state: RefreshState,
     pub(super) destination: DestinationPolicy,
-    pub(super) route: RefreshRoute,
     /// Fills what the caller keeps beside the issued token (MIK-8020).
     pub(super) finish: Box<dyn Fn(TokenInfo) -> TokenInfo + Send + Sync>,
     pub(super) settled: Option<Box<dyn Fn() + Send + Sync>>,
@@ -441,9 +457,9 @@ impl Exchange {
 
     async fn run(mut self) -> Outcome {
         let limit = self.flight.limit();
-        // A supplied client may have no timeout: an endpoint that takes the
-        // request and never answers would hold the credential, and every later
-        // refresh and login save, for good. Unanswered means possibly consumed.
+        // Without a bound of our own, an endpoint that takes the request and
+        // never answers would hold the credential, and every later refresh and
+        // login save, for good. Unanswered means possibly consumed.
         let outcome = tokio::time::timeout(limit, self.send())
             .await
             .unwrap_or_else(|_| {
@@ -454,13 +470,7 @@ impl Exchange {
             });
         // The marker stays when a possibly consumed token could not be retired
         // from storage: a later refresh, even after a restart, retires it then.
-        // A supplied client may follow a redirect, so even an OAuth refusal
-        // can come from a hop after the server consumed the token.
-        let possibly_consumed = match outcome {
-            Outcome::Uncertain(_) => true,
-            Outcome::Rejected { .. } => self.route == RefreshRoute::Supplied,
-            Outcome::Refreshed(_) | Outcome::NotSent(_) => false,
-        };
+        let possibly_consumed = matches!(outcome, Outcome::Uncertain(_));
         let retired = !(possibly_consumed && self.state.may_rotate()) || self.spend();
         if retired {
             self.state.in_flight = None;
@@ -498,10 +508,9 @@ impl Exchange {
             Ok(response) => response,
             Err(error) => {
                 let mapped = oauth_request_error("Token refresh failed", &error);
-                // Only a client that follows no redirect proves nothing was sent:
-                // through a followed hop the server may already have the token.
-                let unsent = error.is_connect() || is_ssrf_refusal(&mapped);
-                return if unsent && self.route == RefreshRoute::Owned {
+                // The client follows no redirect, so either proves nothing was
+                // sent.
+                return if error.is_connect() || is_ssrf_refusal(&mapped) {
                     Outcome::NotSent(mapped)
                 } else {
                     Outcome::Uncertain(mapped)
@@ -578,7 +587,10 @@ impl Exchange {
                 gate.hold().await;
             }
         }
-        match self.storage.save(&self.key, &self.resource_url, &token) {
+        let saved = self
+            .storage
+            .save_settled(&self.key, &self.resource_url, &token, &self.save_as);
+        match saved {
             Ok(()) => Outcome::Refreshed(token),
             Err(error) => {
                 let backend = &self.backend;
@@ -638,20 +650,25 @@ pub(super) fn spend(
     let (key, resource_url) = at;
     flight.spend(sent);
     warn!(backend = %backend, "A refresh with an unknown outcome spent its refresh token");
-    let Some(mut stored) = storage.load(key, resource_url) else {
+    let Some(mut stored) = storage.stored(key, resource_url).token() else {
         // Absent is retired. A record that exists but cannot be read may
         // still hold `sent`: not retired, so the marker stays. So does a path
         // whose existence cannot be checked.
-        return matches!(
-            storage.token_path(key, resource_url).try_exists(),
-            Ok(false)
-        );
+        return [
+            storage.sealed_sign_in_path(key, resource_url),
+            storage.token_path(key, resource_url),
+        ]
+        .iter()
+        .all(|path| !there(path));
     };
     if stored.refresh_token.as_deref() != Some(sent) {
         return true;
     }
     stored.refresh_token = None;
-    if let Err(error) = storage.save(key, resource_url, &stored) {
+    let cleared = storage
+        .settle(key, resource_url, SaveFor::Renewal)
+        .and_then(|save_as| storage.save_settled(key, resource_url, &stored, &save_as));
+    if let Err(error) = cleared {
         tracing::error!(backend = %backend, %error, "Could not clear a spent refresh token");
         return false;
     }

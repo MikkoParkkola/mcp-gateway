@@ -148,7 +148,7 @@ too.
 | `src/heartbeat.rs` | a release-build server starts, then hourly; at most one send a UTC day, off with `DO_NOT_TRACK=1` (see [Daily heartbeat](#daily-heartbeat)) | `telemetry.revaluator.ai` |
 | `src/transport/http/client.rs` | the gateway talks to an HTTP backend | the backends you configured (A2A included) |
 | `src/strict_first.rs` | the gateway talks to a WebSocket backend | the backends you configured |
-| `src/oauth/client/destination.rs` | a backend needs OAuth | the discovery and token endpoints of the servers you configured, and the client-registration endpoint their metadata advertises (`src/oauth/client/registration.rs`) |
+| `src/oauth/client/destination.rs`, `src/oauth/client/judged.rs` | a backend needs OAuth, or you remove one that is signed in | the discovery and token endpoints of the servers you configured, and the client-registration and revocation endpoints their metadata advertises (`src/oauth/client/registration.rs`, `src/oauth/client/grants/removal.rs`) |
 | `src/identity_propagation/token_exchange.rs` | identity propagation is configured | the identity provider you configured |
 | `src/key_server/oidc_jwks_cache.rs` | the key server verifies a token | the signing keys (JWKS) of the issuers you configured |
 | `src/capability/executor/client.rs` | a capability runs | the URL in that capability file, with any `{argument}` filled from the calling client's values, checked against the address policy; through `capabilities.egress_proxy` if you set one |
@@ -195,7 +195,11 @@ only when you run it (`src/registry/mod.rs`, `src/commands/cap.rs`).
   `bearer_token: "env:MCP_GATEWAY_TOKEN"` with the token in that variable.
 - **OAuth tokens** for backends are kept as JSON files written owner-only
   (0600 from creation) through a scratch file (`src/oauth/storage.rs`),
-  not through `secrets.store`.
+  not through `secrets.store`. They are encrypted, with the key in
+  `secrets.sign_in_key` or else with one the gateway makes and keeps in the
+  system's password store. Where there is neither, a new sign-in is refused,
+  and one saved earlier without encryption stays readable in its file; see
+  [OAUTH_CONFIG.md](OAUTH_CONFIG.md#how-saved-sign-ins-are-encrypted).
 - **On Windows**, files holding a secret are created owner-only with a protected
   access list, and a volume that keeps no access lists is refused. See
   SECURITY.md, "Known limitations".

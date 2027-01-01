@@ -16,6 +16,8 @@ mod google_tests;
 #[path = "backends_remove_revoke_signin_tests.rs"]
 mod signin_tests;
 
+use crate::gateway::test_helpers::write_owner_only;
+use crate::oauth::TokenStorage;
 use crate::personal_accounts::{GoogleElsewhere, ProviderOutcome};
 use fixture::{ACCESS, Answer, CLIENT, REFRESH, Rig, Server, opening, store};
 
@@ -317,6 +319,80 @@ async fn removal_says_when_the_token_could_not_be_found() {
         "{}",
         reply.body
     );
+}
+
+/// The same, for a server whose client id has its sign-in server on record:
+/// the file is found through that record, which itself stays.
+#[tokio::test]
+async fn removal_finds_the_token_through_the_recorded_sign_in_server() {
+    let mut server = Server::new("rm-recorded").await;
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    server.provider.base = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    server.sign_in();
+    let record = store().issuer_path(server.name, &server.resource(), CLIENT);
+    let issuer = server.provider.base.clone();
+    write_owner_only(&record, serde_json::to_vec(&issuer).unwrap()).unwrap();
+    let rig = Rig::new(&[&server]).await;
+    let reply = rig.delete(server.name).await;
+    reply.assert_removed();
+    assert!(!server.token_path().exists(), "the token is still there");
+    assert!(record.exists(), "the record is gone");
+    assert!(reply.note().contains("provider was not asked"));
+}
+
+/// Delete `server` while its record is refused. The token stays, and the
+/// reply points at the record.
+async fn delete_with_refused_record(server: &Server, record: &std::path::Path) {
+    let rig = Rig::new(&[server]).await;
+    let reply = rig.delete(server.name).await;
+    reply.assert_removed();
+    assert!(
+        server.token_path().exists(),
+        "premise: no token was deleted"
+    );
+    let file = record.file_name().unwrap().to_str().unwrap();
+    for part in [file, "cannot be used", STILL_HERE] {
+        assert!(reply.note().contains(part), "{part:?} is missing");
+    }
+}
+
+/// Half a record counts as neither a good one nor none.
+#[test]
+fn removal_names_a_damaged_record() {
+    let ((), log) = logged(async {
+        let server = Server::new("rm-half").await;
+        server.sign_in();
+        let record = store().issuer_path(server.name, &server.resource(), CLIENT);
+        write_owner_only(&record, "{").unwrap();
+        let unread = TokenStorage::load_record(&record).unwrap_err().kind();
+        assert_ne!(
+            unread,
+            std::io::ErrorKind::PermissionDenied,
+            "premise: only the content is wrong"
+        );
+        delete_with_refused_record(&server, &record).await;
+    });
+    assert!(log.contains("damaged"), "refused for another reason");
+}
+
+/// The right content does not help when group members may edit the file.
+#[cfg(unix)]
+#[test]
+fn removal_names_a_record_others_can_change() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let ((), log) = logged(async {
+        let server = Server::new("rm-loose").await;
+        server.sign_in();
+        let record = store().issuer_path(server.name, &server.resource(), CLIENT);
+        let issuer = serde_json::to_vec(&server.provider.base).unwrap();
+        std::fs::write(&record, issuer).unwrap();
+        let loose = std::fs::Permissions::from_mode(0o664);
+        std::fs::set_permissions(&record, loose).unwrap();
+        delete_with_refused_record(&server, &record).await;
+    });
+    assert!(log.contains("others could"), "refused for another reason");
 }
 
 #[tokio::test]

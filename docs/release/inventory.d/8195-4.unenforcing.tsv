@@ -4,18 +4,17 @@ src/oauth/callback.rs	shutdown	1	Aborts and joins listener tasks to free the por
 src/oauth/callback.rs	drop	1	CallbackServer::drop aborts listeners and releases the close guard on any exit path; cleanup only, decides nothing.
 src/oauth/token_file.rs	forget	1	Removes a path from the log-dedup set so a re-loosened file logs ERROR again; affects log level only, the mode refusal is made by read_checked_file in token_file::read.
 src/oauth/metadata.rs	deserialize_scopes	1	Serde adapter accepting a space-separated string or an array of scopes; a conversion with no allow/deny decision.
-src/oauth/metadata.rs	authorization_server	1	Getter returning the first advertised authorization server; the issuer match against it is made later by AuthorizationServerMetadata::discover.
-src/oauth/metadata.rs	well_known_url	1	Builds the RFC 8414 well-known URL string; plumbing, the discovered issuer is checked by AuthorizationServerMetadata::discover.
+src/oauth/metadata.rs	authorization_server	1	Getter returning the first advertised authorization server; the issuer match against it is made later by AuthorizationServerMetadata::read.
+src/oauth/metadata.rs	well_known_url	1	Builds the RFC 8414 well-known URL string; plumbing, the discovered issuer is checked by AuthorizationServerMetadata::read.
 src/oauth/storage.rs	default_token_type	1	Returns the literal "Bearer" default for a missing token_type; a constant with no decision.
 src/oauth/storage.rs	time_until_expiry	1	Computes remaining lifetime and is only used in an info log line; expiry decisions are made by is_expired.
-src/oauth/storage.rs	new	1	TokenStorage::new creates the storage directory; file modes are enforced by create_secret_tmp and read_checked_file, not here.
+src/oauth/storage.rs	new	1	TokenStorage::new creates the storage directory; file modes are set where a file is written and checked where it is read, not here.
 src/oauth/storage.rs	default_location	1	Resolves the home-based default directory and delegates to new; path choice only.
 src/oauth/storage.rs	token_path	1	Joins the base dir with the storage_key filename; plumbing, the per-backend scoping is in storage_key.
 src/oauth/storage.rs	refresh_state_path	1	Joins the base dir with the storage_key sidecar filename; plumbing with no decision.
 src/oauth/storage.rs	client_path	1	Joins the base dir with the storage_key client filename; plumbing with no decision.
-src/oauth/storage.rs	client_lock_path	1	Builds the advisory-lock sidecar path; the lock itself is taken by repair_corrupt_final.
+src/oauth/storage.rs	client_lock_path	1	Builds the advisory-lock sidecar path; the lock itself is taken by save_client_id and save_client_id_polled.
 src/oauth/storage.rs	load_client_id	1	Reads and parses the stored non-secret client_id, returning None on any failure; no permission check or refusal of its own.
-src/oauth/storage.rs	write_secret_tmp	1	Writes content into the already-private temp file and cleans up on failure; the 0600 mode is applied by create_secret_tmp via create_new_private.
 src/oauth/storage.rs	delete_client_id	1	Removes the stored client_id file so the next connection re-registers; housekeeping with no security decision.
 src/gateway/server/stdio_dispatches.rs	send_unless_cancelled	1	Drops the answer frame of a dispatch the peer itself cancelled and marks it answered; protocol bookkeeping on the peer's own request, scoping no principal or data.
 src/gateway/server/stdio_dispatches.rs	cancelled	1	Clones the shared Cancelled handle; plain getter.

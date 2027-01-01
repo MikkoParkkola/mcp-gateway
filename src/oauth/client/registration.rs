@@ -38,14 +38,14 @@ impl OAuthClient {
                     // every connection re-registers and opens a new OAuth tab.
                     let credential_key = self.credential_key()?;
                     // Polled, so this login's cancel can end a wait on another
-                    // process's repair lock (MIK-8344).
+                    // process's save lock.
                     match self
                         .storage
                         .save_client_id_polled(
                             &credential_key,
                             &self.resource_url,
                             &client_id,
-                            crate::oauth::storage::REPAIR_LOCK_BOUND,
+                            crate::oauth::storage::SAVE_LOCK_BOUND,
                         )
                         .await
                     {

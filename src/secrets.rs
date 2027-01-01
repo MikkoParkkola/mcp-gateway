@@ -80,6 +80,17 @@ pub(crate) fn names_secret(template: &str) -> bool {
     found
 }
 
+/// Whether every `{name}` in `template` is a secret's. The resolver looks those
+/// up itself and never takes one from a caller, set or not. Reads nothing.
+pub(crate) fn only_secrets(template: &str) -> bool {
+    let mut only = true;
+    let _ = fill_placeholders(template, |name| {
+        only &= secret_name(name).is_some();
+        Ok(None)
+    });
+    only
+}
+
 /// Secret resolver with caching
 pub struct SecretResolver {
     /// Cached resolved secrets for the session
@@ -108,6 +119,19 @@ impl SecretResolver {
     pub fn with_env(mut self, env: std::sync::Arc<crate::config::LiveEnv>) -> Self {
         self.env = env;
         self
+    }
+
+    /// The key source for saved sign-ins.
+    pub(crate) fn sign_in_keys(&self) -> std::sync::Arc<dyn crate::oauth::SignInKeys> {
+        self.env.sign_in_keys()
+    }
+
+    /// [`Self::sign_in_keys`], if a config was read for it.
+    #[cfg(test)]
+    pub(crate) fn chosen_sign_in_keys(
+        &self,
+    ) -> Option<std::sync::Arc<dyn crate::oauth::SignInKeys>> {
+        self.env.chosen_sign_in_keys()
     }
 
     /// Resolve a value containing secret patterns
@@ -284,6 +308,24 @@ pub(crate) mod lookup_probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// By name alone: the test opens no real key store.
+    #[test]
+    fn only_a_name_with_a_store_counts_as_a_secret() {
+        for (template, only) in [
+            ("h.example", true),
+            ("{env.X}", true),
+            ("{keychain.X}", true),
+            ("{env.X}.{keychain.Y}", true),
+            ("{site}", false),
+            ("{env.X}.{site}", false),
+            ("{keychain.X}.{site}", false),
+            ("{env.}", false),
+            ("{keychain.}", false),
+        ] {
+            assert_eq!(only_secrets(template), only, "{template}");
+        }
+    }
 
     #[test]
     fn test_resolve_env_var() {

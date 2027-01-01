@@ -1,0 +1,75 @@
+src/oauth/client/refresh_flight/takeover.rs	use_stored	1	critical	b	use_stored	Encrypts an unencrypted sign-in at its use, else gives it as it is
+src/oauth/client/refresh_flight/takeover.rs	saved_one_opens	1	critical	d	OAuthClient::saved_one_opens	Refuses a sign-in nobody asked for while an encrypted one cannot be opened
+src/oauth/client/refresh_flight/takeover.rs	result_can_be_saved	1	critical	d	OAuthClient::result_can_be_saved	Refuses a sign-in before the browser opens when its result could not be saved
+src/oauth/client/refresh_flight/takeover.rs	to_take_over	1	critical	d	to_take_over	Picks files by their lock file; a 3.x file taken here would be lost for a way back
+src/oauth/client/refresh_flight/takeover.rs	sweep_one	1	critical	d	sweep_one	Deletes scratch files of one sign-in and encrypts it
+src/oauth/client/refresh_flight/takeover.rs	under_lock	1	critical	d	under_lock	Holds both locks; without them a takeover could overwrite a renewal
+src/oauth/storage.rs	sealed_by	1	critical	b	TokenStorage::sealed_by	Gives the storage its key source; the wrong one means the wrong key
+src/oauth/storage/configured_key.rs	check	1	critical	d	ConfiguredKey::check	Refuses the start for a configured key that can never work
+src/oauth/storage/configured_key.rs	look_up	1	critical	b	ConfiguredKey::look_up	Reads the configured key once and reports a refused one as not available
+src/oauth/storage/configured_key.rs	named	1	critical	b	ConfiguredKey::named	Says that the key is gone when a file names another key id
+src/oauth/storage/configured_key.rs	read	1	critical	d	read	Refuses a literal, a bad name and anything but 32 bytes, without showing the value
+src/oauth/storage/configured_key.rs	from_file	1	critical	d	from_file	Refuses a key file inside the sign-in folder, also through a link
+src/oauth/storage/sealed_file.rs	new	1	critical	b	SignInKey::new	Takes the bytes of a fresh key into the buffer that is wiped
+src/oauth/storage/sealed_file.rs	token	1	critical	d	Stored::token	Gives no sign-in for a file that is missing or cannot be opened
+src/oauth/storage/sealed_file.rs	bound_to	1	critical	b	bound_to	Binds a file to its schema, key id and name, so none can stand in for another
+src/oauth/storage/sealed_file.rs	seal	1	critical	b	seal	Encrypts a sign-in and refuses a result that does not open again
+src/oauth/storage/sealed_file.rs	opens_to	1	critical	b	opens_to	Refuses a fresh envelope that does not open to what went in
+src/oauth/storage/sealed_file.rs	same_sign_in	1	critical	d	same_sign_in	Decides whether an unencrypted file is only a copy and may be deleted
+src/oauth/storage/sealed_file.rs	stored	1	critical	d	TokenStorage::stored	Lets the encrypted sign-in alone count once it exists
+src/oauth/storage/sealed_file.rs	open_sealed	1	critical	d	TokenStorage::open_sealed	Reports a file that cannot be read or opened as unreadable, never as missing
+src/oauth/storage/sealed_file.rs	open_text	1	critical	b	TokenStorage::open_text	Opens a file with the key it names and refuses a damaged or foreign one
+src/oauth/storage/sealed_file.rs	ready_key	1	critical	b	TokenStorage::ready_key	Gives the active key only when it is there; a takeover encrypts with it
+src/oauth/storage/sealed_file.rs	settle	1	critical	d	TokenStorage::settle	Chooses key or plain text before anything is sent, and refuses a new sign-in without a key
+src/oauth/storage/sealed_file.rs	save_settled	1	critical	d	TokenStorage::save_settled	Never writes plain text over an encrypted sign-in; deletes the old file only after a flush
+src/oauth/storage/sealed_file.rs	write_sealed	1	critical	b	TokenStorage::write_sealed	Writes the encrypted sign-in and tells whether the folder was flushed
+src/oauth/storage/sealed_file.rs	write_plain	1	critical	b	TokenStorage::write_plain	Writes the unencrypted sign-in, for its owner only
+src/oauth/storage/sealed_file.rs	flushed	1	critical	d	TokenStorage::flushed	Tells whether the folder reached the disk, which every deletion waits for
+src/oauth/storage/sealed_file.rs	clear_leftover	1	critical	d	TokenStorage::clear_leftover	Deletes an unencrypted file only when it is a copy and the folder was flushed
+src/oauth/storage/sealed_file.rs	take_over_with	1	critical	d	TokenStorage::take_over_with	Encrypts an unencrypted sign-in and deletes it only after a flush
+src/oauth/storage/sealed_file.rs	replace_lost_key	1	critical	b	TokenStorage::replace_lost_key	Asks for a new key only when the active one is proven gone
+src/oauth/storage/sealed_file.rs	plain_of	1	critical	d	plain_of	Finds the sign-in a file belongs to; a wrong match would delete another's file
+src/oauth/storage/sealed_file.rs	sealed_beside	1	critical	d	sealed_beside	Names the encrypted file of a sign-in; a wrong name would hide or overwrite one
+src/oauth/storage/sealed_file.rs	there	1	critical	d	there	Counts a file that cannot be checked as there, so nothing is put beside it
+src/oauth/storage/sealed_file.rs	key_id_in	1	critical	b	key_id_in	Reads which key a file names, so a renewal keeps that key
+src/oauth/storage/system_keys.rs	fetch	1	critical	b	SystemKeys::fetch	Gives a key only under its own id; only a missing entry counts as lost
+src/oauth/storage/system_keys.rs	look_up	1	critical	b	SystemKeys::look_up	Makes a key only when none is active and no file names one
+src/oauth/storage/system_keys.rs	make	1	critical	b	SystemKeys::make	Makes a key under the lock, and uses the one another gateway made meanwhile
+src/oauth/storage/system_keys.rs	create	1	critical	b	SystemKeys::create	Stores a new key and refuses it unless the store gives it back
+src/oauth/storage/system_keys.rs	replace_lost	1	critical	b	SystemKeys::replace_lost	Replaces the active key only when it is proven gone
+src/oauth/storage/system_keys.rs	active	2	critical	b	ConfiguredFirst::active	The configured key always wins for new files
+src/oauth/storage/system_keys.rs	named	2	critical	b	ConfiguredFirst::named	Opens older files with the store's key, and never calls a key lost that may come back
+src/oauth/storage/system_keys.rs	key_source	1	critical	b	key_source	Chooses the key source from config and password store
+src/oauth/storage/system_keys.rs	active_id_in	1	critical	b	active_id_in	Tells no active key from one that cannot be read, which must not lead to a new key
+src/oauth/storage/system_keys.rs	os_store	1	critical	b	os_store	Gives the system's password store, and none under a test home
+src/oauth/storage/system_keys.rs	key_of	1	critical	b	key_of	Reads a stored key, and gives none for text that is no key
+src/oauth/client/binding.rs	refused	1	standard	borderline	refused	Builds a refusal its callers have decided on, and logs its reason
+src/oauth/client/binding.rs	not_recorded	1	standard	borderline	not_recorded	Turns a record that could not be written into a refusal
+src/oauth/client/refresh_flight/takeover.rs	saved_sign_in	1	standard	borderline	OAuthClient::saved_sign_in	Gives the sign-in stored() has opened, and logs why there is none
+src/oauth/client/refresh_flight/takeover.rs	replace_lost_key	1	standard	borderline	OAuthClient::replace_lost_key	Asks the storage, which decides, and tells how many sign-ins are affected
+src/oauth/client/refresh_flight/takeover.rs	sweep_when_ready	1	standard	borderline	sweep_when_ready	Waits for a key before the sweep; a mistake leaves files as they were
+src/oauth/client/refresh_flight/takeover.rs	sweep	1	standard	borderline	sweep	Goes through the files and comes back to busy ones; sweep_one handles each
+src/oauth/storage.rs	with_keys	1	standard	borderline	TokenStorage::with_keys	Opens the folder with a given key source
+src/oauth/storage/configured_key.rs	fmt	1	standard	borderline	ConfiguredKey::fmt	Leaves the reference out of debug output, since it may be a key by mistake
+src/oauth/storage/configured_key.rs	open	1	standard	borderline	Reason::open	A reason that holds nothing to keep from a caller
+src/oauth/storage/configured_key.rs	hiding	1	standard	borderline	Reason::hiding	Keeps the path or entry name for the log and doctor; the key itself is in neither text
+src/oauth/storage/key_watch.rs	told	1	standard	borderline	KeyWatch::told	Wakes the sweep when a key is there; the answer goes on unchanged
+src/oauth/storage/sealed_file.rs	for_file_of	1	standard	borderline	SignInKeys::for_file_of	The default for sources that need not tell files apart
+src/oauth/storage/sealed_file.rs	replace_lost	1	standard	borderline	SignInKeys::replace_lost	The default makes no key, so the operator's own is never replaced
+src/oauth/storage/sealed_file.rs	is_closed	1	standard	borderline	TokenStorage::is_closed	Tells doctor and the count that a file cannot be opened; deletes nothing
+src/oauth/storage/system_keys.rs	places_for	1	standard	borderline	places_for	Gathers the folder, the configured key and the store for key_source
+src/oauth/storage/system_keys.rs	key_source_for	1	standard	borderline	key_source_for	Hands these to key_source; without a home there is no key
+src/oauth/storage/system_keys.rs	look_at_key	1	standard	borderline	look_at_key	Doctor's look at the key; it must not make one
+src/oauth/storage/system_keys.rs	entry	1	standard	borderline	entry	Names a key's entry in the password store
+src/oauth/storage/system_keys.rs	named	1	critical	b	SystemKeys::named	Answers with the key a file names, from memory or the password store; fetch checks its id
+src/oauth/storage/system_keys.rs	named	3	critical	b	NoKeys::named	Answers that there is no key, never that one is lost, so no saved sign-in is given up
+src/oauth/storage/system_keys.rs	hide	1	standard	borderline	SystemKeys::hide	Keeps paths, entry names and the system's own words from a tool's caller; they go to the log
+src/oauth/storage/sealed_file.rs	is_id	1	standard	borderline	SignInKey::is_id	Lets only text of the form of a key id into names, messages and the log
+src/oauth/client/grants/removal.rs	after_unsaved_grant	1	standard	borderline	OAuthClient::after_unsaved_grant	Ends the access of a token that was not stored after a removal, so none stays valid unseen
+src/oauth/client/grants/removal.rs	store_unless_changed	1	critical	d	OAuthClient::store_unless_changed	Refuses to store a grant's token over a removal, a newer sign-in or an encrypted one that does not open
+src/oauth/client/grants/removal.rs	stored_now	1	standard	borderline	OAuthClient::stored_now	Notes the removal marker and the stored tokens before a grant is sent; a wrong answer would hide that a person changed something meanwhile
+src/oauth/client/grants/removal.rs	grant_may_begin	1	critical	d	OAuthClient::grant_may_begin	Sends no request for a token once the sign-in was removed, also by another gateway
+src/oauth/client/judged.rs	finish	1	critical	d	finish	Gives every sign-in client its time limit and lets none follow a redirect by itself
+src/oauth/storage/sealed_file.rs	from_wiped	1	critical	b	SignInKey::from_wiped	Accepts exactly 32 bytes as a key
+src/oauth/storage/sealed_file.rs	of	1	critical	b	SignInKey::of	Derives the key id that files name their key by
+src/oauth/storage/system_keys.rs	for_file_of	2	critical	b	ConfiguredFirst::for_file_of	Lets a renewal go on under the key its file names only while the configured key is away

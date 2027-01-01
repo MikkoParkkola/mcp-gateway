@@ -33,6 +33,8 @@ fn decides(error: &Error) -> bool {
         | Error::Protocol(_)
         | Error::ProtocolVersionRejected { .. }
         | Error::OAuth(_)
+        | Error::SignInMoved(_)
+        | Error::SignInKeyNeeded(_)
         | Error::AuthorizationIncomplete { .. }
         | Error::AuthorizationCancelled { .. }
         | Error::AuthorizationRequired { .. }
@@ -96,6 +98,8 @@ fn every_variant() -> Vec<Error> {
             supported: Vec::new(),
         },
         Error::OAuth(s()),
+        Error::SignInMoved(s()),
+        Error::SignInKeyNeeded(s()),
         Error::AuthorizationIncomplete {
             backend: s(),
             window_secs: 1,

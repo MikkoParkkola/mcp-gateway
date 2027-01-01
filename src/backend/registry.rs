@@ -223,6 +223,9 @@ pub struct BackendRegistry {
     /// Where registered backends may connect; set once. See
     /// [`BackendRegistry::enforce_destinations`].
     destination: std::sync::OnceLock<Destinations>,
+    /// `security.hardened.private_backends` under the other postures, where
+    /// `destination` stays unset.
+    listed_private: std::sync::OnceLock<std::collections::HashSet<String>>,
     /// Handed to the shared slot's breaker of every backend registered, so
     /// one observer hears each backend's health once (not per user slot).
     breaker_observer: crate::observer::Observer<crate::failsafe::HealthChange>,
@@ -265,6 +268,7 @@ impl BackendRegistry {
             reload_read: Arc::new(tokio::sync::Semaphore::new(1)),
             breaker_observer: crate::observer::Observer::default(),
             destination: std::sync::OnceLock::new(),
+            listed_private: std::sync::OnceLock::new(),
             started: tokio::sync::broadcast::channel(STARTED_FEED).0,
             secret_resolver: None,
             needles: DashMap::new(),
@@ -417,6 +421,9 @@ impl BackendRegistry {
             }
             backend.stamp_destination(destinations.for_backend(&backend.name));
         }
+        if let Some(listed) = self.listed_private.get() {
+            backend.note_listed_private(listed);
+        }
         backend.stamp_started(self.started.clone());
         let _ = backend.stop_deadline.set(Arc::clone(&self.stop_deadline));
         let name = backend.name.clone();
@@ -497,12 +504,20 @@ impl BackendRegistry {
         policy: crate::security::ssrf::DestinationPolicy,
         private_backends: &[String],
     ) -> crate::Result<()> {
+        let _stopping = self.stopping.write();
         // Unset already means `Configured`; recording anything but `Public`
-        // would let a standard pairing block a later hardened one.
+        // would let a standard pairing block a later hardened one. What a
+        // listed backend's sign-in may name is noted apart, the first list
+        // standing; under `Public` the policy stamped below says it.
         if policy != crate::security::ssrf::DestinationPolicy::Public {
+            let listed = self
+                .listed_private
+                .get_or_init(|| private_backends.iter().cloned().collect());
+            for backend in &self.backends {
+                backend.note_listed_private(listed);
+            }
             return Ok(());
         }
-        let _stopping = self.stopping.write();
         let mut members: Vec<Arc<Backend>> = self
             .backends
             .iter()

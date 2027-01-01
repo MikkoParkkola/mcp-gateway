@@ -46,6 +46,8 @@ pub(super) enum Started {
         url: String,
         attempt_id: String,
         expires_at: std::time::SystemTime,
+        /// How many other saved sign-ins went with a lost key, if any did.
+        lost: Option<usize>,
     },
     /// Another login holds the gate.
     InProgress {
@@ -137,6 +139,7 @@ pub(super) async fn start(
         _ => return Ok(in_progress(backend)),
     };
     lead.set_end(deadline);
+    let lost = client.replace_lost_key().filter(|others| *others > 0);
     let attempt_id = new_attempt_id();
     let (outcome_tx, outcome_rx) = oneshot::channel();
     let flow = Flow {
@@ -176,7 +179,7 @@ pub(super) async fn start(
         cancel: lead.cancel_token().clone(),
         linked: false,
     };
-    tokio::spawn(run.drive(lead, sink, callback_rx, outcome_rx));
+    let login = tokio::spawn(run.drive(lead, sink, callback_rx, outcome_rx));
     match link_rx.await {
         Ok(url) => {
             unless_linked.linked = true;
@@ -184,11 +187,17 @@ pub(super) async fn start(
                 url,
                 attempt_id,
                 expires_at,
+                lost,
             })
         }
-        Err(_) => Err(Error::OAuth(
-            "the sign-in ended before it had a link".to_owned(),
-        )),
+        // No link: the login failed, and its task ends at once with the reason.
+        // It cannot be waiting in `hold` for a decision: a web sign-in takes up
+        // no stored one, and `issue_token` sends the link before it waits for
+        // the callback, without which there is no grant.
+        Err(_) => Err(match login.await {
+            Ok(Err(error)) => error,
+            _ => Error::OAuth("the sign-in ended before it had a link".to_owned()),
+        }),
     }
 }
 
@@ -257,13 +266,17 @@ impl Run {
     }
 
     /// Run the login to its end, then wait out the confirm window.
+    ///
+    /// # Errors
+    ///
+    /// Returns the login's own error when it ends without a grant.
     async fn drive(
         self,
         lead: Lead,
         ui: UiSink,
         callback: oneshot::Receiver<()>,
         outcome: oneshot::Receiver<Outcome>,
-    ) {
+    ) -> Result<()> {
         let mut lead = lead;
         let cancel = lead.cancel_token().clone();
         let listeners = lead.take_listeners_guard();
@@ -272,12 +285,16 @@ impl Run {
             .authorize_for_ui(&cancel, listeners, self.deadline, ui);
         let granted = self.watch_login(&lead, auth, callback).await;
         match granted {
-            Ok(grant) => self.hold(lead, grant, outcome).await,
+            Ok(grant) => {
+                self.hold(lead, grant, outcome).await;
+                Ok(())
+            }
             Err(error) => {
                 if let Some(flow) = self.take_flow() {
                     self.record_end(&flow, &error);
                 }
                 lead.end(Some(&error));
+                Err(error)
             }
         }
     }

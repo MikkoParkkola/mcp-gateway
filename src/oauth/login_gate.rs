@@ -42,6 +42,12 @@ pub(crate) enum LoginOutcome {
     /// The gateway's own destination policy refused a step of it (the
     /// message of the `Protocol` error), kept as that variant.
     Refused(String),
+    /// The backend's sign-in server or token host is not the recorded one
+    /// (the message of the `SignInMoved` error), kept as that variant.
+    Moved(String),
+    /// There is no key to save it with (the message of the `SignInKeyNeeded`
+    /// error), kept as that variant.
+    KeyNeeded(String),
     /// The credential lock was busy (the lead's marked `BackendUnavailable`,
     /// its inner text kept): joiners get the same typed busy, so it frees the
     /// key and never starts a login (MIK-8658).
@@ -57,6 +63,8 @@ impl LoginOutcome {
             Error::AuthorizationCancelled { .. } => Self::Cancelled,
             Error::OAuth(message) => Self::Failed(message.clone()),
             Error::Protocol(message) => Self::Refused(message.clone()),
+            Error::SignInMoved(message) => Self::Moved(message.clone()),
+            Error::SignInKeyNeeded(message) => Self::KeyNeeded(message.clone()),
             Error::BackendUnavailable(text)
                 if crate::oauth::client::is_credential_lock_busy(error) =>
             {
@@ -77,6 +85,8 @@ impl LoginOutcome {
             Self::Cancelled => Error::AuthorizationCancelled { backend },
             Self::Failed(message) => Error::OAuth(message.clone()),
             Self::Refused(message) => Error::Protocol(message.clone()),
+            Self::Moved(message) => Error::SignInMoved(message.clone()),
+            Self::KeyNeeded(message) => Error::SignInKeyNeeded(message.clone()),
             Self::Busy(text) => Error::BackendUnavailable(text.clone()),
         }
     }
@@ -612,6 +622,16 @@ mod tests {
         assert!(matches!(failed.to_error("b"), Error::OAuth(m) if m == "invalid_grant"));
         let refused = LoginOutcome::of(&Error::Protocol("ssrf".into()));
         assert!(matches!(refused.to_error("b"), Error::Protocol(m) if m == "ssrf"));
+    }
+
+    /// A caller that joined a login refused because the backend's sign-in
+    /// moved gets the lead's kind of error and its words, once.
+    #[test]
+    fn a_moved_sign_in_replays_as_the_same_typed_error() {
+        let lead = Error::SignInMoved("backend 'b' moved".into());
+        let joined = LoginOutcome::of(&lead).to_error("b");
+        assert_eq!(joined.to_string(), lead.to_string());
+        assert!(matches!(joined, Error::SignInMoved(_)), "{joined:?}");
     }
 
     /// MIK-8658 (K3): a joiner's replayed provider text is no busy lock.

@@ -36,6 +36,10 @@ pub struct SecretStoreReport {
     pub unused: Option<usize>,
     /// Why the count is missing.
     pub unused_error: Option<String>,
+    /// The saved sign-ins: their key by its id, and the files by name.
+    pub sign_ins: String,
+    /// What to do about them, when anything is wrong.
+    pub sign_ins_hint: Option<String>,
 }
 
 /// The report for the config at `config_path` with `choice`.
@@ -48,16 +52,28 @@ pub fn doctor_report(config_path: &Path, choice: SecretStoreChoice) -> SecretSto
     let config_dir = config_path.parent().unwrap_or_else(|| Path::new("."));
     let vault = Vault::for_config_dir(config_dir);
     let process_env: Vec<OsString> = std::env::vars_os().map(|(_, value)| value).collect();
-    report_with(
-        config_path,
-        choice,
-        vault,
-        crate::config::keychain::os_secret_store().as_ref(),
-        &process_env,
-    )
+    // The error is not shown: a loader error can quote config text.
+    let (sign_ins, sign_ins_hint) = match crate::config::Config::load_evaluated(Some(config_path)) {
+        Ok(loaded) => crate::oauth::saved_sign_ins_row(&loaded.config, loaded.overlay),
+        Err(_) => (
+            "not looked at: gateway.yaml did not load".to_owned(),
+            Some("fix the config and run doctor again".to_owned()),
+        ),
+    };
+    SecretStoreReport {
+        sign_ins,
+        sign_ins_hint,
+        ..report_with(
+            config_path,
+            choice,
+            vault,
+            crate::config::keychain::os_secret_store().as_ref(),
+            &process_env,
+        )
+    }
 }
 
-/// [`doctor_report`] over a given vault and OS store.
+/// [`doctor_report`] over a given vault and OS store, without the sign-ins.
 pub(super) fn report_with(
     config_path: &Path,
     choice: SecretStoreChoice,
@@ -112,6 +128,8 @@ pub(super) fn report_with(
         fell_back,
         unused,
         unused_error,
+        sign_ins: String::new(),
+        sign_ins_hint: None,
     }
 }
 

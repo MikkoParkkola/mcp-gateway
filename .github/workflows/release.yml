@@ -256,13 +256,22 @@ jobs:
         # doctests; memory every 30 s (scripts/ci/with-memory-log.sh), log-only until its duration is measured.
         run: scripts/ci/with-memory-log.sh scripts/ci/lib-parts.sh run --all-features -- --skip a_real_sdk_job_outlives_the_gateway_and_its_owner_reads_the_result
 
+      - name: Drop the file cache the tests left
+        # The memory check below is about program memory that did not fit. An hour of builds fills the rest of memory
+        # with cached files, and the next compile may then push program memory to swap although it would fit.
+        # The counters (in pages) come first: they show what was written to swap up to here.
+        run: |
+          grep -E '^(pswpout|zswpout) ' /proc/vmstat
+          sync
+          sudo sysctl -w vm.drop_caches=3
+
       - name: Verify publish package
         # The runner image replaces the crates-io source with a mirror, and
         # cargo refuses to publish against a replaced source unless the target
         # registry is named explicitly. The replacement is not carried in
         # CARGO_HOME, so overriding that does not clear it.
         # https://doc.rust-lang.org/cargo/reference/source-replacement.html
-        run: cargo publish --locked --dry-run --registry crates-io
+        run: scripts/ci/with-memory-log.sh cargo publish --locked --dry-run --registry crates-io
 
       # The job's last step, so it counts every compile above, the dry-run's
       # included (scripts/ci/check_swap_jobs.py refuses a shell step after it).

@@ -91,6 +91,7 @@ mod serving_audit;
 #[cfg(tp4)]
 #[cfg(test)]
 mod serving_log_tests;
+mod sign_in_sweep;
 #[cfg(test)]
 #[path = "tests/mod.rs"]
 pub(crate) mod signing_allocation_tests;

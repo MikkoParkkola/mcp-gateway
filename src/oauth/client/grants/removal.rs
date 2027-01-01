@@ -3,11 +3,9 @@
 //! Ending a server's sign-in: the marker that stops a login opened before the
 //! server was removed from being stored afterwards, and the provider's revoke.
 
-use std::time::Duration;
-
 use tracing::{info, warn};
 
-use super::super::super::storage::{RefreshState, TokenInfo};
+use super::super::super::storage::{RefreshState, SaveFor, Stored, TokenInfo};
 use super::super::OAuthClient;
 #[cfg(feature = "webui")]
 use super::super::{
@@ -15,22 +13,27 @@ use super::super::{
     refresh_flight::{CREDENTIAL_LOCK_WAIT, Flight, hold_across_processes, lock_flight_until},
     sign_in::SignInEnd,
 };
+use super::Adopt;
 use crate::personal_accounts::{
     GOOGLE_NOT_ASKED, GoogleElsewhere, ProviderFamily, ProviderOutcome, RevocationMaterial,
 };
 use crate::{Error, Result};
 
-/// Timeout of the client built for a revoke at a host of its own.
-const REVOKE_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Whether a login's token was stored.
+/// Whether an issued token was stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use]
 pub(super) enum Saved {
     Stored,
-    /// Somebody removed the server while the login was open.
+    /// Somebody removed the server, or its sign-in, since the request for the
+    /// token began.
     Removed,
+    /// Another sign-in was saved while a grant without a person was under way.
+    Newer,
 }
+
+/// The removal marker, and the stored access and refresh token, before a grant
+/// is sent.
+pub(super) type Began = (Option<String>, Option<(String, Option<String>)>);
 
 impl OAuthClient {
     /// The marker of the most recent removal, `None` if there never was one.
@@ -56,19 +59,87 @@ impl OAuthClient {
         if state.removed.as_deref() != began {
             return Ok(Saved::Removed);
         }
-        self.store_issued_locked(key, token, state)?;
+        self.store_issued_locked(key, token, state, SaveFor::NewSignIn)?;
         Ok(Saved::Stored)
     }
 
-    /// Store a login's `token` with the credential's locks held, and repair a
+    /// What is stored now, for a later [`Self::store_unless_changed`].
+    pub(super) fn stored_now(&self, key: &str) -> Began {
+        let state = self.storage.load_refresh_state(key, &self.resource_url);
+        let stored = self.storage.stored(key, &self.resource_url).token();
+        let tokens = stored.map(|token| (token.access_token, token.refresh_token));
+        (state.removed, tokens)
+    }
+
+    /// [`Self::stored_now`] for a grant without a person, which only renews:
+    /// after a removal, also one by another gateway, nothing is sent.
+    ///
+    /// # Errors
+    ///
+    /// The sign-in was removed, and none has been saved since.
+    pub(super) fn grant_may_begin(&self, key: &str) -> Result<Began> {
+        let began = self.stored_now(key);
+        if began.0.is_some() && began.1.is_none() {
+            return Err(self.cancelled_by_removal());
+        }
+        Ok(began)
+    }
+
+    /// Store the `token` of a grant without a person, unless a person has
+    /// changed something since `began`: a sign-in made meanwhile is worth more,
+    /// and a removed one stays removed. Call with both credential locks held.
+    ///
+    /// # Errors
+    ///
+    /// The save fails, or an encrypted sign-in is there that does not open.
+    pub(super) fn store_unless_changed(
+        &self,
+        key: &str,
+        token: &TokenInfo,
+        began: &Began,
+    ) -> Result<Saved> {
+        self.saved_one_opens()?;
+        let now = self.stored_now(key);
+        if now.0 != began.0 || (now.1.is_none() && began.1.is_some()) {
+            return Ok(Saved::Removed);
+        }
+        if now.1 != began.1 {
+            return Ok(Saved::Newer);
+        }
+        let state = self.storage.load_refresh_state(key, &self.resource_url);
+        self.store_issued_locked(key, token, state, SaveFor::Renewal)?;
+        Ok(Saved::Stored)
+    }
+
+    /// What a grant without a person comes to when its `token` was not stored:
+    /// the newer sign-in, or the answer of a login that lost to a removal.
+    pub(super) async fn after_unsaved_grant(
+        &self,
+        saved: Saved,
+        token: TokenInfo,
+    ) -> Result<String> {
+        if saved == Saved::Newer {
+            return match self.adopt_stored_login() {
+                Adopt::Took(access) => Ok(access),
+                Adopt::Moved | Adopt::Nothing => Err(self.issuer_wait()),
+            };
+        }
+        self.end_unsaved(token, GoogleElsewhere::Possible).await;
+        Err(self.cancelled_by_removal())
+    }
+
+    /// Store an issued `token` with the credential's locks held, and repair a
     /// damaged refresh-state sidecar. `state` is that sidecar.
     pub(super) fn store_issued_locked(
         &self,
         key: &str,
         token: &TokenInfo,
         state: RefreshState,
+        what: SaveFor,
     ) -> Result<()> {
-        self.storage.save(key, &self.resource_url, token)?;
+        let save_as = self.storage.settle(key, &self.resource_url, what)?;
+        self.storage
+            .save_settled(key, &self.resource_url, token, &save_as)?;
         // Every successful save tells the status, so a login or a grant that
         // installs a token no longer leaves the backend reading as signed out.
         self.publish_token_state(Some(token));
@@ -123,7 +194,9 @@ impl OAuthClient {
     ) -> Option<ProviderOutcome> {
         let key = self.credential_key().ok()?;
         let backend = self.backend_name.as_str();
-        if self.storage.load(&key, &self.resource_url).is_some() {
+        // One that cannot be opened is stored too.
+        let stored = self.storage.stored(&key, &self.resource_url);
+        if !matches!(stored, Stored::Missing) {
             info!(
                 backend,
                 "provider revocation withheld: another sign-in of this server is in use"
@@ -139,50 +212,83 @@ impl OAuthClient {
         Some(ended)
     }
 
-    /// Delete the stored sign-in and end it at the provider; `None` when
-    /// nothing was stored. The provider is asked with no lock held.
+    /// Delete the stored sign-in and end it at the provider, which is asked
+    /// with no lock held. When nothing was stored: [`SignInEnd::NoneHere`] if
+    /// the config names neither a client id nor a secret, so that no issuer is
+    /// on record, else `None`.
     #[cfg(feature = "webui")]
     pub(crate) async fn end_sign_in(&self, google: GoogleElsewhere) -> Option<SignInEnd> {
         let Ok(key) = self.credential_key() else {
             return Some(SignInEnd::NotFound);
         };
-        let token = match self.take_stored(&key).await {
-            Ok(token) => token?,
+        self.end_sign_in_at(&key, google).await
+    }
+
+    /// [`Self::end_sign_in`] for the sign-in stored under `key`. Without
+    /// provider metadata it is only deleted.
+    #[cfg(feature = "webui")]
+    pub(in crate::oauth::client) async fn end_sign_in_at(
+        &self,
+        key: &str,
+        google: GoogleElsewhere,
+    ) -> Option<SignInEnd> {
+        let (stored, certain) = match self.take_stored(key).await {
+            Ok(taken) => taken,
             Err(error) => {
                 let backend = self.backend_name.as_str();
                 warn!(backend, %error, "could not delete the saved sign-in of a removed server");
                 return Some(SignInEnd::StillThere);
             }
         };
-        let outcome = self.end_at_provider(&key, token, google).await;
-        Some(SignInEnd::Deleted(outcome))
+        let outcome = match stored {
+            Stored::Sealed(token) | Stored::Plain(token) => {
+                self.end_at_provider(key, token, google).await
+            }
+            Stored::Missing => {
+                let unrecorded = self.issuer_record().is_none();
+                return unrecorded.then_some(SignInEnd::NoneHere);
+            }
+            Stored::Unreadable(why) => {
+                // Without the token the provider cannot be asked, and the
+                // access may still be there.
+                let backend = self.backend_name.as_str();
+                warn!(backend, %why, "deleted a saved sign-in without ending it at the provider");
+                ProviderOutcome::Failed
+            }
+        };
+        Some(if certain {
+            SignInEnd::Deleted(outcome)
+        } else {
+            SignInEnd::Uncertain(outcome)
+        })
     }
 
-    /// Take the stored token out, behind any refresh that is under way. A
-    /// fresh marker is written before the delete, and even if there is nothing
-    /// to delete: a crash in between must still defeat an open login.
+    /// Take the stored token out, behind any refresh that is under way, and
+    /// whether it is certain to stay deleted after a power cut. A fresh marker
+    /// is written before the delete, and even if there is nothing to delete: a
+    /// crash in between must still defeat an open login.
     #[cfg(feature = "webui")]
-    async fn take_stored(&self, key: &str) -> Result<Option<TokenInfo>> {
+    async fn take_stored(&self, key: &str) -> Result<(Stored, bool)> {
         let path = self.storage.token_path(key, &self.resource_url);
         let flight = Flight::of(&path);
         let deadline = tokio::time::Instant::now() + CREDENTIAL_LOCK_WAIT;
         let _guard = lock_flight_until(&flight, deadline).await?;
         let _across = hold_across_processes(&path, deadline).await?;
-        let token = self.storage.load(key, &self.resource_url);
+        let stored = self.storage.stored(key, &self.resource_url);
         let state = RefreshState {
             removed: Some(generate_state()),
             ..RefreshState::default()
         };
         self.storage
             .save_refresh_state(key, &self.resource_url, &state)?;
-        self.storage.delete(key, &self.resource_url)?;
+        let certain = self.storage.delete(key, &self.resource_url)?;
         // Counts as an install, so other clients of this server look at
         // storage again instead of using the token they remember.
         *self.current_token.write() = None;
         if let Some(status) = &self.sign_in_status {
             status.record_install(key);
         }
-        Ok(token)
+        Ok((stored, certain))
     }
 
     /// Ask the provider to end `token`, unless the Google rule forbids it or
@@ -226,9 +332,9 @@ impl OAuthClient {
             .await
     }
 
-    /// The connection for a revoke at `endpoint`; it follows no redirect.
-    /// At the token endpoint's own origin it is the refresh's connection,
-    /// whatever that may reach. Elsewhere only a public https address will do.
+    /// The connection for a revoke at `endpoint`: the refresh's own, and only
+    /// at the token endpoint's origin, the one place this sign-in is held to.
+    /// The server names both addresses, so another host gets no token.
     fn revocation_client(&self, endpoint: &str, token_endpoint: &str) -> Result<reqwest::Client> {
         self.check_destination(endpoint, "revocation_endpoint")?;
         let parsed = |url: &str| {
@@ -236,22 +342,12 @@ impl OAuthClient {
         };
         let (listed, token) = (parsed(endpoint)?, parsed(token_endpoint)?);
         // Scheme, host and port: another port is another service.
-        if listed.origin() == token.origin() {
-            return self.refresh_client_for(endpoint);
+        if listed.origin() != token.origin() {
+            return Err(Error::OAuth(
+                "the revocation endpoint is not at the token endpoint's host".into(),
+            ));
         }
-        if listed.scheme() != "https" {
-            return Err(Error::OAuth("the revocation endpoint is not https".into()));
-        }
-        // Judges an address written as a number; the pinned client judges
-        // what a name resolves to.
-        crate::security::ssrf::validate_url_not_ssrf(endpoint)?;
-        crate::security::ssrf::pinned_client_builder()
-            .map_err(|e| Error::OAuth(format!("Failed to create OAuth HTTP client: {e}")))?
-            .timeout(REVOKE_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .https_only(true)
-            .build()
-            .map_err(|e| Error::OAuth(format!("Failed to create OAuth HTTP client: {e}")))
+        self.refresh_client_for(endpoint)
     }
 }
 

@@ -185,7 +185,9 @@ fn rendered(cap: &CapabilityDefinition, args: &Value) -> (String, Vec<(String, S
     let merged = config.merge_with_static_params(args);
     let params = super::with_url_defaults(config, &cap.schema.input, merged.as_ref());
     let executor = CapabilityExecutor::new();
-    let url = executor.build_url(config, &params).unwrap();
+    let url = executor
+        .build_url_for(config, &cap.schema.input, &params)
+        .unwrap();
     let mut query = executor.substitute_params(&config.params, &params).unwrap();
     query.sort();
     let body = config.body.as_ref().map_or(Value::Null, |template| {
@@ -450,7 +452,7 @@ fn ecb_exchange_rates_asks_for_the_currency_and_the_day() {
         &cap,
         &json!({ "currency": "USD+GBP", "date": "2024-01-15" }),
     );
-    assert_eq!(url, format!("{base}/D.USD+GBP.EUR.SP00.A"));
+    assert_eq!(url, format!("{base}/D.USD%2BGBP.EUR.SP00.A"));
     assert!(query.contains(&("endPeriod".to_owned(), "2024-01-15".to_owned())));
     let (url, query, _) = rendered(&cap, &json!({}));
     assert_eq!(url, format!("{base}/D..EUR.SP00.A"), "every currency");

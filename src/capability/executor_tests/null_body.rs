@@ -127,7 +127,8 @@ providers:
 }
 
 /// A null the caller never sent: a static param's, or a schema default the
-/// URL takes. The schema admits null for both, and neither reaches the body.
+/// URL takes (in its query: a path refuses a null). The schema admits null for
+/// both, and neither reaches the body.
 #[tokio::test]
 async fn a_null_the_caller_did_not_send_stays_out_of_the_body() {
     let (port, seen) = recording_server().await;
@@ -149,7 +150,7 @@ providers:
     service: rest
     config:
       base_url: http://127.0.0.1:{port}
-      path: /items/{{id}}
+      path: /items?id={{id}}
       method: POST
       static_params:
         tag: null

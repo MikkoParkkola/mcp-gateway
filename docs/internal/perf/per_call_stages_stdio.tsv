@@ -344,6 +344,8 @@ src/gateway/server/test_seams.rs	shutdown_trigger_for_test	-	test-only seam (cfg
 src/gateway/server/test_seams.rs	spawner	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	stdio_drain_seams_for_test	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	meta_mcp_for_test	-	test-only seam (cfg(test))
+src/gateway/server/test_seams.rs	backends_for_test	-	test-only seam (cfg(test)): hands a test the registry the constructor built
+src/gateway/server/sign_in_sweep.rs	encrypt_saved_sign_ins	-	starts the background encryption of saved sign-ins, once per serve; no request waits for it
 src/gateway/server/test_seams.rs	take_shutdown_trigger	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	telemetry_save_every	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	window_save_every	-	test-only (the module is cfg(test))
