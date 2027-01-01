@@ -407,7 +407,7 @@ async fn cap_import(
         Ok(report) => {
             let caps = report.tools;
             let out_path = output.to_string_lossy();
-            let mut import = Import::new(Folder::held(&[&output]), None, access);
+            let mut import = Import::new(Folder::held_to_write(&[&output], &output), None, access);
             let mut failed = 0_usize;
             for cap in &caps {
                 match import.write(cap, &out_path) {

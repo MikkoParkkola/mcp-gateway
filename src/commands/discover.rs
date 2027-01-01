@@ -138,7 +138,7 @@ fn generated(converted: &Converted) -> String {
 /// Writes the tools into `output`: what became of them, and how many failed.
 fn save(converted: &Converted, output: &Path, access: Access) -> (String, usize) {
     let folder = output.to_string_lossy();
-    let mut import = Import::new(Folder::held(&[output]), None, access);
+    let mut import = Import::new(Folder::held_to_write(&[output], output), None, access);
     let mut failed = 0_usize;
     let mut said = String::new();
     for cap in &converted.tools {

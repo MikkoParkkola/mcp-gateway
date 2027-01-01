@@ -13,20 +13,53 @@ const TOOL: &str = "name: good\nmetadata:\n  read_only: true\n  import: {name: p
 #[test]
 fn a_second_change_to_a_folder_waits_for_the_first() {
     let folder = tempfile::tempdir().unwrap();
-    let dirs = [folder.path().to_path_buf()];
-    let first = Folder::held(&dirs);
-    let (began, second) = mpsc::channel();
+    let dir = folder.path().to_path_buf();
+    // One folder that is given twice is no reason to wait for oneself.
+    let first = Folder::held(&[&dir]);
+    waits_for(first, move || Folder::held(&[&dir, &dir]));
+}
+
+/// A change reads the folders below the named one too.
+#[test]
+fn a_change_waits_for_one_in_a_folder_below() {
+    let root = tempfile::tempdir().unwrap();
+    let below = root.path().join("a/b");
+    std::fs::create_dir_all(&below).unwrap();
+    let first = Folder::held(&[&below]);
+    let named = root.path().to_path_buf();
+    waits_for(first, move || Folder::held(&[named]));
+}
+
+/// A folder that is not there cannot be locked, so an import makes it first.
+#[test]
+fn two_first_imports_into_a_new_folder_wait_for_each_other() {
+    let root = tempfile::tempdir().unwrap();
+    let new = root.path().join("new/caps");
+    let first = Folder::held_to_write(&[&new], &new);
+    waits_for(first, move || Folder::held_to_write(&[&new], &new));
+}
+
+/// A name that was mistyped for a switch makes no folder.
+#[test]
+fn only_an_import_makes_its_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let missing = root.path().join("missing");
+    drop(Folder::held(&[&missing]));
+    assert!(!missing.exists());
+}
+
+fn waits_for(first: Folder, second: impl FnOnce() -> Folder + Send + 'static) {
+    let (tell, told) = mpsc::channel();
     let waiting = std::thread::spawn(move || {
-        began.send("asks").unwrap();
-        // One folder that is given twice is no reason to wait for oneself.
-        let _second = Folder::held(&[&dirs[0], &dirs[0]]);
-        began.send("has it").unwrap();
+        tell.send("asks").unwrap();
+        let _second = second();
+        tell.send("has it").unwrap();
     });
-    assert_eq!(second.recv(), Ok("asks"));
-    let early = second.recv_timeout(Duration::from_secs(1));
+    assert_eq!(told.recv(), Ok("asks"));
+    let early = told.recv_timeout(Duration::from_secs(1));
     assert!(early.is_err(), "the second did not wait");
     drop(first);
-    assert_eq!(second.recv_timeout(Duration::from_secs(20)), Ok("has it"));
+    assert_eq!(told.recv_timeout(Duration::from_secs(20)), Ok("has it"));
     waiting.join().unwrap();
 }
 

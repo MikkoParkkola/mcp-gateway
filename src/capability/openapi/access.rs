@@ -173,6 +173,8 @@ pub(crate) struct Folder {
     /// Folders the gateway may load and that were not looked into: hidden
     /// behind a link, too deep, or not readable.
     not_seen: Vec<PathBuf>,
+    /// The folders this came to, for the locks.
+    visited: Vec<PathBuf>,
 }
 
 /// One import, as a list shows it.
@@ -246,6 +248,7 @@ fn tool_files(
     found: &mut Vec<PathBuf>,
     folder: &mut Folder,
 ) {
+    folder.visited.push(dir.to_path_buf());
     let Ok(entries) = fs::read_dir(dir) else {
         folder.not_seen.push(dir.to_path_buf());
         return;
@@ -303,31 +306,48 @@ fn file_name(path: &Path) -> String {
 
 impl Folder {
     /// [`Self::read`] for a change: while this lives, no other import writes
-    /// into these folders and no other switch renames a tool there. It waits
-    /// for one that does.
-    // ponytail: a folder that is not there yet has no lock, and one below
-    // another has its own; lock the path of the root if that ever matters.
+    /// into these folders or below them, and no other switch renames a tool
+    /// there. It waits for one that does.
     pub(crate) fn held<D: AsRef<Path>>(dirs: &[D]) -> Self {
-        let places = dirs.iter().filter_map(|dir| fs::canonicalize(dir).ok());
         // Each once and in one order, so that no two wait for each other.
-        let places: BTreeSet<_> = places.collect();
-        let (mut locks, mut not_locked) = (Vec::new(), None);
-        for place in places {
-            let path = place.join(LOCK);
-            match ExclusiveFileLock::acquire(&path) {
-                Ok(lock) => locks.push(lock),
-                // Where no file can be made, none is changed either.
-                Err(_) if !path.exists() => {}
-                Err(why) => {
-                    not_locked = Some(format!("{} could not be locked: {why}", path.display()));
+        let places = || {
+            let mut seen = Self::default();
+            for root in dirs.iter().filter_map(|dir| fs::canonicalize(dir).ok()) {
+                tool_files(&root, &root, DEPTH, &mut Vec::new(), &mut seen);
+            }
+            seen.visited.into_iter().collect::<BTreeSet<_>>()
+        };
+        let mut wanted = places();
+        loop {
+            let (mut locks, mut not_locked) = (Vec::new(), None);
+            for path in wanted.iter().map(|place| place.join(LOCK)) {
+                match ExclusiveFileLock::acquire(&path) {
+                    Ok(lock) => locks.push(lock),
+                    // Where no file can be made, none is changed either.
+                    Err(_) if !path.exists() => {}
+                    Err(why) => {
+                        not_locked = Some(format!("{} could not be locked: {why}", path.display()));
+                    }
                 }
             }
+            // An import may have made a folder while this one waited.
+            let now = places();
+            if now.is_subset(&wanted) {
+                return Self {
+                    _locks: locks,
+                    not_locked,
+                    ..Self::read(dirs)
+                };
+            }
+            wanted = now;
         }
-        Self {
-            _locks: locks,
-            not_locked,
-            ..Self::read(dirs)
-        }
+    }
+
+    /// [`Self::held`] for an import into `target`, which is made first: what is
+    /// not there cannot be locked. If that fails, the write says why.
+    pub(crate) fn held_to_write<D: AsRef<Path>>(dirs: &[D], target: &Path) -> Self {
+        let _ = fs::create_dir_all(target);
+        Self::held(dirs)
     }
 
     // ponytail: reads every file each time; keep an index if folders with many
