@@ -17,6 +17,7 @@
 //! - `file:/path/to/file.json:field` - JSON file with dot-path field extraction
 //! - `{env.VAR}` - Template format for environment variables
 
+mod address;
 mod credentials;
 pub mod graphql;
 pub mod jsonrpc;
@@ -47,6 +48,29 @@ use crate::security::ssrf::{PinningResolver, SystemResolver};
 use crate::security::validate_url_not_ssrf;
 use crate::transform::TransformPipeline;
 use crate::{Error, Result};
+
+/// `base_url` says where a call and its credential go. The path is appended
+/// to it as text, so one that starts with `@` or `.` would change the host.
+/// A URL that does not parse, or names no web server (`file:///x`), is left to
+/// the checks and the request after this one, which fail on it.
+fn refuse_another_host(base_url: &str, url: &str) -> Result<()> {
+    let origin = |text: &str| {
+        let origin = url::Url::parse(text).ok()?.origin();
+        origin.is_tuple().then_some(origin)
+    };
+    let Some(called) = origin(url) else {
+        return Ok(());
+    };
+    let expected = origin(base_url);
+    if expected.as_ref() == Some(&called) {
+        return Ok(());
+    }
+    // Names the expected server only: the other one can hold a caller's value.
+    let expected = expected.map_or_else(String::new, |o| format!(", {}", o.ascii_serialization()));
+    Err(Error::Config(format!(
+        "the path takes this call away from the server in base_url{expected}; correct the path"
+    )))
+}
 
 /// Executor for capability REST calls
 pub struct CapabilityExecutor {
@@ -120,7 +144,7 @@ pub(super) async fn send_with_retry(
                 }
                 Err(e) => {
                     health.record_failure();
-                    Err(Error::Transport(format!("{label} failed: {e}")))
+                    Err(send_failure(label, &e))
                 }
             };
         };
@@ -144,12 +168,49 @@ pub(super) async fn send_with_retry(
                     continue;
                 }
                 health.record_failure();
-                return Err(Error::Transport(format!("{label} failed: {e}")));
+                return Err(send_failure(label, &e));
             }
         }
     }
     // The final attempt always returns above; the loop cannot fall through.
     unreachable!("send_with_retry exhausted attempts without returning")
+}
+
+/// The refusal of a redirect off the first origin. Judged by the origin
+/// alone: a header under any name and a 307/308 body go with a hop, and a key
+/// typed into a tool file is not marked as one. Names the new origin, never
+/// its path or query.
+fn other_origin_refusal(to: &url::Url) -> String {
+    let origin = to.origin().ascii_serialization();
+    format!(
+        "refusing a redirect to another origin, {origin}: it would receive what this tool \
+         sends. If the service has moved, put its final address in the tool file"
+    )
+}
+
+/// A hop off the first origin, refused: typed, so [`send_failure`] can show
+/// its reason, which reqwest's own text leaves out.
+#[derive(Debug)]
+struct OtherOrigin(String);
+
+impl std::fmt::Display for OtherOrigin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for OtherOrigin {}
+
+/// The caller's error for a failed send.
+fn send_failure(label: &str, error: &reqwest::Error) -> Error {
+    let mut cause = std::error::Error::source(error);
+    while let Some(current) = cause {
+        if let Some(refused) = current.downcast_ref::<OtherOrigin>() {
+            return Error::Transport(format!("{label} failed: {refused}"));
+        }
+        cause = current.source();
+    }
+    Error::Transport(format!("{label} failed: {error}"))
 }
 
 impl CapabilityExecutor {
@@ -166,18 +227,43 @@ impl CapabilityExecutor {
         // PinningResolver: resolves each domain name once, validates all returned
         // IPs against the SSRF deny list, and hands the checked SocketAddrs to
         // reqwest. This eliminates the DNS-rebinding TOCTOU window (MIK-4019).
+        Self::configured(|builder| builder.dns_resolver(PinningResolver::new(SystemResolver)))
+    }
+
+    /// The client a token refresh goes through: names resolved and pinned as
+    /// for a capability call, no redirect followed. A 307 or 308 would re-send
+    /// the refresh token and the client secret.
+    #[allow(clippy::unused_self)]
+    fn refresh_client(&self) -> Result<Client> {
         Client::builder()
+            .referer(false)
+            .timeout(Duration::from_secs(60))
+            .dns_resolver(PinningResolver::new(SystemResolver))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| Error::Config(format!("Failed to build HTTP client: {e}")))
+    }
+
+    /// The settings and redirect policy of [`Self::build_http_client`], over
+    /// a `route` that settles name resolution and proxy.
+    fn configured(route: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder) -> Client {
+        route(Client::builder().referer(false))
             .timeout(Duration::from_secs(60))
             .pool_max_idle_per_host(10)
             .pool_idle_timeout(Duration::from_secs(90))
             .tcp_keepalive(Duration::from_secs(30))
-            .dns_resolver(PinningResolver::new(SystemResolver))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= 5 {
                     return attempt.stop();
                 }
                 if let Err(e) = validate_url_not_ssrf(attempt.url().as_str()) {
                     return attempt.error(e.to_string());
+                }
+                if !(attempt.previous().first())
+                    .is_some_and(|first| crate::transport::same_origin(first, attempt.url()))
+                {
+                    let refusal = OtherOrigin(other_origin_refusal(attempt.url()));
+                    return attempt.error(refusal);
                 }
                 attempt.follow()
             }))
@@ -489,7 +575,7 @@ impl CapabilityExecutor {
     /// Build URL with path parameter substitution.
     #[allow(clippy::unused_self)]
     fn build_url(&self, config: &RestConfig, params: &Value) -> Result<String> {
-        let mut url = if config.uses_endpoint() {
+        let url = if config.uses_endpoint() {
             config.endpoint.clone()
         } else {
             let path = if let Some(selector) = &config.path_selector {
@@ -518,22 +604,13 @@ impl CapabilityExecutor {
             format!("{}{path}", config.base_url)
         };
 
-        if let Value::Object(map) = params {
-            for (key, value) in map {
-                let placeholder = format!("{{{key}}}");
-                if url.contains(&placeholder) {
-                    let value_str = match value {
-                        Value::String(s) => s.clone(),
-                        Value::Number(n) => n.to_string(),
-                        Value::Bool(b) => b.to_string(),
-                        _ => serde_json::to_string(value).unwrap_or_default(),
-                    };
-                    url = url.replace(&placeholder, &value_str);
-                }
-            }
+        let filled = address::fill(&url, params)?;
+        // An empty base_url promises no address: the path is then the whole
+        // URL, written by the file's author. The importer never leaves it empty.
+        if !config.uses_endpoint() && !config.base_url.is_empty() {
+            refuse_another_host(&address::fill(&config.base_url, params)?, &filled)?;
         }
-
-        Ok(url)
+        Ok(filled)
     }
 
     /// Build headers with credential injection.
@@ -694,5 +771,10 @@ impl Default for CapabilityExecutor {
 #[path = "../executor_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+mod address_tests;
+
+#[cfg(test)]
+mod redirect_origin_tests;
 #[cfg(test)]
 mod url_key_tests;

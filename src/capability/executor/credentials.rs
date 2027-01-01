@@ -206,7 +206,7 @@ impl CapabilityExecutor {
         }
 
         let response = self
-            .client
+            .refresh_client()?
             .post(token_endpoint)
             .form(&params)
             .send()

@@ -110,15 +110,23 @@ impl AuthorizationServerMetadata {
     ///
     /// Returns an error if the metadata endpoint is unreachable or returns invalid data.
     pub async fn discover(client: &Client, base_url: &str) -> Result<Self> {
-        let url = well_known_url(base_url, "oauth-authorization-server")?;
-        info!(url = %url, "Discovering OAuth authorization server metadata");
-
         let response = client
-            .get(&url)
+            .get(Self::url(base_url)?)
             .send()
             .await
             .map_err(|e| Error::OAuth(format!("Failed to fetch OAuth metadata: {e}")))?;
+        Self::read(response).await
+    }
 
+    /// The document's address for the server at `base_url`.
+    pub(crate) fn url(base_url: &str) -> Result<String> {
+        let url = well_known_url(base_url, "oauth-authorization-server")?;
+        info!(url = %url, "Discovering OAuth authorization server metadata");
+        Ok(url)
+    }
+
+    /// The document in `response`.
+    pub(crate) async fn read(response: reqwest::Response) -> Result<Self> {
         if !response.status().is_success() {
             return Err(Error::OAuth(format!(
                 "OAuth metadata discovery failed: HTTP {}",
@@ -150,13 +158,21 @@ impl ProtectedResourceMetadata {
     ///
     /// Returns an error if the metadata endpoint is unreachable or returns invalid data.
     pub async fn discover(client: &Client, base_url: &str) -> Result<Self> {
-        let url = well_known_url(base_url, "oauth-protected-resource")?;
-        info!(url = %url, "Discovering OAuth protected resource metadata");
-
-        let response = client.get(&url).send().await.map_err(|e| {
+        let response = client.get(Self::url(base_url)?).send().await.map_err(|e| {
             Error::OAuth(format!("Failed to fetch protected resource metadata: {e}"))
         })?;
+        Self::read(response).await
+    }
 
+    /// The document's address for the backend at `base_url`.
+    pub(crate) fn url(base_url: &str) -> Result<String> {
+        let url = well_known_url(base_url, "oauth-protected-resource")?;
+        info!(url = %url, "Discovering OAuth protected resource metadata");
+        Ok(url)
+    }
+
+    /// The document in `response`.
+    pub(crate) async fn read(response: reqwest::Response) -> Result<Self> {
         if !response.status().is_success() {
             return Err(Error::OAuth(format!(
                 "Protected resource metadata discovery failed: HTTP {}",

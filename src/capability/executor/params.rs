@@ -2,21 +2,15 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Parameter substitution, response extraction, and cache-key helpers.
 
-use std::sync::LazyLock;
-
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use regex::Regex;
 use reqwest::Response;
 use serde_json::Value;
 
+use crate::secrets::{PLACEHOLDER, is_secret_name};
 use crate::{Error, Result};
 
 use super::xml::xml_to_json;
 use super::{super::RestConfig, CapabilityExecutor};
-
-/// A `{name}` in a template; `name` holds no brace.
-static PLACEHOLDER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\{[^{}]+\}").expect("the placeholder pattern compiles"));
 
 /// What templates are filled from.
 #[derive(Clone, Copy)]
@@ -194,7 +188,7 @@ impl CapabilityExecutor {
             done = found.end();
             let placeholder = found.as_str();
             let key = &placeholder[1..placeholder.len() - 1];
-            if key.starts_with("env.") || key.starts_with("keychain.") {
+            if is_secret_name(key) {
                 result.push_str(&self.secret_resolver.resolve(placeholder)?);
                 continue;
             }

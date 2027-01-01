@@ -82,8 +82,10 @@ impl A2aClient {
         }
 
         let mut builder = reqwest::Client::builder()
+            .referer(false)
             .default_headers(default_headers)
-            .use_rustls_tls();
+            .use_rustls_tls()
+            .redirect(same_origin_redirects());
 
         if let Some(t) = timeout {
             builder = builder.timeout(t);
@@ -230,6 +232,26 @@ impl A2aClient {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+/// Whether a redirect to `next` stays on the origin of `asked`, the URLs this
+/// request has gone to.
+fn stays_on_origin(asked: &[url::Url], next: &url::Url) -> bool {
+    asked
+        .first()
+        .is_some_and(|first| crate::transport::same_origin(first, next))
+}
+
+/// The caller's headers go with every hop, so none leaves the first origin.
+/// Within it, reqwest's default hop limit holds.
+fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if stays_on_origin(attempt.previous(), attempt.url()) {
+            reqwest::redirect::Policy::default().redirect(attempt)
+        } else {
+            attempt.error("redirect target is cross-origin to the agent's base URL")
+        }
+    })
+}
+
 /// Extract an [`A2aTask`] from the `result` field of an [`A2aResponse`].
 fn extract_task(response: A2aResponse) -> Result<A2aTask> {
     if let Some(ref err) = response.error {
@@ -315,6 +337,52 @@ mod tests {
         // THEN: default well-known path is used
         let client = A2aClient::new("https://agent.example.com", None, None, None);
         assert_eq!(client.agent_card_path, DEFAULT_AGENT_CARD_PATH);
+    }
+
+    /// An agent on a private address may redirect within its own origin.
+    #[test]
+    fn a_redirect_is_judged_by_its_origin_not_its_address() {
+        let url = |s: &str| url::Url::parse(s).unwrap();
+        let asked = [url("http://10.0.0.5:8080/a")];
+        assert!(stays_on_origin(&asked, &url("http://10.0.0.5:8080/b")));
+        assert!(!stays_on_origin(&asked, &url("http://10.0.0.5:8081/b")));
+    }
+
+    /// The caller's headers are on every request, so a redirect to another
+    /// origin is refused; one on the agent's own, here loopback, is followed.
+    #[tokio::test]
+    async fn a_redirect_reaches_no_second_server() {
+        use axum::{Router, http::StatusCode, http::header::LOCATION, routing::any};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        for (own_origin, landings) in [(true, 1), (false, 0)] {
+            let landed = Arc::new(AtomicUsize::new(0));
+            let site = || {
+                let landed = Arc::clone(&landed);
+                let count = move || async move {
+                    landed.fetch_add(1, Ordering::SeqCst);
+                };
+                Router::new().route("/moved", any(count))
+            };
+            let away = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let home = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", home.local_addr().unwrap());
+            let to = if own_origin { &home } else { &away }.local_addr().unwrap();
+            let to = format!("http://{to}/moved");
+            let app = site().route(
+                "/",
+                any(move || async move { (StatusCode::TEMPORARY_REDIRECT, [(LOCATION, to)]) }),
+            );
+            let elsewhere = site();
+            tokio::spawn(async move { axum::serve(away, elsewhere).await });
+            tokio::spawn(async move { axum::serve(home, app).await });
+            let headers = HashMap::from([("x-api-key".to_string(), "fixture-key".to_string())]);
+            let client = A2aClient::new(&base, Some(headers), None, Some(Duration::from_secs(30)));
+            let outcome = client.get_task("task-1").await;
+            let seen = landed.load(Ordering::SeqCst);
+            assert_eq!(seen, landings, "own origin: {own_origin}, {outcome:?}");
+            outcome.expect_err("neither answer is a task");
+        }
     }
 
     #[test]

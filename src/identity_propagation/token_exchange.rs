@@ -372,7 +372,10 @@ impl TokenExchangeStrategy {
 /// `expect` on gateway key generation in `gateway::server`.
 fn default_http_client() -> reqwest::Client {
     reqwest::Client::builder()
+        .referer(false)
         .https_only(true)
+        // A 307 or 308 would re-send the subject token and the client assertion.
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(10))
         .build()
         .expect("failed to build HTTPS-only token-exchange HTTP client (TLS backend init)")
@@ -494,6 +497,13 @@ mod tests {
     fn strategy() -> TokenExchangeStrategy {
         let key = Arc::new(GatewayKeyPair::generate().expect("keygen"));
         TokenExchangeStrategy::new(key, 300)
+    }
+
+    /// Read off the client: it is https-only, so no plain local server can answer it.
+    #[test]
+    fn the_token_exchange_client_follows_no_redirect() {
+        let shown = format!("{:?}", default_http_client());
+        assert!(shown.contains("Policy(None)"), "{shown}");
     }
 
     // L2 (MIK-6729 review): a hostile/compromised STS returning `expires_in`

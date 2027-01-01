@@ -589,6 +589,7 @@ async fn send(
 /// proxy, no cookies.
 pub(crate) fn base_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
+        .referer(false)
         .timeout(std::time::Duration::from_secs(3))
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()

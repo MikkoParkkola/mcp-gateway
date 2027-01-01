@@ -7,6 +7,7 @@ mod stdio;
 pub mod websocket;
 
 pub use self::http::HttpTransport;
+pub(crate) use self::http::same_origin;
 #[cfg(test)]
 pub(crate) use self::stdio::assigned_package_cache_dir;
 pub(crate) use self::stdio::isolated_env_and_assigned_cache;

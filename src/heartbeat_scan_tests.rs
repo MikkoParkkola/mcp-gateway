@@ -962,3 +962,70 @@ fn the_chart_pod_has_nowhere_to_keep_heartbeat_state() {
         "the chart's pod can now keep heartbeat state: README's Privacy claim about Helm pods needs a new look"
     );
 }
+
+/// `code` without its top-level `#[cfg(test)] mod … { … }` blocks: each ends
+/// at the next `}` in the first column, and what follows it is kept.
+fn without_test_modules(code: &str) -> String {
+    let (mut out, mut test_only) = (String::new(), false);
+    let mut lines = code.lines();
+    while let Some(line) = lines.next() {
+        if test_only && line.contains("mod ") && line.ends_with('{') {
+            lines.by_ref().find(|l| *l == "}");
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+        test_only = line == "#[cfg(test)]" || (test_only && line.starts_with("#["));
+    }
+    out
+}
+
+#[test]
+fn the_scan_reads_on_after_a_test_module() {
+    let code =
+        "a\n#[cfg(test)]\n#[allow(x)]\nmod t {\n    b\n    }\n}\nc\n#[cfg(test)]\nfn d() {\n}\n";
+    let left = without_test_modules(code);
+    assert_eq!(
+        left,
+        "a\n#[cfg(test)]\n#[allow(x)]\nc\n#[cfg(test)]\nfn d() {\n}\n"
+    );
+}
+
+/// Every production HTTP client is built without a `Referer`: a redirect
+/// target would be told the previous URL, whose query can carry a key. A
+/// builder's statement ends at its first `;` or `}`; inline test modules and
+/// the files that are only tests are not read.
+#[test]
+fn every_production_client_sends_no_referer() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (mut clients, mut without) = (0, Vec::new());
+    for (path, text) in rust_files(&root.join("src")) {
+        if ["_tests.rs", "/tests.rs", "/test_hooks.rs"]
+            .iter()
+            .any(|end| path.ends_with(end))
+        {
+            continue;
+        }
+        let code = without_test_modules(&code_only(&text));
+        // All but the builders leave no place to say it.
+        for start in [
+            "Client::builder()",
+            "ClientBuilder::new()",
+            "ClientBuilder::default()",
+            "Client::new()",
+            "Client::default()",
+            "reqwest::get(",
+        ] {
+            for (at, _) in code.match_indices(start) {
+                clients += 1;
+                let statement = code[at..].split([';', '}']).next().unwrap_or("");
+                if !statement.contains(".referer(false)") {
+                    without.push(path.clone());
+                }
+            }
+        }
+    }
+    // Control: the scan finds the clients there are.
+    assert!(clients >= 15, "only {clients} clients found");
+    assert!(without.is_empty(), "{without:?}");
+}

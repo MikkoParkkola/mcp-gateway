@@ -48,7 +48,7 @@ fn is_this_network(o: [u8; 4]) -> bool {
 }
 
 /// `100.64.0.0/10` — Carrier-Grade NAT / shared address space (RFC 6598).
-fn is_shared_address(addr: Ipv4Addr) -> bool {
+pub(super) fn is_shared_address(addr: Ipv4Addr) -> bool {
     let o = addr.octets();
     // /10 mask: first octet = 100, second octet bits 7-6 = 01 (i.e. 64-127)
     o[0] == 100 && (o[1] & 0xC0) == 64
@@ -87,7 +87,7 @@ fn is_as112(o: [u8; 4]) -> bool {
 }
 
 /// `198.18.0.0/15` — benchmarking (RFC 2544).
-fn is_benchmarking(o: [u8; 4]) -> bool {
+pub(super) fn is_benchmarking(o: [u8; 4]) -> bool {
     // /15: 198.18.x.x and 198.19.x.x
     o[0] == 198 && (o[1] == 18 || o[1] == 19)
 }
@@ -185,7 +185,7 @@ pub(super) fn is_private_ipv6(addr: Ipv6Addr) -> bool {
 
 /// Extract IPv4 from `::ffff:x.x.x.x` (segments `[0,0,0,0,0,0xFFFF, hi, lo]`).
 #[allow(clippy::cast_possible_truncation)]
-fn extract_ipv4_mapped(addr: &Ipv6Addr) -> Option<Ipv4Addr> {
+pub(super) fn extract_ipv4_mapped(addr: &Ipv6Addr) -> Option<Ipv4Addr> {
     let s = addr.segments();
     if s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0xFFFF {
         Some(Ipv4Addr::new(
@@ -201,7 +201,7 @@ fn extract_ipv4_mapped(addr: &Ipv6Addr) -> Option<Ipv4Addr> {
 
 /// Extract IPv4 from the deprecated `::x.x.x.x` form (non-loopback, non-unspecified).
 #[allow(clippy::cast_possible_truncation)]
-fn extract_ipv4_compatible(addr: &Ipv6Addr) -> Option<Ipv4Addr> {
+pub(super) fn extract_ipv4_compatible(addr: &Ipv6Addr) -> Option<Ipv4Addr> {
     let s = addr.segments();
     if s[0] == 0
         && s[1] == 0

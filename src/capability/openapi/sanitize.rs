@@ -5,69 +5,83 @@
 //! Single responsibility: escape values into safe YAML scalars and scrub
 //! tool descriptions of prompt-injection payloads at import time.
 
-/// Emit `value` as a safe YAML scalar. Plain scalars are preferred when the
-/// string does not contain any YAML 1.2 flow indicators or ambiguous
-/// sequences; otherwise we fall back to a double-quoted JSON-style scalar.
-///
-/// Note that `:` is only a quoting trigger when followed by a space or end of
-/// string (YAML 1.2 §7.3.3) — URLs such as `https://example.com` remain plain
-/// scalars because `://` contains no `": "` sequence.
+use std::fmt::Write;
+
+use crate::{Error, Result};
+
+/// `value` as a double-quoted YAML scalar.
+pub(crate) fn double_quoted(value: &str) -> String {
+    json_line(&serde_json::Value::from(value))
+}
+
+/// `schema` as YAML lines, indented for their place under `schema:`.
+pub(crate) fn schema_block(schema: &serde_json::Value) -> String {
+    let mut text = serde_yaml::to_string(schema).unwrap_or_default();
+    // The writer can leave these line breaks bare, and the indent below would
+    // miss the text after one.
+    if text.contains(['\u{85}', '\u{2028}', '\u{2029}']) {
+        text = json_line(schema);
+    }
+    text.lines().flat_map(|line| ["    ", line, "\n"]).collect()
+}
+
+/// `value` as JSON on one line, which is YAML too.
+fn json_line(value: &serde_json::Value) -> String {
+    // JSON escapes quotes, backslashes and the ASCII controls. The rest are
+    // line breaks to YAML, or characters its parser refuses.
+    let mut quoted = String::new();
+    for c in value.to_string().chars() {
+        match c {
+            '\u{7f}'..='\u{9f}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{feff}'
+            | '\u{fffe}'
+            | '\u{ffff}' => {
+                let _ = write!(quoted, "\\u{:04x}", u32::from(c));
+            }
+            _ => quoted.push(c),
+        }
+    }
+    quoted
+}
+
+/// Emit `value` as a YAML scalar that reads back as `value`: plain when it
+/// holds only a few harmless characters and parses to itself, as ordinary
+/// addresses and paths do, and double-quoted otherwise.
 pub(crate) fn yaml_scalar(value: &str) -> String {
-    fn colon_needs_quote(s: &str) -> bool {
-        let bytes = s.as_bytes();
-        for (i, &b) in bytes.iter().enumerate() {
-            if b == b':' {
-                // Trailing or followed by whitespace ⇒ key/value separator.
-                match bytes.get(i + 1) {
-                    None => return true,
-                    Some(next) if next.is_ascii_whitespace() => return true,
-                    _ => {}
-                }
-            }
-        }
-        false
-    }
-
-    fn hash_needs_quote(s: &str) -> bool {
-        // `#` only starts a comment when preceded by whitespace or at the
-        // beginning of the scalar.
-        let bytes = s.as_bytes();
-        for (i, &b) in bytes.iter().enumerate() {
-            if b == b'#' {
-                match i {
-                    0 => return true,
-                    _ if bytes[i - 1].is_ascii_whitespace() => return true,
-                    _ => {}
-                }
-            }
-        }
-        false
-    }
-
-    let needs_quote = value.is_empty()
-        || value.contains('\n')
-        || value.contains('"')
-        || value.contains('\'')
-        || value.starts_with(|c: char| c.is_ascii_whitespace())
-        || value.ends_with(|c: char| c.is_ascii_whitespace())
-        || value.starts_with([
-            '&', '*', '!', '|', '>', '%', '@', '`', '[', '{', ']', '}', ',',
-        ])
-        || colon_needs_quote(value)
-        || hash_needs_quote(value);
-
-    if needs_quote {
-        // Double-quoted YAML scalars accept JSON-style escapes.
-        let escaped = value
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r")
-            .replace('\t', "\\t");
-        format!("\"{escaped}\"")
-    } else {
+    let safe = |c: char| c.is_ascii_alphanumeric() || " /:._-{},()".contains(c);
+    // The parser has the last word: `null`, `123` or `a: b` is no plain text.
+    let plain = value.chars().all(safe)
+        && serde_yaml::from_str::<serde_json::Value>(value).is_ok_and(|read| read == value);
+    if plain {
         value.to_string()
+    } else {
+        double_quoted(value)
     }
+}
+
+/// The template that stands for the caller's value of the parameter `name`.
+fn template_of(name: &str) -> String {
+    format!("{{{name}}}")
+}
+
+/// `"name": "{name}"`: the parameter `name`, filled in by the caller.
+pub(crate) fn filled_by_caller(name: &str) -> String {
+    let [name, template] = [name, &template_of(name)].map(double_quoted);
+    format!("{name}: {template}")
+}
+
+/// Refuse a parameter whose template the gateway would fill with one of its
+/// own secrets instead of the caller's value.
+pub(crate) fn refuse_secret_name(name: &str, path: &str) -> Result<()> {
+    if !crate::secrets::names_secret(&template_of(name)) {
+        return Ok(());
+    }
+    Err(Error::Config(format!(
+        "the parameter {name:?} of {path:?} names one of the gateway's own secrets; \
+         nothing was imported"
+    )))
 }
 
 /// Sanitise a tool description so it cannot smuggle prompt-injection payloads

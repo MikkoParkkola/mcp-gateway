@@ -322,7 +322,12 @@ async fn load_skill_from_source(source: &str) -> Result<ImportedSkill, String> {
 }
 
 async fn fetch_skill_from_url(url: &str) -> Result<ImportedSkill, String> {
-    let response = reqwest::get(url)
+    let response = reqwest::Client::builder()
+        .referer(false)
+        .build()
+        .map_err(|e| format!("Failed to create HTTP client: {e}"))?
+        .get(url)
+        .send()
         .await
         .map_err(|e| format!("Failed to fetch '{url}': {e}"))?;
     if !response.status().is_success() {

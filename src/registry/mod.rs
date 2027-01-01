@@ -236,7 +236,10 @@ impl Registry {
         // For now, we'll construct the URL directly based on the capability name
         // A more robust implementation would fetch a directory listing first
 
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .referer(false)
+            .build()
+            .map_err(|e| Error::Config(format!("Failed to create HTTP client: {e}")))?;
 
         // Try common capability paths
         let search_patterns = vec![

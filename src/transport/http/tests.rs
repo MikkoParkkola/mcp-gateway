@@ -1602,3 +1602,29 @@ fn no_diagnostic_helper_passes_a_canary_through() {
         panic!("a cross-origin redirect must be rejected");
     }
 }
+
+/// The origin rule of this transport and of a capability call.
+#[test]
+fn same_origin_truth_table() {
+    for (a, b, expected) in [
+        ("https://h.test/a", "https://h.test/b", true),
+        ("https://h.test/", "https://h.test:443/", true),
+        ("http://h.test/", "http://h.test:80/x", true),
+        ("https://h.test/", "http://h.test/", false),
+        ("https://h.test/", "https://h.test:8443/", false),
+        ("https://h.test/", "https://g.test/", false),
+        (
+            "http://[::1]:8080/",
+            "http://[0:0:0:0:0:0:0:1]:8080/x",
+            true,
+        ),
+        ("http://[::1]:8080/", "http://[::2]:8080/", false),
+        ("http://h.test:8080/", "https://h.test:8080/", false),
+        ("HTTPS://H.Test/", "https://h.test/", true),
+        ("https://h.test./", "https://h.test/", false),
+        ("https://user:pw@h.test/", "https://h.test/", true),
+        ("https://h.test@g.test/", "https://h.test/", false),
+    ] {
+        assert_eq!(same_origin(&url(a), &url(b)), expected, "{a}, {b}");
+    }
+}

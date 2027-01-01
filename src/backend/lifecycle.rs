@@ -459,6 +459,7 @@ impl Backend {
 
         // Create HTTP client for OAuth requests
         let http_client = Client::builder()
+            .referer(false)
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| Error::OAuth(format!("Failed to create OAuth HTTP client: {e}")))?;
