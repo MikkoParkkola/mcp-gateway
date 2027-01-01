@@ -347,11 +347,9 @@ pub(crate) enum Provenance {
     /// Fields this gateway stored itself and read back.
     OwnStore(crate::events::ReadFromOwnStore),
     /// The crate's own tests, which cannot build another module's token.
-    #[cfg(test)]
     Test,
 }
 
-#[cfg(test)]
 impl Provenance {
     /// The provenance test rows pass to [`VerifiedIdentity::checked`].
     pub(crate) const fn for_test() -> Self {
