@@ -45,10 +45,11 @@ fn given_cookies(template: &str, params: &Value) -> Result<String> {
                 Some(Value::String(text)) => text.clone(),
                 Some(other) => other.to_string(),
             };
-            if value.contains(|c: char| c == ';' || c.is_control()) {
+            // Some servers start the next cookie at a blank as well.
+            if value.contains(|c: char| c == ';' || c.is_whitespace() || c.is_control()) {
                 return Err(Error::Config(format!(
-                    "the argument {name:?} is sent in a cookie: it cannot hold `;`, a line \
-                     break or another control character"
+                    "the argument {name:?} is sent in a cookie: it cannot hold `;`, a blank, a \
+                     line break or another control character"
                 )));
             }
             Ok(None)

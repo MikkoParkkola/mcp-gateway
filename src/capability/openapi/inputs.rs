@@ -210,8 +210,10 @@ pub(super) fn gather(
     add_cookies(&mut inputs.headers, auth, cookies);
 
     if kind.declared || sends_all {
-        // An empty text says that there is no body. Without a template every
-        // input would go into it.
+        if !kind.declared {
+            inputs.body_type = Some("none".to_string());
+        }
+        // Without a template every input would go into the body.
         inputs.body = Some(if kind.whole || !kind.declared {
             let whole = fields.pop().map(|(_, template)| template);
             Template::Whole(whole.unwrap_or_default())

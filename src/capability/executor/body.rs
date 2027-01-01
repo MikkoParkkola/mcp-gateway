@@ -18,7 +18,8 @@ impl CapabilityExecutor {
     /// JSON type (one that ends in `+json` goes out by its name), a form (see
     /// [`form`]), an upload (see [`upload`]), and for every other type the
     /// filled `body` template as raw text under that type, as `SurrealDB`'s
-    /// `/sql` (`text/plain`) or a signed token need it.
+    /// `/sql` (`text/plain`) or a signed token need it. `none` sends no body; an
+    /// empty `body` alone is the JSON text `""`, as it always was.
     pub(super) fn attach_request_body(
         &self,
         request: RequestBuilder,
@@ -26,16 +27,15 @@ impl CapabilityExecutor {
         params: &Value,
         body_nulls: &[String],
     ) -> Result<RequestBuilder> {
-        // The file says that there is none, or it is one input that nobody gave.
-        // Some servers refuse a request that does not say how long it is.
-        if let Some(Value::String(whole)) = &config.body
-            && (whole.is_empty() || is_not_given(whole, params))
-        {
-            return Ok(request.header(CONTENT_LENGTH, "0"));
-        }
         let named = config.body_content_type.trim();
         let kind = named.split(';').next().unwrap_or_default().trim();
         let kind = kind.to_ascii_lowercase();
+        // The file says that there is none, or it is one input that nobody gave.
+        // Some servers refuse a request that does not say how long it is.
+        let whole = config.body.as_ref().and_then(Value::as_str);
+        if kind == "none" || whole.is_some_and(|whole| is_not_given(whole, params)) {
+            return Ok(request.header(CONTENT_LENGTH, "0"));
+        }
 
         if kind == form::FORM || kind == upload::UPLOAD {
             let filled = match &config.body {

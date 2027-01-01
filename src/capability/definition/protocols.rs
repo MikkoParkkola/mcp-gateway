@@ -113,7 +113,8 @@ pub struct RestConfig {
     /// sending.  Set to `"application/x-www-form-urlencoded"` to send the
     /// `body` template's fields, or without one the inputs, as a form: nested
     /// values as `a[b]`, lists as `a[]`.  `"multipart/form-data"` sends the
-    /// same fields as an upload; `styles` names the files in it.
+    /// same fields as an upload; `styles` names the files in it.  `none`
+    /// sends no body at all.
     ///
     /// # Example (YAML)
     ///

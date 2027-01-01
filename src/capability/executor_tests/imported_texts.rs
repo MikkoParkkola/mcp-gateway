@@ -168,6 +168,7 @@ async fn a_cookie_value_that_could_add_a_cookie_is_refused() {
     let mut wrong = Vec::new();
     for value in [
         "fi; sid=mine",
+        "fi sid=mine",
         "fi\r\nX-A: 1",
         "fi\n",
         "fi\r",

@@ -160,7 +160,8 @@ fn the_region_is_the_one_in_the_address() {
             Ok("us-east-1/kms"),
         ),
         ("another default", other, Ok("eu-west-1/kms")),
-        ("no region", at("kms.amazonaws.com"), Err(NO_REGION)),
+        ("no region", at("kms.vpce.amazonaws.com"), Err(NO_REGION)),
+        ("for all", at("iam.amazonaws.com"), Ok("us-east-1/kms")),
     ]);
 }
 
@@ -265,6 +266,18 @@ fn a_file_whose_region_does_not_fit_its_address_is_refused() {
             false,
         ),
         (
+            "for all regions",
+            "https://iam.amazonaws.com",
+            &["us-east-1/iam"],
+            true,
+        ),
+        (
+            "S3",
+            "https://s3.us-east-1.amazonaws.com",
+            &["us-east-1/S3"],
+            false,
+        ),
+        (
             "a piece of it",
             "https://kms.us-east-1.amazonaws.com",
             &["us-east/kms"],
@@ -334,6 +347,13 @@ fn a_file_that_would_not_sign_with_its_key_is_refused() {
     provider.service = "graphql".to_string();
     if loads(&tool) {
         wrong.push("another kind");
+    }
+    let mut tool = written.clone();
+    let provider = tool.providers.named.get_mut("primary").expect("a provider");
+    let host = ("Host".to_string(), "other.example".to_string());
+    provider.config.headers.extend([host]);
+    if loads(&tool) {
+        wrong.push("a fixed host");
     }
     let mut tool = written;
     tool.auth.param = Some("key".to_string());

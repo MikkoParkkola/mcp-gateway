@@ -113,16 +113,20 @@ fn mac(key: &[u8], text: &str) -> Vec<u8> {
     mac.finalize().into_bytes().to_vec()
 }
 
-/// The query as Amazon reads it: sorted, a blank as `%20`, and `=` also
-/// without a value.
-fn sorted_query(url: &url::Url) -> String {
+/// The query as Amazon reads it, a blank as `%20` and `=` also without a value:
+/// in the order it has, and sorted.
+fn queries(url: &url::Url) -> [String; 2] {
     let mut pairs: Vec<_> = url
         .query_pairs()
         .map(|(name, value)| (encoded(&name, b""), encoded(&value, b"")))
         .collect();
+    let text = |pairs: &[(String, String)]| {
+        let pairs: Vec<_> = pairs.iter().map(|(n, v)| format!("{n}={v}")).collect();
+        pairs.join("&")
+    };
+    let sent = text(&pairs);
     pairs.sort();
-    let pairs: Vec<_> = pairs.iter().map(|(n, v)| format!("{n}={v}")).collect();
-    pairs.join("&")
+    [sent, text(&pairs)]
 }
 
 /// The headers that are signed, by name: `host`, `content-type` and every
@@ -174,9 +178,10 @@ pub(super) fn sign(
             Error::Config("a body without its bytes cannot be signed".to_string())
         })?),
     };
-    // Sent as it is signed: Amazon reads a `+` as a plus, not as a blank.
+    // Amazon reads a `+` as a plus, not as a blank, so that is not sent. The
+    // order is the caller's, as a service can go by it; Amazon sorts its copy.
+    let [query, sorted] = queries(request.url());
     if request.url().query().is_some() {
-        let query = sorted_query(request.url());
         request.url_mut().set_query(Some(&query));
     }
     let stamp = at.format("%Y%m%dT%H%M%SZ").to_string();
@@ -195,10 +200,9 @@ pub(super) fn sign(
         .flat_map(|(name, value)| [name.as_str(), ":", value, "\n"])
         .collect();
     let canonical = format!(
-        "{}\n{}\n{}\n{lines}\n{names}\n{body}",
+        "{}\n{}\n{sorted}\n{lines}\n{names}\n{body}",
         request.method(),
         encoded(request.url().path(), b"/"),
-        request.url().query().unwrap_or_default(),
     );
     let within = format!("{day}/{scope}/aws4_request");
     let hash = sha256_hex(canonical.as_bytes());

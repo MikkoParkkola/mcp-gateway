@@ -50,10 +50,12 @@ pub(crate) fn may_sign(url: &Url) -> bool {
     is_amazons(url) || (url.scheme() == "http" && crate::gateway::is_tls_or_loopback(url))
 }
 
-/// Whether `region` is a part of the host of `url`.
+/// Whether `region` is a part of the host of `url`, or the host is the one for
+/// all regions, such as `iam.amazonaws.com`.
 pub(crate) fn has_region(url: &Url, region: &str) -> bool {
     let host = url.host_str().unwrap_or_default();
-    host.split('.').any(|part| part == region)
+    let service = host.strip_suffix(".amazonaws.com");
+    host.split('.').any(|part| part == region) || service.is_some_and(|name| !name.contains('.'))
 }
 
 /// Whether `service` can stand in a signature.
@@ -86,11 +88,22 @@ pub(crate) fn fault(auth: &AuthConfig, service: &str, config: &RestConfig) -> Op
     if auth.param.is_some() || auth.account.is_some() {
         return Some("a call signed for Amazon takes no `param` and no `account`");
     }
-    let Some((_, region)) = scope(auth) else {
+    let Some((whole, region)) = scope(auth) else {
         return Some(
             "a call signed for Amazon needs one entry in `scopes`, such as `us-east-1/ses`",
         );
     };
+    if whole.to_ascii_lowercase().ends_with("/s3") {
+        return Some("calls to S3 are signed by a rule of their own, which is not supported");
+    }
+    // The signature is made for the host in the address.
+    if config
+        .headers
+        .keys()
+        .any(|h| h.eq_ignore_ascii_case("host"))
+    {
+        return Some("a call signed for Amazon takes no `Host` header");
+    }
     let Some(url) = Url::parse(&config.base_url).ok().filter(may_sign) else {
         return Some("only Amazon's own servers get a signature");
     };

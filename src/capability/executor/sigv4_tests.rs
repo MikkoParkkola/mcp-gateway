@@ -206,10 +206,10 @@ fn amazons_printed_examples_are_reproduced() {
     }
 }
 
-/// The path as sent is encoded once more, and the query is sent as it is
-/// signed: sorted by name, a blank as `%20`, and `=` also without a value.
+/// The path as sent is encoded once more. The query is sorted to be signed, and
+/// sent in its own order, both with a blank as `%20` and `=` without a value.
 #[test]
-fn a_path_is_encoded_once_more_and_a_query_is_sorted() {
+fn a_path_is_encoded_once_more_and_a_query_is_signed_sorted() {
     let query = "a=1%201&a=1%2F2&a-b=~&b=2&c=&d=%2B&e=%C3%A9";
     let got = signed(
         "https://kms.us-east-1.amazonaws.com/a%20b/%2F/é:x?b=2&a=1%2F2&a=1+1&a-b=~&c&d=%2B&e=é",
@@ -224,7 +224,8 @@ fn a_path_is_encoded_once_more_and_a_query_is_sorted() {
     let wanted = signature(&text, "20150830T123600Z", "us-east-1/kms");
     let sent = got.header("authorization").expect("a signature");
     assert!(sent.ends_with(&format!("Signature={wanted}")), "{sent}");
-    assert_eq!(got.query, query);
+    let own_order = "b=2&a=1%2F2&a=1%201&a-b=~&c=&d=%2B&e=%C3%A9";
+    assert_eq!(got.query, own_order);
 }
 
 #[test]

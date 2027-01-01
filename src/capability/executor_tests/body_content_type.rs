@@ -8,8 +8,12 @@ use super::*;
 
 /// The content types and the body text `named` sends for one token.
 fn sent(named: &str) -> (Vec<String>, String) {
+    sent_of("{token}", named)
+}
+
+fn sent_of(template: &str, named: &str) -> (Vec<String>, String) {
     let config = RestConfig {
-        body: Some(serde_json::json!("{token}")),
+        body: Some(serde_json::json!(template)),
         body_content_type: named.to_string(),
         ..Default::default()
     };
@@ -49,6 +53,13 @@ fn a_json_type_of_its_own_goes_out_by_its_name() {
     let named = "application/merge-patch+json";
     let expected = (vec![named.to_string()], r#""a.\"b\".c""#.to_string());
     assert_eq!(sent(named), expected);
+}
+
+/// Guard: a tool written by hand may want to send an empty JSON text.
+#[test]
+fn an_empty_template_is_an_empty_json_text() {
+    let expected = (vec!["text/other".to_string()], r#""""#.to_string());
+    assert_eq!(sent_of("", ""), expected);
 }
 
 /// `headers` may name the type of a plain JSON body, as before.

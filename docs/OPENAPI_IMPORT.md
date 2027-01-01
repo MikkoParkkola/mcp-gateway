@@ -234,7 +234,7 @@ You can change it by hand; check it afterwards with `mcp-gateway cap validate <f
 | The title and the first server | `metadata.import`, by which `cap access` finds the tools of one API |
 | Path and method | `config.path`, `config.method`; `metadata.read_only: true` for GET, HEAD, OPTIONS and QUERY |
 | `parameters` | `config.params` (query), `config.headers` (header, and cookies in its `Cookie` line) |
-| `requestBody`, or `in: body` and `in: formData` in Swagger 2 | `config.body`. A POST, PUT or PATCH without a body gets `body: ""`, which sends none |
+| `requestBody`, or `in: body` and `in: formData` in Swagger 2 | `config.body`. A POST, PUT or PATCH without a body gets `body_content_type: none`, which sends none |
 | `responses.200` schema for JSON, without a `$ref` | `schema.output`; left out otherwise |
 | `security` with `securitySchemes`, or `securityDefinitions` in Swagger 2 | `auth`; a second key or a cookie goes into `config.headers` or `config.params` |
 

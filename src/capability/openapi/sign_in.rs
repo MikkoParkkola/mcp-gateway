@@ -322,7 +322,8 @@ fn signed_for<'a>(
     if service.eq_ignore_ascii_case("s3") {
         return Err(NOT_FOR_S3);
     }
-    let region = server.region.as_deref();
+    // Amazon's hosts for all regions take signatures for this one.
+    let region = server.region.as_deref().or(Some("us-east-1"));
     let region = region.filter(|region| amazon::has_region(&server.url, region));
     Ok((region.ok_or(NO_REGION)?, service))
 }
