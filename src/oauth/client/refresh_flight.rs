@@ -160,12 +160,12 @@ pub(super) async fn hold_across_processes(
     let lock_path = token_path.with_extension("refresh.lock");
     ExclusiveFileLock::lease(&lock_path, LOCK_POLL, deadline)
         .await
-        .map_err(|error| not_taken(&error))
+        .map_err(|error| not_taken(&lock_path, &error))
 }
 
 /// What a caller reads when the lock was not taken; only the log names a path.
 /// A login cannot fix any of these, so each carries the busy marker.
-fn not_taken(error: &std::io::Error) -> crate::Error {
+fn not_taken(_lock_path: &Path, error: &std::io::Error) -> crate::Error {
     if crate::fs_lock::open_to_everyone(error) {
         busy_error("the gateway cannot use the folder of its saved sign-ins; its log says why")
     } else if error.kind() == std::io::ErrorKind::TimedOut {
@@ -761,30 +761,42 @@ mod tests {
     }
 
     /// Only the folder that Everyone may change has a text of its own, and no
-    /// text shows a caller where the sign-ins are.
+    /// text shows a caller where the sign-ins are. The log names the lock file
+    /// where no one else logs it: the folder's text is logged by the lock.
     #[test]
     fn each_lock_failure_is_busy_and_says_which() {
         use crate::fs_lock::OpenToEveryone;
         use std::io::{Error as IoError, ErrorKind};
+        let lock_path = Path::new("/secret/sign-in.refresh.lock");
         let open = OpenToEveryone("lock directory /secret/path".to_owned());
-        for (error, says) in [
+        for (error, says, logs_the_file) in [
             (
                 IoError::new(ErrorKind::PermissionDenied, open),
                 "the gateway cannot use the folder of its saved sign-ins; its log says why",
+                false,
             ),
             (
                 IoError::new(ErrorKind::PermissionDenied, "/secret/path is not readable"),
                 "could not take the refresh lock; the gateway's log says why",
+                true,
             ),
             (
                 IoError::from(ErrorKind::TimedOut),
                 "the refresh lock stayed held past the contention budget",
+                false,
             ),
         ] {
             let whole = format!("Backend unavailable: {CREDENTIAL_LOCK_BUSY}: {says}");
-            let told = not_taken(&error).to_string();
-            assert!(!told.contains("/secret/path"), "{told}");
+            let (told, log) = crate::test_log_capture::capture_warnings(|| {
+                not_taken(lock_path, &error).to_string()
+            });
+            assert!(!told.contains("/secret"), "{told}");
             assert_eq!(told, whole);
+            assert_eq!(
+                log.contains("lock_path=/secret/sign-in.refresh.lock"),
+                logs_the_file,
+                "{says}: {log}"
+            );
         }
     }
 
