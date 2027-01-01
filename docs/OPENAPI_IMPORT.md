@@ -131,6 +131,8 @@ Each tool gets the sign-in its operation asks for, or else the document's:
 
 A key is named after the host and the scheme, for example `env:API_GITHUB_COM__BEARERAUTH_TOKEN`. The name gets 16 more characters at the end when the host alone does not tell the address apart: a port, plain `http`, an IP address or a hyphen in the host.
 
+Two APIs on one host whose documents use the same name for the sign-in get the same variable. Give each its own with `--auth-key`.
+
 With `--auth-key env:MY_API_TOKEN` your key takes the place of the generated name. The import says "The key goes to" and the host; check that it is the API you mean. Where it goes in the call, a header, the query or a cookie, still comes from the document. A tool that needs no sign-in stays without it, and a tool that needs several keys keeps its own names; the import lists both. When the document declares no sign-in at all, every tool sends your key as a bearer token.
 
 ## The Server Address
