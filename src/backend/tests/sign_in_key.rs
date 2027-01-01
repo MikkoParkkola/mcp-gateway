@@ -45,7 +45,8 @@ fn saves_encrypted(registry: &BackendRegistry, name: &str) -> bool {
 fn load_with_servers(dir: &std::path::Path, names: &[&str]) -> Config {
     let key = config_with_a_key(dir).secrets.sign_in_key;
     let key = key.expect("a key is named");
-    let mut text = format!("secrets:\n  sign_in_key: \"{key}\"\nbackends:\n");
+    // Single quotes: in double ones YAML reads a Windows path's backslashes as escapes.
+    let mut text = format!("secrets:\n  sign_in_key: '{key}'\nbackends:\n");
     for &name in names {
         text.extend(["  ", name, ":\n    http_url: \"http://127.0.0.1:9/mcp\"\n"]);
     }
