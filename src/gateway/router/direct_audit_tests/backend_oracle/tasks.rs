@@ -151,6 +151,7 @@ fn assert_tasks_made(row: &str, cells: &[(&str, (String, Fixture, bool))]) {
 /// its task answers as the other cells' do (also pinned by R2). Green at the tip through
 /// `may_invoke`'s note (`gate.rs:472`). At the tip intake refuses `nosuch`'s
 /// task (the O1 split), so that cell is checked here once S1 lets it through.
+#[cfg(tp2)]
 #[tokio::test]
 async fn w1_a_worker_step_record_keeps_the_scope_refusal() {
     let cells = worker_cells().await;
@@ -202,6 +203,7 @@ async fn w1_a_worker_step_record_keeps_the_scope_refusal() {
 /// -32001, and intake refuses `nosuch`'s task. The worker's own answer is
 /// not observable through `tasks/get` once S7 refuses the read; W1's record
 /// half pins the worker. Status and body are compared together.
+#[cfg(tp2)]
 #[tokio::test]
 async fn r2_t0_a_stored_read_of_an_unreachable_step_answers_as_an_absent_one() {
     let cells = worker_cells().await;
@@ -216,6 +218,7 @@ async fn r2_t0_a_stored_read_of_an_unreachable_step_answers_as_an_absent_one() {
 /// R2b (Kimi): a task call to an absent target stores no task in any cell,
 /// and neither does a repeat of the same call. (The submit's own answer is
 /// O1's split; this row pins only that nothing is stored.)
+#[cfg(tp2)]
 #[tokio::test]
 async fn r2b_a_refused_task_call_stores_no_task_in_any_cell() {
     // Control: the same keyed task call to the key's own backend stores one.
@@ -263,6 +266,7 @@ async fn r2b_a_refused_task_call_stores_no_task_in_any_cell() {
 /// `ghost`'s read emits none. The capture covers one read after the task has
 /// settled, so the worker's own warnings stay out of it. Mutant M16: S7's
 /// `check_visible_policy` call removed.
+#[cfg(tp2)]
 #[test]
 fn r3_a_stored_read_refused_for_scope_logs_the_refusal_and_an_absent_one_does_not() {
     const REFUSED: &str = "Tool invocation refused by authorization";
@@ -326,6 +330,7 @@ fn r3_a_stored_read_refused_for_scope_logs_the_refusal_and_an_absent_one_does_no
 /// `beta`'s read, refused for the key's scope, records it; `ghost`'s, an
 /// unregistered backend answered as absent, records no effect (a miss is
 /// not a refusal).
+#[cfg(tp2)]
 #[tokio::test]
 async fn only_a_stored_read_refused_for_policy_records_refused() {
     for (name, refused) in [(WITHHELD, true), (GHOST, false)] {

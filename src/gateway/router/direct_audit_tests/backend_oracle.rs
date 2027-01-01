@@ -17,7 +17,6 @@ mod keyed;
 mod reload;
 #[cfg(tp2)]
 mod resume;
-#[cfg(tp2)]
 pub(super) mod tasks;
 
 /// In the key's scope, never registered.

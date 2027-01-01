@@ -39,6 +39,7 @@ gateway::router::cli_binding_revocation_tests
 gateway::router::direct_audit_tests
 gateway::router::direct_audit_tests::anon_intake
 gateway::router::direct_audit_tests::backend_oracle
+gateway::router::direct_audit_tests::backend_oracle::tasks
 gateway::router::direct_audit_tests::composite_refusals
 gateway::router::direct_audit_tests::counting
 gateway::router::direct_audit_tests::extras
