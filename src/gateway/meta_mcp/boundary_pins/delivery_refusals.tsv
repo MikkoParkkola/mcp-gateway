@@ -34,6 +34,10 @@ src/capability/executor/cli_argv.rs	render_stdin	refuse_nul	1	not-a-decision	a N
 src/capability/executor/client.rs	configured	refuse_hop	3	recorded	refuse_hop raises while the cell vouches
 src/capability/executor/client.rs	configured	refuse_loopback_name	1	feeds	a redirect hop naming loopback: refuse_hop delivers it and raises refused while vouched
 src/capability/executor/client.rs	end_send	ssrf_refusal	1	not-delivered	predicate: whether a refused first hop was ever sent, for the latency sample only; nothing is answered
+src/capability/executor/client.rs	follow	ssrf_refusal	1	not-delivered	predicate: a refusal by the address pin goes back as it came, and send_attempts delivers and records it
+src/capability/executor/client.rs	go_on	other_origin_refusal	1	feeds	the text for a hop from a protected address to cleartext: refused_hop delivers it and raises refused while vouched
+src/capability/executor/client.rs	go_on	refuse_loopback_name	1	feeds	a hop naming loopback: refused_hop delivers it and raises refused while vouched
+src/capability/executor/client.rs	turned_away	other_origin_refusal	1	feeds	the text when another server turns the bare request away: refused_hop delivers it and raises refused while vouched
 src/capability/executor/credentials.rs	refresh_provider_token	record_refusal	3	recorded	the token endpoint's cleartext and destination checks, and the refresh flight's destination refusal before the config wrap: each raises refused while vouched through record_refusal, a malformed endpoint records no refusal (the record reads delivered)
 src/capability/executor/graphql.rs	execute	record_refusal	1	recorded	the GraphQL endpoint's destination check: a destination refusal raises refused while vouched through record_refusal, a malformed URL records no refusal (the record reads delivered)
 src/capability/executor/graphql.rs	execute	refuse_loopback_name	1	recorded	a GraphQL endpoint naming loopback: the call site raises refused while vouched
