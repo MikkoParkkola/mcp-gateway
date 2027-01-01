@@ -272,7 +272,7 @@ pub(super) fn parse(
     None
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "client_entry_tests.rs"]
 mod tests;

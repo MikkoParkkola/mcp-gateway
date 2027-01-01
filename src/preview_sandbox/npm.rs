@@ -339,7 +339,7 @@ pub(crate) fn run_after(
     })
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "npm_tests.rs"]
 mod tests;

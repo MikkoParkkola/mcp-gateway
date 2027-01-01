@@ -26,7 +26,7 @@ mod launch;
 mod linux;
 #[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
 mod own_paths;
-// Compiled in every unix test build too, so its pure rows (test part 1)
+// Compiled in every unix test build too, so its pure rows (test part 2)
 // run on Linux CI as well as on macOS.
 #[cfg(any(target_os = "macos", all(test, unix)))]
 mod macos;
@@ -606,7 +606,7 @@ async fn ask(
 
 #[cfg(test)]
 mod availability_rows;
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 mod check_tests;
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
@@ -623,16 +623,16 @@ mod fetch_pypi;
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 #[path = "fetch_registry_tests.rs"]
 mod fetch_registry;
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 mod seam_tests;
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 mod staged_tests;
 
 /// The one place each refusal's user-facing text is pinned as a literal; the
 /// route's rows compare against these values, not a second copy.
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[test]
 fn every_refusal_reads_its_pinned_text() {
@@ -678,7 +678,7 @@ fn every_refusal_reads_its_pinned_text() {
 
 /// Where there is no sandbox every preview is refused as unsupported,
 /// fetching or not (the `os` stub).
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(all(test, not(any(target_os = "linux", target_os = "macos"))))]
 #[tokio::test]
 async fn a_preview_is_unsupported_without_a_sandbox() {
@@ -694,7 +694,7 @@ async fn a_preview_is_unsupported_without_a_sandbox() {
 
 /// Kills "the ambient value is dropped" and "a value that is not UTF-8 is
 /// treated as unset".
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(all(test, unix))]
 #[test]
 fn ambient_ca_bundle_passes_the_value_through() {
@@ -708,7 +708,7 @@ fn ambient_ca_bundle_passes_the_value_through() {
 
 /// Kills "the gateway's `XDG_RUNTIME_DIR` is dropped", which would move the
 /// proxy's private directory to the temp dir.
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(all(test, unix))]
 #[test]
 fn ambient_runtime_dir_passes_the_value_through() {

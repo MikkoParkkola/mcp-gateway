@@ -464,7 +464,7 @@ impl Group for ProcessGroup {
     }
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "watchdog_tests.rs"]
 mod tests;

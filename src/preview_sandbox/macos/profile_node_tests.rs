@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Rows for the node layouts' profile text (ADR-027): each layout's exact
 //! rules and their place, the ancestors stat only and reported, and the six
-//! sysctl reads by name. Pure text: every unix test build with test part 1.
+//! sysctl reads by name. Pure text: every unix test build with test part 2.
 
 use std::path::{Path, PathBuf};
 

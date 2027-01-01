@@ -320,7 +320,7 @@ fn clear_one(
         .map_err(|left| format!("teardown stopped at {left:?}"))
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "home_leftovers_tests.rs"]
 mod tests;

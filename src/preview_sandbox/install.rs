@@ -391,7 +391,7 @@ fn console_scripts(text: &str) -> Vec<&str> {
     names
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "install_tests.rs"]
 mod tests;
