@@ -158,15 +158,21 @@ fn a_header_with_the_name_of_a_credential_counts_as_sent() {
     assert_eq!(found, ["authorization", "x-api-key"]);
 }
 
-/// An answer can repeat the value of one cookie without the rest of the line.
+/// An answer can repeat the value of one cookie without the rest of the line. An
+/// empty or very short value leaves the message readable.
 #[test]
 fn each_cookie_of_a_written_header_counts_as_sent() {
+    use crate::capability::executor::sent_keys::{keys_in, without_keys};
+    let line = "sid=first-key; token=second=key; empty=; a=n";
     let mut headers = axum::http::HeaderMap::new();
-    let line = axum::http::HeaderValue::from_static("sid=first-key; token=second=key");
-    headers.insert("cookie", line);
-    let found = crate::capability::executor::sent_keys::keys_in(&headers);
-    for key in ["sid=first-key; token=second=key", "first-key", "second=key"] {
+    headers.insert("cookie", axum::http::HeaderValue::from_static(line));
+    let found = keys_in(&headers);
+    for key in [line, "first-key", "second=key"] {
         assert!(found.iter().any(|one| one == key), "{key}: {found:?}");
+        let said = crate::Error::Protocol(format!("no right to send: {key}"));
+        let said = without_keys(said, &found).to_string();
+        assert!(said.contains("no right to send: "), "{said}");
+        assert!(!said.contains(key), "{said}");
     }
 }
 
