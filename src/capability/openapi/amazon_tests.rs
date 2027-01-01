@@ -355,8 +355,8 @@ fn a_given_key_that_is_no_variable_does_not_sign() {
         key: "keychain:k".to_string(),
         description: "mine".to_string(),
     };
-    let converter = OpenApiConverter::new().with_default_auth(given);
-    let converted = converter.report_string(&document.to_string()).unwrap();
+    let importer = OpenApiConverter::new().with_default_auth(given);
+    let converted = importer.report_string(&document.to_string()).unwrap();
     let tool = parse_capability(&converted.tools[0].yaml).unwrap();
     assert!(loads(&tool), "{tool:?}");
     let name = tool.auth.key.strip_prefix("env:").expect("its own name");

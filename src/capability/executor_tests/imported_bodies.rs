@@ -607,8 +607,8 @@ fn every_kind_of_written_file_loads() {
             let file = std::path::Path::new("a.yaml");
             refuse_unloadable(&tool, file, IssueLog::EachIssue).map_err(|e| e.to_string())?;
             let mut issues = validate_capability_definition(&tool, None).into_iter();
-            let lost = issues.find(|issue| matches!(issue.code, "CAP-006" | "CAP-013"));
-            lost.map_or(Ok(()), |issue| Err(issue.message))
+            let fault = issues.find(|issue| matches!(issue.code, "CAP-006" | "CAP-013"));
+            fault.map_or(Ok(()), |issue| Err(issue.message))
         });
         if let Err(error) = loads {
             wrong.push(format!("{row}: {error}"));

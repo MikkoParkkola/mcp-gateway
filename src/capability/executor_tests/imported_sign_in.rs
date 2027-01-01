@@ -166,11 +166,11 @@ async fn call(
         .find(|tool| tool.name == "a")
         .ok_or("no tool")?;
     let owners = variables(&tool.yaml);
-    let lines: String = owners
-        .iter()
-        .filter(|name| owner(name) != unset)
+    let set = owners.iter().filter(|name| owner(name) != unset);
+    let lines: Vec<_> = set
         .map(|name| format!("{name}={}\n", owner(name)))
         .collect();
+    let lines = lines.concat();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("keys.env");
     crate::gateway::test_helpers::write_owner_only(&file, &lines).unwrap();

@@ -97,10 +97,11 @@ impl Got {
             }
         }
         let signed = headers.keys().copied().collect::<Vec<_>>().join(";");
-        let lines: String = headers
+        let lines: Vec<_> = headers
             .iter()
             .map(|(name, values)| format!("{name}:{}\n", values.join(",")))
             .collect();
+        let lines = lines.concat();
         let text = format!(
             "{}\n{}\n{}\n{lines}\n{signed}\n{}",
             self.method,
@@ -735,7 +736,7 @@ async fn a_changed_address_gets_no_signature() {
     assert_ne!(yaml, changed, "premise");
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("keys.env");
-    crate::gateway::test_helpers::write_owner_only(&file, &pair(&yaml)).unwrap();
+    crate::gateway::test_helpers::write_owner_only(&file, pair(&yaml)).unwrap();
     let overlay = Arc::new(EnvOverlay::from_paths(&[file]));
     let env = LiveEnv::new(overlay, ResolvedEnvFiles::default());
     let executor = CapabilityExecutor::new().with_env(Arc::new(env));

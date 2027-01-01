@@ -9,15 +9,15 @@ use super::generated::AuthTemplate;
 use super::report::Converted;
 
 fn converted(document: &Value, given: Option<&str>) -> Converted {
-    let mut converter = OpenApiConverter::new();
+    let mut importer = OpenApiConverter::new();
     if let Some(name) = given {
-        converter = converter.with_default_auth(AuthTemplate {
+        importer = importer.with_default_auth(AuthTemplate {
             auth_type: "bearer".to_string(),
             key: format!("env:{name}"),
             description: String::new(),
         });
     }
-    let converted = converter.report_string(&document.to_string());
+    let converted = importer.report_string(&document.to_string());
     converted.expect("the document converts")
 }
 

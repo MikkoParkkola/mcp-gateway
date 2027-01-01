@@ -234,8 +234,8 @@ mod tests {
             })
         };
         let says = |url: &str| {
-            let converter = mcp_gateway::capability::OpenApiConverter::new();
-            let converted = converter.report_string(&spec(url).to_string());
+            let importer = mcp_gateway::capability::OpenApiConverter::new();
+            let converted = importer.report_string(&spec(url).to_string());
             super::generated(&converted.expect("converts"))
         };
         let text = says("https://{region}.own.test");
@@ -259,8 +259,8 @@ mod tests {
                 "/it": { "delete": { "operationId": "delete_it" } },
             },
         });
-        let converter = mcp_gateway::capability::OpenApiConverter::new();
-        let converted = converter.report_string(&document.to_string());
+        let importer = mcp_gateway::capability::OpenApiConverter::new();
+        let converted = importer.report_string(&document.to_string());
         let converted = converted.expect("converts");
         let mut wrong = Vec::new();
         for (access, file, words) in [
@@ -307,8 +307,8 @@ mod tests {
             };
             document["paths"][*path] = serde_json::json!({ "get": operation });
         }
-        let converter = mcp_gateway::capability::OpenApiConverter::new();
-        let converted = converter.report_string(&document.to_string());
+        let importer = mcp_gateway::capability::OpenApiConverter::new();
+        let converted = importer.report_string(&document.to_string());
         converted.expect("converts")
     }
 

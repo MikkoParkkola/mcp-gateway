@@ -23,11 +23,12 @@ fn asks(kind: Kind, ways: &Value) -> Api {
 
 /// An executor that has every key `yaml` names, but `unset`.
 fn executor_for(yaml: &str, unset: &str) -> (tempfile::TempDir, CapabilityExecutor) {
-    let lines: String = variables(yaml)
+    let lines: Vec<_> = variables(yaml)
         .iter()
         .filter(|name| owner(name) != unset)
         .map(|name| format!("{name}={}\n", owner(name)))
         .collect();
+    let lines = lines.concat();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("keys.env");
     crate::gateway::test_helpers::write_owner_only(&file, &lines).unwrap();

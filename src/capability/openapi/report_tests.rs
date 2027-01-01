@@ -72,8 +72,8 @@ fn the_report_names_what_the_public_function_leaves_out() {
         }
     })
     .to_string();
-    let converter = OpenApiConverter::new();
-    let converted = converter.report_string(&document).expect("converts");
+    let importer = OpenApiConverter::new();
+    let converted = importer.report_string(&document).expect("converts");
     let names = |tools: &[super::GeneratedCapability]| -> Vec<String> {
         tools.iter().map(|tool| tool.name.clone()).collect()
     };
@@ -86,13 +86,13 @@ fn the_report_names_what_the_public_function_leaves_out() {
          1: its server is only a path, and the document's host is not known (POST /b)\n\
          Could not read 1 path: /gone\n"
     );
-    let public = converter.convert_string(&document).expect("converts");
+    let public = importer.convert_string(&document).expect("converts");
     assert_eq!(names(&public), ["good"]);
 
     let file = tempfile::NamedTempFile::new().expect("a file");
     std::fs::write(file.path(), &document).expect("written");
     let path = file.path().to_str().expect("utf-8 path");
-    let from_file = converter.report_file(path).expect("converts");
+    let from_file = importer.report_file(path).expect("converts");
     assert_eq!(
         from_file.not_imported.to_string(),
         converted.not_imported.to_string()
