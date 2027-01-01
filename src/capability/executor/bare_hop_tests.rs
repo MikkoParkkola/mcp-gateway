@@ -337,7 +337,7 @@ impl Tool {
 
     async fn call(&self, executor: &CapabilityExecutor) -> crate::Result<Value> {
         let tool = self.parsed();
-        bounded(executor.execute(&tool, json!({}))).await
+        bounded(Box::pin(executor.execute(&tool, json!({})))).await
     }
 }
 

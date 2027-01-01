@@ -207,7 +207,7 @@ async fn a_body_without_an_end_is_not_waited_for() {
         let tool = Tool::get(first.url("first.test", "/start")).limit(LIMIT);
         let started = std::time::Instant::now();
         let outcome = tool.call(&plain()).await;
-        let took = started.elapsed();
+        let waited = started.elapsed();
         first.asked_once_with_the_key(&row);
         assert_eq!(second.count(), 1, "{outcome:?}");
         let error = outcome.expect_err(&row);
@@ -217,6 +217,6 @@ async fn a_body_without_an_end_is_not_waited_for() {
             answered(&origin, status)
         };
         is_protocol(&error, &says, &row);
-        assert!(took < WITHIN, "{row}: {took:?}");
+        assert!(waited < WITHIN, "{row}: {waited:?}");
     }
 }
