@@ -1,0 +1,35 @@
+name: Documents that give no tool
+
+# Throwaway: imports a few public API documents with two programs; tool calls
+# go to a stand-in on localhost of this runner. Never merged.
+on:
+  push:
+    branches: ["throwaway/rule-5"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the programs and check their sums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release download v4.0.0-beta.3 --dir programs/before --pattern mcp-gateway-linux-aarch64 --pattern SHA256SUMS.txt
+          (cd programs/before && sha256sum --check --ignore-missing --strict SHA256SUMS.txt)
+          gh run download 53199301678 --name importer-program-linux-aarch64 --dir programs/new
+          echo "c04554a663141c04d866a7fd2c0c56f764680a35681aafe11dbc0e4c69fc24b9  programs/new/mcp-gateway-linux-aarch64" | sha256sum --check --strict
+          chmod +x programs/new/mcp-gateway-linux-aarch64 programs/before/mcp-gateway-linux-aarch64
+
+      - name: Import and call
+        run: python3 scripts/rule5.py "$PWD/programs/new/mcp-gateway-linux-aarch64" "$PWD/programs/before/mcp-gateway-linux-aarch64"
