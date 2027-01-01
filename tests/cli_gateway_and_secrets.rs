@@ -515,7 +515,7 @@ fn an_import_names_the_sign_in_it_chose() {
     let ways = serde_json::json!([{ "plain": [] }, { "ke\u{1b}y": [] }]);
     let (code, said, _, _) = import_signed(&schemes, &[("a", Some(ways))], None);
     assert_eq!(code, Some(0), "{said}");
-    assert!(said.contains("Sign-in: ke\\u{1b}y"), "{said}");
+    assert!(said.contains(r#"Sign-in: "ke\u{1b}y""#), "{said}");
     // Not any escape: the log lines have colours of their own.
     assert!(!said.contains("ke\u{1b}y"), "{said:?}");
 
