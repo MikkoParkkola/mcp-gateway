@@ -2047,7 +2047,7 @@ async function refreshImports() {
     const d = await apiFetch('/ui/api/imports');
     box.innerHTML = (d.imports || []).map(i => {
       const option = (value, text) =>
-        `<option value="${value}"${i.access === value ? ' selected' : ''}>${text}</option>`;
+        `<option value="${esc(value)}"${i.access === value ? ' selected' : ''}>${esc(text)}</option>`;
       return `<div><label>${esc(i.name)} (${esc(i.address)}), ${esc(i.on)} on, ${esc(i.off)} off
         <select data-import="${esc(i.name)}" onchange="setImportAccess(this)">
           ${option('read-only', 'Read only')}${option('read-write', 'Read and write')}

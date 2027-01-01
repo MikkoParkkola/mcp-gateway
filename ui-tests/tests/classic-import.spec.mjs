@@ -37,10 +37,11 @@ async function capabilitiesPage(page, opts = {}) {
       if (!ok) return json({ error: 'fetch failed' }, 502);
       return json({ tools: [{ name: 'list_pets', description: 'Lists pets' }, { name: 'delete_pet', description: 'Deletes a pet' }], digest: DIGEST, servers: opts.servers, not_imported: opts.notImported });
     }
-    if (path === '/ui/api/import/openapi') {
+    if (path === '/ui/api/imports') {
+      if (req.method() === 'GET') return json({ imports: [], notes: [] });
       seen.imports.push(req.postDataJSON());
       if (opts.importStatus && opts.importStatus !== 200) return json({ error: CHANGED }, opts.importStatus);
-      return json({ imported: ['list_pets.yaml'], skipped: [], errors: opts.errors || [] });
+      return json({ imported: ['list_pets.yaml'], skipped: [], errors: opts.errors || [], access: 'read-only', off: [] });
     }
     if (path === '/ui/api/capabilities') seen.listReads++;
     return json({ capabilities: [] });
@@ -65,8 +66,9 @@ test('preview, untick and import send the selected operations only', async ({ pa
   // The list is read again so the imported capability shows.
   await expect.poll(() => seen.listReads).toBeGreaterThan(readsBefore);
   expect(seen.previews).toEqual([{ url: SPEC_URL }]);
-  // The import carries the previewed URL and the digest its preview answered.
-  expect(seen.imports).toEqual([{ url: SPEC_URL, digest: DIGEST, selected_tools: ['list_pets'] }]);
+  // The import carries the previewed URL, the digest its preview answered, and
+  // the setting, which is read only unless the user picks the other.
+  expect(seen.imports).toEqual([{ url: SPEC_URL, digest: DIGEST, selected_tools: ['list_pets'], access: 'read-only' }]);
 });
 
 // The texts between the names are the command line's.
@@ -89,11 +91,11 @@ test('the preview says what gave no tool, and the import how many were written',
     'Skipped 7 operations:',
     '6: its `parameters` are not a list (GET /1, GET /2, GET /3, GET /4, GET /5 and 1 more)',
     `1: its \`servers\` name no fixed address (POST ${path})`,
-    'Could not read 1 paths: /gone',
+    'Could not read 1 path: /gone',
   ]);
   await expect(page.locator('#import-preview img')).toHaveCount(0);
   await page.getByRole('button', { name: 'Import Selected' }).click();
-  await expect(page.locator('#cap-status')).toHaveText('Imported 1 tools. 1 could not be written.');
+  await expect(page.locator('#cap-status')).toHaveText('Imported 1 tool. 1 could not be written.');
 });
 
 test('the preview names the servers the importer had to choose', async ({ page }) => {

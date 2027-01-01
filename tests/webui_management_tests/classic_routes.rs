@@ -18,13 +18,15 @@ const CALLS: &[(&str, &str)] = &[
     ("GET", "/ui/api/config"),
     ("GET", "/ui/api/control-plane"),
     ("GET", "/ui/api/costs"),
+    ("GET", "/ui/api/imports"),
     ("GET", "/ui/api/registry"),
     ("GET", "/ui/api/status"),
     ("GET", "/ui/api/tools"),
     ("POST", "/ui/api/backends"),
     ("POST", "/ui/api/capabilities"),
-    ("POST", "/ui/api/import/openapi"),
     ("POST", "/ui/api/import/openapi/preview"),
+    ("POST", "/ui/api/imports"),
+    ("POST", "/ui/api/imports/{name}/access"),
     ("POST", "/ui/api/key-server/audit/lookup-email"),
     ("POST", "/ui/api/previews"),
     ("POST", "/ui/api/reload"),
@@ -196,9 +198,14 @@ fn payload(method: &str, path: &str) -> Option<(&'static str, String)> {
             "application/json",
             json!({"email": "admin@example.com"}).to_string(),
         )),
-        ("POST", "/ui/api/import/openapi" | "/ui/api/import/openapi/preview") => {
+        ("POST", "/ui/api/imports" | "/ui/api/import/openapi/preview") => {
             Some(("application/json", "{}".to_string()))
         }
+        // No import has this name, and that refusal is JSON.
+        ("POST", "/ui/api/imports/{name}/access") => Some((
+            "application/json",
+            json!({"access": "read-only"}).to_string(),
+        )),
         // The page sends the file text. Without If-Match the handler refuses
         // before it writes, and that refusal is JSON.
         ("PUT", "/ui/api/capabilities/{name}") => {
