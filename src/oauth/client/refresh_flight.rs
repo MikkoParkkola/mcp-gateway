@@ -163,11 +163,10 @@ pub(super) async fn hold_across_processes(
         .map_err(|error| not_taken(&error))
 }
 
-/// What a caller reads when the lock was not taken. A login cannot fix any of
-/// these, so each carries the busy marker.
+/// What a caller reads when the lock was not taken; only the log names a path.
+/// A login cannot fix any of these, so each carries the busy marker.
 fn not_taken(error: &std::io::Error) -> crate::Error {
     if crate::fs_lock::open_to_everyone(error) {
-        // The log names the folder; a caller does not learn its path.
         busy_error("the gateway cannot use the folder of its saved sign-ins; its log says why")
     } else if error.kind() == std::io::ErrorKind::TimedOut {
         // A spent contention budget, not proof the holder stalled: try again later.
