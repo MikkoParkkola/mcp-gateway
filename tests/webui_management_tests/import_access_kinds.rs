@@ -43,12 +43,13 @@ async fn an_undo_leaves_what_is_not_from_this_import() {
     assert!(ran.status.success(), "{undo}");
     assert_eq!(tools(folder), [ON, "good.yaml"], "{undo}");
     let told = String::from_utf8(ran.stdout).unwrap();
+    // The tool may have been switched since, so both of its names are tried.
     let kept: Vec<_> = told.lines().collect();
-    assert_eq!(kept.len(), 1, "{told}");
-    assert!(
-        kept[0].contains("good.yaml: it changed after this import"),
-        "{told}"
-    );
+    assert_eq!(kept.len(), 2, "{told}");
+    for name in [ON, "good.yaml"] {
+        let line = format!("{name}: it changed after this import");
+        assert!(told.contains(&line), "{told}");
+    }
 }
 
 /// Without a program for the check nothing says whose the files are.

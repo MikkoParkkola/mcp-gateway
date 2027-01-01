@@ -654,11 +654,11 @@ fn impbind6_two_basic_schemes_name_the_first_by_name() {
 /// form: the input takes the one whose name sorts first.
 #[test]
 fn impbind6_the_media_type_fallback_takes_the_first_by_name() {
-    const SPEC: &str = "openapi: 3.0.0\nservers:\n  - url: https://api.example.com\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /x:\n    post:\n      operationId: putX\n      requestBody:\n        content:\n          text/plain:\n            schema:\n              type: object\n              properties:\n                zeta_field:\n                  type: string\n          application/xml:\n            schema:\n              type: object\n              properties:\n                alpha_field:\n                  type: string\n      responses:\n        \"200\":\n          description: ok\n";
+    const SPEC: &str = "openapi: 3.0.0\nservers:\n  - url: https://api.example.com\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /x:\n    post:\n      operationId: putX\n      requestBody:\n        content:\n          text/plain:\n            schema:\n              type: string\n          application/xml:\n            schema:\n              type: string\n     responses:\n        \"200\":\n          description: ok\n";
     for (run, caps) in converted_afresh(SPEC).iter().enumerate() {
         let yaml = &caps[0].yaml;
-        assert!(yaml.contains("alpha_field"), "run {run}:\n{yaml}");
-        assert!(!yaml.contains("zeta_field"), "run {run}:\n{yaml}");
+        assert!(yaml.contains("application/xml"), "run {run}:\n{yaml}");
+        assert!(!yaml.contains("text/plain"), "run {run}:\n{yaml}");
     }
 }
 
