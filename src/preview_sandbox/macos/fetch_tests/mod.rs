@@ -53,8 +53,14 @@ fn host_scan(mark: &str, kill: Kill, who: scan::Preview) -> Scanned {
 
 /// Why `scanned` is not clean, with other programs' processes counted and
 /// never named; `None` for a clean one.
-pub(in crate::preview_sandbox::macos) fn why_open(_scanned: &Scanned) -> Option<String> {
-    None
+pub(in crate::preview_sandbox::macos) fn why_open(scanned: &Scanned) -> Option<String> {
+    (!scanned.clean).then(|| {
+        format!(
+            "the scan after this step was not clean: settled={}, list failed or cut={}, \
+             kept open by {:?}",
+            scanned.settled, scanned.doubt, scanned.unnamed
+        )
+    })
 }
 
 /// What `name`'s variable names, or `None` to skip where that is allowed.
