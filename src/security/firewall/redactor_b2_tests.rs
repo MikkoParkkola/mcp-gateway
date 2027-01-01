@@ -239,11 +239,34 @@ fn expected(text: &str) -> String {
     out.out
 }
 
+/// `got` is `want`; `what` says which text of `source` this is.
+#[track_caller]
+fn assert_same_text(got: &str, want: &str, what: &str, source: &str) {
+    assert_eq!(got, want, "{what} {source:?}");
+}
+
+/// A failure in a page over the cap shows the place, not the page; each cut
+/// falls inside a two-byte character here.
+#[test]
+fn a_long_text_that_differs_is_shown_around_the_place() {
+    let page = |mark: &str| {
+        let fill = "x".repeat(CAP / 2);
+        format!("{fill}ä{}{mark}{}ä{fill}", "x".repeat(99), "y".repeat(98))
+    };
+    let (got, want) = (page("A"), page("B"));
+    let shown = std::panic::catch_unwind(|| assert_same_text(&got, &want, "text of", &got))
+        .expect_err("the texts differ");
+    let shown = shown.downcast_ref::<String>().expect("a message");
+    assert!(shown.len() < 2048, "{} bytes shown", shown.len());
+    assert!(shown.contains("äxx") && shown.contains("yyä"), "{shown}");
+    assert!(shown.contains("xAy") && shown.contains("xBy"), "{shown}");
+}
+
 /// Every row: delivered as the oracle says, findings as base records, and a
 /// second pass changes nothing.
 fn assert_projected(text: &str) -> String {
     let (out, findings) = deliver(text);
-    assert_eq!(out, expected(text), "delivered text for {text:?}");
+    assert_same_text(&out, &expected(text), "delivered text for", text);
     assert_eq!(findings, base_findings(text), "findings for {text:?}");
     let (again, refound) = deliver(&out);
     assert_eq!(again, out, "second pass changed {out:?}");
