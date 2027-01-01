@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Row 24, with its parts of rows 19, 20 and 28: a server that writes what it
-//! was sent into the new address. The hop is refused and the address not shown.
+//! Row 24, with its parts of rows 19, 20 and 28: a server that writes a header
+//! value it was sent into the new address. The hop is refused and the address
+//! not shown.
 
 use super::*;
 
-/// What a tool sends, and where the first server puts it.
+/// A header a tool sends, and where the first server puts it.
 struct Copied {
     row: &'static str,
     header: &'static str,

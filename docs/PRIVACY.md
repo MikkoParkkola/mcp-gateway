@@ -35,7 +35,7 @@ a harmless name or into the path of an address. If the service copies such a key
 into the address it redirects to, the key goes along. A read stays refused
 through `capabilities.egress_proxy`, from `https` to `http`, and for a tool
 whose file says `destructive` or `registers_external_callback`; a refusal does
-not show the new address when that repeats something the tool sends.
+not show the new address when that repeats a header value the tool sends.
 
 ## How this list is kept honest
 

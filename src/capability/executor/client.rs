@@ -525,7 +525,8 @@ impl Hop {
     }
 }
 
-/// The refusal of a redirect whose address repeats something the tool sends.
+/// The refusal of a redirect whose address repeats a header value the tool
+/// sends.
 const UNNAMED: &str = "refusing a redirect to another origin: its address holds a value this \
                        tool sends, so it is not shown. If the service has moved, put its final \
                        address in the tool file";
