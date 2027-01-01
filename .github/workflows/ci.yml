@@ -35,7 +35,7 @@ on:
         type: boolean
         default: false
       rehearse_packaged_suite:
-        description: Run the full test suite from the packaged crate (packaged-suite.yml), as a merge would
+        description: Run the full test suite as an official build (packaged-suite.yml), as a merge would
         type: boolean
         default: false
       rehearse_binary_signing:
@@ -2446,10 +2446,9 @@ jobs:
             -o "spdx-json=sbom/$name.spdx.json"
           version="$(cargo metadata --format-version 1 --no-deps --locked | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "mcp-gateway"))')"
           python3 scripts/release/check_release_assets.py sbom --version "$version" --sbom-only "$name"
-  # The published crate carries only what Cargo.toml `include` lists, so a test
-  # that reads a repository file left out of it compiles here and fails for
-  # anyone testing the package (#1812). Every ref builds the packaged tests;
-  # running them happens after a merge, in packaged-suite.yml.
+  # The published crate carries the product and no tests (Cargo.toml `include`).
+  # Every ref checks its size and contents, compiles it and starts it
+  # (#1812). The job and step keep their names: required checks match them.
   package-tests:
     name: Tests build from the packaged crate
     if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
@@ -2467,10 +2466,9 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
       - name: Build the tests from the packaged crate
-        # The lib test binary part by part, then the other test targets (scripts/ci/packaged-tests.sh). The whole
-        # binary in one rustc lost this runner about 50 min in, four times on 2026-11-17. By part it took 20.1 and
-        # 27.6 min with nothing swapped (two samples, 2026-11-17): 45 leaves 63% over the slower. A stall ends here
-        # with its log.
+        # The crate's contents, a check of every feature and a release build that must serve a client
+        # (scripts/ci/packaged-tests.sh). Not timed yet; the 45 min come from the test builds it replaces.
+        # A stall ends here with its log.
         timeout-minutes: 45
         run: scripts/ci/with-memory-log.sh scripts/ci/packaged-tests.sh build
       - name: Memory tripwire
@@ -2628,6 +2626,8 @@ jobs:
         run: python3 scripts/release/test_build1_block.py
       - name: Test the identity-source check (MIK-8286)
         run: python3 scripts/release/test_check_identity_sources.py
+      - name: Test the check of the packaged crate's size and contents
+        run: python3 scripts/ci/test_check_crate_contents.py
       - name: Test the macOS exclusion check (MIK-8174)
         run: python3 scripts/release/test_check_macos_exclusions.py
       - name: Test the release-binary test-hook check, and that every workflow calls it

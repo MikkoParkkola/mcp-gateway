@@ -278,10 +278,6 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "cfg(test) plain-read inventory: walks the crate's own sources and writes one fixture crate in a temp dir; its fixture text names plain reads; no secret",
     ),
     (
-        "src/gateway/meta_mcp/boundary_pins/shipped_reads.rs",
-        "cfg(test) source scanner reading Cargo.toml and the crate's own sources for the MIK-8481 unshipped-read guard; no secret",
-    ),
-    (
         "src/gateway/meta_mcp/boundary_pins/email_sinks.rs",
         "cfg(test) scanner for the email-sink inventory, reading the crate's own sources; no secret",
     ),

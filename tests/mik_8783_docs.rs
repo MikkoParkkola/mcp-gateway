@@ -61,8 +61,8 @@ fn the_surface_inventory_retires_the_seven_settings() {
 /// and one fragment names all seven and the window's new switch.
 #[test]
 fn the_upgrade_notes_stop_advertising_the_retired_settings() {
-    // changelog.d is not shipped in the crate (PACKED.2), so its fragment is
-    // checked by hand, not here.
+    // A fragment leaves changelog.d at the next release, so it is checked by
+    // hand, not here.
     for (title, stale) in [
         (
             "Capability hot-reload heals a silent file watcher",
