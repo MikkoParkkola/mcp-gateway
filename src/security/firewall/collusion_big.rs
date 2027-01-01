@@ -573,6 +573,15 @@ impl CollusionDetector {
         super::super::collusion_digest::view::build_with(self, answer, view, probe)
     }
 
+    /// `answer`'s view itself, so one build answers for its entries and for
+    /// the charge it holds while it lives.
+    pub(crate) fn live_view_of(
+        &self,
+        answer: &serde_json::Value,
+    ) -> Option<super::super::collusion_digest::view::AnswerView> {
+        self.view_by_production_path(answer, None).ok()
+    }
+
     /// The `VIEW_BYTES` charge `answer`'s view would take,
     /// computed from the view's length, not from the budget counter.
     pub(crate) fn view_charge_of(&self, answer: &serde_json::Value) -> usize {

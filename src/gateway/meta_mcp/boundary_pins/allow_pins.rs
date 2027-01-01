@@ -307,12 +307,17 @@ impl Sink for Allows {
     }
 }
 
+/// Every allow row of the crate, sorted. The crate is walked once; each caller
+/// gets its own copy.
 fn inventory() -> Vec<String> {
-    let mut allows = Allows::default();
-    walk(crate_root(), &ROOTS, &mut allows).expect("the walk reads every module");
-    let mut rows = allows.0;
-    rows.sort();
-    rows
+    static SCAN: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        let mut allows = Allows::default();
+        walk(crate_root(), &ROOTS, &mut allows).expect("the walk reads every module");
+        let mut rows = allows.0;
+        rows.sort();
+        rows
+    });
+    SCAN.clone()
 }
 
 /// T1b: every production allow of the registry ban, as (file, fn, node
@@ -451,7 +456,7 @@ const OPS: [&str; 7] = [
 
 /// T1a's and T1d's rows: (file, fn, op, class) for every operation call, and
 /// every `Registry::new` call site.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Ops {
     rows: Vec<String>,
     bad: Vec<String>,
@@ -517,12 +522,17 @@ impl Sink for Ops {
     }
 }
 
+/// The crate's operation rows, sorted. The crate is walked once; each caller
+/// gets its own copy.
 fn ops() -> Ops {
-    let mut ops = Ops::default();
-    walk(crate_root(), &ROOTS, &mut ops).expect("the walk reads every module");
-    ops.rows.sort();
-    ops.news.sort();
-    ops
+    static SCAN: std::sync::LazyLock<Ops> = std::sync::LazyLock::new(|| {
+        let mut ops = Ops::default();
+        walk(crate_root(), &ROOTS, &mut ops).expect("the walk reads every module");
+        ops.rows.sort();
+        ops.news.sort();
+        ops
+    });
+    SCAN.clone()
 }
 
 fn pinned(text: &str) -> Vec<String> {
