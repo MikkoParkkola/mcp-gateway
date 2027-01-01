@@ -44,11 +44,13 @@ class Livez(http.server.BaseHTTPRequestHandler):
         if method == "initialize" and mode == "init-fails":
             answer["error"] = {"code": -32603, "message": "stub refusal"}
         elif method == "initialize":
-            answer["result"] = {"protocolVersion": "2025-06-18"}
+            # Not the version the checker asks for: a client goes on with the one it was answered.
+            answer["result"] = {"protocolVersion": "2025-03-26"}
         elif method == "tools/list" and mode == "lists-error":
             answer["error"] = {"code": -32603, "message": "stub refusal"}
         elif method == "tools/list":
-            known = self.headers.get("Mcp-Session-Id") == "stub-session" or mode == "init-fails"
+            sent = (self.headers.get("Mcp-Session-Id"), self.headers.get("MCP-Protocol-Version"))
+            known = sent == ("stub-session", "2025-03-26") or mode == "init-fails"
             tools = {"no-tools": [], "tools-text": "gateway_search", "nameless-tool": [{"name": "a"}, {"name": ""}]}
             answer["result"] = {"tools": tools.get(mode, [{"name": "gateway_search"}]) if known else []}
         body = json.dumps(answer).encode()

@@ -97,6 +97,7 @@ class CrateContents(unittest.TestCase):
     def test_a_missing_file_fails_however_a_shipped_source_names_it(self):
         for line, name in (('const A: &str = include_str!(r"raw.txt");', "src/raw.txt"),
                            ('const A: &str = include_str!(concat!("deep/", "joined.txt"));', "src/deep/joined.txt"),
+                           ('const A: &str = include_str!("default profile.json");', "src/default profile.json"),
                            ('include!("code.rs");', "src/code.rs"),
                            ('#[cfg_attr(windows, path = "elsewhere.rs")]\nmod other;', "src/elsewhere.rs")):
             with self.subTest(line):

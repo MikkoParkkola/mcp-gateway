@@ -144,7 +144,8 @@ def call(method, params, id=None):
 
 
 client = {"name": "packaged-crate-check", "version": "0"}
-call("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client}, 1)
+hello = call("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client}, 1)
+session["MCP-Protocol-Version"] = hello["protocolVersion"]
 call("notifications/initialized", {})
 tools = call("tools/list", {}, 2).get("tools")
 if not (isinstance(tools, list) and tools and all(isinstance(t, dict) and t.get("name") for t in tools)):

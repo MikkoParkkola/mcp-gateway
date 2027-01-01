@@ -64,8 +64,8 @@ def missing_files(root: Path, members: set[str], test_only: set[str]) -> list[st
     lacking = sorted(set(listed.stdout.split("\0")) - {""} - members)
     shipped = [root / n for n in members if n.endswith(".rs") and n not in test_only]
     # A line that is a comment as a whole embeds nothing.
-    words = {w for path in shipped if path.is_file() for line in path.read_text(encoding="utf-8").splitlines()
-             if not line.lstrip().startswith("//") for w in re.findall(r"[\w.-]+", line)}
+    code = "\n".join(line for path in shipped if path.is_file() for line in path.read_text(encoding="utf-8").splitlines()
+                     if not line.lstrip().startswith("//"))
 
     found = []
     build = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["package"].get("build")
@@ -78,7 +78,7 @@ def missing_files(root: Path, members: set[str], test_only: set[str]) -> list[st
             found.append(f"missing from the crate: {name} (the build script embeds the web UI)")
         elif name.endswith(".rs") and name not in test_only:
             found.append(f"missing from the crate: {name} (not a module that only tests use)")
-        elif not name.endswith(".rs") and Path(name).name in words:
+        elif not name.endswith(".rs") and Path(name).name in code:
             found.append(f"missing from the crate: {name} (a shipped source names it)")
     return found
 
