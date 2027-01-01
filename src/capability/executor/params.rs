@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::capability::definition::FieldStyle;
 use crate::{Error, Result};
 
+use super::cli::redact_untruncated;
 use super::client::redact_url;
 use super::xml::xml_to_json;
 use super::{super::RestConfig, CapabilityExecutor};
@@ -46,7 +47,10 @@ fn graphql_error_message(body: &Value) -> Option<String> {
 /// the request that provoked the throttle, credentials included, so the record
 /// carries only how much text came back. The status and the endpoint are what
 /// an operator acts on; the bytes are what would leak.
-pub(super) async fn status_error(response: Response, endpoint: &str) -> Error {
+///
+/// Where the text is shown, `keys`, those of this call, are taken out of it
+/// before it is cut: half a key would not be found any more.
+pub(super) async fn status_error(response: Response, endpoint: &str, keys: &[String]) -> Error {
     let status = response.status();
     let typed = response
         .error_for_status_ref()
@@ -56,6 +60,7 @@ pub(super) async fn status_error(response: Response, endpoint: &str) -> Error {
         .text()
         .await
         .unwrap_or_else(|_| "Unknown error".to_string());
+    let body = redact_untruncated(&body, keys, &[]);
     let body = body.chars().take(500).collect::<String>();
 
     match typed {
@@ -76,8 +81,45 @@ pub(super) async fn status_error(response: Response, endpoint: &str) -> Error {
     }
 }
 
+/// What the sign-in of a call put into `headers`.
+pub(super) fn keys_in(headers: &reqwest::header::HeaderMap) -> Vec<String> {
+    let marked = headers.values().filter(|value| value.is_sensitive());
+    marked
+        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
+        .collect()
+}
+
 impl CapabilityExecutor {
-    /// Handle an API response.
+    /// The keys of a call in every form its answer can repeat: those `sent`, and
+    /// those the `templates` of the tool file name.
+    pub(super) fn every_key<'a>(
+        &self,
+        mut sent: Vec<String>,
+        templates: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<String> {
+        for template in templates {
+            // Only looks; what cannot be read was not sent either.
+            let _ = crate::secrets::fill_placeholders(template, |name| {
+                let one = format!("{{{name}}}");
+                if crate::secrets::names_secret(&one)
+                    && let Ok(key) = self.secret_resolver.resolve(&one)
+                {
+                    sent.push(key);
+                }
+                Ok(None)
+            });
+        }
+        let forms = |key: String| {
+            // Behind a word such as `Bearer` stands the key itself.
+            let bare = key.split_once(' ').map(|(_, bare)| bare.to_string());
+            let in_query = url::form_urlencoded::byte_serialize(key.as_bytes()).collect();
+            [Some(in_query), bare, Some(key)]
+        };
+        sent.into_iter().flat_map(forms).flatten().collect()
+    }
+
+    /// Handle an API response. `keys` are those of the call, for the text of a
+    /// refusal.
     ///
     /// Supports JSON (default) and XML response formats.  The format is
     /// determined by the `response_format` field in `RestConfig`, falling
@@ -86,11 +128,14 @@ impl CapabilityExecutor {
         &self,
         response: Response,
         config: &RestConfig,
+        keys: Vec<String>,
     ) -> Result<Value> {
         let status = response.status();
 
         if !status.is_success() {
-            return Err(status_error(response, "API").await);
+            let templates = crate::capability::secret_templates(config);
+            let keys = self.every_key(keys, templates.into_iter().map(|(_, text)| text));
+            return Err(status_error(response, "API", &keys).await);
         }
 
         // The address may hold the capability's key, and this text goes back to

@@ -346,9 +346,10 @@ impl CapabilityExecutor {
                 let header_name: HeaderName = name.parse().map_err(|_| {
                     Error::Config("Invalid account credential header name".to_string())
                 })?;
-                let header_value: HeaderValue = value
+                let mut header_value: HeaderValue = value
                     .parse()
                     .map_err(|_| Error::Config("Invalid credential format".to_string()))?;
+                header_value.set_sensitive(true);
                 headers.insert(header_name, header_value);
             }
             return Ok(());
@@ -378,9 +379,10 @@ impl CapabilityExecutor {
             format!("{prefix} {credential}")
         };
 
-        let header_val: HeaderValue = header_value
+        let mut header_val: HeaderValue = header_value
             .parse()
             .map_err(|_| Error::Config("Invalid credential format".to_string()))?;
+        header_val.set_sensitive(true);
         headers.insert(header_name, header_val);
 
         Ok(())

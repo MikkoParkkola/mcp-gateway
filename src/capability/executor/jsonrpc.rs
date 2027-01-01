@@ -14,7 +14,7 @@ use serde_json::Value;
 use std::time::Duration;
 
 use super::CapabilityExecutor;
-use super::params::status_error;
+use super::params::{keys_in, status_error};
 use super::rest::{ExecutionContext, ProtocolExecutor};
 use crate::capability::definition::ProtocolConfig;
 use crate::capability::execution_context::{RefusalTest, record_refusal};
@@ -207,6 +207,7 @@ impl ProtocolExecutor for JsonRpcExecutor<'_> {
         crate::capability::pacing::refuse_unpaced_protocol(&jsonrpc_config.endpoint, "JSON-RPC")
             .inspect_err(|_| crate::gateway::delivery_facts::refused_while_vouched())?;
         let timeout = Duration::from_secs(ctx.timeout_secs);
+        let keys = keys_in(&headers);
         let response = super::send_with_retry(
             self.executor
                 .client
@@ -223,7 +224,9 @@ impl ProtocolExecutor for JsonRpcExecutor<'_> {
 
         let status = response.status();
         if !status.is_success() {
-            return Err(status_error(response, "JSON-RPC endpoint").await);
+            let templates = jsonrpc_config.headers.values().map(String::as_str);
+            let keys = self.executor.every_key(keys, templates);
+            return Err(status_error(response, "JSON-RPC endpoint", &keys).await);
         }
 
         let response_body: Value = response.json().await.map_err(|e| {

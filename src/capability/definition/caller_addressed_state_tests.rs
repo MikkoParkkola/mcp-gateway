@@ -152,6 +152,30 @@ fn a_destination_is_found_inside_other_inputs() {
     assert!(missed.is_empty(), "{missed:?}");
 }
 
+/// A schema can name some fields and still take others.
+#[test]
+fn named_fields_do_not_close_an_input_that_takes_more() {
+    let text = serde_json::json!({"type": "string"});
+    let named = serde_json::json!({"type": "object", "properties": {"title": text}});
+    let with = |key: &str, value: serde_json::Value| {
+        let mut schema = named.clone();
+        schema[key] = value;
+        schema
+    };
+    let object = serde_json::json!({"type": "object"});
+    let list = serde_json::json!({"type": "array", "items": text, "prefixItems": [object]});
+    for schema in [
+        with("anyOf", serde_json::json!([{"required": ["title"]}])),
+        with("oneOf", serde_json::json!([object])),
+        with("allOf", serde_json::json!([{"additionalProperties": true}])),
+        with("patternProperties", serde_json::json!({"_url$": text})),
+        serde_json::json!({"allOf": [{"type": "array"}]}),
+        list,
+    ] {
+        assert!(flags(&serde_json::json!({ "body": schema })), "{schema}");
+    }
+}
+
 /// A call may put any field into an input whose fields are not named.
 #[test]
 fn an_input_without_named_fields_can_hold_a_destination() {
@@ -184,35 +208,6 @@ fn an_input_without_named_fields_can_hold_a_destination() {
             "one part",
             serde_json::json!({"allOf": [{"type": "object"}]}),
             false,
-        ),
-        (
-            "one open part",
-            serde_json::json!({"allOf": [named, {"additionalProperties": true}]}),
-            true,
-        ),
-        (
-            "a part that is a list of anything",
-            serde_json::json!({"allOf": [{"type": "array"}]}),
-            true,
-        ),
-        (
-            "a choice beside named fields",
-            serde_json::json!({
-                "type": "object", "properties": {"title": text}, "oneOf": [{"type": "object"}],
-            }),
-            true,
-        ),
-        (
-            "every name of one form",
-            serde_json::json!({
-                "type": "object", "properties": {"title": text}, "patternProperties": {"_url$": text},
-            }),
-            true,
-        ),
-        (
-            "the first of a list",
-            serde_json::json!({"type": "array", "items": text, "prefixItems": [{"type": "object"}]}),
-            true,
         ),
         (
             "a choice",

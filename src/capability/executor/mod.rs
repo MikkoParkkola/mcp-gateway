@@ -541,6 +541,10 @@ impl CapabilityExecutor {
             _ => None,
         };
 
+        let mut keys = params::keys_in(&headers);
+        keys.extend(query_credential.iter().map(|(_, key)| key.clone()));
+        keys.extend(signer.iter().flat_map(|signer| signer.keys.all()));
+
         // The whole request is assembled, and every fallible step taken, on
         // the normal client first, so a call that fails here spends no permit.
         let mut request = self.client.http.request(method, &url).headers(headers);
@@ -611,7 +615,7 @@ impl CapabilityExecutor {
         }
 
         let status = response.status();
-        let body = self.handle_response(response, config).await;
+        let body = self.handle_response(response, config, keys).await;
         let body =
             body.map_err(|e| readiness::explain_refusal(e, status, &capability.auth, config))?;
         match &config.save_file {

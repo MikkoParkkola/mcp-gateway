@@ -124,7 +124,10 @@ async fn handle_response_binary_returns_base64_payload() {
         ..Default::default()
     };
 
-    let body = executor.handle_response(response, &config).await.unwrap();
+    let body = executor
+        .handle_response(response, &config, Vec::new())
+        .await
+        .unwrap();
     assert_eq!(body["mime_type"], "video/mp4");
     assert_eq!(body["size"], 6);
     assert_eq!(body["data"], STANDARD.encode([0_u8, 1, 2, 3, 4, 5]));
@@ -167,7 +170,7 @@ async fn handle_response_graphql_error_with_null_projection_returns_error() {
     };
 
     let err = executor
-        .handle_response(response, &config)
+        .handle_response(response, &config, Vec::new())
         .await
         .unwrap_err();
     let message = err.to_string();
@@ -216,7 +219,10 @@ async fn handle_response_graphql_success_with_response_path_is_unchanged() {
         ..Default::default()
     };
 
-    let body = executor.handle_response(response, &config).await.unwrap();
+    let body = executor
+        .handle_response(response, &config, Vec::new())
+        .await
+        .unwrap();
     assert_eq!(body["success"], true);
     assert_eq!(body["issue"]["identifier"], "MIK-3181");
 }
@@ -475,7 +481,7 @@ async fn an_unparseable_answer_leaves_out_the_address_key() {
         .await
         .unwrap();
     let message = executor
-        .handle_response(response, &RestConfig::default())
+        .handle_response(response, &RestConfig::default(), Vec::new())
         .await
         .expect_err("the body is not JSON")
         .to_string();
@@ -565,7 +571,7 @@ async fn a_real_capability_429_is_excluded_by_the_shared_rate_limit_predicate() 
             .unwrap();
         errors.push(
             executor
-                .handle_response(response, &config)
+                .handle_response(response, &config, Vec::new())
                 .await
                 .unwrap_err()
                 .to_string(),

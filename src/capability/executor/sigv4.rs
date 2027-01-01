@@ -24,6 +24,14 @@ pub(super) struct Keys {
     pub(super) token: Option<String>,
 }
 
+impl Keys {
+    /// All of them, for the text of an answer that repeats the request.
+    pub(super) fn all(&self) -> impl Iterator<Item = String> {
+        let token = self.token.as_ref();
+        [&self.id, &self.secret].into_iter().chain(token).cloned()
+    }
+}
+
 /// What every attempt of one call is signed with.
 pub(super) struct Signer {
     pub(super) keys: Keys,

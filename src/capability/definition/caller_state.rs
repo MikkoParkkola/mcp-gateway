@@ -5,6 +5,8 @@
 use serde_json::{Map, Value};
 
 use super::{CapabilityDefinition, ProviderConfig};
+use crate::config::InputSchemaEnforcement;
+use crate::trust::closed_keys;
 
 /// `true` when this capability hands a caller-chosen destination to a third
 /// party that will later call it.
@@ -119,15 +121,15 @@ fn takes_a_destination(input: &Value) -> bool {
                     .iter()
                     .filter_map(|key| map.get(*key)?.as_object())
                     .flat_map(Map::values);
-                // Beside named fields, a choice only says which of them go together.
-                let has_names = fields.is_some_and(|all| !all.is_empty());
-                let either = ["anyOf", "oneOf"]
-                    .iter()
-                    .filter(|_| !has_names)
-                    .filter_map(|key| map.get(*key)?.as_array())
-                    .flatten();
+                let listed = |key: &str| map.get(key)?.as_array();
+                // A choice without a type is a rule about this whole object,
+                // and is looked at with it.
+                let either = ["anyOf", "oneOf"].into_iter().filter_map(listed);
+                let either = either.flatten().filter(|one| one.get("type").is_some());
+                let first = listed("prefixItems").into_iter().flatten();
                 let each = map.get("items").filter(|items| items.is_object());
-                if named.chain(either).chain(each).any(takes_unnamed_fields) {
+                let mut parts = named.chain(either).chain(first).chain(each);
+                if takes_any_item(map) || parts.any(takes_unnamed_fields) {
                     return true;
                 }
                 left.extend(map.values());
@@ -139,37 +141,42 @@ fn takes_a_destination(input: &Value) -> bool {
     false
 }
 
+/// Whether `schema` says that it is a `wanted`; `None` when it gives no type.
+fn says_it_is(schema: &Map<String, Value>, wanted: &str) -> Option<bool> {
+    Some(match schema.get("type")? {
+        Value::Array(kinds) => kinds.iter().any(|kind| kind == wanted),
+        kind => kind == wanted,
+    })
+}
+
+/// Whether this is a list that does not say of what: it can hold an object with
+/// any fields.
+fn takes_any_item(schema: &Map<String, Value>) -> bool {
+    says_it_is(schema, "array") == Some(true) && !schema.contains_key("items")
+}
+
 /// Whether the caller can put fields into this input that the schema does not
-/// name, `url` among them. The check of a call's inputs lets those through.
+/// name, `url` among them. The check of a call's inputs is asked itself, so
+/// that the two cannot differ.
 fn takes_unnamed_fields(schema: &Value) -> bool {
     let Value::Object(map) = schema else {
         // Without a schema everything is taken, and `false` takes nothing.
         return *schema != Value::Bool(false);
     };
-    let takes = |wanted: &str| match map.get("type") {
-        Some(Value::Array(kinds)) => kinds.iter().any(|kind| kind == wanted),
-        Some(kind) => kind == wanted,
-        None => true,
-    };
-    if !takes("object") {
-        // A list that does not say of what can hold such an object.
-        return takes("array") && !map.contains_key("items");
-    }
-    if let Some(others) = map.get("additionalProperties") {
-        return *others != Value::Bool(false);
-    }
-    let names_some = map
-        .get("properties")
-        .and_then(Value::as_object)
-        .is_some_and(|all| !all.is_empty());
-    // These say what is taken; the parts of a choice are looked at themselves.
-    let says_more = ["anyOf", "oneOf", "enum", "const", "$ref", "items"];
-    if names_some || says_more.iter().any(|key| map.contains_key(*key)) {
+    if says_it_is(map, "object") == Some(false) {
         return false;
     }
-    // One part that names its fields closes the whole.
-    let parts = map.get("allOf").and_then(Value::as_array);
-    parts.is_none_or(|parts| parts.iter().all(takes_unnamed_fields))
+    // These take some names or some values only, and the field tried below need
+    // not be one of them.
+    let others = map.get("additionalProperties");
+    let forms = map.get("patternProperties").and_then(Value::as_object);
+    if others.is_some_and(|others| *others != Value::Bool(false))
+        || forms.is_some_and(|forms| !forms.is_empty())
+    {
+        return true;
+    }
+    let call = serde_json::json!({ "a field no schema names": "" });
+    closed_keys::undeclared_keys(&call, schema, InputSchemaEnforcement::Closed).is_empty()
 }
 
 /// Whether an input of this name takes a destination.
