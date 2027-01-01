@@ -72,6 +72,7 @@ pub(super) fn repair_of(refused: &Error, file: &std::path::Path) -> String {
     };
     let folder = file.parent().unwrap().display().to_string();
     let told = refused.to_string();
+    assert!(told.contains("cannot use its saved sign-in files"));
     assert!(told.contains("ask the gateway's administrator"));
     assert!(!told.contains(&folder), "a caller learns the folder");
     let file = file.display().to_string();
@@ -129,6 +130,26 @@ async fn an_unreadable_record_refuses_the_sign_in() {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), damaged);
         assert!(client.auth_metadata.is_none(), "the document was kept");
     }
+}
+
+/// A link that leads nowhere may come back, so it is not "no record".
+#[cfg(unix)]
+#[tokio::test]
+async fn a_record_that_links_to_nowhere_refuses_the_sign_in() {
+    let (_base, dir, mut client) = shop().await;
+    let path = record(&client);
+    let target = dir.path().join("elsewhere.json");
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+
+    let refused = client.initialize().await.expect_err("a broken link");
+    let text = repair_of(&refused, &path);
+    assert!(text.contains(DAMAGED), "refused for another reason");
+
+    let saved = crate::oauth::TokenStorage::save_first(&path, OLD, "sign-in server").await;
+    assert!(saved.is_ok(), "the lock was free");
+    assert_eq!(std::fs::read_link(&path).unwrap(), target, "replaced");
+    assert!(!target.exists(), "written through the link");
+    assert!(client.auth_metadata.is_none(), "the document was kept");
 }
 
 #[tokio::test]

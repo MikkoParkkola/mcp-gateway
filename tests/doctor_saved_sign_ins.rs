@@ -71,6 +71,35 @@ fn doctor_never_counts_zero_where_it_could_not_look() {
     assert!(!detail.contains("encrypted="), "{detail}");
     let hint = row["hint"].as_str().expect("a hint");
     assert!(hint.contains("run doctor as the user"), "{hint}");
+    // What Windows finds wrong with the place itself comes first.
+    #[cfg(windows)]
+    assert!(hint.starts_with("lock directory "), "{hint}");
+}
+
+/// Only Windows judges the folder. Its repair comes before the missing key:
+/// with a key alone there is still no sign-in.
+#[cfg(windows)]
+#[test]
+fn doctor_warns_about_a_sign_in_folder_that_everyone_may_change() {
+    let home = tempfile::tempdir().expect("a home");
+    let folder = home.path().join(".mcp-gateway").join("oauth");
+    std::fs::create_dir_all(&folder).expect("the sign-in folder");
+    let granted = std::process::Command::new("icacls")
+        .arg(&folder)
+        .args(["/grant", "*S-1-1-0:(OI)(CI)M"])
+        .output()
+        .expect("icacls runs");
+    assert!(granted.status.success(), "premise: the rights are set");
+
+    let row = row(home.path(), "secrets:\n  store: files\n");
+
+    let hint = row["hint"].as_str().expect("a hint");
+    let at = |part: &str| {
+        let found = hint.find(part);
+        found.unwrap_or_else(|| panic!("{part:?} is not in: {hint}"))
+    };
+    let named = at(&folder.display().to_string());
+    assert!(named < at("secrets.sign_in_key"), "{hint}");
 }
 
 #[test]

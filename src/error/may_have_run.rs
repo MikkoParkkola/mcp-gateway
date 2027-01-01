@@ -7,8 +7,8 @@ use super::{Error, MAY_HAVE_RUN, reports_may_have_run};
 /// What a caller reads of a refused sign-in's `repair`: no path or address, but
 /// the note that the call may have run.
 pub(super) fn moved_for_callers(repair: &str) -> String {
-    let told = "this server's sign-in provider changed, or the gateway's record of it cannot be \
-                used; ask the gateway's administrator";
+    let told = "this server's sign-in provider changed, or the gateway cannot use its saved \
+                sign-in files; ask the gateway's administrator";
     if repair.ends_with(MAY_HAVE_RUN) {
         format!("{told}; {MAY_HAVE_RUN}")
     } else {

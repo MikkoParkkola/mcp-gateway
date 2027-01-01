@@ -9,6 +9,7 @@
 
 use std::io;
 use std::path::Path;
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use super::{Attempt, ExclusiveFileLock};
@@ -375,6 +376,83 @@ fn a_lock_directory_broad_local_groups_may_write_warns_and_proceeds() {
     assert!(warnings.contains(&dir.display().to_string()), "{warnings}");
     assert!(warnings.contains("BUILTIN\\Users"), "{warnings}");
     assert_owner_only("broad", &dir.join(".store.lock"), false);
+}
+
+/// Give `dir` to this user, and let `others` (SDDL entries) in as well.
+fn share(dir: &Path, others: &str) {
+    let user = user_sid();
+    let own = format!("(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{user})");
+    plant_any("share", dir, &format!("O:{user}D:P{own}{others}"));
+}
+
+const USERS_MAY_CHANGE: &str = "(A;OICI;0x1301bf;;;BU)";
+const EVERYONE_MAY_CHANGE: &str = "(A;OICI;0x1301bf;;;WD)";
+
+/// Wait for the lock in `dir` for up to a minute, and say how long it took.
+async fn wait_for(dir: &Path) -> (io::Result<ExclusiveFileLock>, Duration) {
+    let (path, began) = (dir.join("one.refresh.lock"), Instant::now());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let taken = ExclusiveFileLock::lease(&path, Duration::from_secs(1), deadline).await;
+    (taken, began.elapsed())
+}
+
+/// Nobody takes such rights away within the wait, so it ends at once, also
+/// for a folder that is opened while the wait is under way.
+#[tokio::test]
+async fn a_wait_ends_when_everyone_may_change_the_folder() {
+    let parent = tempfile::tempdir().expect("dir");
+    let dir = parent.path().join("oauth");
+    std::fs::create_dir(&dir).expect("sign-in folder");
+    share(&dir, "");
+    let _holder = take("try_lease", &dir.join("one.refresh.lock")).expect("free");
+
+    // One step takes it to the held lock, where it waits.
+    let mut wait = Box::pin(wait_for(&dir));
+    let first = std::future::poll_fn(|cx| Poll::Ready(wait.as_mut().poll(cx))).await;
+    assert!(first.is_pending(), "premise: it waits");
+    share(&dir, EVERYONE_MAY_CHANGE);
+    let (refused, took) = wait.await;
+    let refused = refused.err().expect("open to Everyone");
+    assert!(super::open_to_everyone(&refused), "{refused}");
+    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+    assert!(refused.to_string().contains(&dir.display().to_string()));
+    assert!(took < Duration::from_secs(30), "waited {took:?}");
+}
+
+/// The next wait after the repair takes the lock: no refusal is remembered.
+#[tokio::test]
+async fn a_repaired_folder_can_be_locked_without_a_restart() {
+    let parent = tempfile::tempdir().expect("dir");
+    let dir = parent.path().join("oauth");
+    std::fs::create_dir(&dir).expect("sign-in folder");
+    share(&dir, EVERYONE_MAY_CHANGE);
+    let refused = wait_for(&dir).await.0.err().expect("open to Everyone");
+    assert!(super::open_to_everyone(&refused), "{refused}");
+    share(&dir, "");
+    wait_for(&dir).await.0.expect("repaired");
+}
+
+/// A folder that was only warned about and is refused later is said again,
+/// once.
+#[test]
+fn a_folder_that_gets_worse_is_warned_about_once_more() {
+    let parent = tempfile::tempdir().expect("dir");
+    let dir = parent.path().join("oauth");
+    std::fs::create_dir(&dir).expect("sign-in folder");
+    let path = dir.join("one.refresh.lock");
+    let ((), warnings) = crate::test_log_capture::capture_warnings(|| {
+        share(&dir, USERS_MAY_CHANGE);
+        drop(take("lease", &path).expect("only warned about"));
+        share(&dir, EVERYONE_MAY_CHANGE);
+        for _ in 0..3 {
+            assert!(take("lease", &path).is_err(), "open to Everyone");
+        }
+    });
+    let said = warnings
+        .matches("In the folder's Security settings")
+        .count();
+    assert_eq!(said, 1, "the refusal is said once: {warnings}");
+    assert!(warnings.contains("the gateway proceeds"), "{warnings}");
 }
 
 /// A sidecar name left delete-pending (a healer's delete-on-close replace met
