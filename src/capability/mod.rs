@@ -201,11 +201,13 @@ pub(crate) use openapi::SPEC_LIMIT;
 #[cfg(feature = "webui")]
 pub(crate) use openapi::Servers;
 #[cfg(feature = "webui")]
+pub(crate) use openapi::holds_name;
+#[cfg(feature = "webui")]
 pub(crate) use openapi::is_name_taken;
 pub(crate) use openapi::name_taken;
 pub(crate) use openapi::{
-    Access, Entry, Folder, Import, Listed, NoSwitch, held_by, holds_name, is_absolute,
-    is_safe_method, refusal, several, some_names,
+    Access, Entry, Folder, Import, Listed, NoSwitch, held_by, is_absolute, is_safe_method, refusal,
+    several, some_names,
 };
 pub use openapi::{AuthTemplate, CacheTemplate, GeneratedCapability, OpenApiConverter};
 #[cfg(any(feature = "discovery", feature = "webui"))]

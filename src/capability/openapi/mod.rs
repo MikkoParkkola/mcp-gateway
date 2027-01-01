@@ -45,9 +45,10 @@ mod sign_in;
 
 mod swagger;
 
+#[cfg(feature = "webui")]
+pub(crate) use access::holds_name;
 pub(crate) use access::{
-    Access, Entry, Folder, Import, Listed, NoSwitch, held_by, holds_name, is_safe_method, refusal,
-    several,
+    Access, Entry, Folder, Import, Listed, NoSwitch, held_by, is_safe_method, refusal, several,
 };
 pub(crate) use auth::{is_absolute, is_own_name};
 pub use convert::OpenApiConverter;
