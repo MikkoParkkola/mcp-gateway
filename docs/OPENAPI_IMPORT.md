@@ -111,7 +111,7 @@ Every line below is about one operation, unless it says otherwise. The other ope
 | It has a server of its own, and you gave `--auth-key` | Skipped: your key is only sent to the document's server | Import again without `--auth-key` |
 | The document describes a field and forbids it at the same time: `additionalProperties: false` beside an `allOf` that brings the fields | The tool is there, but a correct call is refused with "unknown parameter" | Delete that `additionalProperties: false` in the tool file |
 | Its input is very large, over 2,000 values | "a shortened input", with the tool's name | Usually nothing. Parts the caller can leave out go first; a part left out takes any value |
-| It registers an address with another service | The import says that only an admin key can call it | See [Capabilities that register an address](DEPLOYMENT.md#capabilities-that-register-an-address-with-a-third-party) |
+| It registers an address with another service | The import says that only an admin key can call it | If it registers nothing and only looks like it, for example a setting for a subscription: put `registers_external_callback: false` under `metadata` in its file. See [Capabilities that register an address](DEPLOYMENT.md#capabilities-that-register-an-address-with-a-third-party) |
 | The answer carries a live credential, such as a new token | The call is made, and the whole answer is withheld | Make that call outside the gateway |
 | The API returns its results in pages | One call gives one page | Ask for the next page with the API's own inputs |
 
