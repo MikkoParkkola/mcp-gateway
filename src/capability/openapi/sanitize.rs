@@ -5,6 +5,8 @@
 //! Single responsibility: escape values into safe YAML scalars and scrub
 //! tool descriptions of prompt-injection payloads at import time.
 
+use serde_json::Value;
+
 use crate::yaml::double_quoted;
 use crate::{Error, Result};
 
@@ -60,6 +62,50 @@ pub(crate) fn refuse_secret_name(name: &str, path: &str) -> Result<()> {
     )))
 }
 
+/// `raw` without its tags. All other text stays, also a lone `<`, for the check
+/// at load time to judge. One pass on purpose: a tag that only the removal puts
+/// together stays too, and that check refuses it.
+fn without_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find('<') {
+        let (before, from) = rest.split_at(start);
+        out.push_str(before);
+        let after = &from[1..];
+        if !after.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?')) {
+            out.push('<');
+            rest = after;
+            continue;
+        }
+        let Some(end) = after.find('>') else {
+            // No tag ends in what is left.
+            rest = from;
+            break;
+        };
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Takes the tags out of every description in `schema`, at any depth. Values
+/// that are sent, such as a default, stay as they are.
+pub(super) fn strip_tags(schema: &mut Value) {
+    match schema {
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                match (name.as_str(), value) {
+                    ("description", Value::String(text)) => *text = without_tags(text),
+                    ("default" | "const" | "enum" | "example" | "examples", _) => {}
+                    (_, value) => strip_tags(value),
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(strip_tags),
+        _ => {}
+    }
+}
+
 /// Sanitise a tool description so it cannot smuggle prompt-injection payloads
 /// into the LLM at tool-selection time. This is a best-effort scrub applied
 /// at import time; the canonical detection lives in the validator
@@ -81,26 +127,8 @@ pub(crate) fn sanitize_description(raw: &str) -> String {
     /// warning threshold.
     const MAX_LEN: usize = 480;
 
-    // Pass 1: strip suspicious HTML-ish tags — match the tag name + any
-    // content + closing tag, non-greedy.
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while !rest.is_empty() {
-        if let Some(start) = rest.find('<') {
-            out.push_str(&rest[..start]);
-            let after = &rest[start..];
-            if let Some(end) = after.find('>') {
-                // Drop everything inside the angle brackets.
-                rest = &after[end + 1..];
-                continue;
-            }
-            // No closing bracket — drop the stray '<'.
-            rest = &after[1..];
-        } else {
-            out.push_str(rest);
-            break;
-        }
-    }
+    // Pass 1: strip HTML-style tags.
+    let out = without_tags(raw);
 
     // Pass 2: drop ASCII control chars, keep spaces/tabs/newlines.
     let cleaned: String = out

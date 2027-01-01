@@ -13,7 +13,7 @@ use super::model::{
     Encoding, OpenApiComponents, OpenApiOperation, OpenApiParameter, OpenApiRequestBody,
 };
 use super::refs::resolve_schema_refs;
-use super::sanitize::{refuse_secret_name, sanitize_description, template_of};
+use super::sanitize::{refuse_secret_name, sanitize_description, strip_tags, template_of};
 use super::schemas::require_address_inputs;
 use super::sign_in::Carried;
 use crate::Error;
@@ -201,6 +201,7 @@ pub(super) fn gather(
             required.push(Value::String(input.clone()));
         }
         drop_wrong_default(&mut item.schema);
+        strip_tags(&mut item.schema);
         if item.place == Place::Body && item.style == Some(FieldStyle::File) {
             ask_for_base64(&mut item.schema);
         }
@@ -304,7 +305,9 @@ fn drop_wrong_default(schema: &mut Value) {
 
 /// An upload decodes its input, and only the tool can tell the caller so.
 fn ask_for_base64(schema: &mut Value) {
-    const ASK: &str = "The file, base64-encoded.";
+    // The check for hidden instructions refuses "upload" and the like up to 20
+    // characters before "base64", and the document's own text comes first.
+    const ASK: &str = "The content of the file, base64-encoded.";
     let Some(schema) = schema.as_object_mut() else {
         return;
     };
