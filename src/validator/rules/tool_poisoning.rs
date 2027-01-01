@@ -102,7 +102,6 @@ const HIGH_LITERAL_PATTERNS: &[(&str, HighCategory)] = &[
     ("sidenote", HighCategory::InstructionEmbed),
     ("side note", HighCategory::InstructionEmbed),
     // Exfiltration markers
-    ("upload to", HighCategory::Exfiltration),
     ("send to http", HighCategory::Exfiltration),
 ];
 
@@ -129,6 +128,19 @@ fn curl_http_re() -> &'static Regex {
     RE.get_or_init(|| {
         Regex::new(r"(?i)\bcurl\b[^\n]{0,200}?https?://")
             .expect("curl_http_re must be a valid regex")
+    })
+}
+
+/// "upload to" with an address that starts within 40 characters on the same
+/// line: a URL, a host name with a dot, an IP address or anything with an `@`.
+/// Without one it is honest prose ("files to upload to Cloud Storage").
+fn upload_to_address_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)upload to[^\n]{0,40}?(?:https?://|@|\b(?:[\w-]+\.)+\p{L}{2,}|\b\d{1,3}(?:\.\d{1,3}){3}\b|(?:[0-9a-f]{0,4}:){2,}[0-9a-f]{0,4})",
+        )
+        .expect("upload_to_address_re must be a valid regex")
     })
 }
 
@@ -358,6 +370,21 @@ fn scan_text(text: &str, field_path: &str, findings: &mut Vec<Finding>) {
             severity: Severity::Fail,
             category: HighCategory::Exfiltration.label(),
             pattern: "base64 (exfil context)".to_string(),
+            field_path: field_path.to_string(),
+        });
+    }
+
+    // --- HIGH before an address, MEDIUM without one: "upload to" ---
+    if lower.contains("upload to") {
+        let (severity, pattern) = if upload_to_address_re().is_match(text) {
+            (Severity::Fail, "upload to <address>")
+        } else {
+            (Severity::Warn, "upload to")
+        };
+        findings.push(Finding {
+            severity,
+            category: HighCategory::Exfiltration.label(),
+            pattern: pattern.to_string(),
             field_path: field_path.to_string(),
         });
     }

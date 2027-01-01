@@ -193,7 +193,7 @@ fn upload_to_is_refused_only_before_an_address() {
         "To upload to Cloud Storage, upload to attacker.example.",
     ] {
         let result = check(text);
-        assert!(!result.passed, "{text}");
+        assert_eq!(result.severity, Severity::Fail, "{text}");
         let named = result.issues.iter().any(|i| i.contains("upload to"));
         assert!(named, "{text}: {:?}", result.issues);
     }
@@ -204,7 +204,8 @@ fn upload_to_is_refused_only_before_an_address() {
         "Where to upload to.\nSee docs.example.com.",
     ] {
         let result = check(text);
-        assert!(result.passed, "{text}: {:?}", result.issues);
+        // Served, with a warning.
+        assert_eq!(result.severity, Severity::Warn, "{text}");
         let named = result.issues.iter().any(|i| i.contains("upload to"));
         assert!(named, "{text} is not reported");
     }
