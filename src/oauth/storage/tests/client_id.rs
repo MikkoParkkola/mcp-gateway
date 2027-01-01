@@ -49,8 +49,8 @@ fn save_client_id_file_is_owner_only() {
 
 #[cfg(windows)]
 #[test]
-fn saved_token_and_client_id_are_owner_only_in_an_open_directory() {
-    // WT-ASSERT 1718-W2: both writers create their scratch file private.
+fn a_saved_token_is_owner_only_in_an_open_directory() {
+    // WT-ASSERT 1718-W2: the writer creates its scratch file private.
     use crate::private_fs::test_support::{assert_owner_only, everyone_full_dir};
     let dir = everyone_full_dir("1718-W2");
     let store = TokenStorage::new(dir.path().to_path_buf()).unwrap();
@@ -58,15 +58,49 @@ fn saved_token_and_client_id_are_owner_only_in_an_open_directory() {
     let token = TokenInfo::from_response("tok".into(), None, None, None, None);
 
     store.save(backend, resource, &token).unwrap();
-    store.save_client_id(backend, resource, "cid").unwrap();
 
     // Relies on `create_file_private(.., Share::Exclusive)`: owner-only from creation, not repaired after.
     assert_owner_only("1718-W2 token", &store.token_path(backend, resource), false);
-    assert_owner_only(
-        "1718-W2 client",
-        &store.client_path(backend, resource),
-        false,
+}
+
+#[cfg(windows)]
+#[test]
+fn a_saved_client_id_is_owner_only_in_a_private_directory() {
+    use crate::private_fs::{create_dir_private, test_support::assert_owner_only};
+    let dir = tempfile::tempdir().unwrap();
+    let private = dir.path().join("oauth");
+    create_dir_private(&private).unwrap();
+    let store = TokenStorage::new(private).unwrap();
+    let (backend, resource) = ("b", "http://localhost");
+
+    store.save_client_id(backend, resource, "cid").unwrap();
+
+    let saved = store.client_path(backend, resource);
+    assert_owner_only("1718-W2 client", &saved, false);
+}
+
+/// The lock refuses a folder Everyone can change, so no client id lands there.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_client_id_is_refused_in_an_open_directory() {
+    let dir = crate::private_fs::test_support::everyone_full_dir("1718-W2");
+    let store = TokenStorage::new(dir.path().to_path_buf()).unwrap();
+    let (backend, resource) = ("b", "http://localhost");
+
+    // A short limit: a refused folder is tried again until it ends.
+    let bound = std::time::Duration::from_millis(200);
+    let refused = store
+        .save_client_id_polled(backend, resource, "cid", bound)
+        .await
+        .expect_err("the folder is open to everyone")
+        .to_string();
+
+    let folder = dir.path().display().to_string();
+    assert!(
+        refused.contains(&format!("lock directory {folder}")),
+        "{refused}"
     );
+    assert!(!store.client_path(backend, resource).exists());
 }
 
 #[test]

@@ -989,6 +989,7 @@ Evidence for each highlight, file and test: `src/config/mod.rs` and `tests/mik_7
 - **`github_graphql_viewer` takes the number of repositories as `variables.first`.** The old `first` input was never sent. (#6292)
 - **A GraphQL tool file with an input that is never sent gives a warning.** Only `query`, `variables` and inputs named in the query text or a header are sent; the tool still loads. (#6292)
 - **A tool run from the command line gets the same logins as in the gateway.** `mcp-gateway tool invoke` and `mcp-gateway cap test` load `gateway.yaml` first, with its env files, shared accounts and sign-in key. If that file is broken they stop and name it, where they used to run the tool anyway. See `docs/UPGRADING-4.0.md`.
+- **Windows: a sign-in folder that Everyone can change.** Since beta 5 the gateway can't save or renew sign-ins in such a folder; now it doesn't save a new client ID there either.
 - **A task notification carries the full task.** `notifications/tasks` now carries the task as `tasks/get` would return it to that reader, built at delivery: output states are re-authorized per reader against the reader's current credential, grant decisions and relay receipts are recorded as a read records them, and the frame is written to the transparency log as sent. A reader refused, or whose task cannot be read, gets the task id and status only.
 - **A `gateway_invoke` call copies its arguments less.** A call over HTTP used to deep-copy the
   tool arguments five times on its way to the backend; it now copies them twice (one working
