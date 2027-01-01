@@ -158,7 +158,7 @@ fn a_lookup_that_had_to_wait_uses_the_key_already_found() {
         });
         asked.recv().expect("the later one asks");
         // Time to reach the lock; too little of it fails no correct lookup.
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(50)); // timing: precondition
         let Ok(found) = read(&key.reference, &key.env, &key.folder) else {
             panic!("the first finds none");
         };

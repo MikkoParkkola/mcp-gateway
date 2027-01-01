@@ -9,6 +9,7 @@
 
 use std::io;
 use std::path::Path;
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use super::{Attempt, ExclusiveFileLock};
@@ -405,11 +406,12 @@ async fn a_wait_ends_when_everyone_may_change_the_folder() {
     share(&dir, "");
     let _holder = take("try_lease", &dir.join("one.refresh.lock")).expect("free");
 
-    let open = async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        share(&dir, EVERYONE_MAY_CHANGE);
-    };
-    let ((refused, took), ()) = tokio::join!(wait_for(&dir), open);
+    // One step takes it to the held lock, where it waits.
+    let mut wait = Box::pin(wait_for(&dir));
+    let first = std::future::poll_fn(|cx| Poll::Ready(wait.as_mut().poll(cx))).await;
+    assert!(first.is_pending(), "premise: it waits");
+    share(&dir, EVERYONE_MAY_CHANGE);
+    let (refused, took) = wait.await;
     let refused = refused.expect_err("open to Everyone");
     assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
     assert!(refused.to_string().contains(&dir.display().to_string()));
