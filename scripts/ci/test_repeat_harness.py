@@ -61,7 +61,7 @@ def init_repo(repo: Path, env: dict, hooks: Path) -> str:
     repo.mkdir()
     git(repo, env, hooks, "init", "-q", "-b", "main")
     (repo / PART_BUILD).parent.mkdir(parents=True)
-    (repo / PART_BUILD).write_text("    // const N: u32 = 2;\n    const N: u32 = 3;\n")
+    (repo / PART_BUILD).write_text("const N: u32 = 3;\n")
     git(repo, env, hooks, "add", "scripts")
     git(repo, env, hooks, "commit", "-q", "-m", "base")
     return git(repo, env, hooks, "rev-parse", "HEAD")
@@ -489,12 +489,17 @@ def test_fetch() -> None:
         if proc.returncode != 0 or ids.read_text().split() != ["8"] or not (other_out / "lib-tests").is_file():
             problems.append(f"other-sha: rc={proc.returncode} ids={ids.read_text()!r} {combined(proc)[:300]!r}")
 
+        def commit_build(text: str) -> str:
+            git(repo, env, hooks, "reset", "-q", "--hard", sha)
+            (repo / PART_BUILD).write_text(text)
+            git(repo, env, hooks, "commit", "-q", "-a", "-m", "another build script")
+            head = git(repo, env, hooks, "rev-parse", "HEAD")
+            commit_overlay(repo, env, hooks, json.dumps(base_spec(head)) + "\n")
+            return head
+
+        refused("count-named-twice", ended(49, commit_build("/*\nconst N: u32 = 3;\n*/\nconst N: u32 = 4;\n")), "exactly once")
         # Another commit with another count: the number is read from the commit, not fixed.
-        git(repo, env, hooks, "reset", "-q", "--hard", sha)
-        (repo / PART_BUILD).write_text("const N: u32 = 2;\n")
-        git(repo, env, hooks, "commit", "-q", "-a", "-m", "two parts")
-        two = git(repo, env, hooks, "rev-parse", "HEAD")
-        commit_overlay(repo, env, hooks, json.dumps(base_spec(two)) + "\n")
+        two = commit_build("const N: u32 = 2;\n")
         refused("three-of-two", ended(50, two), "unknown p3")
         os.environ["GH_FAKE_PARTS"] = "1 2"
         proc = fetch("two-of-two", ended(50, two), tmp / "out-two-of-two")
@@ -503,12 +508,7 @@ def test_fetch() -> None:
             problems.append(f"two-of-two: rc={proc.returncode} {combined(proc)[:300]!r}")
 
         # The repository's own build script, so a reformatted count is red here and not at the next repeat.
-        (repo / PART_BUILD).write_text((SCRIPT.parents[3] / PART_BUILD).read_text(encoding="utf-8"))
-        git(repo, env, hooks, "reset", "-q", "--soft", two)
-        git(repo, env, hooks, "rm", "-q", "-r", "--cached", ".repeat")
-        git(repo, env, hooks, "commit", "-q", "-a", "-m", "the real build script")
-        real = git(repo, env, hooks, "rev-parse", "HEAD")
-        commit_overlay(repo, env, hooks, json.dumps(base_spec(real)) + "\n")
+        real = commit_build((SCRIPT.parents[3] / PART_BUILD).read_text(encoding="utf-8"))
         os.environ["GH_FAKE_PARTS"] = "1"
         refused("real-count", ended(51, real), "lacks p2")
         del os.environ["GH_FAKE_PARTS"]

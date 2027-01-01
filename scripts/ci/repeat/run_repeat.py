@@ -290,10 +290,10 @@ def _env_int(name: str, default: int) -> int:
 def _parts_wrong(folder: Path) -> str | None:
     """Why the parts stored under FOLDER are not p1 to pN, one each, with list and binary. A red CI run may store only
     some, and the filter could also match in one that is absent."""
-    count = re.search(r"(?m)^[ \t]*const N: u32 = (\d+);",git("show", f"HEAD:{PART_BUILD}"))
-    if count is None:
-        raise PlanError(f"{PART_BUILD} declares no `const N: u32`")
-    want = {f"p{k}" for k in range(1, int(count[1]) + 1)}
+    counts = re.findall(r"const N: u32 = (\d+);", git("show", f"HEAD:{PART_BUILD}"))
+    if len(counts) != 1:
+        raise PlanError(f"{PART_BUILD} must declare `const N: u32` exactly once")
+    want = {f"p{k}" for k in range(1, int(counts[0]) + 1)}
     stored = list(folder.glob("*/p*"))
     names = [p.name for p in stored]
     half = {p.name for p in stored if not ((p / "list.txt").is_file() and (p / f"lib-tests-{p.name}").is_file())}
