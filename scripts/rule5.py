@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -99,6 +100,12 @@ def call(program, label, folder, port):
         for path in reads[:12]:
             args = {"server": "imported", "tool": path.stem, "arguments": {}}
             last = ask({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "gateway_invoke", "arguments": args}}, session)[0]
+            # What the gateway says is missing, filled with a value that is a number, then with a text.
+            missing = dict.fromkeys(re.findall(r"Parameter '([^']+)': required", last))
+            for value in (1, "1", "2024-01-01"):
+                if missing and not asked:
+                    args["arguments"] = dict.fromkeys(missing, value)
+                    last = ask({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "gateway_invoke", "arguments": args}}, session)[0]
             if path == reads[0] and not asked:
                 print(f"  {label}: first call, {path.stem}, sent nothing:", last[:420].replace("\n", " "))
             if asked:
@@ -111,6 +118,10 @@ def call(program, label, folder, port):
         gateway.wait(20)
 
 
+try:
+    print("api.example.com is at", socket.getaddrinfo("api.example.com", 443)[0][4])
+except OSError as why:
+    print("api.example.com has no address:", why)
 listed = json.loads(get("https://api.apis.guru/v2/list.json"))
 port = 39500
 for api in [*PROVE, *LOOK]:
