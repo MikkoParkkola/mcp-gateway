@@ -3,7 +3,7 @@
 //! Rows for the macOS node layouts (ADR-027): which canonical
 //! paths are a supported node, which are system tools by the profile's own
 //! table, and which are refused by name. Pure paths: every unix test build
-//! that includes test part 1.
+//! that includes test part 2.
 
 use std::path::{Path, PathBuf};
 

@@ -664,7 +664,7 @@ impl ShadowControlPlaneAsset {
     }
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 mod tests;
 

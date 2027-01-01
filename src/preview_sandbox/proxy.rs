@@ -694,7 +694,7 @@ pub(crate) use front::{Attached, FRONT, Front, Holder};
 #[cfg(any(target_os = "macos", test))]
 mod host_addresses_macos;
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "proxy_tests/mod.rs"]
 mod tests;

@@ -308,12 +308,12 @@ impl Table for Host {
     }
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "scan_tests.rs"]
 mod tests;
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(all(test, target_os = "macos"))]
 #[path = "scan_mac_tests.rs"]
 mod mac_tests;
