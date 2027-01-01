@@ -1,0 +1,45 @@
+name: Importer program (macOS ARM)
+
+# Throwaway: builds the program of this branch's parent commit once, to make
+# the demo's tool files with it. Never merged, signed or published.
+# MCP_GATEWAY_OFFICIAL_RELEASE stays unset: this is not an official build.
+on:
+  push:
+    branches: ["throwaway/importer-program-mac"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (aarch64-apple-darwin)
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          targets: aarch64-apple-darwin
+
+      - name: Build
+        run: cargo build --release --locked --target aarch64-apple-darwin --bin mcp-gateway
+
+      - name: Name the program and print its checksum
+        shell: bash
+        run: |
+          cp target/aarch64-apple-darwin/release/mcp-gateway importer-program-macos-arm64
+          shasum -a 256 importer-program-macos-arm64
+          stat -f '%z bytes' importer-program-macos-arm64
+
+      - name: Upload the program
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: importer-program-macos-arm64
+          path: importer-program-macos-arm64
+          if-no-files-found: error
+          retention-days: 5
