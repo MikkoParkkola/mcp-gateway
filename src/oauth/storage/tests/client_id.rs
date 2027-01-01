@@ -87,19 +87,16 @@ async fn a_client_id_is_refused_in_an_open_directory() {
     let store = TokenStorage::new(dir.path().to_path_buf()).unwrap();
     let (backend, resource) = ("b", "http://localhost");
 
-    // A short limit: a refused folder is tried again until it ends.
-    let bound = std::time::Duration::from_millis(200);
+    // No wait: one try, where a login tries a refused folder again for a while.
+    let bound = std::time::Duration::ZERO;
     let refused = store
         .save_client_id_polled(backend, resource, "cid", bound)
         .await
         .expect_err("the folder is open to everyone")
         .to_string();
 
-    let folder = dir.path().display().to_string();
-    assert!(
-        refused.contains(&format!("lock directory {folder}")),
-        "{refused}"
-    );
+    let folder = format!("lock directory {}", dir.path().display());
+    assert!(refused.contains(&folder), "the folder is not named");
     assert!(!store.client_path(backend, resource).exists());
 }
 
