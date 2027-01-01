@@ -47,6 +47,8 @@ if [ "$1" = "run" ] && [ "$2" = "download" ]; then
     [ "$k" = "$GH_FAKE_NO_BINARY" ] && continue
     printf '%s\n' "REPEAT-ARTIFACT-P$k" > "$part/lib-tests-p$k"
     chmod 644 "$part/lib-tests-p$k"
+    [ "$k" != "$GH_FAKE_NO_LIST" ] || rm "$part/list.txt"
+    [ "$k" != "$GH_FAKE_TWICE" ] || cp -R "$dest/linux-lib-tests-p$k" "$dest/linux-lib-tests-p$k-again"
   done
   printf '%s\n' 'gateway::foo_10: test' "$GH_FAKE_P1_TEST" > "$dest/linux-lib-tests-p1/p1/list.txt"
   printf '%s\n' "${GH_FAKE_P2_TEST:-gateway::foo_1: test}" > "$dest/linux-lib-tests-p2/p2/list.txt"

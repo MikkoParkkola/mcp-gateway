@@ -54,11 +54,14 @@ def git_env(cfg: Path) -> dict:
     return env
 
 
+PART_BUILD = "scripts/dev/test-parts-build.rs"
+
+
 def init_repo(repo: Path, env: dict, hooks: Path) -> str:
     repo.mkdir()
     git(repo, env, hooks, "init", "-q", "-b", "main")
-    (repo / "scripts" / "dev").mkdir(parents=True)
-    (repo / "scripts" / "dev" / "test-parts-build.rs").write_text("const N: u32 = 3;\n")
+    (repo / PART_BUILD).parent.mkdir(parents=True)
+    (repo / PART_BUILD).write_text("const N: u32 = 3;\n")
     git(repo, env, hooks, "add", "scripts")
     git(repo, env, hooks, "commit", "-q", "-m", "base")
     return git(repo, env, hooks, "rev-parse", "HEAD")
@@ -421,15 +424,14 @@ def test_fetch() -> None:
         ]}, "wait")
         if ids.read_text().strip():
             problems.append(f"newest-in-progress: downloaded {ids.read_text()!r} instead of waiting")
-        refused("expired", {"total_count": 1, "workflow_runs": [
-            {"id": 30, "head_sha": sha, "status": "completed", "conclusion": "success",
-             "created_at": "2026-11-16T00:00:00Z"}]}, "1 day", download_fail=True)
-        refused("empty-download", {"total_count": 1, "workflow_runs": [
-            {"id": 31, "head_sha": sha, "status": "completed", "conclusion": "success",
-             "created_at": "2026-11-16T00:00:00Z"}]}, "1 day", download_empty=True)
 
-        one = {"total_count": 1, "workflow_runs": [
-            {"id": 33, "head_sha": sha, "status": "completed", "created_at": "2026-11-16T00:00:00Z"}]}
+        def ended(run_id: int, head: str, conclusion: str = "success") -> dict:
+            return {"total_count": 1, "workflow_runs": [{"id": run_id, "head_sha": head, "status": "completed",
+                                                         "conclusion": conclusion, "created_at": "2026-11-16T00:00:00Z"}]}
+
+        refused("expired", ended(30, sha), "1 day", download_fail=True)
+        refused("empty-download", ended(31, sha), "lacks p1, p2, p3", download_empty=True)
+        one = ended(33, sha)
         os.environ["GH_FAKE_P1_TEST"] = "gateway::foo_1: test"
         refused("two-parts", one, "parts 1, 2")
         os.environ["GH_FAKE_P1_TEST"] = ""
@@ -437,13 +439,18 @@ def test_fetch() -> None:
         refused("no-part", one, "no lib test matches")
         del os.environ["GH_FAKE_P1_TEST"], os.environ["GH_FAKE_P2_TEST"]
         # The chosen test is in part 2, so a set that is not the build's must be refused for its own sake.
-        for name, key, value, phrase in (
-                ("part-absent", "GH_FAKE_PARTS", "1 2", "lacks p3"),
-                ("part-without-binary", "GH_FAKE_NO_BINARY", "3", "lacks p3"),
-                ("part-unknown", "GH_FAKE_PARTS", "1 2 3 4", "does not make p4")):
-            os.environ[key] = value
+        for name, fakes, phrase in (
+                ("part-absent", {"PARTS": "1 2"}, "lacks p3"),
+                ("part-without-binary", {"NO_BINARY": "3"}, "incomplete p3"),
+                ("part-without-list", {"NO_LIST": "3"}, "incomplete p3"),
+                ("part-twice", {"TWICE": "3"}, "double p3"),
+                ("part-unknown", {"PARTS": "1 2 3 4"}, "unknown p4"),
+                ("parts-unknown-in-order", {"PARTS": "1 2 3 10 9"}, "unknown p9, p10"),
+                ("part-unknown-without-binary", {"PARTS": "1 2 3 4", "NO_BINARY": "4"}, "unknown p4")):
+            os.environ.update({f"GH_FAKE_{key}": value for key, value in fakes.items()})
             refused(name, one, phrase)
-            del os.environ[key]
+            for key in fakes:
+                del os.environ[f"GH_FAKE_{key}"]
         # Not exact: foo_10 in part 1 and foo_1 in part 2.
         git(repo, env, hooks, "reset", "-q", "--hard", sha)
         commit_overlay(repo, env, hooks, json.dumps(spec | {"exact": False}) + "\n")
@@ -454,9 +461,7 @@ def test_fetch() -> None:
         stale_out = tmp / "out-stale"
         stale_out.mkdir()
         (stale_out / "lib-tests").write_text("STALE-BINARY\n")
-        ran = fetch("stale-left", {"total_count": 1, "workflow_runs": [
-            {"id": 32, "head_sha": sha, "status": "completed", "conclusion": "success",
-             "created_at": "2026-11-16T00:00:00Z"}]}, stale_out, download_fail=True)
+        ran = fetch("stale-left", ended(32, sha), stale_out, download_fail=True)
         compiled("stale-left")
         stale_lines = nonempty_lines(ran)
         if ran.returncode != 4 or len(stale_lines) != 1 or "1 day" not in stale_lines[0]:
@@ -464,12 +469,8 @@ def test_fetch() -> None:
         elif (stale_out / "lib-tests").exists():
             problems.append("stale-left: pre-existing lib-tests was left in place")
 
-        failed_run = {"total_count": 1, "workflow_runs": [
-            {"id": 40, "head_sha": sha, "status": "completed", "conclusion": "failure",
-             "created_at": "2026-11-16T00:00:00Z"},
-        ]}
         failed_out = tmp / "out-failed-run"
-        proc = fetch("failed-run", failed_run, failed_out)
+        proc = fetch("failed-run", ended(40, sha, "failure"), failed_out)
         compiled("failed-run")
         if proc.returncode != 0 or not (failed_out / "lib-tests").is_file():
             problems.append(f"failed-run: rc={proc.returncode} {combined(proc)[:300]!r}")
@@ -487,6 +488,30 @@ def test_fetch() -> None:
         compiled("other-sha")
         if proc.returncode != 0 or ids.read_text().split() != ["8"] or not (other_out / "lib-tests").is_file():
             problems.append(f"other-sha: rc={proc.returncode} ids={ids.read_text()!r} {combined(proc)[:300]!r}")
+
+        # Another commit with another count: the number is read from the commit, not fixed.
+        git(repo, env, hooks, "reset", "-q", "--hard", sha)
+        (repo / PART_BUILD).write_text("const N: u32 = 2;\n")
+        git(repo, env, hooks, "commit", "-q", "-a", "-m", "two parts")
+        two = git(repo, env, hooks, "rev-parse", "HEAD")
+        commit_overlay(repo, env, hooks, json.dumps(base_spec(two)) + "\n")
+        refused("three-of-two", ended(50, two), "unknown p3")
+        os.environ["GH_FAKE_PARTS"] = "1 2"
+        proc = fetch("two-of-two", ended(50, two), tmp / "out-two-of-two")
+        del os.environ["GH_FAKE_PARTS"]
+        if proc.returncode != 0:
+            problems.append(f"two-of-two: rc={proc.returncode} {combined(proc)[:300]!r}")
+
+        # The repository's own build script, so a reformatted count is red here and not at the next repeat.
+        (repo / PART_BUILD).write_text((SCRIPT.parents[3] / PART_BUILD).read_text(encoding="utf-8"))
+        git(repo, env, hooks, "reset", "-q", "--soft", two)
+        git(repo, env, hooks, "rm", "-q", "-r", "--cached", ".repeat")
+        git(repo, env, hooks, "commit", "-q", "-a", "-m", "the real build script")
+        real = git(repo, env, hooks, "rev-parse", "HEAD")
+        commit_overlay(repo, env, hooks, json.dumps(base_spec(real)) + "\n")
+        os.environ["GH_FAKE_PARTS"] = "1"
+        refused("real-count", ended(51, real), "lacks p2")
+        del os.environ["GH_FAKE_PARTS"]
     if problems:
         raise AssertionError("\n".join(problems))
 
