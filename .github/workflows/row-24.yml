@@ -1,0 +1,43 @@
+name: Released gateways and an imported folder
+
+# Throwaway: starts released programs on a folder the new importer wrote, on
+# localhost of this runner. Never merged.
+on:
+  push:
+    branches: ["throwaway/row-24"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the programs and check their sums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for tag in v3.5.7 v3.5.8 v4.0.0-beta.6; do
+            gh release download "$tag" --dir "programs/$tag" --pattern mcp-gateway-linux-aarch64 --pattern SHA256SUMS.txt
+            (cd "programs/$tag" && sha256sum --check --ignore-missing --strict SHA256SUMS.txt)
+            chmod +x "programs/$tag/mcp-gateway-linux-aarch64"
+          done
+          gh run download 53199301678 --name importer-program-linux-aarch64 --dir programs/new
+          echo "c04554a663141c04d866a7fd2c0c56f764680a35681aafe11dbc0e4c69fc24b9  programs/new/mcp-gateway-linux-aarch64" | sha256sum --check --strict
+          chmod +x programs/new/mcp-gateway-linux-aarch64
+
+      - name: Ask them
+        run: |
+          python3 scripts/row24.py \
+            "new=$PWD/programs/new/mcp-gateway-linux-aarch64" \
+            "3.5.7=$PWD/programs/v3.5.7/mcp-gateway-linux-aarch64" \
+            "3.5.8=$PWD/programs/v3.5.8/mcp-gateway-linux-aarch64" \
+            "4.0.0-beta.6=$PWD/programs/v4.0.0-beta.6/mcp-gateway-linux-aarch64"
