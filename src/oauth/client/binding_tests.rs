@@ -72,6 +72,7 @@ pub(super) fn repair_of(refused: &Error, file: &std::path::Path) -> String {
     };
     let folder = file.parent().unwrap().display().to_string();
     let told = refused.to_string();
+    assert!(told.contains("cannot use its saved sign-in files"));
     assert!(told.contains("ask the gateway's administrator"));
     assert!(!told.contains(&folder), "a caller learns the folder");
     let file = file.display().to_string();
