@@ -467,13 +467,7 @@ impl Hop {
         label: &str,
     ) -> std::result::Result<bool, Failed> {
         self.made += 1;
-        if let Err(Error::Protocol(reason)) =
-            crate::security::ssrf::refuse_loopback_name(to.as_str())
-        {
-            return Err(refused_hop(reason));
-        }
         if crate::capability::pacing::is_paced(to.as_str()) {
-            crate::gateway::delivery_facts::refused_while_vouched();
             let text = format!("{label} failed: error following redirect");
             return Err(Failed::Body(Error::Transport(text)));
         }
