@@ -310,14 +310,7 @@ impl Folder {
     /// there. It waits for one that does.
     pub(crate) fn held<D: AsRef<Path>>(dirs: &[D]) -> Self {
         // Each once and in one order, so that no two wait for each other.
-        let places = || {
-            let mut seen = Self::default();
-            for root in dirs.iter().filter_map(|dir| fs::canonicalize(dir).ok()) {
-                tool_files(&root, &root, DEPTH, &mut Vec::new(), &mut seen);
-            }
-            seen.visited.into_iter().collect::<BTreeSet<_>>()
-        };
-        let mut wanted = places();
+        let mut wanted = BTreeSet::<PathBuf>::new();
         loop {
             let (mut locks, mut not_locked) = (Vec::new(), None);
             for path in wanted.iter().map(|place| place.join(LOCK)) {
@@ -330,16 +323,19 @@ impl Folder {
                     }
                 }
             }
-            // An import may have made a folder while this one waited.
-            let now = places();
-            if now.is_subset(&wanted) {
+            // Only a read of locked folders counts: an import may have made one
+            // meanwhile, and the first round has no lock at all.
+            let read = Self::read(dirs);
+            let places = read.visited.iter().map(fs::canonicalize);
+            let places: BTreeSet<PathBuf> = places.filter_map(Result::ok).collect();
+            if places.is_subset(&wanted) {
                 return Self {
                     _locks: locks,
                     not_locked,
-                    ..Self::read(dirs)
+                    ..read
                 };
             }
-            wanted = now;
+            wanted = places;
         }
     }
 

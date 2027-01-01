@@ -39,6 +39,28 @@ fn two_first_imports_into_a_new_folder_wait_for_each_other() {
     waits_for(first, move || Folder::held_to_write(&[&new], &new));
 }
 
+/// A folder that another import makes meanwhile is locked as well.
+#[test]
+fn a_folder_made_during_the_wait_is_waited_for_too() {
+    let root = tempfile::tempdir().unwrap();
+    let (named, new) = (root.path().to_path_buf(), root.path().join("new"));
+    let first = Folder::held(&[&named]);
+    let (tell, told) = mpsc::channel();
+    let waiting = std::thread::spawn(move || {
+        tell.send("asks").unwrap();
+        let _second = Folder::held(&[named]);
+        tell.send("has it").unwrap();
+    });
+    assert_eq!(told.recv(), Ok("asks"));
+    let made = Folder::held_to_write(&[&new], &new);
+    drop(first);
+    let early = told.recv_timeout(Duration::from_secs(1));
+    assert!(early.is_err(), "the new folder was read without its lock");
+    drop(made);
+    assert_eq!(told.recv_timeout(Duration::from_secs(20)), Ok("has it"));
+    waiting.join().unwrap();
+}
+
 /// A name that was mistyped for a switch makes no folder.
 #[test]
 fn only_an_import_makes_its_folder() {
