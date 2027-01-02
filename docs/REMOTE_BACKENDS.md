@@ -269,6 +269,11 @@ Google does not register the gateway by itself, so you make one OAuth client. It
   `http://localhost:8085/oauth/callback` to the client's **Authorized redirect URIs**. The running
   gateway picks the setting up without a restart. Then start a new sign-in, one server at a time,
   because they share that port.
+- **You are signed in, but every call is refused with `uses a gateway-held OAuth login that is not
+  isolated per user`:** the gateway has sign-in on and takes that to mean several people use it. If you
+  are the only person who uses this gateway, set `auth.single_user: true` and restart it; this needs a
+  single API key or bearer token and no OIDC issuer. Otherwise see
+  [A gateway with several users](#a-gateway-with-several-users).
 - **The gateway runs on another machine:** your browser must reach the gateway's sign-in port.
   Set `callback_port: 8085` under the server's `oauth`, run
   `ssh -L 39400:localhost:39400 -L 8085:localhost:8085 <host>`, and open the dashboard as

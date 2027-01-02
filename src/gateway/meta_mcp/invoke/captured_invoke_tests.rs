@@ -252,6 +252,35 @@ async fn call_alpha(
     .await
 }
 
+/// A person alone on their gateway meets this refusal too, so it names their
+/// way out before the two that fit a gateway with several users.
+#[tokio::test]
+async fn the_shared_login_refusal_names_the_one_person_setting_first() {
+    let served = Arc::new(AtomicUsize::new(0));
+    let registry = Arc::new(BackendRegistry::new());
+    assert!(
+        registry.register(backend(shared_login(), &served)),
+        "registration"
+    );
+    let meta = MetaMcp::new(registry);
+    meta.set_multi_user(true);
+
+    let refusal = call_alpha(&meta, &crate::protocol::mrtr::NO_RETRY)
+        .await
+        .expect_err("a gateway-held login is refused on a multi-user gateway")
+        .to_string();
+
+    let place = |way_out: &str| {
+        refusal
+            .find(way_out)
+            .unwrap_or_else(|| panic!("no `{way_out}` in: {refusal}"))
+    };
+    let sole_user = place(crate::config::AuthConfig::SOLE_USER_REMEDY);
+    assert!(sole_user < place("per-user credential"), "{refusal}");
+    assert!(sole_user < place("oauth.shared_account"), "{refusal}");
+    assert_eq!(served.load(Ordering::SeqCst), 0);
+}
+
 /// The captured backend has no gateway-held login, so the multi-user guard
 /// passes for it and the call is served by it. The replacement the reload
 /// registered mid-mint does hold one. Mutant: the guard (or the dispatch)

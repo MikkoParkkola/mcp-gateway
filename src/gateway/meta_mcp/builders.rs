@@ -384,9 +384,12 @@ impl MetaMcp {
         let (reason, fix) = if backend.oauth_requires_per_user_isolation() {
             (
                 "uses a gateway-held OAuth login that is not isolated per user",
-                "supply a per-user credential by enabling identity propagation for \
-                 this backend, or set `oauth.shared_account = true` if this is a \
-                 genuinely shared service account",
+                format!(
+                    "{} Otherwise supply a per-user credential by enabling identity \
+                     propagation for this backend, or set `oauth.shared_account = true` \
+                     if this is a genuinely shared service account",
+                    crate::config::AuthConfig::SOLE_USER_REMEDY
+                ),
             )
         } else if backend.account_descriptor_id().is_some() {
             // A surviving `account` reference is `personal_managed`:
@@ -400,7 +403,8 @@ impl MetaMcp {
                 "is bound to a personal account descriptor",
                 "give the descriptor a per-user binding, or use an \
                  `accounts.descriptors` entry with `mode: shared` if this is a \
-                 genuinely shared service account",
+                 genuinely shared service account"
+                    .to_string(),
             )
         } else if backend
             .identity_propagation_config()
@@ -413,7 +417,8 @@ impl MetaMcp {
                 "this route carries no end-user identity, so a required propagation \
                  can never be satisfied on it: keep the backend off the meta routes, \
                  or set `identity_propagation.required = false` and give it a \
-                 genuinely shared service account",
+                 genuinely shared service account"
+                    .to_string(),
             )
         } else {
             return Ok(());
@@ -429,7 +434,7 @@ impl MetaMcp {
         warn!(
             server = %server,
             reason,
-            fix,
+            fix = fix.as_str(),
             "refused: multi-user gateway would serve one user's personal backend \
              credential to another (ADR-008 INV-2)"
         );
