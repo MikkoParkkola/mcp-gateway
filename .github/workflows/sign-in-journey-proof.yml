@@ -78,6 +78,8 @@ jobs:
           components: clippy
       - name: Lint as the checks do
         run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
+      - name: The guard on the page's attributes, which refused the link
+        run: cargo test --all-features --test webui_attr_injection_guard
       - name: The sign-in tests, without the repair and with it
         run: |
           row=the_session_refusal_names_the_way_to_a_dashboard_session
