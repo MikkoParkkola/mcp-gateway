@@ -1313,10 +1313,11 @@ ever needs the key's hash, so 4.0 stores the digest instead.
   Setting both `key` and `key_sha256`, or neither, also fails the load. Starting the gateway
   does not change the file.
 - **Let `upgrade` migrate the keys.** `mcp-gateway --config /path/to/gateway.yaml upgrade`
-  replaces each plaintext `key` with its `key_sha256` digest and keeps your comments. Without
-  `--config`, it changes only a `gateway.yaml` or `config.yaml` in the folder you run it from.
-  It names each key it leaves for you: one given as `env:`, `file:` or `${...}`, one whose
-  `key_sha256` is another key's digest, and one whose line it cannot change safely.
+  replaces each plaintext `key` with its `key_sha256` digest. It keeps your comments, except one at
+  the end of a replaced line, which may quote the key. Without `--config` or `MCP_GATEWAY_CONFIG`,
+  it changes only a `gateway.yaml` or `config.yaml` in the folder you run it from.
+  It names each key it leaves for you: one given as `env:`, `file:`, `keychain:` or `${...}`, one
+  beside a `key_sha256` that does not match it, and one whose line it cannot change safely.
 - **Or migrate a key by hand.** Run `printf %s "$KEY" | mcp-gateway hash-key` and put the output in
   `key_sha256`:
 
