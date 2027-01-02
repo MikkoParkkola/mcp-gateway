@@ -1249,10 +1249,15 @@ function renderControlPlaneCoverage(entries, limits) {
 }
 
 // Servers
-/** The status of a server that waits for a person, with the way to its sign-in. */
-function signInCell(name) {
-  return `<span class="badge badge-halfopen">Needs sign-in</span>
-    <a href="/ui/servers/${encodeURIComponent(name)}/actions" aria-label="Sign in to ${esc(name)}">Sign in</a>`;
+/**
+ * The status of a server that waits for a person, with the way to its sign-in.
+ * The gateway can sign in only to a server with OAuth; any other gets no link.
+ */
+function signInCell({ name, sign_in }) {
+  const way = sign_in?.status === 'waiting_elsewhere'
+    ? '<span class="muted">Sign in at the server itself, or turn on OAuth for it in the gateway\'s configuration.</span>'
+    : `<a href="/ui/servers/${encodeURIComponent(name)}/actions" aria-label="Sign in to ${esc(name)}">Sign in</a>`;
+  return `<span class="badge badge-halfopen">Needs sign-in</span> ${way}`;
 }
 
 function refreshServersTable(servers) {
@@ -1267,7 +1272,7 @@ function refreshServersTable(servers) {
   tbody.innerHTML = servers.map(s => `<tr>
     <td><strong>${esc(s.name)}</strong></td>
     <td>${esc(s.transport)}</td>
-    <td>${s.needs_sign_in ? signInCell(s.name) : statusBadge(s.running)}</td>
+    <td>${s.needs_sign_in ? signInCell(s) : statusBadge(s.running)}</td>
     <td>${cbBadge(s.circuit_state)}</td>
     <td>${fmtCount(s.request_count)}</td>
     <td>${fmtCount(s.success_count)}</td>
