@@ -27,6 +27,8 @@ pub(crate) struct Seen {
     pub(crate) method: String,
     pub(crate) path: String,
     pub(crate) query: Vec<(String, String)>,
+    /// The query as it arrived, still encoded.
+    pub(crate) raw_query: String,
     pub(crate) headers: HeaderMap,
     pub(crate) body: Vec<u8>,
 }
@@ -102,15 +104,10 @@ impl Stub {
             let record = Arc::clone(&record);
             let reply = reply.clone();
             async move {
-                let query = request
-                    .uri()
-                    .query()
-                    .map(|q| {
-                        url::form_urlencoded::parse(q.as_bytes())
-                            .map(|(k, v)| (k.into_owned(), v.into_owned()))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let raw_query = request.uri().query().unwrap_or_default().to_owned();
+                let query = url::form_urlencoded::parse(raw_query.as_bytes())
+                    .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                    .collect();
                 let method = request.method().to_string();
                 let path = request.uri().path().to_owned();
                 let headers = request.headers().clone();
@@ -123,6 +120,7 @@ impl Stub {
                     method,
                     path,
                     query,
+                    raw_query,
                     headers,
                     body,
                 });
