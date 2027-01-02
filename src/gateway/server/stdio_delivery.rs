@@ -63,11 +63,19 @@ impl StdioAnswer {
         match self {
             Self::Built(message) => Self::Built(change(message)),
             Self::Finalized(mut answer) => {
-                if let Ok(message) = serde_json::to_value(&answer.response)
-                    && let Some(result) = change(message).get_mut("result")
-                {
-                    answer.response.result = Some(result.take());
-                    answer.response.error = None;
+                // The result moves into the message: a copy of a large one
+                // costs many times the size of its text. What writing it out
+                // would clamp is clamped here.
+                let result = answer.response.result.take();
+                if let Ok(mut message) = serde_json::to_value(&answer.response) {
+                    if let Some(mut result) = result {
+                        crate::protocol::cacheable::clamp_delivered_scope(&mut result);
+                        message["result"] = result;
+                    }
+                    if let Some(result) = change(message).get_mut("result") {
+                        answer.response.result = Some(result.take());
+                        answer.response.error = None;
+                    }
                 }
                 Self::Finalized(answer)
             }
