@@ -94,19 +94,23 @@ fn sign_in_lines(logs: &[serde_json::Value], backend: &Backend) -> usize {
     lines.len()
 }
 
-/// The path is the one the web UI's `serverPath` builds for the name.
+/// The Overview links to the same pages for the same names (`overview-panels.spec.mjs`).
 #[test]
 fn the_sign_in_line_names_the_page_of_any_server() {
-    for (name, segment) in [
-        ("google-drive", "google-drive"),
-        ("my server", "my%20server"),
-        ("50%?#", "50%25%3F%23"),
-        ("k\u{e4}\u{e4}", "k%C3%A4%C3%A4"),
-        ("a-_.!~'()b", "a-_.!~'()b"),
-    ] {
-        let logs = crate::test_log_capture::records(|| super::retry::log_sign_in_needed(name));
-        let page = format!("/ui/servers/{segment}/actions");
-        assert_eq!(count(&logs, &page), 1, "{name}: {logs:?}");
+    let rows = include_str!("../../ui/server_page_paths.json");
+    let rows: Vec<serde_json::Value> = serde_json::from_str(rows).unwrap();
+    for row in rows {
+        let times = row["times"].as_u64().unwrap_or(1);
+        let name = row["name"]
+            .as_str()
+            .unwrap()
+            .repeat(usize::try_from(times).unwrap());
+        let logs = crate::test_log_capture::records(|| super::retry::log_sign_in_needed(&name));
+        assert_eq!(
+            count(&logs, row["path"].as_str().unwrap()),
+            1,
+            "{name}: {logs:?}"
+        );
     }
 }
 

@@ -4,6 +4,7 @@
 // The Overview's panels below the tiles: Needs you, Last actions and the
 // first-run checklist, all drawn from the one overview read. Each row answers
 // that read with a literal body and writes out every string it expects.
+import { readFileSync } from 'node:fs';
 import { test, expect, blockingViolations } from './base.mjs';
 import { overview, serve, open } from './overview.mjs';
 
@@ -22,6 +23,15 @@ const laRows = (page) => panel(page, 'last-actions').locator('.la-row');
 const show = async (page, over, width) => { await serve(page, { body: body(over) }); await open(page, width); };
 
 test.use({ timezoneId: 'UTC', locale: 'en-GB' });
+
+// The warm-start warning names the same pages for the same names (warmstart/login_tests.rs).
+test('a waiting server links to its own page, or to the list when no address can carry its name', async ({ page }) => {
+  const paths = JSON.parse(readFileSync(new URL('../../src/gateway/ui/server_page_paths.json', import.meta.url), 'utf8'));
+  const rows = paths.map(({ name, times = 1 }) => ({ kind: 'sign_in', subject: name.repeat(times), detail: {} }));
+  await show(page, { needs_you: { rows, more: { count: 0 } } });
+  const hrefs = await nyRows(page).locator('a').evaluateAll((links) => links.map((a) => a.getAttribute('href')));
+  expect(hrefs).toEqual(paths.map(({ path }) => path));
+});
 
 const at = '2026-11-19T10:00:00Z';
 const CONFIG_BAD = { kind: 'invalid_config', subject: 'config', detail: { cause: 'Line 4 holds a tab', fix: 'Indent line 4 with spaces', at, repeats: 1 } };

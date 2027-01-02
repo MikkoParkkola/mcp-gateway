@@ -203,6 +203,7 @@ test.describe('T6 Sign in again', () => {
     ['never_signed_in', 'Sign in'], ['not_yet_checked', 'Sign in'], ['waiting_elsewhere', 'Sign in'],
     ['signed_in', 'Sign in again'], ['expired', 'Sign in again'],
     ['re_sign_in_after_upgrade', 'Sign in again'], ['provider_changed', 'Sign in again'],
+    ['a_status_of_a_later_gateway', 'Sign in'],
   ]) {
     test(`T6 ${status}: the card and its button say "${label}"`, async ({ page }) => {
       await actions(page, OAUTH({ sign_in: { status } }));

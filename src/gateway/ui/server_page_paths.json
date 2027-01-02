@@ -1,0 +1,12 @@
+[
+  { "name": "google-drive", "path": "/ui/servers/google-drive/actions" },
+  { "name": "my server", "path": "/ui/servers/my%20server/actions" },
+  { "name": "50%", "path": "/ui/servers/50%25/actions" },
+  { "name": "a/b", "path": "/ui/servers/a%2Fb/actions" },
+  { "name": "a?b#c", "path": "/ui/servers/a%3Fb%23c/actions" },
+  { "name": "kää", "path": "/ui/servers/k%C3%A4%C3%A4/actions" },
+  { "name": "a-_.!~*'()b", "path": "/ui/servers/a-_.!~*'()b/actions" },
+  { "name": ".", "path": "/ui/servers/status" },
+  { "name": "..", "path": "/ui/servers/status" },
+  { "name": "n", "times": 253, "path": "/ui/servers/status" }
+]
