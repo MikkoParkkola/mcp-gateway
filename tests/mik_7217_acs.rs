@@ -251,10 +251,8 @@ fn ac_discover_3_initialize_result_is_unchanged() {
             GOLDEN_FEATURE_SET
         );
 
-        // The golden is CAPTURED, never hand-written: a hand-written expectation
-        // of the handshake is a second implementation of it, and it agrees with
-        // what the author believed rather than with what shipped. Capture once,
-        // with UPDATE_GOLDEN=1, from a tree that has no discovery code in it.
+        // The golden is CAPTURED, never hand-written: a hand-written one agrees with
+        // what its author believed, not with what shipped. How: the panic below.
         if std::env::var("UPDATE_GOLDEN").is_ok() {
             std::fs::create_dir_all(
                 std::path::Path::new(golden_path)
@@ -294,8 +292,7 @@ fn ac_discover_3_initialize_result_is_unchanged() {
         golden["capabilities"]["resources"]["subscribe"] = Value::Bool(false);
         golden["capabilities"]["resources"]["listChanged"] = Value::Bool(false);
         golden["capabilities"]["prompts"]["listChanged"] = Value::Bool(false);
-        // 4.0 words one step anew: the old words match the rule for injected
-        // commands, and an enforcing inspection refuses an answer that does.
+        // Reworded in 4.0: an enforcing inspection reads the old words as an injected command.
         let told = golden["instructions"].as_str().unwrap_or_default();
         assert_eq!(told.matches("-- call the tool\n").count(), 1, "{told}");
         golden["instructions"] = told.replace("-- call the tool\n", "-- run it\n").into();
