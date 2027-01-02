@@ -34,9 +34,9 @@
   "context_space": {
     "window_tokens": 200000,
     "measured": [
-      { "connected_tools": 100, "bytes": 11833 },
-      { "connected_tools": 1000, "bytes": 11835 },
-      { "connected_tools": 10000, "bytes": 11837 }
+      { "connected_tools": 100, "bytes": 11837 },
+      { "connected_tools": 1000, "bytes": 11839 },
+      { "connected_tools": 10000, "bytes": 11841 }
     ],
     "measured_basis": "Measured: the tool definitions in the built program's tools/list answer to an administrator over HTTP, one stand-in server behind it (tests/context_space.rs).",
     "bytes_per_token": 4,

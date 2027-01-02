@@ -129,6 +129,74 @@ fn shared_passes_find_what_one_pass_per_rule_finds() {
     );
 }
 
+/// A match that is a calendar date and nothing more is no phone number; the
+/// date takes nothing else of the text out.
+#[test]
+fn a_calendar_date_is_no_phone_number() {
+    for date in [
+        "2025-11-25",
+        "from 2026-12-31 to 2027-01-02",
+        "2025-11-25 10:30",
+        "2024-02-29",
+        "2025-11-25T10:30:00Z",
+        "2025-11-25 10:30:15",
+        "2025-11-25 9:30",
+        "1900-01-01",
+        "2199-12-31",
+    ] {
+        let found = shared_passes(date);
+        assert!(found.is_empty(), "{date}: {found:?}");
+    }
+    for number in [
+        // Beside a date, before it and after it.
+        "2025-11-25, call 040 123 4567",
+        "040-123-4567 until 2025-11-25",
+        // Glued to a date.
+        "2025-11-25 040 123 4567",
+        "2025-11-25-12",
+        "2025-11-25 1030",
+        // In the form of a date, but none.
+        "2025-13-25",
+        "2025-02-30",
+        "0401-12-12",
+        "2025 11 25",
+        "x+2025-1-25",
+        "x+2026-01-01",
+        "x+2026-01-01 10:30",
+        "1899-12-31",
+        "2200-01-01",
+        // Behind a date, but no time of the clock.
+        "2025-11-25 10",
+        "2025-11-25 10 30",
+        "2025-11-25 10:3",
+        "2025-11-25 10:75",
+        "2025-11-25 10:300",
+        "2025-11-25 24:30",
+    ] {
+        let found = shared_passes(number);
+        let phone = found.iter().any(|finding| {
+            finding.description == "personal data pattern" && finding.evidence == "pattern 1"
+        });
+        assert!(phone, "{number}: {found:?}");
+    }
+}
+
+/// A plus makes a phone number of what would be a date, wherever the match
+/// starts: after a space or a bracket it starts behind the plus.
+#[test]
+fn a_date_with_a_plus_is_a_phone_number() {
+    let unseen: Vec<_> = [
+        "Call +2026-01-01 10:30",
+        "+2026-01-01 10:30",
+        "(+2026-01-01)",
+    ]
+    .into_iter()
+    .filter(|number| shared_passes(number).is_empty())
+    .collect();
+    assert!(unseen.is_empty(), "taken for a date: {unseen:?}");
+    assert!(shared_passes("Call 2026-01-01 10:30").is_empty());
+}
+
 #[test]
 fn a_shared_set_holds_every_pattern_of_its_rules() {
     for scan in &RULE_SCANS {

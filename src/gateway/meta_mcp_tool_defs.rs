@@ -126,7 +126,7 @@ fn build_search_tools_tool(tool_count: ToolTotal, server_count: usize) -> Tool {
 fn build_invoke_tool() -> Tool {
     Tool {
         name: "gateway_invoke".to_string(),
-        title: Some("Invoke Tool".to_string()),
+        title: Some("Invoke a Tool".to_string()),
         description: Some(
             "Invoke any tool on any backend server. Routes through the gateway's auth, \
          rate-limit, caching, and failsafe middleware. Use gateway_search_tools first \
@@ -150,7 +150,7 @@ fn build_invoke_tool() -> Tool {
         }),
         output_schema: None,
         annotations: Some(ToolAnnotations {
-            title: Some("Invoke Tool".to_string()),
+            title: Some("Invoke a Tool".to_string()),
             read_only_hint: Some(false),
             destructive_hint: Some(false),
             idempotent_hint: Some(false),
@@ -512,7 +512,7 @@ pub(crate) fn build_code_mode_search_tool() -> Tool {
 pub(crate) fn build_code_mode_execute_tool() -> Tool {
     Tool {
         name: "gateway_execute".to_string(),
-        title: Some("Execute Tool".to_string()),
+        title: Some("Execute a Tool".to_string()),
         description: Some(
             "Execute a gateway tool by name with arguments. \
          Use `tool` + `arguments` for a single call. \
@@ -547,7 +547,9 @@ pub(crate) fn build_code_mode_execute_tool() -> Tool {
             }
         }),
         output_schema: None,
-        annotations: Some(write_non_idempotent_open_world_annotations("Execute Tool")),
+        annotations: Some(write_non_idempotent_open_world_annotations(
+            "Execute a Tool",
+        )),
         role: None,
         projection: None,
     }

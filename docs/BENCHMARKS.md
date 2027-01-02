@@ -20,7 +20,7 @@ definitions.[^lookup]
   definitions on demand uses less.
 - **Measured:** `tests/context_space.rs` runs the gateway in front of one stand-in server
   that lists 100, 1,000 and then 10,000 tools. It reads the tool list an administrator
-  receives, the longest one: 11,837 bytes at most. The token figure is that size at four
+  receives, the longest one: 11,841 bytes at most. The token figure is that size at four
   bytes per token, rounded up. At each size a search finds one named tool and a call reaches it.
 
 The size test runs on macOS and Linux:
