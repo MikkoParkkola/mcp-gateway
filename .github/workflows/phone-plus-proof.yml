@@ -60,7 +60,8 @@ jobs:
             exit 1
           fi
           cat "$RUNNER_TEMP/logs/planted.log"
-          grep -qF "x+2025-1-25: []" "$RUNNER_TEMP/logs/planted.log"
+          grep -qF "x+2026-01-01: []" "$RUNNER_TEMP/logs/planted.log"
+          "$RUNNER_TEMP/planted/p4/lib-tests-p4" a_date_with_a_plus
       - name: Fixed, every row of the rules passes
         timeout-minutes: 35
         shell: bash
