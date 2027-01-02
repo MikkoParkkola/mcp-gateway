@@ -31,8 +31,34 @@ jobs:
       # pwsh, never Git Bash: MSYS2 writes through a DACL deny.
       - name: Run the rows
         shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $env:CARGO_MANIFEST_DIR = "$PWD"
+          & "$env:RUNNER_TEMP\lib-bin\lib-tests.exe" private_config_tests private_fs:: secret_file win_acl upgrade unsafe_allowlist --test-threads=4
+          exit $LASTEXITCODE
+      - name: Run the rows that need a FAT drive
+        if: ${{ !cancelled() }}
+        shell: pwsh
         timeout-minutes: 5
         run: |
           $env:CARGO_MANIFEST_DIR = "$PWD"
-          & "$env:RUNNER_TEMP\lib-bin\lib-tests.exe" private_config_tests --test-threads=1
+          & ./scripts/ci/windows-privileged-rows.ps1 "$env:RUNNER_TEMP\lib-bin\lib-tests.exe"
           exit $LASTEXITCODE
+
+  lint:
+    name: the lint CI runs, on Windows
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - shell: bash
+        run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
