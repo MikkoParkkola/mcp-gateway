@@ -1,0 +1,4 @@
+src/oauth/metadata.rs	lists_client_credentials	1	critical	b	AuthorizationServerMetadata::lists_client_credentials	Says whether the sign-in server offers the client-credentials grant; try_client_credentials refuses the grant on its answer
+src/oauth/callback/listening.rs	holder_of	1	standard	borderline	holder_of	Names a server of ours as the holder of a callback port only while its listener is open, else another program or nobody; shown to administrators only
+src/oauth/callback/listening.rs	sign_in_on	1	standard	borderline	sign_in_on	Finds the sign-in of ours that listens on exactly this address; one not named yet counts as nobody
+src/oauth/client/grants/authorize.rs	ask_google_for_a_lasting_grant	1	standard	borderline	OAuthClient::ask_google_for_a_lasting_grant	Asks for a refresh token when the discovered issuer is exactly Google's, and leaves every other provider's address as it is

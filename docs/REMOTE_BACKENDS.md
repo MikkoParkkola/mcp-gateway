@@ -256,7 +256,8 @@ Google does not register the gateway by itself, so you make one OAuth client. It
    switch the entry on: an enabled entry without its two names stops the next start of the gateway.
    `mcp-gateway doctor --config <path>`, run with the service's own environment, shows which name is
    missing.
-5. Sign in to each server from its Actions tab on the dashboard. Each server asks for its own scopes
+5. Sign in to each server: open the dashboard's Servers page (`/ui#servers`) and use Sign in beside
+   it, or open `/ui/servers/NAME/actions` if no link shows. Each server asks for its own scopes
    only. A running gateway picks up new entries and changed values in a file under `env_files` by
    itself. Restart it only if you have just added that file to the `env_files` list.
 
@@ -373,8 +374,8 @@ that writes. "Writes" means the server entry must keep its write scopes.
 | `gws_gmail_watch` (writes) | None | Google's [list of Gmail tools](https://developers.google.com/workspace/gmail/api/reference/mcp) has nothing for push notifications. |
 | `gws_sheets_append` (writes) | `google-sheets`: [`append_values`](https://developers.google.com/workspace/sheets/api/reference/mcp/tools_list/append_values) | In part. Both add rows after the last one. Ours reads values as if typed unless you choose otherwise; Google's has no such choice and does not say how it reads them. |
 | `gws_sheets_read` | `google-sheets`: [`get_values`](https://developers.google.com/workspace/sheets/api/reference/mcp/tools_list/get_values) | Nothing, by Google's description. |
-| `gws_tasks_create` (writes) | `google-tasks`: [`create_task`](https://developers.google.com/workspace/tasks/reference/mcp/tools_list/create_task) | In part. It cannot create a subtask. The due date is `deadlineDate`; a task with `scheduledDate` and `scheduledTime` also notifies you at that time. |
-| `gws_tasks_list` | `google-tasks`: [`list_tasks`](https://developers.google.com/workspace/tasks/reference/mcp/tools_list/list_tasks) | Nothing, by Google's description. Without a list id it returns the tasks of every list. |
+| `gws_tasks_create` (writes) | `google-tasks`: [`create_task`](https://developers.google.com/workspace/tasks/reference/mcp/tools_list/create_task) | In part. It cannot create a subtask. The due date is `deadlineDate`; a task with `scheduledDate` and `scheduledTime` also notifies you at that time. List ids you saved from our tools do not work here: get new ones with `list_task_lists`. Without one, both use your default list. |
+| `gws_tasks_list` | `google-tasks`: [`list_tasks`](https://developers.google.com/workspace/tasks/reference/mcp/tools_list/list_tasks) | Without a list id it returns the tasks of every list; set `filter.taskListId` to `"~default"` for your default list only, as ours does. List and task ids you saved from our tools do not work here: get new list ids with `list_task_lists`, and task ids from this tool. |
 
 To work with Google Workspace from a shell instead, use Google's own command-line tool, `gwscli`.
 
@@ -456,8 +457,9 @@ task that survives MCP-client request cancellation — the token persists to
 times out. The second call from the client then proceeds with the cached
 token.
 
-To sign in before any client needs the backend, open it on the dashboard's
-Servers screen and sign in from its Actions tab. A warm start never begins an OAuth login, since
+To sign in before any client needs the backend, open the dashboard's Servers
+page (`/ui#servers`) and use Sign in beside it, or open
+`/ui/servers/NAME/actions` if no link shows. A warm start never begins an OAuth login, since
 nobody is at the browser to finish it: for a backend that needs one, it
 refreshes a refreshable grant if it can, and otherwise logs one line naming
 the backend and how to sign in. The next tool call from an MCP client also

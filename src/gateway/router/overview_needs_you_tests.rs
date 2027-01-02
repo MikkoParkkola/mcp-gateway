@@ -501,7 +501,11 @@ async fn n1_a_backend_waiting_for_sign_in_is_one_needs_you_row() {
 
     // OAuth on and signed in: no row.
     let (state, _dir) = fixture(0, false).await;
-    let fine = oauth_backend(&state, "oauth-b", SignIn::SignedIn { expires_at: None });
+    let held = SignIn::SignedIn {
+        expires_at: None,
+        renews: true,
+    };
+    let fine = oauth_backend(&state, "oauth-b", held);
     assert!(!fine.shared_entry_for_test().auth_wait.get(), "no wait");
     assert!(!fine.needs_sign_in(), "a held sign-in needs nobody");
     let body = overview(&state).await;
