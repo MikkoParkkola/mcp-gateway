@@ -208,11 +208,12 @@ machine: sign in again there, or use a key of your own.
 | its key cannot be had | A new sign-in needs a key: unlock the password store and try again, or set `secrets.sign_in_key` and restart |
 | the gateway's config was not read here | This command cannot open the sign-in: use the running gateway |
 
-To sign in again, open the backend on the dashboard's Servers screen and use its
-Actions tab. Without the dashboard, copy the server's entry out of the config
-file, run `mcp-gateway remove NAME`, and put the entry back; for a server from the
-built-in list, `mcp-gateway add NAME` writes it again. The next use of the backend
-then starts a new sign-in. If the
+To sign in again, open the dashboard's Servers page (`/ui#servers`) and use Sign in
+beside the backend. The link shows only while the gateway knows that the backend
+needs a sign-in; `/ui/servers/NAME/actions` always works. Without the dashboard,
+copy the server's entry out of the config file, run `mcp-gateway remove NAME`, and
+put the entry back; for a server from the built-in list, `mcp-gateway add NAME`
+writes it again. The next use of the backend then starts a new sign-in. If the
 key that the gateway made is gone, first set `secrets.sign_in_key` and restart:
 only the dashboard can replace that key.
 
@@ -240,8 +241,8 @@ re-authorization.
 The first call from the client that triggered the handshake will still see
 its `tools/list` / `tools/call` time out — only the second call sees the
 fully authenticated backend. To have the backend signed in before any
-client calls it, open it on the dashboard's Servers screen and sign in from
-its Actions tab. Listing
+client calls it, open the dashboard's Servers page (`/ui#servers`) and use
+Sign in beside it, or open `/ui/servers/NAME/actions` if no link shows. Listing
 the backend in `meta_mcp.warm_start` does not sign it in: a warm start has
 nobody at the browser, so it begins no login. It refreshes a refreshable
 grant when it can; otherwise it logs one line naming the backend and the two
@@ -276,7 +277,8 @@ bounded at 30 s, a start's whole OAuth phase takes at most about 420 s.
   rather than a timeout.
 - **Restart and shutdown end it.** A forced restart (the web UI's revive
   action) and a config reload that retires the backend cancel the open login
-  and free its callback port before anything else. The health loop's rebuild
+  and free its callback port before anything else. The web UI's restart opens no
+  browser: if the server needs a sign-in, it says so, and Sign in starts one. The health loop's rebuild
   never ends a login: while one is open it skips the rebuild.
 - **Health checks never log in.** A health probe that would need a login, or
   that finds a start in flight, skips its tick instead of opening a browser or

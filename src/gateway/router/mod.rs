@@ -182,6 +182,9 @@ mod direct_list_scope_tests;
 mod direct_log_escape_tests;
 #[cfg(tp1)]
 #[cfg(test)]
+mod direct_modern_only_tests;
+#[cfg(tp1)]
+#[cfg(test)]
 mod direct_modern_shape_tests;
 #[cfg(test)]
 mod direct_nonce_witness_tests;

@@ -17,7 +17,7 @@ use crate::gateway::auth::AuthenticatedClient;
 use crate::gateway::router::AppState;
 use crate::oauth::client::sign_in::{PendingGrant, UiSink};
 use crate::oauth::login_gate::{Begin, Lead};
-use crate::oauth::{OAUTH_AUTHORIZATION_WINDOW, OAuthClient};
+use crate::oauth::{OAUTH_AUTHORIZATION_WINDOW, OAuthClient, PortHolder, holder_of};
 use crate::{Error, Result};
 
 /// Who holds a login that is in the way of a start.
@@ -57,6 +57,13 @@ pub(super) enum Started {
     },
     /// The backend was restarted or stopped while the start was discovering.
     Cancelled,
+    /// Something holds the callback port.
+    PortBusy {
+        port: u16,
+        holder: PortHolder,
+        /// The system's own reason, for the log.
+        error: Error,
+    },
 }
 
 /// A random, URL-safe attempt id.
@@ -181,7 +188,7 @@ pub(super) async fn start(
     };
     let login = tokio::spawn(run.drive(lead, sink, callback_rx, outcome_rx));
     match link_rx.await {
-        Ok(url) => {
+        Ok(Ok(url)) => {
             unless_linked.linked = true;
             Ok(Started::Link {
                 url,
@@ -194,10 +201,20 @@ pub(super) async fn start(
         // It cannot be waiting in `hold` for a decision: a web sign-in takes up
         // no stored one, and `issue_token` sends the link before it waits for
         // the callback, without which there is no grant.
-        Err(_) => Err(match login.await {
-            Ok(Err(error)) => error,
-            _ => Error::OAuth("the sign-in ended before it had a link".to_owned()),
-        }),
+        no_link => {
+            let error = match login.await {
+                Ok(Err(error)) => error,
+                _ => Error::OAuth("the sign-in ended before it had a link".to_owned()),
+            };
+            match no_link {
+                Ok(Err(addr)) => Ok(Started::PortBusy {
+                    port: addr.port(),
+                    holder: holder_of(addr).await,
+                    error,
+                }),
+                _ => Err(error),
+            }
+        }
     }
 }
 

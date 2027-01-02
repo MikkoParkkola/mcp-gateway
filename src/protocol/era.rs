@@ -530,7 +530,7 @@ pub(super) fn install_always(store: &mut dyn FnMut()) -> bool {
 /// that are not strings — is treated as naming nothing. Guessing in the modern
 /// direction would send a request the peer may not understand; guessing legacy
 /// costs a handshake. The cheap error is the right one.
-fn names_a_modern_version(doc: &serde_json::Value) -> bool {
+pub(crate) fn names_a_modern_version(doc: &serde_json::Value) -> bool {
     // A discovery document, not merely an object with a familiar key. An
     // unrelated result that happens to carry `supportedVersions` is not a peer
     // announcing this revision, and reading one as such would send a modern
