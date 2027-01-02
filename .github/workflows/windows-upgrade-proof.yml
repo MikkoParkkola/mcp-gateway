@@ -18,12 +18,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The first set of rows, before any review fix.
-          - tests: 8682f7ee7a744504b236e8eef349e45a192c56a6
-            code: 8682f7ee7a744504b236e8eef349e45a192c56a6
-            failed: 4
           # The newest rows, on the code before "either look saw them".
-          - tests: 6f51e8c002d216e9951975fd40cd1aa718f590a2
+          - tests: 50117ceefa4a102bd8713c9cc8a08631dffbfbba
             code: 16aaa990cd8c2ebe07520bf77afe4a58b2ee23e8
             failed: 2
     steps:
@@ -53,6 +49,10 @@ jobs:
           $out = & "$env:RUNNER_TEMP\lib-bin\lib-tests.exe" private_config_tests --test-threads=1 2>&1 | Out-String
           Write-Output $out
           if ($out -notmatch "test result: FAILED\. \d+ passed; ${{ matrix.failed }} failed;") { exit 1 }
+          # Each at its own assertion, never while the file is prepared.
+          if ($out -match "WT-FIXTURE") { exit 1 }
+          if ($out -notmatch "UPGRADE-PRIVATE-2E: the earlier readers are forgotten") { exit 1 }
+          if ($out -notmatch "UPGRADE-PRIVATE-2F false: It was not made private") { exit 1 }
           exit 0
 
   rows:
