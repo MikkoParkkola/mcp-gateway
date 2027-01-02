@@ -64,27 +64,24 @@ fn config_access(file: &File) -> ConfigAccess {
 }
 
 fn judged(inspection: &Inspection, user: &Sid) -> ConfigAccess {
+    let Some(aces) = inspection.dacl.as_ref() else {
+        // No list at all is open to everyone.
+        return by_user(true);
+    };
     // The user alone: unlike a trust file, no other owner is accepted.
     let mut safe = inspection.owner.as_ref() == Some(user);
     let mut others_read = false;
-    match inspection.dacl.as_ref() {
-        // Open to everyone.
-        None => (safe, others_read) = (false, true),
-        Some(aces) => {
-            for ace in aces {
-                match ace {
-                    Ace::Allowed { flags, mask, sid } => {
-                        if sid != user && !is_system_or_admins(sid) && flags & INHERIT_ONLY == 0 {
-                            safe &= mask & WRITE_BITS == 0;
-                            others_read |=
-                                mask & (FILE_READ_DATA | GENERIC_READ | GENERIC_ALL) != 0;
-                        }
-                    }
-                    // A denied group may hold the user, whom the repair would
-                    // then give access.
-                    Ace::Denied { .. } | Ace::Other { .. } => safe = false,
+    for ace in aces {
+        match ace {
+            Ace::Allowed { flags, mask, sid } => {
+                if sid != user && !is_system_or_admins(sid) && flags & INHERIT_ONLY == 0 {
+                    safe &= mask & WRITE_BITS == 0;
+                    others_read |= mask & (FILE_READ_DATA | GENERIC_READ | GENERIC_ALL) != 0;
                 }
             }
+            // A denied group may hold the user, whom the repair would then
+            // give access.
+            Ace::Denied { .. } | Ace::Other { .. } => safe = false,
         }
     }
     let repair = if refusals(inspection, user).is_empty() {

@@ -51,12 +51,12 @@ fn strict_read(path: &Path) -> Result<(), String> {
 pub(super) fn lines(path: &Path, access: ConfigAccess, mode: RewriteMode) -> Vec<String> {
     let mut lines = Vec::new();
     if access.repair == Repair::ByUpgrade {
-        let (made, only) = match mode {
+        let (verb, effect) = match mode {
             RewriteMode::Apply => ("Made", "only your account can open it now"),
             RewriteMode::DryRun => ("Would make", "only your account could open it then"),
         };
         lines.push(format!(
-            "{made} {} private: {only}. A gateway that runs under another account needs its own \
+            "{verb} {} private: {effect}. A gateway that runs under another account needs its own \
              config file.",
             path.display()
         ));
