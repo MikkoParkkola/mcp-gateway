@@ -10,7 +10,8 @@ use axum::http::StatusCode;
 
 use super::fixture::{Gw, Reply, Who};
 use crate::backend::tests::login_window::{
-    Browser, TokenEndpoint, Upstream, issuing_server_with, login_backend, spawn_call,
+    Browser, TokenEndpoint, Upstream, approved_start, issuing_server_with, login_backend,
+    spawn_call,
 };
 
 const FIRST: &str = "first-server";
@@ -155,6 +156,31 @@ async fn a_sign_in_that_has_no_link_yet_is_named_without_an_end() {
     assert!(!message.contains(" UTC"), "{message}");
     release.notify_one();
     Gw::link(&start.await.expect("the first start answers"));
+}
+
+/// The saved sign-in is gone while the running server still holds its own: a
+/// restart that could not start anew without a person leaves that one serving.
+#[tokio::test]
+async fn a_restart_that_needs_a_sign_in_keeps_a_working_server() {
+    let gw = Gw::new().await;
+    let limit = Duration::from_secs(5);
+    let (server, browser, saved) = approved_start(Upstream::Plain, limit).await;
+    assert!(gw.state.backends.register(Arc::clone(&server)));
+    for file in std::fs::read_dir(saved.path()).unwrap() {
+        let file = file.unwrap().path();
+        if file.is_file() {
+            std::fs::remove_file(file).unwrap();
+        }
+    }
+
+    let answer = post(&gw, &gw.session(), &server.name, "revive", "").await;
+
+    let body = answer.json();
+    assert_eq!(body["transport_rebuilt"], false, "{body}");
+    assert_eq!(body["reason"], "needs_sign_in", "{body}");
+    let call = spawn_call(&server).await.expect("the call task");
+    assert!(call.is_ok(), "the server still answers: {call:?}");
+    assert_eq!(browser.opens(), 1, "no second browser");
 }
 
 /// The first server's sign-in holds the gate but has closed its listener, and
