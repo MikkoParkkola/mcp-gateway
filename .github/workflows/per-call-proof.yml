@@ -41,12 +41,18 @@ jobs:
           set -o pipefail
           python3 scripts/ci/shard_tests.py with-home -- "$RUNNER_TEMP/lib-bin/p$PART/lib-tests-p$PART" 2>&1 | tee "$RUNNER_TEMP/lib.log"
 
+  # CI's own two parts with CI's setup: binaries, integration and doc tests.
   rest:
-    name: Every other test target
+    name: Other tests, ${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [int-a, int-b]
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 120
     env:
       CI: "true"
+      SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,13 +63,19 @@ jobs:
           toolchain: 1.99.1
       - name: Allow unprivileged user namespaces (preview sandbox tests)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Binaries, integration tests and examples
+      - name: Install fish (completion rows)
+        if: matrix.shard == 'int-a'
+        uses: ./.github/actions/completion-shells
+      - name: Every test of the part
         env:
           PREVIEW_SANDBOX_REQUIRED: "1"
-        run: python3 scripts/ci/shard_tests.py with-home -- cargo test --all-features --no-fail-fast --bins --test '*' --examples
-      - name: Documentation tests
-        if: ${{ !cancelled() }}
-        run: cargo test --all-features --doc
+        run: scripts/ci/with-memory-log.sh python3 scripts/ci/shard_tests.py run linux "$SHARD"
+      - name: The tests changed no tracked file
+        run: git diff --exit-code
+
+  # The two tests the parts above leave to this job, which has their Python.
+  sdk:
+    uses: ./.github/workflows/task-sdk-recovery.yml
 
   lint:
     name: CI's lint
