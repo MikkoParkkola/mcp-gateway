@@ -81,7 +81,8 @@ impl Backend {
         // a login, nor bumps the cancel epoch under a start still
         // discovering, nor queues behind a start in flight: it does nothing.
         // A person's restart does both, whether or not it may log in.
-        let asked = crate::oauth::login_gate::interactive() || cause == RestartCause::NoNewLogin;
+        let may_log_in = crate::oauth::login_gate::interactive();
+        let asked = may_log_in || cause == RestartCause::NoNewLogin;
         let required = || Error::AuthorizationRequired {
             backend: self.name.clone(),
         };
@@ -120,17 +121,19 @@ impl Backend {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         #[cfg(test)]
         super::lifecycle::hold_at(&self.restart_take_gate).await;
-        // A non-interactive HTTP restart builds its replacement BEFORE it lets
-        // go of the pooled transport (MIK-8012, MIK-8016): it cannot log in,
-        // so a replacement whose credential lapsed cannot start, and taking
-        // first would leave the slot empty with nothing to put back. On success
-        // `publish` writes the new transport over the slot and the old one is
-        // closed once its last caller lets go; on failure nothing was removed
-        // and the old one keeps serving. `start_lock` is held throughout, so no
-        // other start publishes in between. Interactive restarts can log in,
-        // and stdio keeps take-then-start: two children of one server at once
-        // can fight over a port or lock file.
-        if !asked && matches!(self.config.transport, TransportConfig::Http { .. }) {
+        // An HTTP restart that may not log in (the health probe's, and a
+        // person's from the web UI) builds its replacement BEFORE it lets go
+        // of the pooled transport (MIK-8012, MIK-8016): a replacement whose
+        // credential lapsed cannot start, and taking first would leave the
+        // slot empty with nothing to put back. On success `publish` writes the
+        // new transport over the slot and the old one is closed once its last
+        // caller lets go; on failure nothing was removed and the old one keeps
+        // serving. `start_lock` is held throughout, so no other start
+        // publishes in between. The start probes the era itself and
+        // installs it with the publish, so none is resolved after it. Other
+        // restarts can log in, and stdio keeps take-then-start: two children
+        // of one server at once can fight over a port or lock file.
+        if !may_log_in && matches!(self.config.transport, TransportConfig::Http { .. }) {
             let old = entry.transport.read().clone();
             return match crate::oauth::login_gate::set_out_with_cohort(
                 set_out,
