@@ -11,6 +11,7 @@ permissions:
 
 env:
   CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
 
 jobs:
   rows:
@@ -28,5 +29,5 @@ jobs:
           toolchain: 1.99.1
       - name: The touched rows pass
         run: |
-          cargo test --locked --lib -- issue_555 egress_ > rows.log 2>&1 || { grep -E 'panicked|FAILED|^error|test result' -A12 rows.log | cut -c1-900 | head -n 150; exit 1; }
+          cargo test --locked --lib --no-fail-fast -- issue_555 egress own_digests meta_mcp_helpers own_texts demo:: > rows.log 2>&1 || { grep -E 'panicked|FAILED|^error|test result' -A12 rows.log | cut -c1-900 | head -n 150; exit 1; }
           grep -E 'test result' rows.log
