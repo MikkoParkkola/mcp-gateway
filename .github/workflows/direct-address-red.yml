@@ -35,8 +35,15 @@ jobs:
       - name: Compare with the list
         run: |
           cat > "$RUNNER_TEMP/listed.txt" <<'LIST'
-          a_2025_client_initializes_lists_and_calls_on_a_modern_only_server
-          a_2025_clients_ping_is_answered_for_a_modern_only_server
-          method_not_found_from_a_server_that_answers_opens_no_breaker
+          a_ping_asks_a_modern_server_that_is_already_running
+          a_ping_fails_when_the_server_no_longer_answers_well
+          a_server_that_names_nothing_is_called_by_its_configured_name
+          an_old_client_initializes_lists_and_calls_on_a_modern_server
+          instructions_the_inspection_refuses_do_not_reach_the_client
+          method_not_found_counts_by_what_carries_it
+          only_what_this_route_can_serve_an_old_client_is_offered
+          the_version_is_settled_between_the_client_and_the_gateway
           LIST
           diff "$RUNNER_TEMP/listed.txt" "$RUNNER_TEMP/red.txt"
+          # The three controls hold before the change too.
+          grep -F '3 passed; 8 failed' "$RUNNER_TEMP/lib.log"
