@@ -500,17 +500,21 @@ impl Backend {
         // few would open the breaker and shed every other caller.
         // The status wins where it says the server is in trouble: under a 408,
         // a 429 or a 5xx the code arrives as `JsonRpcRetryable`, judged below.
-        if matches!(
-            error,
-            Error::ResponseTooLarge { .. }
-                | Error::BackendJsonRpc {
-                    code: METHOD_NOT_FOUND,
-                    ..
-                }
-        ) {
-            entry.failsafe.record_success(latency);
-            self.count_outcome("error");
-            return;
+        match error {
+            Error::BackendJsonRpc {
+                code: METHOD_NOT_FOUND,
+                ..
+            } => {
+                super::fill_check::record_request_success(entry, latency);
+                return self.count_outcome("error");
+            }
+            // The breaker only: a 401 with a body over the limit arrives as
+            // this too, so it does not say that nobody has to sign in.
+            Error::ResponseTooLarge { .. } => {
+                entry.failsafe.record_success(latency);
+                return self.count_outcome("error");
+            }
+            _ => {}
         }
         let rate_limited =
             super::fill_check::record_request_failure(entry, &error.to_string(), latency);
