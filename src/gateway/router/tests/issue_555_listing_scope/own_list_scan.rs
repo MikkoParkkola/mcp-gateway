@@ -106,24 +106,20 @@ async fn a_backends_digits_are_still_refused() {
     }
 }
 
-/// In the gateway's list its own card stands in the forged one's place; the
-/// backend's own route scans what the backend sent, and refuses it.
+/// On both routes the gateway's own card stands in the forged one's place.
 #[tokio::test]
 async fn a_backends_own_card_does_not_get_through() {
     let digits = "5e".repeat(32);
     for field in ["trustCardDigestSha256", "cbomDigestSha256"] {
-        let of = acting(false, json!({ "trustCard": { field: digits } })).await;
-        let [own, direct] = LISTS;
-        let answer = list(&of, own).await;
-        assert_eq!(amiss(&answer), Vec::<String>::new(), "{field}");
-        let tools = answer["result"]["tools"].as_array().expect("a list");
-        let forged = tools.iter().find(|tool| tool["name"] == "alpha_read");
-        let forged = forged.expect("premise: the backend's tool is listed");
-        assert_eq!(forged["trustCard"]["serverId"], "backend:alpha");
-        assert!(!answer.to_string().contains(&digits), "{field}: {answer}");
-
-        let answer = list(&of, direct).await;
-        assert!(answer["error"].is_object(), "{field}: {answer}");
-        assert!(!answer.to_string().contains(&digits), "{field}: {answer}");
+        for uri in LISTS {
+            let of = acting(false, json!({ "trustCard": { field: digits } })).await;
+            let answer = list(&of, uri).await;
+            assert_eq!(amiss(&answer), Vec::<String>::new(), "{uri} {field}");
+            let tools = answer["result"]["tools"].as_array().expect("a list");
+            let forged = tools.iter().find(|tool| tool["name"] == "alpha_read");
+            let forged = forged.expect("premise: the backend's tool is listed");
+            assert_eq!(forged["trustCard"]["serverId"], "backend:alpha");
+            assert!(!answer.to_string().contains(&digits), "{uri}: {answer}");
+        }
     }
 }
