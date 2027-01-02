@@ -76,6 +76,68 @@ fn a_root_type_mismatch_log_names_the_type_not_the_value() {
     assert_logged_without_token(&json!(TOKEN), &["$: got string"]);
 }
 
+/// The whole answer, field by field: only the payload and the one text that
+/// prints it are written anew, and every other member stays as it came.
+#[test]
+fn the_checked_answer_is_the_one_that_came_but_for_its_payload() {
+    let fits = json!({"count": 3, "name": "wren"});
+    let extra = json!({"colour": "brown", "count": 3, "name": "wren"});
+    let fits_text = "{\n  \"count\": 3,\n  \"name\": \"wren\"\n}";
+    let extra_text = "{\n  \"colour\": \"brown\",\n  \"count\": 3,\n  \"name\": \"wren\"\n}";
+    let block = |text: &str| json!({"type": "text", "text": text, "annotations": {"priority": 1}});
+    let answer = |content: serde_json::Value, payload: &serde_json::Value| {
+        json!({
+            "content": content, "structuredContent": payload,
+            "isError": false, "_meta": {"note": "kept"},
+        })
+    };
+    let picture = json!({"type": "image", "data": "AA==", "mimeType": "image/png"});
+    let two = json!([block("one"), block("two")]);
+    let only_text = |text: &str| json!({"content": [block(text)], "_meta": {"note": "kept"}});
+    let mut with_payload = only_text(fits_text);
+    with_payload["structuredContent"] = fits.clone();
+    let failed = json!({"content": [block("no")], "structuredContent": extra, "isError": true});
+    for (what, came, left) in [
+        (
+            "fits",
+            answer(json!([block("old")]), &fits),
+            answer(json!([block(fits_text)]), &fits),
+        ),
+        (
+            "does not fit",
+            answer(json!([block("old")]), &extra),
+            answer(json!([block(extra_text)]), &extra),
+        ),
+        (
+            "two texts",
+            answer(two.clone(), &fits),
+            answer(two.clone(), &fits),
+        ),
+        (
+            "a picture",
+            answer(json!([picture]), &fits),
+            answer(json!([picture]), &fits),
+        ),
+        ("only a text", only_text(&fits.to_string()), with_payload),
+        (
+            "no payload",
+            json!({"content": two}),
+            json!({"content": two}),
+        ),
+        ("a bare payload", fits.clone(), fits.clone()),
+        ("a bare one that does not fit", extra.clone(), extra.clone()),
+        ("a failure", failed.clone(), failed),
+    ] {
+        let checked = enforce_output_schema("caps", "birds", came, Some(&schema()));
+        assert_eq!(checked, left, "{what}");
+        assert_eq!(
+            checked.to_string(),
+            left.to_string(),
+            "{what}: as it is sent"
+        );
+    }
+}
+
 /// MIK-7959: an array root published under `items` is validated in its
 /// declared shape, as the capability route runs it, and the text content is
 /// not rewritten into the wrapped shape.

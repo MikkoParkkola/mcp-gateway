@@ -20,6 +20,7 @@ async fn a_demo_call_is_paced_by_the_address_that_was_checked() {
     let (demo, _) = Demo::open(manifest_of(host, &text), &[]).expect("an empty pack loads");
     let mut executor = CapabilityExecutor::new();
     executor.demo = Some(Arc::new(demo));
+    let given = serde_json::json!({ "id": "a", "q": "x" });
     let address = format!("https://{host}/items/a?q=x&format=json");
     let mut request =
         reqwest::Request::new(reqwest::Method::GET, address.parse().expect("an address"));
@@ -30,7 +31,7 @@ async fn a_demo_call_is_paced_by_the_address_that_was_checked() {
     let config = &item.primary_provider().expect("a provider").config;
 
     let refused = executor
-        .permit(&item, &request, &address, config)
+        .permit(&item, &given, &request, &address, config)
         .expect_err("no limit covers the host yet")
         .to_string();
     assert!(refused.contains("its host has no rate limit"), "{refused}");
@@ -45,7 +46,7 @@ async fn a_demo_call_is_paced_by_the_address_that_was_checked() {
     let mut stray = request.try_clone().expect("a request without a body");
     stray.url_mut().set_path("/orders/a");
     let refused = executor
-        .permit(&item, &stray, &address, config)
+        .permit(&item, &given, &stray, &address, config)
         .expect_err("another path")
         .to_string();
     assert!(
@@ -55,7 +56,7 @@ async fn a_demo_call_is_paced_by_the_address_that_was_checked() {
 
     let elsewhere = "https://nowhere.demo.test/items/a";
     let (paced, _) = executor
-        .permit(&item, &request, elsewhere, config)
+        .permit(&item, &given, &request, elsewhere, config)
         .expect("the checked host has a limit");
     assert!(paced);
 }
