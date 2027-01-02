@@ -243,6 +243,37 @@ impl MetaMcp {
         JsonRpcResponse::success_serialized(id, result)
     }
 
+    /// One of the gateway's own prompts, naming the tools that every caller on
+    /// `surface` is shown: no prompt is about an admin tool.
+    fn own_prompt(
+        &self,
+        id: &RequestId,
+        params: Option<&Value>,
+        surface: SurfaceRequest,
+    ) -> Option<JsonRpcResponse> {
+        let name = extract_nested_optional_str(params, "name")?;
+        let arguments = params.and_then(|p| p.get("arguments"));
+        let counts = self.backend_counts();
+        let shown = self.shown_meta_tools(CallerStanding::Standard, surface, counts);
+        try_serve_gateway_prompt(id.clone(), name, arguments, &shown)
+    }
+
+    /// [`Self::handle_prompts_get`] for a request that may ask for the
+    /// two-tool mode itself.
+    pub(crate) async fn handle_prompts_get_on(
+        &self,
+        (id, surface): (RequestId, SurfaceRequest),
+        params: Option<&Value>,
+        client: Option<&crate::gateway::auth::AuthenticatedClient>,
+        verified_identity: Option<&crate::key_server::oidc::VerifiedIdentity>,
+    ) -> JsonRpcResponse {
+        if let Some(response) = self.own_prompt(&id, params, surface) {
+            return response;
+        }
+        self.handle_prompts_get(id, params, client, verified_identity)
+            .await
+    }
+
     /// Handle `prompts/get` — gateway meta-prompts take priority, then backend routing.
     ///
     /// Names prefixed `gateway/` are served inline without a backend round-trip.
@@ -255,30 +286,13 @@ impl MetaMcp {
         client: Option<&crate::gateway::auth::AuthenticatedClient>,
         verified_identity: Option<&crate::key_server::oidc::VerifiedIdentity>,
     ) -> JsonRpcResponse {
-        let id = (id, SurfaceRequest::Configured);
-        self.handle_prompts_get_on(id, params, client, verified_identity)
-            .await
-    }
-
-    /// [`Self::handle_prompts_get`] for a request that may ask for the
-    /// two-tool mode itself.
-    pub(crate) async fn handle_prompts_get_on(
-        &self,
-        (id, surface): (RequestId, SurfaceRequest),
-        params: Option<&Value>,
-        client: Option<&crate::gateway::auth::AuthenticatedClient>,
-        verified_identity: Option<&crate::key_server::oidc::VerifiedIdentity>,
-    ) -> JsonRpcResponse {
         let Some(name) = extract_nested_optional_str(params, "name") else {
             return missing_parameter_response(&id, "name");
         };
 
         // Gateway-owned meta-prompts are served inline — no backend round-trip.
         if name.starts_with(GATEWAY_PROMPT_PREFIX) {
-            let arguments = params.and_then(|p| p.get("arguments"));
-            let standing = CallerStanding::of_client(client);
-            let shown = self.shown_meta_tools(standing, surface, self.backend_counts());
-            if let Some(response) = try_serve_gateway_prompt(id.clone(), name, arguments, &shown) {
+            if let Some(response) = self.own_prompt(&id, params, SurfaceRequest::Configured) {
                 return response;
             }
             return JsonRpcResponse::error(
