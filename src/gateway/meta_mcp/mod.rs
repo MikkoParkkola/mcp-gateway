@@ -206,6 +206,8 @@ pub struct MetaMcp {
     pub(super) events: std::sync::OnceLock<Arc<crate::events::EventsHub>>,
     /// The web UI's windowed call counters; set by the HTTP server.
     pub(super) counters: std::sync::OnceLock<Arc<crate::counters::CounterStore>>,
+    /// The `/metrics` count of answered `tools/call` requests.
+    tool_calls_ok: crate::kept_metric::Kept<telemetry_metrics::Counter>,
     /// The web UI's open decisions; set by the HTTP server.
     #[cfg(feature = "webui")]
     pub(super) decisions: std::sync::OnceLock<Arc<crate::decisions::Shared>>,

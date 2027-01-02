@@ -64,6 +64,24 @@ impl MetaMcp {
         store.record_timed(&call, now, &crate::local_day::host_zone(), sample);
     }
 
+    /// Count one answered HTTP request in `/metrics`. Only the series every
+    /// good `tools/call` moves keeps its handle: the caller chose `method`.
+    pub(crate) fn count_request(&self, method: &str, failed: bool) {
+        let register = || {
+            telemetry_metrics::counter!(
+                "mcp_jsonrpc_requests_total",
+                "method" => method.to_owned(),
+                "status" => if failed { "error" } else { "ok" }
+            )
+        };
+        if method == "tools/call" && !failed {
+            self.tool_calls_ok
+                .update(register, |counter| counter.increment(1));
+        } else {
+            register().increment(1);
+        }
+    }
+
     /// Whether `server` is a name this gateway was configured with. The one
     /// test for every server name the call history keeps: counters and
     /// chart markers alike.

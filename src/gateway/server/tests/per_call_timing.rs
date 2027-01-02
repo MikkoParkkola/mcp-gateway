@@ -119,7 +119,7 @@ impl crate::transport::Transport for Answer {
 /// The fixture state plus a `bench` backend with the failsafe rate limit and
 /// circuit breaker off: thousands of calls must all be dispatches, not
 /// refusals priced as calls.
-async fn bench_state() -> (
+pub(super) async fn bench_state() -> (
     Arc<crate::gateway::router::AppState>,
     crate::gateway::router::tests::FixtureDir,
 ) {
@@ -190,7 +190,7 @@ fn calls_counted(store: &crate::counters::CounterStore) -> u64 {
 
 /// The `tools/call` body a row times: `gateway_invoke` at `bench`, or the
 /// surfaced `search` name directly.
-fn http_call(stage: &str, blob: usize) -> String {
+pub(super) fn http_call(stage: &str, blob: usize) -> String {
     let arguments = json!({"blob": "x".repeat(blob)});
     let params = if stage == "http_surfaced_tiny" {
         json!({"name": "search", "arguments": arguments})

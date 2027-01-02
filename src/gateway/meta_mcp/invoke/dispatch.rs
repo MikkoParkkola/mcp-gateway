@@ -148,6 +148,7 @@ impl MetaMcp {
         // compile.
         _permit: super::chokepoint::Permit,
     ) -> Result<Value> {
+        let judged = captured.clone();
         let dispatch_start = Instant::now();
         let dispatch_result = self
             .dispatch_to_backend(
@@ -174,17 +175,12 @@ impl MetaMcp {
             )
             .await;
         let dispatch_latency = dispatch_start.elapsed();
-        telemetry_metrics::counter!(
-            "mcp_tool_invocations_total",
-            "server" => server.to_owned(),
-            "status" => if dispatch_result.is_ok() { "ok" } else { "error" }
-        )
-        .increment(1);
-        telemetry_metrics::histogram!(
-            "mcp_tool_invocation_duration_seconds",
-            "server" => server.to_owned()
-        )
-        .record(dispatch_latency.as_secs_f64());
+        crate::backend::record_invocation(
+            judged.as_deref(),
+            server,
+            dispatch_result.is_ok(),
+            dispatch_latency,
+        );
 
         // Record prompt-cached tokens from the backend response (if any)
         if let Ok(ref response) = dispatch_result {

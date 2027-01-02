@@ -109,6 +109,7 @@ pub mod identity_grants;
 #[doc(hidden)]
 pub mod identity_propagation;
 mod jitter;
+mod kept_metric;
 #[doc(hidden)]
 pub mod key_server;
 pub(crate) mod kill_switch;

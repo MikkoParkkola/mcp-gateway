@@ -55,6 +55,13 @@ pub fn install() {
     }
 }
 
+/// Whether [`install`] has installed the recorder: a handle registered after
+/// this answers `true` reaches `/metrics`.
+#[cfg(feature = "metrics")]
+pub(crate) fn installed() -> bool {
+    HANDLE.get().is_some()
+}
+
 /// Render the current metrics snapshot in Prometheus text exposition format.
 ///
 /// Returns an empty string when the recorder was not installed.
