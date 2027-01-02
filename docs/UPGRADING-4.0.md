@@ -81,7 +81,7 @@ backend" and "fails a capability file" first.**
 | 53 | A backend's own rate-limit refusal reads `Rate limit exceeded for backend 'x'` (hint `RATE_LIMITED`, code still -32000) and no longer counts against the error budgets or `mcp_backend_circuit_state` | Match the new text in clients and alerts that looked for "Circuit breaker open"; watch `mcp_backend_rate_limited_total` for throttling |
 | 54 | An mTLS key, OAuth token file, capability `file:` credential or `--ca-key` other users can read is refused; an mTLS cert, CRL, grants or control-plane file they can change is refused (Unix) | `chmod 600` a secret file, `chmod go-w` a trust file; on Kubernetes mount a key Secret with `defaultMode: 288` and `fsGroup` |
 | 55 | A `tools/call` carrying `inputResponses` without the `requestState` the gateway issued is refused with `-32602` instead of being forwarded | Echo the `requestState` from the `input_required` result on every retry; send `inputResponses` only as an answer to it |
-| 56 | Reserved: lands with a pending change | None yet |
+| 56 | Never assigned | None |
 | 57 | Never assigned | None |
 | 58 | The gateway mints every legacy session id: a client-supplied `Mcp-Session-Id` that names no live session is replaced, an empty one counts as absent, and logs, audit and the dashboard carry an 8-hex fingerprint instead of the id | Use the `Mcp-Session-Id` the response returns; to separate users, turn auth on and keep `/mcp` off the public paths; match new audit and log entries by fingerprint (entries from before the upgrade by raw id); library users: `first_session_id` is removed |
 | 59 | A call to a tool not yet listed for that caller lists the backend first, as the caller; under `closed`, an unreadable list or a tool the complete list lacks is refused | To forward such calls, set the backend's `input_schema_enforcement: standard`; a rate limit of 1 can refuse a cold call, since its list spends a token |
@@ -106,7 +106,7 @@ backend" and "fails a capability file" first.**
 | 78 | A stdio gateway serves a `personal_managed` account to its local operator whatever `auth` says | None; to keep an account off a stdio gateway, do not declare it in that gateway's config |
 | 79 | Identity grant changes (CLI, direct edits, the grants each start serves) are governance audit records with actor `unknown`; with auth on and grants on, a governance store that cannot open refuses the start | Set `control_plane.store_dir` to a writable directory; keep `<grant file>.journal.jsonl` beside the grant file |
 | 80 | Discovery keeps a server's `env`, `headers` and argument boundaries and reads commented Zed settings; `DiscoveredServer` is `#[non_exhaustive]` | Library users build it with `DiscoveredServer::new`; check that `cap discover --write-config` output holds only credentials you mean to keep |
-| 81 | Reserved: lands with a pending change | None yet |
+| 81 | Never assigned | None |
 | 82 | A signature chain a backend puts in a result's `_meta` is stripped; the new `security.signature_chain` lets the gateway sign an origin link | Nothing unless you consumed a backend-sent chain; to emit links, configure `security.signature_chain` |
 | 83 | `MigratedCredential` gains a public `reachability` field and is `#[non_exhaustive]` | Library users: stop building `MigratedCredential` with a struct literal; read `reachability` for where a migrated grant can be used |
 | 84 | A capability's OAuth `token_endpoint` gets the same destination check as its request URL; an IP-literal private, loopback or metadata endpoint is refused, so its token refresh fails | Name a private identity provider by hostname and reach it through `capabilities.egress_proxy`, or re-authenticate |
@@ -1310,9 +1310,15 @@ ever needs the key's hash, so 4.0 stores the digest instead.
 
 - **A plaintext `key` fails the load.** The error names the key and says to run
   `mcp-gateway hash-key`. It says the same for `key: env:VAR`, and the variable is not read.
-  Setting both `key` and `key_sha256`, or neither, also fails the load. The file is not
-  rewritten for you: a rewrite would drop comments, and an `env:` key lives outside the file.
-- **Migrate each key.** Run `printf %s "$KEY" | mcp-gateway hash-key` and put the output in
+  Setting both `key` and `key_sha256`, or neither, also fails the load. Starting the gateway
+  does not change the file.
+- **Let `upgrade` migrate the keys.** `mcp-gateway --config /path/to/gateway.yaml upgrade`
+  replaces each plaintext `key` with its `key_sha256` digest. It keeps your comments, except one at
+  the end of a replaced line, which may quote the key. Without `--config` or `MCP_GATEWAY_CONFIG`,
+  it changes only a `gateway.yaml` or `config.yaml` in the folder you run it from.
+  It names each key it leaves for you: one given as `env:`, `file:`, `keychain:` or `${...}`, one
+  beside a `key_sha256` that does not match it, and one whose line it cannot change safely.
+- **Or migrate a key by hand.** Run `printf %s "$KEY" | mcp-gateway hash-key` and put the output in
   `key_sha256`:
 
   ```yaml
@@ -3981,7 +3987,7 @@ which still default to `GET`.
 
 These capabilities loaded in 3.x but never ran. Each is now pinned and runs one `gws` subcommand with structured arguments. Their input schemas were rewritten to the parameters the tool accepts, and defaults declared in a schema now fill missing parameters.
 
-These capabilities, and the shipped Gmail, Calendar, Drive, Tasks and contacts ones, call Google's REST APIs. From 1 February 2027 Google wants outside AI agents to use its own MCP servers or `gwscli` instead; an organisation's own internal agents are exempt.
+These capabilities, and the shipped Gmail, Calendar, Drive, Tasks and contacts ones, call Google's REST APIs. From 1 February 2027, outside AI agents must use Google's own MCP servers or `gwscli` to reach Workspace data; an organisation's own internal agents are exempt.
 
 **Action:** install `gws`, sign in, and update callers to the new parameter names. Before 1 February 2027, set up [Google's own servers](REMOTE_BACKENDS.md#googles-own-servers).
 
@@ -4831,26 +4837,29 @@ declaring elicitation, as before.
 
 ## Upgrading from 3.5.x: a walkthrough
 
-This is the path CI rehearses on every change: `scripts/release/nfr_upgrade_1_rehearsal.sh`
+An automated rehearsal covers this path: `scripts/release/nfr_upgrade_1_rehearsal.sh`
 upgrades a 3.5.1 gateway with an API key and a mounted backend to this build, checks it, and
-rolls it back. Steps that the rehearsal checks name the check in brackets; the others are
-precautions it does not exercise.
+rolls it back. What the rehearsal checks is named in brackets; it does not exercise the rest. It
+runs `upgrade` without `--config` and replaces the API key as in step 3.
 
 1. Stop the 3.5.x gateway and copy `gateway.yaml` and the data directory
    (`~/.mcp-gateway` by default) somewhere safe. The config copy is what a rollback restores.
 2. Install 4.0 and run the upgrade step against the same data directory. It prints the
-   breaking-change notice once, advances `version.stamp`, and leaves `gateway.yaml` and the
-   OAuth token files byte-identical [PHASE2.STAMP_ADVANCED, PHASE2.CONFIG_PRESERVED,
-   PHASE2.CREDENTIALS_PRESERVED]. `--dry-run` shows what it would do without writing.
+   breaking-change notice once, advances `version.stamp`, and leaves the OAuth token files
+   byte-identical [PHASE2.STAMP_ADVANCED, PHASE2.CREDENTIALS_PRESERVED]. `gateway.yaml` stays
+   byte-identical too when `upgrade` finds no config to rewrite, or nothing in it to change
+   [PHASE2.CONFIG_PRESERVED]. To have it rewritten, name it with `--config` (item 41), as below.
+   Put in your own two paths: without `--data-dir`, `upgrade` marks the default data directory as
+   upgraded, not yours. `--dry-run` shows what it would do without writing.
 
    ```bash
-   mcp-gateway upgrade --dry-run --data-dir ~/.mcp-gateway
-   mcp-gateway upgrade --data-dir ~/.mcp-gateway
+   mcp-gateway --config /path/to/gateway.yaml upgrade --dry-run --data-dir ~/.mcp-gateway
+   mcp-gateway --config /path/to/gateway.yaml upgrade --data-dir ~/.mcp-gateway
    ```
 
 3. Give every API key an explicit `backends` list, or `["*"]` for all: a 3.x key without one
-   reached every backend and now reaches none (item 32). Then replace every plaintext
-   `auth.api_keys[].key` with its digest (item 41). The same key keeps working
+   reached every backend and now reaches none (item 32). Then replace every
+   `auth.api_keys[].key` that `upgrade` left with its digest (item 41). The same key keeps working
    [PHASE2.API_KEY_MIGRATED_TO_DIGEST]:
 
    ```bash
@@ -4925,8 +4934,8 @@ per-tool and per-key rows only, so spend 4.0 kept in its overflow totals is not 
 if 3.x will not reach the same `costs.json` 4.0 saved (a different state directory, not a symlink to the same one), it does not see this file.
 
 Keep the 3.x `gateway.yaml` you had before making the 4.0 edits, and put it back to roll back.
-4.0.0 itself never edits the file, but several items ask you to, and 3.x cannot read the
-result: 3.x reads `key` and not `key_sha256` (item 41), and reads a `file:` secret as the
+Starting 4.0.0 does not edit the file, but `mcp-gateway upgrade` can, and several items ask you
+to, and 3.x cannot read the result: 3.x reads `key` and not `key_sha256` (item 41), and reads a `file:` secret as the
 literal text `file:...` (item 44). The upgrade leaves the 3.x token files in place — its
 migration prints the notice and stamps the version, and touches no credential
 (`migrate_4_0_0_release_notice` in `src/commands/upgrade.rs`). A rollback therefore picks those
