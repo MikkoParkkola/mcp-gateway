@@ -52,6 +52,8 @@ jobs:
         shell: bash
         run: |
           cp proof/phone-planted.rs src/context_integrity/phone.rs
+          cp src/context_integrity/kernel_rules_tests.rs "$RUNNER_TEMP/rules-tests.rs"
+          cp proof/rules-tests-collecting.rs src/context_integrity/kernel_rules_tests.rs
           scripts/ci/with-memory-log.sh scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/planted"
           export CARGO_MANIFEST_DIR="$PWD"
           if "$RUNNER_TEMP/planted/p4/lib-tests-p4" a_calendar_date_is_no_phone_number > "$RUNNER_TEMP/logs/planted.log" 2>&1; then
@@ -60,13 +62,14 @@ jobs:
             exit 1
           fi
           cat "$RUNNER_TEMP/logs/planted.log"
-          grep -qF "x+2026-01-01: []" "$RUNNER_TEMP/logs/planted.log"
+          grep -qF 'missed: ["x+2026-01-01", "x+2026-01-01 10:30"]' "$RUNNER_TEMP/logs/planted.log"
           "$RUNNER_TEMP/planted/p4/lib-tests-p4" a_date_with_a_plus
       - name: Fixed, every row of the rules passes
         timeout-minutes: 35
         shell: bash
         run: |
           cp "$RUNNER_TEMP/phone-fixed.rs" src/context_integrity/phone.rs
+          cp "$RUNNER_TEMP/rules-tests.rs" src/context_integrity/kernel_rules_tests.rs
           git diff --exit-code -- src
           scripts/ci/with-memory-log.sh scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/fixed"
           export CARGO_MANIFEST_DIR="$PWD"
