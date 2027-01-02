@@ -135,7 +135,7 @@ fn configured(builder: reqwest::ClientBuilder, seen: Arc<AtomicU64>) -> Client {
 /// The refusal of a redirect off the first origin. Judged by the origin
 /// alone: a header under any name and a 307/308 body go with a hop, and a key
 /// typed into a tool file is not marked as one. Names the new origin, never
-/// its path or query.
+/// its path or query, as a word of its own: [`names_a_sent_value`] finds it so.
 fn other_origin_refusal(to: &url::Url) -> String {
     let origin = to.origin().ascii_serialization();
     format!(

@@ -154,8 +154,7 @@ pub(super) async fn capture_endpoint() -> (u16, Arc<Captured>) {
 }
 
 /// As [`capture_endpoint`], answering the first requests with `statuses`, in
-/// order, and today's 200 echo after that (A11 cells). `/moved/read` only sends
-/// on to `/read`.
+/// order, and today's 200 echo after that (A11 cells).
 pub(super) async fn capture_endpoint_answering(statuses: &[u16]) -> (u16, Arc<Captured>) {
     let captured = Arc::new(Captured {
         answers: Mutex::new(statuses.iter().copied().collect()),
@@ -168,10 +167,8 @@ pub(super) async fn capture_endpoint_answering(statuses: &[u16]) -> (u16, Arc<Ca
         .local_addr()
         .expect("the bound endpoint must report its address")
         .port();
-    let moved = || async { axum::response::Redirect::temporary("/read") };
     let router = axum::Router::new()
         .route("/read", axum::routing::get(capture_handler))
-        .route("/moved/read", axum::routing::get(moved))
         .with_state(Arc::clone(&captured));
     tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
@@ -181,10 +178,13 @@ pub(super) async fn capture_endpoint_answering(statuses: &[u16]) -> (u16, Arc<Ca
 
 /// As [`capture_endpoint`], served over https at the fixture host: the
 /// endpoint a CACHING case's credential is sent to (see [`cacheable_base_url`]).
+/// `/moved/read` only sends on to `/read`.
 pub(super) async fn tls_capture_endpoint() -> (u16, Arc<Captured>) {
     let captured = Arc::new(Captured::default());
+    let moved = || async { axum::response::Redirect::temporary("/read") };
     let router = axum::Router::new()
         .route("/read", axum::routing::get(capture_handler))
+        .route("/moved/read", axum::routing::get(moved))
         .with_state(Arc::clone(&captured));
     (
         crate::test_fixture_host::serve_https(router).await,

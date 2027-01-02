@@ -134,9 +134,9 @@ async fn a_quoted_cookie_is_known_without_its_quotes() {
 async fn a_quoted_cookie_is_not_cut_at_its_semicolon() {
     is_hidden(copied(
         "k semicolon",
-        "Cookie: s=\"fixture;cookie\"; theme=dark",
-        "/l?c=fixture%3Bcookie",
-        "fixture%3Bcookie",
+        "Cookie: s=\"fixture; cookie\"; theme=dark",
+        "/l?c=fixture%3B%20cookie",
+        "fixture%3B",
     ))
     .await;
 }
