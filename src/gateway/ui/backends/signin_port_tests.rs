@@ -46,8 +46,8 @@ fn busy(reply: &Reply, port: u16) -> String {
     message
 }
 
-fn names_the_first(message: &str) {
-    for part in [FIRST, "still waiting", "Finish or cancel", " UTC"] {
+fn names_the_first(message: &str, remedy: &str) {
+    for part in [FIRST, "still waiting", remedy, " UTC"] {
         assert!(message.contains(part), "lacks {part:?}: {message}");
     }
 }
@@ -64,7 +64,8 @@ async fn a_start_names_the_sign_in_that_holds_the_port() {
     let (gw, port, _browser) = sharing_a_port().await;
     let (_, attempt) = Gw::link(&gw.start_named(&gw.session(), FIRST).await);
 
-    names_the_first(&busy(&gw.start_named(&gw.session(), SECOND).await, port));
+    let message = busy(&gw.start_named(&gw.session(), SECOND).await, port);
+    names_the_first(&message, "Finish or cancel");
 
     let cancel = format!(r#"{{"attempt_id":"{attempt}","decision":"cancel"}}"#);
     let cancelled = post(&gw, FIRST, "signin/confirm", &cancel).await;
@@ -80,7 +81,12 @@ async fn a_restart_frees_the_port_of_a_sign_in_a_call_began() {
     let first = gw.state.backends.get(FIRST).unwrap();
     let call = spawn_call(&first);
     browser.opened(1, "the call opening the browser").await;
-    names_the_first(&busy(&gw.start_named(&gw.session(), SECOND).await, port));
+    let message = busy(&gw.start_named(&gw.session(), SECOND).await, port);
+    names_the_first(&message, "Restart");
+    assert!(
+        !message.contains("ancel"),
+        "no cancel reaches it: {message}"
+    );
 
     let restarted = post(&gw, FIRST, "revive", "");
     let restarted = tokio::time::timeout(Duration::from_secs(10), restarted)
@@ -105,8 +111,92 @@ async fn a_port_no_sign_in_holds_names_no_server() {
     let message = busy(&gw.start_named(&gw.session(), SECOND).await, port);
 
     assert!(!message.contains(FIRST), "{message}");
-    assert!(message.contains("was taken a moment ago"), "{message}");
-    assert!(message.contains("ry again"), "{message}");
+    assert!(message.contains("another program"), "{message}");
+}
+
+/// While the first sign-in still registers its client it holds the port but
+/// waits for nobody yet, so the answer gives no end time.
+#[tokio::test]
+async fn a_sign_in_that_has_no_link_yet_is_named_without_an_end() {
+    let (gw, port, _browser) = sharing_a_port().await;
+    let gw = Arc::new(gw);
+    let first = gw.state.backends.get(FIRST).unwrap();
+    let client = first.sign_in_client().await.expect("the provider answers");
+    *first.sign_in.installed_client.lock() = Some(Arc::clone(&client));
+    let (reached, release) = client.registration_pause.arm();
+    let start = tokio::spawn({
+        let gw = Arc::clone(&gw);
+        async move { gw.start_named(&gw.session(), FIRST).await }
+    });
+    crate::test_pause::within("the login reaches its registration", reached.notified()).await;
+
+    let message = busy(&gw.start_named(&gw.session(), SECOND).await, port);
+
+    assert!(message.contains(FIRST), "{message}");
+    assert!(!message.contains(" UTC"), "{message}");
+    release.notify_one();
+    Gw::link(&start.await.expect("the first start answers"));
+}
+
+/// The first server's sign-in holds the gate but has closed its listener, and
+/// another program took the port: the first server is not named for it.
+#[tokio::test]
+async fn a_sign_in_past_its_callback_is_not_named_for_the_port() {
+    let (gw, port, _browser) = sharing_a_port().await;
+    let (url, _) = Gw::link(&gw.start_named(&gw.session(), FIRST).await);
+    gw.approve(&url).await;
+    let other = async {
+        loop {
+            if let Ok(held) = std::net::TcpListener::bind(("127.0.0.1", port)) {
+                return held;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let _other = tokio::time::timeout(Duration::from_secs(10), other)
+        .await
+        .expect("the landed callback frees the port");
+
+    let message = busy(&gw.start_named(&gw.session(), SECOND).await, port);
+
+    assert!(!message.contains(FIRST), "{message}");
+    assert!(message.contains("another program"), "{message}");
+}
+
+/// A restart whose server is signed in rebuilds it, also when another start
+/// holds the start lock for a moment.
+#[tokio::test]
+async fn a_restart_waits_out_a_busy_start() {
+    let (gw, _port, browser) = sharing_a_port().await;
+    let (url, attempt) = Gw::link(&gw.start_named(&gw.session(), FIRST).await);
+    gw.approve(&url).await;
+    let confirm = format!(r#"{{"attempt_id":"{attempt}","decision":"confirm"}}"#);
+    let confirmed = async {
+        while post(&gw, FIRST, "signin/confirm", &confirm).await.status != StatusCode::OK {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), confirmed)
+        .await
+        .expect("the sign-in is confirmed");
+
+    let entry = gw
+        .state
+        .backends
+        .get(FIRST)
+        .unwrap()
+        .shared_entry_for_test();
+    let busy_start = entry.start_lock.lock().await;
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        drop(busy_start);
+    };
+    let (restarted, ()) = tokio::join!(post(&gw, FIRST, "revive", ""), release);
+
+    let body = restarted.json();
+    assert_eq!(body["transport_rebuilt"], true, "{body}");
+    assert!(body["reason"].is_null(), "{body}");
+    assert_eq!(browser.opens(), 0, "no browser");
 }
 
 #[tokio::test]

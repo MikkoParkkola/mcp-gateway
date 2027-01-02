@@ -168,6 +168,28 @@ async fn a_sign_in_without_a_refresh_token_reads_as_not_renewing() {
     }
 }
 
+/// The gateway renews by client credentials without a person, so such a
+/// sign-in does not end. One with no end time names none.
+#[tokio::test]
+async fn only_a_sign_in_a_person_must_repeat_reads_as_not_renewing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (issuer, _forms) = token_endpoint(None).await;
+    let (mut client, cell) = publishing(dir.path(), &issuer, true);
+    let mut endless = token(None, FAR_FUTURE);
+    endless.expires_at = None;
+    seed(&client, &endless);
+    client.publish_sign_in();
+    let read = serde_json::to_value(cell.snapshot()).unwrap();
+    assert!(read["expires_at"].is_null(), "{read}");
+    assert_eq!(read["renews"], false, "{read}");
+
+    let metadata = client.auth_metadata.as_mut().unwrap();
+    metadata.grant_types_supported = vec!["client_credentials".into()];
+    client.publish_sign_in();
+    let read = serde_json::to_value(cell.snapshot()).unwrap();
+    assert!(read["renews"].is_null(), "{read}");
+}
+
 // S2: a wait over a held token reads `Expired`, never `SignedIn`.
 #[tokio::test]
 async fn a_token_with_auth_wait_reads_expired() {

@@ -38,6 +38,20 @@ fn a_google_sign_in_asks_for_one_that_lasts() {
     );
 }
 
+/// An address that brings its own values ends with each once, and keeps the
+/// rest of its query.
+#[test]
+fn a_google_address_with_its_own_values_names_each_once() {
+    let google = "https://accounts.google.com";
+    let page = format!("{GOOGLE_PAGE}?prompt=none&hd=example.org&access_type=online");
+    assert_eq!(asked(google, &page, "access_type"), ["offline"]);
+    assert_eq!(asked(google, &page, "prompt"), ["consent select_account"]);
+    assert_eq!(asked(google, &page, "hd"), ["example.org"]);
+    // Another provider's own values are not ours to change.
+    let other = "https://provider.example";
+    assert_eq!(asked(other, &page, "prompt"), ["none"]);
+}
+
 #[test]
 fn no_other_provider_is_asked_that_way() {
     for issuer in [

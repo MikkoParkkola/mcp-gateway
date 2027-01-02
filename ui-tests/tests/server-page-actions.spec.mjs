@@ -214,6 +214,10 @@ test.describe('T6 Sign in again', () => {
     await expect(ends).toContainText('This sign-in ends at ');
     await expect(ends).toContainText('10:15');
     await page.unrouteAll();
+    await actions(page, OAUTH({ sign_in: { status: 'signed_in', renews: false } }));
+    await expect(ends).toBeVisible();
+    await expect(ends).not.toContainText('ends at');
+    await page.unrouteAll();
     await actions(page, OAUTH({ sign_in: held }));
     await expect(page.getByRole('heading', { name: 'Sign in', exact: false }).first()).toBeVisible();
     await expect(ends).toHaveCount(0);
