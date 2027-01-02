@@ -9,13 +9,35 @@ use serde_json::Value;
 use super::params::{KeptNulls, with_nulls};
 use super::request::is_not_given;
 use super::{super::RestConfig, CapabilityExecutor, form, upload};
+use crate::capability::is_json_type;
 use crate::{Error, Result};
+
+/// Whether the method of `config` comes with a body. A DELETE has one only
+/// where the file writes it: without `body:`, the others send every input.
+pub(super) fn has_body(config: &RestConfig) -> bool {
+    match config.method.to_ascii_uppercase().as_str() {
+        "POST" | "PUT" | "PATCH" => true,
+        "DELETE" => config.body.is_some(),
+        _ => false,
+    }
+}
+
+/// Whether a call of `config` fills and sends its `body`.
+pub(super) fn sends_body(config: &RestConfig) -> bool {
+    has_body(config) && kind_of(config) != "none"
+}
+
+/// The type of the body without its parameters.
+fn kind_of(config: &RestConfig) -> String {
+    let named = config.body_content_type.split(';').next();
+    named.unwrap_or_default().trim().to_ascii_lowercase()
+}
 
 impl CapabilityExecutor {
     /// Attach the request body for POST/PUT/PATCH methods.
     ///
     /// `config.body_content_type` picks the form: JSON when it is empty or a
-    /// JSON type (one that ends in `+json` goes out by its name), a form (see
+    /// JSON type (all but `application/json` go out by their name), a form (see
     /// [`form`]), an upload (see [`upload`]), and for every other type the
     /// filled `body` template as raw text under that type, as `SurrealDB`'s
     /// `/sql` (`text/plain`) or a signed token need it. `none` sends no body; an
@@ -28,8 +50,7 @@ impl CapabilityExecutor {
         body_nulls: &[String],
     ) -> Result<RequestBuilder> {
         let named = config.body_content_type.trim();
-        let kind = named.split(';').next().unwrap_or_default().trim();
-        let kind = kind.to_ascii_lowercase();
+        let kind = kind_of(config);
         // The file says that there is none, or it is one input that nobody gave.
         // Some servers refuse a request that does not say how long it is.
         let whole = config.body.as_ref().and_then(Value::as_str);
@@ -53,7 +74,7 @@ impl CapabilityExecutor {
 
         // `json` keeps a type that is already set: a service that takes only
         // merge patches refuses one labelled `application/json`.
-        let own_json = kind.ends_with("+json");
+        let own_json = is_json_type(&kind) && kind != "application/json";
         let request = if own_json {
             typed(request, named)?
         } else {

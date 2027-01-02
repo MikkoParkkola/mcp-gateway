@@ -18,6 +18,7 @@ use reqwest::StatusCode;
 
 use super::super::{AuthConfig, CapabilityDefinition, RestConfig, amazon, secret_templates};
 use super::CapabilityExecutor;
+use super::body::sends_body;
 use crate::oauth::client::use_stored;
 use crate::oauth::{Stored, TokenInfo, TokenStorage};
 use crate::{Error, Result};
@@ -148,8 +149,8 @@ impl CapabilityExecutor {
 
     /// [`Self::missing_credential`], then the first variable that a header, a
     /// query value or the body of `cap` needs and that is not set: its call
-    /// stops without it. Only for a REST tool: the other kinds do not fill all
-    /// of these fields.
+    /// stops without it. A body that is never sent needs nothing. Only for a
+    /// REST tool: the other kinds do not fill all of these fields.
     pub(crate) fn missing_key(
         &self,
         cap: &CapabilityDefinition,
@@ -161,8 +162,10 @@ impl CapabilityExecutor {
         let provider = cap
             .primary_provider()
             .filter(|provider| matches!(provider.service.as_str(), "rest" | ""))?;
+        let with_body = sends_body(&provider.config);
         secret_templates(&provider.config)
             .into_iter()
+            .filter(|(field, _)| with_body || field != "body")
             .flat_map(|(_, template)| crate::secrets::needed_variables(template))
             .find(|name| !self.has_variable(name, seen))
     }

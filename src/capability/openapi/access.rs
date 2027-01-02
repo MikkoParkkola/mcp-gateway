@@ -82,10 +82,14 @@ pub(crate) fn refusal(tool: &GeneratedCapability) -> Option<&'static str> {
     tool.loaded().err()
 }
 
+/// The names that the file of the tool `name` can have, on or off.
+fn file_names(name: &str) -> [String; 4] {
+    ["yaml", "yml", "yaml.off", "yml.off"].map(|end| format!("{name}.{end}"))
+}
+
 /// The file in `dir` that has the tool `name`, on or off.
 pub(crate) fn held_by(dir: &Path, name: &str) -> Option<String> {
-    ["yaml", "yml", "yaml.off", "yml.off"]
-        .map(|end| format!("{name}.{end}"))
+    file_names(name)
         .into_iter()
         .find(|file| fs::symlink_metadata(dir.join(file)).is_ok())
 }
@@ -623,6 +627,12 @@ impl Placed {
     pub(crate) fn other(&self) -> PathBuf {
         other_name(Path::new(&self.file))
     }
+
+    /// Every other file that the tool `name` can have beside this one.
+    pub(crate) fn others(&self, name: &str) -> impl Iterator<Item = String> {
+        let names = file_names(name).into_iter();
+        names.filter(|file| *file != self.file)
+    }
 }
 
 /// One import into a folder: every route asks it where a tool goes and tells
@@ -684,10 +694,9 @@ impl Import {
 
     /// `placed`, the tool `name`, now is in `dir`.
     pub(crate) fn wrote(&mut self, name: &str, placed: &Placed, dir: &Path) {
-        let path = dir.join(&placed.file);
-        let other = other_name(&path);
-        let replaced = |file: &Found| file.path == path || file.path == other;
-        self.earlier.files.retain(|file| !replaced(file));
+        let replaced = file_names(name).map(|file| dir.join(file));
+        let earlier = &mut self.earlier.files;
+        earlier.retain(|file| !replaced.contains(&file.path));
         if !placed.reads {
             self.changing.push(name.to_string());
         }

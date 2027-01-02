@@ -464,6 +464,25 @@ class Turn(unittest.TestCase):
         first.stdin.flush()
         self.assertEqual(second.stdout.readline(), "in\n")
 
+    def test_t6_the_pool_waits_without_asking_the_thread(self):
+        """Ctrl-C inside either method makes Python before 3.13 forget a thread that still runs."""
+        asked = mock.Mock(side_effect=AssertionError("the thread itself was asked whether it has ended"))
+
+        def check(*_command):
+            time.sleep(0.2)
+            return 0, "checked"
+
+        for name in ("_clone", "_reset"):
+            patched = mock.patch.object(runner, name, lambda *_args, **_bounds: None)
+            patched.start()
+            self.addCleanup(patched.stop)
+        with mock.patch.multiple(threading.Thread, is_alive=asked, join=asked):
+            results = runner._pool(
+                [runner.parse("check")], repo="", commit="", ctx={"head": "", "merge_base": "", "base_tip": ""},
+                tmp=pathlib.Path(os.environ["HOME"]), workers=1, executor=check, line_timeout_s=60, setup_s=60,
+                backstop_at=time.monotonic() + 60, backstop_s=60)
+        self.assertEqual([(result.rc, result.output) for result in results], [(0, "checked")])
+
 
 class GatePy(unittest.TestCase):
     """Rows written as "$GATE_PY" <script> need the gates' pinned interpreter. The runner resolves it as the

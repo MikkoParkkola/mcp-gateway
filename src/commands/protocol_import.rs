@@ -17,6 +17,7 @@ use mcp_gateway::{
     },
 };
 use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
 
 use crate::capability::{
     Access, Folder, GeneratedCapability, Import, held_by, refusal, some_names,
@@ -258,9 +259,44 @@ fn writable_drafts<'a>(
     (writable, skipped, refused)
 }
 
-/// Writes one tool. With `force` it replaces what is there, so the file with
-/// the tool's other name goes too. That goes last: stopped in between, the older
-/// tool is still on, and never the new one unasked.
+/// Refuses when a file that [`write_draft`] would remove has only the name of
+/// its tool: it may be the user's own, or a folder that cannot be removed.
+fn may_replace(
+    writable: &[Writable<'_>],
+    output: &Path,
+    import: &mut Import,
+) -> Result<(), String> {
+    let mut strangers = Vec::new();
+    for (_, tool) in writable {
+        let placed = import.place(tool);
+        let others = placed.others(&tool.name).map(|file| output.join(file));
+        let others = others.filter(|file| !is_free_or_holds(file, &tool.name));
+        strangers.extend(others.map(|file| file.display().to_string()));
+    }
+    if strangers.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "nothing was imported: --force would remove {}, which does not hold the tool of its name; move or rename it, then import again",
+        some_names(&strangers, strangers.len())
+    ))
+}
+
+/// Whether nothing is at `path`, or a plain file of the tool `name`.
+fn is_free_or_holds(path: &Path, name: &str) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) if found.is_file() => std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| crate::yaml::from_str::<Value>(&text).ok())
+            .is_some_and(|tool| tool["name"] == name),
+        Ok(_) => false,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Writes one tool. With `force` it replaces what is there, so every file with
+/// another name of the tool goes too. That goes last: stopped in between, the
+/// older tool is still on, and never the new one unasked.
 async fn write_draft(
     plan: &ImportPlan,
     (draft, tool): &Writable<'_>,
@@ -270,16 +306,18 @@ async fn write_draft(
 ) -> Result<WrittenFile, String> {
     let placed = import.place(tool);
     let path = output.join(&placed.file);
-    let other = output.join(placed.other());
     let content = render_applied_draft_yaml(plan, draft, &placed.yaml);
     write_atomic(&path, &content).await?;
-    if force
-        && let Err(e) = tokio::fs::remove_file(&other).await
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        return Err(format!("failed to remove {}: {e}", other.display()));
+    for old in placed.others(&tool.name).filter(|_| force) {
+        let old = output.join(old);
+        if let Err(e) = tokio::fs::remove_file(&old).await
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("failed to remove {}: {e}", old.display()));
+        }
     }
     import.wrote(&tool.name, &placed, output);
+    let other = output.join(placed.other());
     Ok(WrittenFile {
         names: [path, other].map(|path| path.display().to_string()),
         sha256: crate::hashing::sha256_hex(content.as_bytes()),
@@ -333,6 +371,8 @@ async fn apply_plan_to_directory(
             ));
         }
     }
+
+    may_replace(&writable, output, &mut import)?;
 
     tokio::fs::create_dir_all(output).await.map_err(|e| {
         format!(

@@ -314,14 +314,23 @@ def _pool(lines, *, repo, commit, ctx, tmp, workers, executor, line_timeout_s, s
             return None
         return clone
 
-    threads = [threading.Thread(target=worker, args=(n,)) for n in range(max(1, workers))]
+    ended = threading.Semaphore(0)
+
+    def tell_the_end(n):
+        try:
+            worker(n)
+        finally:
+            ended.release()
+
+    threads = [threading.Thread(target=tell_the_end, args=(n,)) for n in range(max(1, workers))]
     for thread in threads:
         thread.start()
-    for thread in threads:
-        # Not a plain join(): before Python 3.13, Ctrl-C inside join() makes Python forget the thread, so the process
-        # ends, and gives up its turn, while that thread's check still runs.
-        while thread.is_alive():
-            time.sleep(0.05)
+    for _ in threads:
+        # Neither join() nor is_alive(): before Python 3.13, Ctrl-C inside either makes Python forget the thread, so the
+        # process ends, and gives up its turn, while that thread's check still runs. The timeout lets Ctrl-C through on
+        # Windows.
+        while not ended.acquire(timeout=0.5):
+            pass
     return [r or LineResult(l.command, -1, 0.0, status="crashed", output="no result recorded")
             for r, l in zip(results, lines)]
 
