@@ -547,7 +547,9 @@ pub(crate) fn build_code_mode_execute_tool() -> Tool {
             }
         }),
         output_schema: None,
-        annotations: Some(write_non_idempotent_open_world_annotations("Execute a Tool")),
+        annotations: Some(write_non_idempotent_open_world_annotations(
+            "Execute a Tool",
+        )),
         role: None,
         projection: None,
     }
