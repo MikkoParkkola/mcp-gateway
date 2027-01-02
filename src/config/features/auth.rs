@@ -160,6 +160,16 @@ impl AuthConfig {
         serde_json::to_string(&view).unwrap_or_default()
     }
 
+    /// The way out for a person alone on their gateway, in every refusal of a
+    /// gateway-held login. Its limits are those of [`Self::implies_multi_user`];
+    /// the restart is needed because a running gateway keeps its auth settings.
+    /// It asks who can REACH the gateway: a public path matches by prefix and
+    /// asks for no key, and without the refusal that caller gets the login too.
+    pub(crate) const SOLE_USER_REMEDY: &str = "If you are the only person who can reach this \
+        gateway, set `auth.single_user: true` and restart it; this needs a single API key or \
+        bearer token and no OIDC issuer. If others can reach it, first remove every entry that \
+        covers `/mcp` or a path below it, such as `/mcp` or `/`, from `auth.public_paths`.";
+
     /// ADR-008 INV-2 (MIK-6752): does this auth configuration imply the gateway
     /// may serve more than one principal?
     ///

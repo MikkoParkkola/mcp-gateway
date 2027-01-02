@@ -256,8 +256,9 @@ Google does not register the gateway by itself, so you make one OAuth client. It
    switch the entry on: an enabled entry without its two names stops the next start of the gateway.
    `mcp-gateway doctor --config <path>`, run with the service's own environment, shows which name is
    missing.
-5. Restart the gateway, then sign in to each server from its Actions tab on the dashboard. Each
-   server asks for its own scopes only.
+5. Sign in to each server from its Actions tab on the dashboard. Each server asks for its own scopes
+   only. A running gateway picks up new entries and changed values in a file under `env_files` by
+   itself. Restart it only if you have just added that file to the `env_files` list.
 
 ### Let Chat send messages
 
@@ -272,6 +273,22 @@ An assistant that can send Chat messages writes in your name, so you add this ri
 ### If something does not work
 
 - **HTTP 401 or 403 after you consented:** check the AI agent switch on the OAuth client first.
+- **Google says "Access blocked", `Error 400: redirect_uri_mismatch`:** the OAuth client is of type
+  **Web application**, which accepts only the return addresses listed in it. A **Desktop app** client
+  needs no list, so the simplest way out is to make one and use its id and secret. To keep the client
+  you have, set `callback_port: 8085` under the `oauth` of each Google server, add
+  `http://localhost:8085/oauth/callback` to the client's **Authorized redirect URIs**. The running
+  gateway picks the setting up without a restart. Then start a new sign-in, one server at a time,
+  because they share that port.
+- **You are signed in, but every call is refused with `uses a gateway-held OAuth login that is not
+  isolated per user`:** the gateway has sign-in on and takes that to mean several people use it. If you
+  are the only person who can reach this gateway, set `auth.single_user: true` and restart it; this
+  needs a single API key or bearer token and no OIDC issuer. **If others can reach it, first remove
+  every entry that covers `/mcp` or a path below it, such as `/mcp` or `/`, from `auth.public_paths`.**
+  The settings `mcp-gateway init` writes contain `/mcp`: anyone who reaches the gateway then calls
+  tools without a key, and with `single_user` on they would use your Google sign-in. Without the entry,
+  your own clients must send the key too. If several people use the gateway, see
+  [A gateway with several users](#a-gateway-with-several-users).
 - **The gateway runs on another machine:** your browser must reach the gateway's sign-in port.
   Set `callback_port: 8085` under the server's `oauth`, run
   `ssh -L 39400:localhost:39400 -L 8085:localhost:8085 <host>`, and open the dashboard as
@@ -306,6 +323,18 @@ be able to show forms, and [some connections cannot carry one](PROTOCOL_COMPATIB
 form, Google refuses the call with an error it names `MissingRequiredClientCapability`, and the
 action is not done.
 
+### Several Google accounts
+
+- **On your own gateway:** have one entry per account. Copy the entry `add` wrote in `gateway.yaml`
+  under a second name, for example `gmail-private` and `gmail-work`, and sign in to each with its own
+  account. Your AI sees them as separate servers. Both can use the same OAuth client if it accepts both
+  accounts. A client from a **Personal** project accepts only the account that made it: make a second
+  client with the other account, and name its id and secret in that account's entry.
+- **On a gateway with several users:** each person can connect one Google account, because the gateway
+  accepts only one `personal_managed` account definition for Google.
+
+We have not tried two accounts live yet.
+
 ### A gateway with several users
 
 An entry written by `add` is refused to everyone there until you choose one of these:
@@ -317,6 +346,35 @@ An entry written by `add` is refused to everyone there until you choose one of t
 - **Everyone uses one Google account.** Set `shared_account: true` under `oauth`. Everyone who may
   call the server then acts as that account, within the scopes granted to the server and the tools
   the gateway lets them call. Choose this knowingly.
+
+### From the `gws_*` tools to Google's servers
+
+The gateway's own 18 `gws_*` tools are still there and on by default. This table shows what Google's
+servers offer for each. It follows Google's reference pages as of 2 January 2027. Tried against a live
+account that day, with 4.0.0-beta.6 and read-only scopes: Gmail's `search_threads` and Calendar's
+`list_calendars`, which is not in this table. Both worked. No other tool has been tried yet, and none
+that writes. "Writes" means the server entry must keep its write scopes.
+
+| Tool | On Google's servers | What differs |
+|---|---|---|
+| `gws_calendar_events` | `google-calendar`: [`list_events`](https://developers.google.com/workspace/calendar/api/v3/reference/mcp/tools_list/list_events) | Nothing, by Google's description, which does not say whether a repeating event comes back as single dates. |
+| `gws_calendar_insert` (writes) | `google-calendar`: [`create_event`](https://developers.google.com/workspace/calendar/api/v3/reference/mcp/tools_list/create_event) | Google's tool mails every guest unless you set `notificationLevel`; ours has no such setting and does not say whether guests get mail. |
+| `gws_chat_send` (writes) | `google-chat`: [`send_message`](https://developers.google.com/workspace/chat/api/reference/mcp/tools_list/send_message), only after you [add its right yourself](#let-chat-send-messages) | In part. The entry is read-only as it comes. To answer in a thread, it takes Google's thread id, not a thread key. |
+| `gws_docs_create` (writes) | `google-drive`: [`create_file`](https://developers.google.com/workspace/drive/api/reference/mcp/tools_list/create_file) with the type `application/vnd.google-apps.document` | Nothing, by Google's description, but it is on the Drive server: `google-docs` cannot create a document. |
+| `gws_docs_read` | `google-docs`: [`read_doc`](https://developers.google.com/workspace/docs/api/reference/mcp/tools_list/read_doc) | Nothing, by Google's description. |
+| `gws_docs_write` (writes) | `google-docs`: [`update_doc`](https://developers.google.com/workspace/docs/api/reference/mcp/tools_list/update_doc) | Ours only adds text at the end; Google's can also replace text that is there. To add only, send an `insertText` request with `endOfSegmentLocation`. |
+| `gws_drive_list` | `google-drive`: [`search_files`](https://developers.google.com/workspace/drive/api/reference/mcp/tools_list/search_files) | In part. Queries say `title`, not `name`, and only listed terms work. Sorts only by time changed or time viewed. |
+| `gws_drive_upload` (writes) | `google-drive`: [`create_file`](https://developers.google.com/workspace/drive/api/reference/mcp/tools_list/create_file) | In part. It takes the content in the call, not a file path, and turns supported files into Google's own types unless told not to. Neither tool says what happens when the name is already taken. |
+| `gws_gmail_forward` (writes) | `google-gmail`: [`forward`](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/forward) | Nothing, by Google's description. Both mail the address you give; Google's can also copy others in. |
+| `gws_gmail_reply` (writes) | `google-gmail`: [`reply`](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/reply) | Google's tool can also answer everyone (`replyAll`, off by default) or the addresses you name; ours has neither choice and does not say who gets the reply. |
+| `gws_gmail_search` | `google-gmail`: [`search_threads`](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/search_threads) | In part. It lists conversations, not single messages: at most 50 a page, each with up to 5 messages. |
+| `gws_gmail_send` (writes) | `google-gmail`: [`send_message`](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/send_message) | Nothing, by Google's description. Both mail the to, cc and bcc addresses you give. |
+| `gws_gmail_triage` (writes) | `google-gmail`: [`update_message_labels`](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/update_message_labels) | In part. `TRASH` and `SPAM` need other tools, such as `trash_message` and `mark_message_spam`. |
+| `gws_gmail_watch` (writes) | None | Google's [list of Gmail tools](https://developers.google.com/workspace/gmail/api/reference/mcp) has nothing for push notifications. |
+| `gws_sheets_append` (writes) | `google-sheets`: [`append_values`](https://developers.google.com/workspace/sheets/api/reference/mcp/tools_list/append_values) | In part. Both add rows after the last one. Ours reads values as if typed unless you choose otherwise; Google's has no such choice and does not say how it reads them. |
+| `gws_sheets_read` | `google-sheets`: [`get_values`](https://developers.google.com/workspace/sheets/api/reference/mcp/tools_list/get_values) | Nothing, by Google's description. |
+| `gws_tasks_create` (writes) | `google-tasks`: [`create_task`](https://developers.google.com/workspace/tasks/reference/mcp/tools_list/create_task) | In part. It cannot create a subtask. The due date is `deadlineDate`; a task with `scheduledDate` and `scheduledTime` also notifies you at that time. |
+| `gws_tasks_list` | `google-tasks`: [`list_tasks`](https://developers.google.com/workspace/tasks/reference/mcp/tools_list/list_tasks) | Nothing, by Google's description. Without a list id it returns the tasks of every list. |
 
 To work with Google Workspace from a shell instead, use Google's own command-line tool, `gwscli`.
 

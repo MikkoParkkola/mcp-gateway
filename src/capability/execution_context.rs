@@ -478,10 +478,12 @@ pub(crate) fn validate_oauth_isolation(
         format!(
             "Capability '{}' uses a gateway-held OAuth login ('{}') that is not \
              isolated per user. On a multi-user gateway this call is refused so one \
-             user's token is never served to another. Fix: mark the capability \
-             `exposure: personal` with a matching `identity_owner`, or set \
+             user's token is never served to another. Fix: {} If several people use it, \
+             mark the capability `exposure: personal` with a matching `identity_owner`, or set \
              `auth.shared_account = true` if this is a genuinely shared service account.",
-            capability.name, auth.key
+            capability.name,
+            auth.key,
+            crate::config::AuthConfig::SOLE_USER_REMEDY
         ),
     ))
 }
