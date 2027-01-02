@@ -378,6 +378,55 @@ async fn a_warm_up_success_does_not_clear_a_breaker_tripped_by_a_discovery_fill(
     assert_eq!(state(&backend), CircuitState::Open);
 }
 
+/// A backend whose every answer is over the size limit.
+struct TooLarge;
+
+#[async_trait]
+impl crate::transport::Transport for TooLarge {
+    async fn request(&self, _: &str, _: Option<Value>) -> crate::Result<JsonRpcResponse> {
+        Err(crate::Error::ResponseTooLarge { limit: 16 })
+    }
+
+    async fn notify(&self, _: &str, _: Option<Value>) -> crate::Result<()> {
+        Ok(())
+    }
+
+    fn is_connected(&self) -> bool {
+        true
+    }
+
+    async fn close(&self) -> crate::Result<()> {
+        Ok(())
+    }
+}
+
+/// GUARD row: an answer over the limit ends the breaker's streak and no more.
+/// A 401 with a long page arrives as one too, its status lost, so it cannot
+/// say that nobody has to sign in. Mutant: record it as a served request.
+#[tokio::test]
+async fn an_answer_over_the_limit_leaves_the_sign_in_wait() {
+    let backend = backend(
+        InputSchemaEnforcement::Closed,
+        &hair_trigger(Duration::from_secs(3600)),
+        &Lister::new(Mode::Serve),
+    );
+    backend.set_transport_for_test(Arc::new(TooLarge));
+    let slot = backend.shared_entry_for_test();
+    slot.set_auth_wait();
+
+    let error = backend
+        .request("prompts/list", None)
+        .await
+        .expect_err("over the limit");
+
+    assert!(
+        matches!(error, crate::Error::ResponseTooLarge { .. }),
+        "{error}"
+    );
+    assert!(slot.auth_wait.get(), "someone may still have to sign in");
+    assert_eq!(state(&backend), CircuitState::Closed);
+}
+
 /// #2219: a breaker the health probe tripped (`trip_circuit_breaker`, the
 /// unserved escalation) is not warm-up's own trip, so a warm-up success must
 /// leave it Open. Red on base: the probe's trip set no provenance flag.
