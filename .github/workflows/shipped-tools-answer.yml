@@ -36,6 +36,6 @@ jobs:
       - name: The new test without the repair (red is right here)
         if: ${{ !cancelled() }}
         run: |
-          git checkout -q fce2753b15773bfcc665b3da901893f54093cf39 -- src/capability/executor/sent_keys.rs
+          git checkout -q 8df3131d45bac1931eb697b5600e9f04619c5101 -- src/capability/executor/sent_keys.rs
           scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/lib-old"
-          "$RUNNER_TEMP/lib-old/p4/lib-tests-p4" executor::sent_keys
+          "$RUNNER_TEMP/lib-old/p4/lib-tests-p4" executor::sent_keys bare_hop_tests::hidden
