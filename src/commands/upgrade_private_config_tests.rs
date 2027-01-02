@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::private_fs::test_support::{
-    OwnerPlant, assert_owner_only, parse_sddl, plant_file_with, plant_owner, plant_owner_only,
-    read_sddl, user_sid,
+    OwnerPlant, assert_owner_only, everyone_full_dir, icacls, parse_sddl, plant_any,
+    plant_file_with, plant_owner, plant_owner_only, read_sddl, user_sid,
 };
 
 const SYSTEM: &str = "S-1-5-18";
+const ADMINISTRATORS: &str = "S-1-5-32-544";
 /// A config no rewrite of `upgrade` has to change.
 const CONFIG: &str = "# kept by the upgrade\nserver:\n  port: 39400\n";
 
@@ -21,18 +22,46 @@ struct Install {
     config: PathBuf,
 }
 
-/// A folder with a config file as a plain write leaves it: the user's, with the
-/// folder's permissions. Under the working directory, not TEMP: the runner's
-/// TEMP holds a `~`, and such a path gets no repair lines.
+/// A folder with a config file as 3.x left it on an ordinary PC: the user's, and
+/// open to what a folder in the user's profile is open to. Under the working
+/// directory, not TEMP: the runner's TEMP holds a `~`, and such a path gets no
+/// repair lines.
 fn from_3x(row: &str) -> Install {
     let dir = std::env::current_dir()
         .and_then(tempfile::tempdir_in)
         .unwrap_or_else(|e| panic!("WT-FIXTURE {row}: {e}"));
+    let user = user_sid();
+    let [user, system, admins] =
+        [user.as_str(), SYSTEM, ADMINISTRATORS].map(|sid| format!("*{sid}:(OI)(CI)F"));
+    let args = ["/inheritance:r", "/grant:r", &user, &system, &admins];
+    icacls(row, dir.path(), &args);
+    install_in(row, dir)
+}
+
+/// A config file in `dir`, with the folder's permissions.
+fn install_in(row: &str, dir: tempfile::TempDir) -> Install {
     let config = dir.path().join("gateway.yaml");
     std::fs::write(&config, CONFIG).unwrap_or_else(|e| panic!("WT-FIXTURE {row}: {e}"));
     // An elevated runner may create files that the Administrators group owns.
     plant_owner(row, &config, &user_sid(), OwnerPlant::AsToken);
     Install { dir, config }
+}
+
+/// Which file `path` names; a file saved as a new copy is another one.
+fn identity(path: &Path) -> (u64, u128) {
+    crate::win_acl::file_identity(&std::fs::File::open(path).unwrap()).unwrap()
+}
+
+/// `upgrade` and its preview refuse the config and leave it as it is, and the
+/// start does not send the user to `upgrade`.
+fn assert_left_to_the_user(row: &str, install: &Install) {
+    for dry_run in [true, false] {
+        assert_untouched(row, install, || {
+            assert_ne!(upgrade(install, dry_run), ExitCode::SUCCESS, "{row}");
+        });
+    }
+    let why = load(&install.config).expect_err("the start must refuse it");
+    assert!(!why.contains(" upgrade"), "{row}: names `upgrade`: {why}");
 }
 
 fn upgrade(install: &Install, dry_run: bool) -> ExitCode {
@@ -85,12 +114,41 @@ fn upgrade_makes_the_config_private_and_it_loads() {
     let row = "UPGRADE-PRIVATE-2";
     let install = from_3x(row);
     assert!(load(&install.config).is_err(), "{row}: premise: refused");
+    let file = identity(&install.config);
 
     assert_eq!(upgrade(&install, false), ExitCode::SUCCESS, "{row}");
 
     assert_owner_only(row, &install.config, false);
     assert_eq!(std::fs::read_to_string(&install.config).unwrap(), CONFIG);
+    assert_eq!(identity(&install.config), file, "{row}: saved as a copy");
     load(&install.config).unwrap_or_else(|why| panic!("{row}: still refused: {why}"));
+}
+
+/// 2: a file Windows keeps encrypted stays encrypted.
+#[test]
+fn upgrade_keeps_an_encrypted_config_encrypted() {
+    use std::os::windows::fs::MetadataExt as _;
+    const ENCRYPTED: u32 = 0x4000;
+    let row = "UPGRADE-PRIVATE-2C";
+    let install = from_3x(row);
+    let encrypted = || {
+        std::fs::metadata(&install.config)
+            .unwrap()
+            .file_attributes()
+            & ENCRYPTED
+            != 0
+    };
+    let out = std::process::Command::new("cipher")
+        .args(["/e", "/a"])
+        .arg(&install.config)
+        .output()
+        .unwrap();
+    assert!(encrypted(), "WT-FIXTURE {row}: not encrypted: {out:?}");
+
+    assert_eq!(upgrade(&install, false), ExitCode::SUCCESS, "{row}");
+
+    assert_owner_only(row, &install.config, false);
+    assert!(encrypted(), "{row}: no longer encrypted");
 }
 
 /// 2: a file that others could only read is repaired too.
@@ -116,22 +174,51 @@ fn a_preview_leaves_the_config_as_it_is() {
     });
 }
 
-/// 5: another account's file is refused and stays as it is.
+/// 4: the preview refuses beside a write the gateway left pending, as the run does.
+#[test]
+fn a_preview_beside_a_pending_write_refuses_as_the_run_does() {
+    let row = "UPGRADE-PRIVATE-4B";
+    let install = from_3x(row);
+    let journal = crate::config_persistence::journal::journal_path(&install.config);
+    std::fs::write(journal, "{}").unwrap();
+    for dry_run in [true, false] {
+        assert_untouched(row, &install, || {
+            assert_ne!(upgrade(&install, dry_run), ExitCode::SUCCESS, "{row}");
+        });
+    }
+}
+
+/// 5: another account's file is refused and stays as it is. Administrators
+/// owns what an elevated program creates, and is no exception.
 #[test]
 fn upgrade_leaves_another_accounts_config_alone() {
     let row = "UPGRADE-PRIVATE-5";
-    let install = from_3x(row);
+    for owner in [SYSTEM, ADMINISTRATORS] {
+        let install = from_3x(row);
+        plant_owner(
+            row,
+            &install.config,
+            owner,
+            OwnerPlant::WithRestorePrivilege,
+        );
+        assert_left_to_the_user(row, &install);
+    }
+}
+
+/// 5: a file another account put into a folder everyone can write to belongs
+/// to that account, and that alone refuses it.
+#[test]
+fn upgrade_leaves_a_config_another_account_put_there_alone() {
+    let row = "UPGRADE-PRIVATE-5B";
+    let install = install_in(row, everyone_full_dir(row));
+    plant_owner_only(row, &install.config);
     plant_owner(
         row,
         &install.config,
         SYSTEM,
         OwnerPlant::WithRestorePrivilege,
     );
-    for dry_run in [true, false] {
-        assert_untouched(row, &install, || {
-            assert_ne!(upgrade(&install, dry_run), ExitCode::SUCCESS, "{row}");
-        });
-    }
+    assert_left_to_the_user(row, &install);
 }
 
 /// 6: a file that others can change may not hold the user's own text.
@@ -140,11 +227,46 @@ fn upgrade_leaves_a_config_that_others_can_change_alone() {
     let row = "UPGRADE-PRIVATE-6";
     let install = from_3x(row);
     plant_file_with(row, &install.config, "(A;;FW;;;WD)");
-    for dry_run in [true, false] {
-        assert_untouched(row, &install, || {
-            assert_ne!(upgrade(&install, dry_run), ExitCode::SUCCESS, "{row}");
-        });
-    }
+    assert_left_to_the_user(row, &install);
+}
+
+/// 6: with an entry that denies something, the repair would give access.
+#[test]
+fn upgrade_leaves_a_config_that_denies_access_alone() {
+    let row = "UPGRADE-PRIVATE-6B";
+    let install = from_3x(row);
+    let user = user_sid();
+    plant_any(
+        row,
+        &install.config,
+        &format!("O:{user}D:P(D;;0x2;;;{user})(A;;FA;;;{user})"),
+    );
+    assert_left_to_the_user(row, &install);
+}
+
+/// The env files a config names stay the user's to repair: the load that ends
+/// `upgrade` names the refused one, and it is left as it is.
+#[test]
+fn upgrade_names_a_refused_env_file_and_leaves_it_alone() {
+    use super::grant_rows::{GrantsCheck, check_grant_rows};
+    let row = "UPGRADE-PRIVATE-ENV";
+    let install = from_3x(row);
+    let env = install.dir.path().join("keys.env");
+    std::fs::write(&env, "UPGRADE_PRIVATE_ENV=1\n").unwrap();
+    plant_owner(row, &env, &user_sid(), OwnerPlant::AsToken);
+    let text = format!("env_files:\n  - '{}'\n", env.display());
+    std::fs::write(&install.config, text).unwrap();
+    let before = parse_sddl(&read_sddl(row, &env));
+
+    assert_ne!(upgrade(&install, false), ExitCode::SUCCESS, "{row}");
+
+    assert_owner_only(row, &install.config, false);
+    assert_eq!(parse_sddl(&read_sddl(row, &env)), before, "{row}");
+    let GrantsCheck::ConfigDoesNotLoad(why) = check_grant_rows(Some(&install.config)) else {
+        panic!("{row}: the env file was not refused");
+    };
+    assert!(why.contains("keys.env"), "{row}: not named: {why}");
+    assert!(why.contains("PowerShell"), "{row}: no repair: {why}");
 }
 
 /// 7: a private file is not written again.
