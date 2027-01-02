@@ -55,6 +55,8 @@ test.describe('script off', () => {
     await expect(page.locator('#signin-form')).toHaveAttribute('method', 'post');
     await expect(page.locator('#signin-form')).toHaveAttribute('action', '/ui/signin');
     await expect(page.locator('#signin-key')).toHaveAttribute('name', 'key');
+    // The one-time link lands here too: who is signed in already needs the page that works without script.
+    await expect(page.locator('#signin a[href="/dashboard"]')).toBeVisible();
   });
 
   test('N2 with script off the fixture key signs in on the dashboard and sets one Strict HttpOnly cookie', async ({ page, request, baseURL }, testInfo) => {

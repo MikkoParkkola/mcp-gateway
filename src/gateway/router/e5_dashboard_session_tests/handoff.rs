@@ -161,7 +161,7 @@ async fn the_code_form_is_served_on_the_public_origin() {
 }
 
 /// The code, posted through the proxy, sets a Secure session cookie and sends
-/// the browser on to `/dashboard`; the session is an admin one, and nothing
+/// the browser on to the Overview; the session is an admin one, and nothing
 /// in the reply repeats the code.
 #[cfg(tp1)]
 #[tokio::test]
@@ -172,7 +172,7 @@ async fn the_code_signs_in_through_the_proxy() {
     let out = send(&state, submit(&code, None)).await;
 
     assert_eq!(out.status, StatusCode::SEE_OTHER, "{}", out.body);
-    assert_eq!(location(&out), "/dashboard");
+    assert_eq!(location(&out), "/ui/overview/status");
     assert_private(&out);
     assert!(out.set_cookie().contains("Secure"), "{}", out.set_cookie());
     let handle = session_handle(&out);

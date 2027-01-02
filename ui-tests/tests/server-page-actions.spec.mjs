@@ -181,7 +181,7 @@ test.describe('T5 Restart', () => {
     await expect(page.getByRole('button', { name: `Restart ${NAME}` })).toHaveCount(0);
   });
 });
-const OAUTH = (more = {}) => entry(NAME, 'needs_sign_in', { running: false, needs_sign_in: true, sign_in: { state: 'expired' }, ...more });
+const OAUTH = (more = {}) => entry(NAME, 'needs_sign_in', { running: false, needs_sign_in: true, sign_in: { status: 'expired' }, ...more });
 const START_OK = { code: 200, body: { authorization_url: 'https://idp.example/authorize?x=1', attempt_id: 'att-1', expires_at: '2026-11-26T10:15:00Z' } };
 /** The fake for both sign-in routes: the start answers START_OK, the confirm `confirmAnswer`. */
 const signInFake = (confirmAnswer) => (method, path) => (path.endsWith('/signin') ? START_OK : confirmAnswer);
@@ -195,8 +195,21 @@ test.describe('T6 Sign in again', () => {
   test('T6 the card shows only for a server with sign_in', async ({ page }) => {
     await actions(page, entry(NAME, 'running'));
     await expect(page.getByRole('button', { name: `Restart ${NAME}` })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Sign in again' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Sign in' })).toHaveCount(0);
   });
+
+  // Every status signin_read_tests.rs lists for an entry with sign_in.
+  for (const [status, label] of [
+    ['never_signed_in', 'Sign in'], ['not_yet_checked', 'Sign in'], ['waiting_elsewhere', 'Sign in'],
+    ['signed_in', 'Sign in again'], ['expired', 'Sign in again'],
+    ['re_sign_in_after_upgrade', 'Sign in again'], ['provider_changed', 'Sign in again'],
+  ]) {
+    test(`T6 ${status}: the card and its button say "${label}"`, async ({ page }) => {
+      await actions(page, OAUTH({ sign_in: { status } }));
+      const card = page.locator('.sp-card', { has: page.getByRole('button', { name: label, exact: true }) });
+      await expect(card.getByRole('heading', { name: label, exact: true })).toBeVisible();
+    });
+  }
 
   test('T6 start posts JSON, the link opens a new tab, Finish posts the decision, and the status is read again', async ({ page }) => {
     const seen = await actions(page, OAUTH(), {
@@ -303,7 +316,7 @@ test.describe('T9c every request path that carries the name is encoded (PR A sit
   });
 
   test('T9c the sign-in start and confirm POSTs', async ({ page }) => {
-    const seen = await actions(page, entry(HARD, 'needs_sign_in', { sign_in: { state: 'expired' }, running: false }), {
+    const seen = await actions(page, entry(HARD, 'needs_sign_in', { sign_in: { status: 'expired' }, running: false }), {
       backend: signInFake({ code: 200, body: { outcome: 'cancelled' } }),
     });
     await page.getByRole('button', { name: 'Sign in again' }).click();

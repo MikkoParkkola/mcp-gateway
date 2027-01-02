@@ -145,6 +145,12 @@ fn render_contains_doctype_and_meta_refresh() {
 }
 
 #[test]
+fn render_links_to_the_overview_once() {
+    let html = DashboardRenderer::render(&default_state(vec![]));
+    assert_eq!(html.matches(r#"href="/ui/overview/status""#).count(), 1);
+}
+
+#[test]
 fn render_contains_version_and_uptime() {
     let ds = default_state(vec![]);
     let html = DashboardRenderer::render(&ds);

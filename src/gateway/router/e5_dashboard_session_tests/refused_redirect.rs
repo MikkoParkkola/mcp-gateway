@@ -127,6 +127,24 @@ async fn r6_the_target_is_fixed_whatever_the_request_says() {
     assert_eq!(location(&out), Some(TARGET));
 }
 
+/// The one-time link opens the Overview, which the session it sets may read.
+/// Nothing in the request moves the target.
+#[tokio::test]
+async fn a_live_link_opens_the_overview_whatever_the_request_says() {
+    for more in ["", "&next=//evil.example/x&return=/dashboard"] {
+        let (state, _dir) = fixture().await;
+        let value = state.dashboard_bootstrap.peek().expect("startup value");
+        let out = send(&state, link(&format!("{value}{more}"), Fetch::Navigate)).await;
+        assert_eq!(out.status, StatusCode::SEE_OTHER, "{}", out.body);
+        assert_eq!(location(&out), Some("/ui/overview/status"), "{more}");
+        let handle = super::link::session_handle(&out);
+        for path in ["/ui/overview/status", "/ui/api/overview", "/dashboard"] {
+            let page = send(&state, get(path, Some(&handle))).await;
+            assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+        }
+    }
+}
+
 /// R15: a navigation is both headers, exactly; anything less keeps the 401.
 #[tokio::test]
 async fn r15_only_both_fetch_headers_make_a_navigation() {

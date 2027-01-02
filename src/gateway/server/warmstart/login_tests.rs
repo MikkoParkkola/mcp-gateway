@@ -79,9 +79,10 @@ fn sign_in_lines(logs: &[serde_json::Value], backend: &Backend) -> usize {
             "the sign-in line's backend: {line}"
         );
         let message = line["fields"]["message"].as_str().unwrap_or_default();
+        let page = format!("/ui/servers/{}/actions", backend.name);
         for fact in [
             SIGN_IN_LINE,
-            "open this backend's Actions tab under Servers in the dashboard",
+            page.as_str(),
             "have an MCP client call one of its tools, which opens the login",
         ] {
             assert!(
@@ -91,6 +92,22 @@ fn sign_in_lines(logs: &[serde_json::Value], backend: &Backend) -> usize {
         }
     }
     lines.len()
+}
+
+/// The path is the one the web UI's `serverPath` builds for the name.
+#[test]
+fn the_sign_in_line_names_the_page_of_any_server() {
+    for (name, segment) in [
+        ("google-drive", "google-drive"),
+        ("my server", "my%20server"),
+        ("50%?#", "50%25%3F%23"),
+        ("k\u{e4}\u{e4}", "k%C3%A4%C3%A4"),
+        ("a-_.!~'()b", "a-_.!~'()b"),
+    ] {
+        let logs = crate::test_log_capture::records(|| super::retry::log_sign_in_needed(name));
+        let page = format!("/ui/servers/{segment}/actions");
+        assert_eq!(count(&logs, &page), 1, "{name}: {logs:?}");
+    }
 }
 
 /// The warm start opened no browser beyond `opens_before`, reads `state`, logged the sign-in line once (or not at

@@ -7,6 +7,25 @@
 import { test, expect } from './base.mjs';
 import { H, T, SERIES, overview, points, series, serve, open } from './overview.mjs';
 
+const statistics = (page) => page.locator('#content').getByRole('link', { name: 'Live statistics', exact: true });
+
+test('the Overview ends with one link to the live statistics', async ({ page }) => {
+  await serve(page);
+  await open(page);
+  await expect(statistics(page)).toHaveAttribute('href', '/dashboard');
+  const last = await statistics(page).evaluate((link) => [...document.querySelectorAll('#content a')].at(-1) === link);
+  expect(last).toBe(true);
+});
+
+// /dashboard is for the same callers as the overview read: admins.
+test('a key that may not read the Overview gets no link to the live statistics', async ({ page }) => {
+  await serve(page);
+  await page.route('**/ui/api/overview', (r) => r.fulfill({ status: 403, json: { error: 'forbidden' } }));
+  await page.goto('/ui/overview/status');
+  await expect(page.getByText('Not available to this key.').first()).toBeVisible();
+  await expect(statistics(page)).toHaveCount(0);
+});
+
 const tile = (page, id) => page.locator(`#content [data-tile="${id}"]`);
 const num = (page, id) => tile(page, id).locator('.ov-num');
 const ctx = (page, id) => tile(page, id).locator('.ov-ctx');
