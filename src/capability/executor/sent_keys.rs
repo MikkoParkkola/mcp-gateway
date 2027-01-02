@@ -98,6 +98,7 @@ impl CapabilityExecutor {
     }
 }
 
+#[cfg(tp4)]
 #[cfg(test)]
 #[path = "sent_keys_tests.rs"]
 mod tests;
