@@ -207,7 +207,8 @@ fn only_a_config_others_could_read_gets_the_advice_to_replace_its_keys() {
     assert!(warning.contains("Replace"), "{row}: {warning}");
 }
 
-/// 2: the report follows the file that was changed, not the first look at it.
+/// 2: the report follows the file that was changed, and keeps the readers that
+/// the first look saw.
 #[test]
 fn the_report_follows_the_file_that_was_changed() {
     let row = "UPGRADE-PRIVATE-2E";
@@ -225,6 +226,16 @@ fn the_report_follows_the_file_that_was_changed() {
     // Made private by another program since: `upgrade` did not do it.
     let told = apply(&install.config, seen).unwrap();
     assert_eq!(told.repair, Repair::NotNeeded, "{row}: claimed as its own");
+
+    // Closed to the readers of the first look since, and still to be repaired.
+    plant_file_with(row, &install.config, "(A;;FR;;;WD)");
+    let seen = config_access_at(&install.config);
+    assert!(seen.others_read, "{row}: premise");
+    plant_file_with(row, &install.config, "(A;;FA;;;SY)");
+    let told = apply(&install.config, seen).unwrap();
+    assert_owner_only(row, &install.config, false);
+    assert_eq!(told.repair, Repair::ByUpgrade, "{row}");
+    assert!(told.others_read, "{row}: the earlier readers are forgotten");
 }
 
 /// 2: when the change fails, the error carries the advice to replace the keys.
