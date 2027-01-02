@@ -1,0 +1,72 @@
+name: Demo trial
+
+# Throwaway, never merged: builds the demo's program on one branch and, when
+# the same commit is pushed to another, makes the calls of trial/trial.py once.
+on:
+  push:
+    branches:
+      - "throwaway/demo-trial-build"
+      - "throwaway/demo-trial-calls"
+      - "throwaway/demo-trial-ten"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    if: github.ref_name == 'throwaway/demo-trial-build'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install system packages
+        run: |
+          bash scripts/ci/apt-drop-microsoft.sh
+          sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          targets: x86_64-unknown-linux-musl
+      - name: Install cargo-auditable
+        run: cargo install cargo-auditable --locked --version 0.7.6
+      - name: Build
+        run: cargo auditable build --release --target x86_64-unknown-linux-musl
+      - name: Keep the program
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: demo-program
+          path: target/x86_64-unknown-linux-musl/release/mcp-gateway
+          if-no-files-found: error
+          retention-days: 5
+
+  calls:
+    if: github.ref_name != 'throwaway/demo-trial-build' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get the program built from this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --branch throwaway/demo-trial-build --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          gh run download "$run" --name demo-program --dir "$RUNNER_TEMP/program"
+          chmod +x "$RUNNER_TEMP/program/mcp-gateway"
+          sha256sum "$RUNNER_TEMP/program/mcp-gateway"
+      - name: Make the calls
+        env:
+          ONLY: ${{ github.ref_name == 'throwaway/demo-trial-ten' && '10' || '' }}
+        run: python3 -u trial/trial.py "$RUNNER_TEMP/program/mcp-gateway" "$RUNNER_TEMP/answers" $ONLY
+      - name: Keep the answers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: answers
+          path: ${{ runner.temp }}/answers
+          retention-days: 5
