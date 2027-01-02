@@ -47,7 +47,7 @@ jobs:
           node-version: 24
       - name: Build the library test parts
         timeout-minutes: 90
-        run: scripts/ci/lib-parts.sh export 2,3"$RUNNER_TEMP/lib-bin"
+        run: scripts/ci/lib-parts.sh export 2,3 "$RUNNER_TEMP/lib-bin"
       - name: Run the library tests
         run: |
           for part in 2 3; do
