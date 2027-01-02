@@ -1,0 +1,68 @@
+name: Demo trial
+
+# Throwaway, never merged. It measures one large answer against a local
+# stand-in before and after each of two changes, builds the newest program and
+# makes the calls of trial/trial.py once.
+on:
+  push:
+    branches:
+      - "throwaway/demo-trial-3"
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 10
+      - name: Add swap
+        uses: ./.github/actions/add-swap
+      - name: Install system packages
+        run: |
+          bash scripts/ci/apt-drop-microsoft.sh
+          sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          targets: x86_64-unknown-linux-musl
+      - name: Measure the code before both changes
+        run: |
+          git checkout e902209237a9d558666c815f121cd6d6914dbf43 -- src/gateway
+          cargo test --locked --lib -- output_shape a_large_answer_in_memory --nocapture --test-threads 1 > before.log 2>&1 || { tail -n 80 before.log; exit 1; }
+          grep -E '^LARGE|test result' before.log
+      - name: Measure it with the shared change
+        run: |
+          git checkout 272bc130e95cd937177409c3ee90599f8cb01b55 -- src/gateway
+          cargo test --locked --lib -- output_shape a_large_answer_in_memory --nocapture --test-threads 1 > shared.log 2>&1 || { tail -n 80 shared.log; exit 1; }
+          grep -E '^LARGE|test result' shared.log
+      - name: Measure it with both, and run the rows on answers
+        run: |
+          git checkout d2ad251c0a442b4fa4c86fe8a02215de9ec68c56 -- src/gateway
+          git diff --quiet d2ad251c0a442b4fa4c86fe8a02215de9ec68c56 -- src/gateway
+          cargo test --locked --lib -- output_shape a_large_answer_in_memory --nocapture --test-threads 1 > both.log 2>&1 || { tail -n 80 both.log; exit 1; }
+          grep -E '^LARGE|test result' both.log
+          cargo test --locked --lib -- demo:: demo_answers demo_gate projection response_transform stdio > rows.log 2>&1 || { tail -n 80 rows.log; exit 1; }
+          grep 'test result' rows.log
+      - name: Build the program
+        run: |
+          cargo install cargo-auditable --locked --version 0.7.6
+          cargo auditable build --release --target x86_64-unknown-linux-musl
+      - name: Make the calls
+        run: python3 -u trial/trial.py target/x86_64-unknown-linux-musl/release/mcp-gateway "$RUNNER_TEMP/answers"
+      - name: Keep the answers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: answers
+          path: ${{ runner.temp }}/answers
+          if-no-files-found: ignore
+          retention-days: 5

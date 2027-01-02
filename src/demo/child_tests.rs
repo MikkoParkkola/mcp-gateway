@@ -104,6 +104,12 @@ fn demo_child() {
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
     let session = runtime.block_on(async {
         if let Some(answer) = &case.answer {
+            let made = if answer == "LARGE" {
+                large_answer()
+            } else {
+                answer.clone()
+            };
+            let answer = &made;
             let (stub, ca) = Stub::start_tls(Reply::json(answer), &[HOST]).await;
             *seams::EXECUTOR.lock() = Some(executor(&[(HOST, stub.port)], &ca));
             // The stand-in opens the store of saved sign-ins; the demo must not.
@@ -487,6 +493,54 @@ fn an_early_stop_leaves_nothing() {
     running.terminate();
     running.end();
     assert_eq!(folders.states(), no_paths(), "the state folder is left");
+}
+
+/// Throwaway: an answer in the form of a package registry's, one record for
+/// each version.
+fn large_answer() -> String {
+    let version = |n: usize| {
+        json!({
+            "id": n, "crate": "heron", "num": format!("1.0.{n}"), "dl_path": format!("/api/v1/crates/heron/1.0.{n}/download"),
+            "readme_path": format!("/api/v1/crates/heron/1.0.{n}/readme"), "updated_at": "2026-12-01T10:00:00.000000Z",
+            "created_at": "2026-12-01T10:00:00.000000Z", "downloads": n * 1000, "yanked": false, "yank_message": null,
+            "features": { "default": ["std"], "alloc": [], "derive": ["heron_derive"], "rc": [], "std": [], "unstable": [] },
+            "license": "MIT OR Apache-2.0", "crate_size": 78000, "rust_version": "1.56", "has_lib": true, "bin_names": [],
+            "links": { "authors": format!("/api/v1/crates/heron/1.0.{n}/authors"), "dependencies": format!("/api/v1/crates/heron/1.0.{n}/dependencies"),
+                       "version_downloads": format!("/api/v1/crates/heron/1.0.{n}/downloads") },
+            "published_by": { "id": 1, "login": "bird", "name": "A Bird", "avatar": "https://birds.example.test/1.png", "url": "https://birds.example.test/bird" },
+            "audit_actions": [{ "action": "publish", "time": "2026-12-01T10:00:00.000000Z", "user": { "id": 1, "login": "bird", "name": "A Bird" } }],
+            "checksum": format!("{n:064x}"), "edition": "2021", "description": "Reads and writes herons", "homepage": "https://birds.example.test",
+        })
+    };
+    let versions: Vec<Value> = (0..315).map(version).collect();
+    json!({ "crate": { "id": "heron", "name": "heron" }, "versions": versions }).to_string()
+}
+
+/// Throwaway: what one large answer costs, for a reader.
+#[test]
+fn a_large_answer_in_memory() {
+    let text = tool(HOST).replace(
+        "  output:\n    type: object\n",
+        "  output:\n    type: object\n    additionalProperties: true\n",
+    );
+    assert!(text.contains("additionalProperties"), "premise");
+    for _ in 0..3 {
+        let folders = Folders::new();
+        let mut case = Case::of(pack(HOST, &text));
+        case.answer = Some("LARGE".to_owned());
+        let mut running = Running::start(folders.command(&case));
+        running.hello();
+        let before = running.peak_memory();
+        let answer = running.execute().to_string();
+        let at = answer.find("makes a message of").expect("a cut answer");
+        println!(
+            "LARGE before {before} after {} | {}",
+            running.peak_memory(),
+            &answer[at..at + 30]
+        );
+        let (well, _, errors) = running.end();
+        assert!(well, "{errors}");
+    }
 }
 
 /// Row R2. The numbers are printed for a reader, never judged: this is an
