@@ -523,10 +523,10 @@ fn a_thousand_tools_are_served_and_found() {
         assert_eq!(all["total_available"], count, "not all are served");
         let peak = running.peak_memory();
         println!("{count} tools: search in {searched:?}, {peak}");
-        let list = running.ask("tools/list", &json!({}));
+        let answer = running.ask("tools/list", &json!({}));
         let (well, _, errors) = running.end();
         assert!(well, "{errors}");
-        says_its_size(&errors, count, &list["result"]["tools"]);
+        says_its_size(&errors, count, &answer["result"]["tools"]);
     }
 }
 
