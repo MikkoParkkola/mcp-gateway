@@ -385,8 +385,8 @@ impl MetaMcp {
             (
                 "uses a gateway-held OAuth login that is not isolated per user",
                 format!(
-                    "{} Otherwise supply a per-user credential by enabling identity \
-                     propagation for this backend, or set `oauth.shared_account = true` \
+                    "{} If several people use it, supply a per-user credential by enabling \
+                     identity propagation for this backend, or set `oauth.shared_account = true` \
                      if this is a genuinely shared service account",
                     crate::config::AuthConfig::SOLE_USER_REMEDY
                 ),

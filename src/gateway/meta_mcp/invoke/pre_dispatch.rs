@@ -147,8 +147,9 @@ impl MetaMcp {
                 format!(
                     "Backend '{server}' uses a gateway-held OAuth login that is not \
                      isolated per user. On a multi-user gateway this call is refused so \
-                     one user's token is never served to another. Fix: {} Otherwise supply \
-                     a per-user credential (enable identity propagation for this backend), \
+                     one user's token is never served to another. Fix: {} If several \
+                     people use it, supply a per-user credential (enable identity \
+                     propagation for this backend), \
                      or set `oauth.shared_account = true` if this is a genuinely shared \
                      service account.",
                     crate::config::AuthConfig::SOLE_USER_REMEDY

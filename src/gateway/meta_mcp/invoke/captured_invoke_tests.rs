@@ -275,6 +275,8 @@ async fn the_shared_login_refusal_names_the_one_person_setting_first() {
             .find(way_out)
             .unwrap_or_else(|| panic!("no `{way_out}` in: {refusal}"))
     };
+    place("`auth.single_user: true`");
+    place("`auth.public_paths`");
     let sole_user = place(crate::config::AuthConfig::SOLE_USER_REMEDY);
     assert!(sole_user < place("per-user credential"), "{refusal}");
     assert!(sole_user < place("oauth.shared_account"), "{refusal}");

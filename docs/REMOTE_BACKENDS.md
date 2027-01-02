@@ -256,8 +256,9 @@ Google does not register the gateway by itself, so you make one OAuth client. It
    switch the entry on: an enabled entry without its two names stops the next start of the gateway.
    `mcp-gateway doctor --config <path>`, run with the service's own environment, shows which name is
    missing.
-5. Restart the gateway, then sign in to each server from its Actions tab on the dashboard. Each
-   server asks for its own scopes only.
+5. Sign in to each server from its Actions tab on the dashboard. Each server asks for its own scopes
+   only. A running gateway picks up new entries and changed values in a file under `env_files` by
+   itself. Restart it only if you have just added that file to the `env_files` list.
 
 ### Let Chat send messages
 
@@ -281,8 +282,12 @@ An assistant that can send Chat messages writes in your name, so you add this ri
   because they share that port.
 - **You are signed in, but every call is refused with `uses a gateway-held OAuth login that is not
   isolated per user`:** the gateway has sign-in on and takes that to mean several people use it. If you
-  are the only person who uses this gateway, set `auth.single_user: true` and restart it; this needs a
-  single API key or bearer token and no OIDC issuer. Otherwise see
+  are the only person who can reach this gateway, set `auth.single_user: true` and restart it; this
+  needs a single API key or bearer token and no OIDC issuer. **If others can reach it, first remove
+  every entry that covers `/mcp` or a path below it, such as `/mcp` or `/`, from `auth.public_paths`.**
+  The settings `mcp-gateway init` writes contain `/mcp`: anyone who reaches the gateway then calls
+  tools without a key, and with `single_user` on they would use your Google sign-in. Without the entry,
+  your own clients must send the key too. If several people use the gateway, see
   [A gateway with several users](#a-gateway-with-several-users).
 - **The gateway runs on another machine:** your browser must reach the gateway's sign-in port.
   Set `callback_port: 8085` under the server's `oauth`, run
