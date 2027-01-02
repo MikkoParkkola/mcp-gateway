@@ -131,6 +131,7 @@ src/private_fs.rs	open_dir	.open	1	no-content	Windows: opens a directory for its
 src/private_fs.rs	open_file_read	.open	1	not-config	Windows store custody: a secret-store record or manifest, judged by its DACL on this handle (ADR-016)
 src/private_fs.rs	same_place	.open	1	no-content	Windows: opens a path only for its file identity
 src/private_fs.rs	sync_dir	.open	1	no-content	Windows: opens a directory only to flush it
+src/private_fs_upgrade.rs	open_config	.open	1	no-content	Windows: opens the config for its access list only; no file bytes
 src/protocol/continuation/keyring.rs	open_now	.open	1	not-a-file	opens a sealed continuation token with the keyring; no file is opened
 src/protocol/continuation/probe.rs	text_carries	.open	1	not-a-file	opens a sealed continuation token with the keyring; no file is opened
 src/protocol_revision_telemetry/durable.rs	sync_parent_directory	File::open	1	no-content	opens a directory only to fsync it or list it; no file bytes are read

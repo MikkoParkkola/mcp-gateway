@@ -354,7 +354,7 @@ fn check_acl(
     path: &Path,
     what: SecretFile,
 ) -> std::result::Result<(), GuardedRead> {
-    use crate::private_fs::{file_refusals_for, refusal_detail};
+    use crate::private_fs::{file_refusals_for, refusal_detail, upgrade::config_refusal_detail};
 
     let found = file_refusals_for(file, what.protects());
     if found.is_empty() {
@@ -364,8 +364,9 @@ fn check_acl(
     let head = format!("Refusing to load {} {shown}", what.noun());
     // A recovery file gets the guard's facts and no repair line: an icacls
     // repair would make the next recovery restore a plant.
-    let text = acl_refusal_text(what, &head, &format!("{found:?}"), || {
-        refusal_detail(&shown, &found, what.protects())
+    let text = acl_refusal_text(what, &head, &format!("{found:?}"), || match what {
+        SecretFile::Config => config_refusal_detail(file, &shown, &found),
+        _ => refusal_detail(&shown, &found, what.protects()),
     });
     Err(GuardedRead::Refused(text))
 }
@@ -633,6 +634,16 @@ pub(crate) enum UnreadConfig {
 pub(crate) fn read_config_text(
     path: &Path,
 ) -> std::result::Result<Option<WipedText>, UnreadConfig> {
+    check_is_the_config(path)?;
+    read_text_of(path, SecretFile::Config)
+}
+
+/// Whether `path` may be a config at all, told without opening it.
+///
+/// # Errors
+///
+/// [`UnreadConfig::NotTheConfig`] as [`read_config_text`].
+pub(crate) fn check_is_the_config(path: &Path) -> std::result::Result<(), UnreadConfig> {
     // Refused, not read as a recovery file: switching class here would hide
     // the wrong caller, and a caller that hands the config read a journal or
     // staged original must fail loudly.
@@ -650,7 +661,7 @@ pub(crate) fn read_config_text(
             path.display()
         )));
     }
-    read_text_of(path, SecretFile::Config)
+    Ok(())
 }
 
 /// [`read_guarded_file`] with both failures as today's `Error::Config` texts.

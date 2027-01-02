@@ -35,6 +35,9 @@ use std::process::ExitCode;
 
 #[path = "upgrade_grant_rows.rs"]
 mod grant_rows;
+#[cfg(windows)]
+#[path = "upgrade_private_config.rs"]
+mod private_config;
 #[path = "upgrade_url_keys.rs"]
 mod url_keys;
 #[path = "upgrade_webhook_notice.rs"]
@@ -631,6 +634,10 @@ mod upgrade_webhook_notice_tests;
 #[cfg(test)]
 #[path = "upgrade_prerelease_tests.rs"]
 mod prerelease_tests;
+#[cfg(tp2)]
+#[cfg(all(test, windows))]
+#[path = "upgrade_private_config_tests.rs"]
+mod private_config_tests;
 #[cfg(tp2)]
 #[cfg(all(test, windows))]
 #[path = "upgrade_winacl_tests.rs"]

@@ -175,6 +175,19 @@ Every `unsafe` block carries a `// SAFETY:` comment naming which of these it rel
   providers (an SMB server, a filter driver) may refuse an owner with another code, which
   then fails as itself; a non-elevated token, whose default owner is already the user,
   keeps the same owner, list and bytes as before.
+- `set_file_private` (amendment 4, lead-ratified 2027-01-02 on two independent reviews):
+  `SetSecurityInfo` with `SE_FILE_OBJECT`, for `mcp-gateway upgrade` only, on a config file
+  3.x left with the permissions of its folder. It is the one call that changes the access of
+  a file that exists; every other rule still sets access at creation. The handle is borrowed
+  and carries `WRITE_DAC` and `READ_CONTROL` but no right to the content. The information
+  flags name the DACL and its protection only, so the owner, group and SACL pointers are
+  null; the DACL is the one `private_descriptor` built, whose buffer lives until the call
+  returns. The function returns an error code, not a `BOOL`, and that code is the error. The
+  caller judges the file on that handle before the call and inspects it there afterwards, so
+  a list that still inherits is reported, never taken for private.
+  `SetKernelObjectSecurity` was not used: Microsoft's page for it says not to use it on file
+  system objects. `windows-sys` gains the `Win32_Security_Authorization` feature; the lock
+  file is unchanged.
 
 ## Consequences
 

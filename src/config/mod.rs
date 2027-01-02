@@ -88,13 +88,13 @@ use secret_ref::SecretRef;
 pub(crate) use secret_ref::{is_keychain_name, is_reference, is_template_syntax};
 
 // New items (F18): the one mode-checked read for files outside `config`.
-#[cfg(windows)]
-pub(crate) use secret_file::Protects;
 pub(crate) use secret_file::read_recovery_journal_v2;
 pub(crate) use secret_file::{
     CheckedFile, UnreadConfig, canonical_or_parent, read_checked_bytes, read_checked_file,
     read_checked_text, read_config_text, read_recovery_text,
 };
+#[cfg(windows)]
+pub(crate) use secret_file::{Protects, check_is_the_config};
 
 // Re-export all feature config types so external code needs only `crate::config::Foo`.
 pub(crate) use features::MIN_SECRET_LEN;
