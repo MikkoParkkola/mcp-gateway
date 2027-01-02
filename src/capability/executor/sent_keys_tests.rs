@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! What counts as a key in the cookies a tool file writes as plain text.
+//! What counts as a key in the headers a tool file writes as plain text.
 
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use serde_json::json;
@@ -31,12 +31,25 @@ fn a_cookie_counts_without_its_quotes() {
 /// A service reads the value without the quotes, and may repeat it like that.
 #[tokio::test]
 async fn a_refusal_that_repeats_a_quoted_cookie_shows_no_key() {
-    let refuse = || async {
-        (
-            StatusCode::FORBIDDEN,
-            "no right: made;up-4711, made-up-4712",
-        )
-    };
+    let headers = json!({ "Cookie": "sid=\"made;up-4711\"; id=\"made-up-4712\"" });
+    let error = refused_with("no right: made;up-4711, made-up-4712", headers).await;
+    assert!(error.contains("no right"), "{error}");
+    assert!(!error.contains("471"), "{error}");
+}
+
+/// A short value such as `auth` stays, as it is in ordinary sentences.
+#[tokio::test]
+async fn a_refusal_that_repeats_a_parameter_shows_no_key() {
+    let headers = json!({ "Authorization": "Custom token=\"made-up-4711\", qop=auth" });
+    let error = refused_with("auth failed: invalid token made-up-4711", headers).await;
+    assert!(error.contains("auth failed: invalid token"), "{error}");
+    assert!(!error.contains("4711"), "{error}");
+}
+
+/// The error of a tool with `headers` whose service refuses it with `text`. By
+/// 403: the text of a 401 is not shown at all.
+async fn refused_with(text: &'static str, headers: serde_json::Value) -> String {
+    let refuse = move || async move { (StatusCode::FORBIDDEN, text) };
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = socket.local_addr().unwrap().port();
     let service = axum::Router::new().fallback(refuse);
@@ -48,7 +61,7 @@ async fn a_refusal_that_repeats_a_quoted_cookie_shows_no_key() {
         "base_url": format!("http://127.0.0.1:{port}"),
         "path": "/x",
         "method": "GET",
-        "headers": { "Cookie": "sid=\"made;up-4711\"; id=\"made-up-4712\"" },
+        "headers": headers,
     });
     let tool = json!({
         "name": "refused",
@@ -59,7 +72,5 @@ async fn a_refusal_that_repeats_a_quoted_cookie_shows_no_key() {
     let context =
         crate::capability::CapabilityExecutionContext::default().with_isolated_loopback_egress();
     let answer = executor.execute_with_context(&tool, json!({}), context);
-    let error = answer.await.expect_err("a refusal").to_string();
-    assert!(error.contains("no right"), "{error}");
-    assert!(!error.contains("471"), "{error}");
+    answer.await.expect_err("a refusal").to_string()
 }
