@@ -153,7 +153,16 @@ test.describe('T5 Restart', () => {
     });
     await page.getByRole('button', { name: `Restart ${NAME}` }).click();
     await dialog(page).getByRole('button', { name: `Restart ${NAME}` }).click();
-    await expect(page.locator('.done-title')).toContainText(`${NAME} did not restart: the gateway is shutting down.`);
+    await expect(page.locator('.done-title')).toContainText(`${NAME} did not restart. Look at its Status tab, then try again.`);
+  });
+
+  test('T5 a restart that finds no sign-in points at the sign-in, not at a shutdown', async ({ page }) => {
+    await actions(page, OAUTH(), {
+      backend: () => ({ code: 200, body: { backend: NAME, status: 'not_revived', reason: 'needs_sign_in', breaker_was_open: false, transport_rebuilt: false } }),
+    });
+    await page.getByRole('button', { name: `Restart ${NAME}` }).click();
+    await dialog(page).getByRole('button', { name: `Restart ${NAME}` }).click();
+    await expect(page.locator('.done-title')).toContainText(`${NAME} needs a sign-in before it can start.`);
   });
 
   test('T5 a held POST is a disabled progress button; a 404 shows its reason and the dialog stays', async ({ page }) => {
@@ -196,6 +205,22 @@ test.describe('T6 Sign in again', () => {
     await actions(page, entry(NAME, 'running'));
     await expect(page.getByRole('button', { name: `Restart ${NAME}` })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Sign in again' })).toHaveCount(0);
+  });
+
+  test('T6 the card says when a sign-in that cannot renew itself ends, and nothing about one that can', async ({ page }) => {
+    const held = { status: 'signed_in', expires_at: '2026-11-26T10:15:00Z' };
+    const ends = page.getByText('The provider gave no way to renew it');
+    await actions(page, OAUTH({ sign_in: { ...held, renews: false } }));
+    await expect(ends).toContainText('This sign-in ends at ');
+    await expect(ends).toContainText('10:15');
+    await page.unrouteAll();
+    await actions(page, OAUTH({ sign_in: { status: 'signed_in', renews: false } }));
+    await expect(ends).toBeVisible();
+    await expect(ends).not.toContainText('ends at');
+    await page.unrouteAll();
+    await actions(page, OAUTH({ sign_in: held }));
+    await expect(page.getByRole('heading', { name: 'Sign in', exact: false }).first()).toBeVisible();
+    await expect(ends).toHaveCount(0);
   });
 
   test('T6 start posts JSON, the link opens a new tab, Finish posts the decision, and the status is read again', async ({ page }) => {

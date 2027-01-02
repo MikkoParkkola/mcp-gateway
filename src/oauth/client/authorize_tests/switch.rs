@@ -23,7 +23,7 @@ async fn a_switch_during_the_code_exchange_hands_back_nothing(entry: Entry, labe
     let switch = async {
         server.arrivals(1, crate::test_wait::HANG_BOUND).await;
         cell.record_install("cov3-backend-other-issuer");
-        cell.set_held(Some(4_000_000_000), false);
+        cell.set_held(Some(4_000_000_000), false, false);
         server.release.notify_one();
     };
 
@@ -47,7 +47,7 @@ async fn a_switch_during_the_code_exchange_hands_back_nothing(entry: Entry, labe
         "{label}: the old issuer's answer is not cached"
     );
     assert!(
-        matches!(cell.snapshot(), SignIn::SignedIn { expires_at: Some(at) }
+        matches!(cell.snapshot(), SignIn::SignedIn { expires_at: Some(at), .. }
             if at == std::time::UNIX_EPOCH + std::time::Duration::from_secs(4_000_000_000)),
         "{label}: the new sign-in's status stands: {:?}",
         cell.snapshot()

@@ -1,0 +1,9 @@
+src/oauth/callback.rs	on	1	Turns a failed bind into the reason for the log and the address, if it was taken; the bind itself refuses.
+src/oauth/callback.rs	waits_until	1	Writes when a login ends on its own callback listener, for display; the wait itself is bounded in wait_within.
+src/oauth/callback.rs	serve	1	Serves the callback route on a bound listener; the state check is in the handler.
+src/oauth/callback/listening.rs	new	1	Constructor of the note a callback listener carries.
+src/oauth/callback/listening.rs	new	2	Puts a bound callback address on the list of our own listeners; plumbing.
+src/oauth/callback/listening.rs	drop	1	Takes a callback address off that list right before its socket closes; plumbing.
+src/oauth/client/grants/authorize.rs	listen_for_callback	1	Starts the callback server and passes a taken address to the route; the bind refuses, and the state check is in the callback handler.
+src/oauth/client/sign_in.rs	renews_alone	1	Passes on whether the provider's metadata lists client credentials, for the status a person reads.
+src/personal_accounts/config/journey.rs	pairs	1	Maps the closed config enum to fixed literal query pairs; shadowing a pinned parameter is prevented by the closed type, not by any check here.

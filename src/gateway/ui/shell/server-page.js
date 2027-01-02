@@ -183,6 +183,10 @@ function signInCard(s, ctx, again) {
   const start = el('button', { type: 'button', class: 'btn' }, 'Sign in again');
   const flow = el('div', { class: 'sp-flow' });
   const node = card('Sign in again', `${s.name} signs in with its provider.`, start, flow);
+  if (s.sign_in.renews === false) {
+    const ends = utc(s.sign_in.expires_at);
+    node.querySelector('p').after(el('p', {}, `${ends ? `This sign-in ends at ${ends}. ` : ''}The provider gave no way to renew it, so you will have to sign in again.`));
+  }
   const error = (err) => {
     node.querySelector('.sp-error')?.remove();
     if (err) {
@@ -266,7 +270,9 @@ export async function actionsTab(body, ctx) {
     run: () => ctx.api(backendApi(name, 'revive'), { method: 'POST' }),
     done: (v) => (v?.status === 'revived'
       ? { path: serverPath(name, 'status'), notice: `${name} was restarted.` }
-      : { path: serverPath(name, 'actions'), notice: `${name} did not restart: the gateway is shutting down.` }),
+      : { path: serverPath(name, 'actions'), notice: v?.reason === 'needs_sign_in'
+        ? `${name} needs a sign-in before it can start. Sign in to it on this page.`
+        : `${name} did not restart. Look at its Status tab, then try again.` }),
   }));
   const remove = el('button', { type: 'button', class: 'btn danger' }, `Remove ${name}`);
   remove.addEventListener('click', async () => {

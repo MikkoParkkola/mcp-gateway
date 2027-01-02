@@ -160,11 +160,18 @@ const EGRESS: [(&str, &str, &str, &str, Proof); 9] = [
     ),
 ];
 
-/// The per-backend route: it collects a call's notifications and drops them.
-const DIRECT: (&str, &str) = (
-    "src/gateway/router/backend_handlers/direct_send.rs",
-    "send_in_scope",
-);
+/// The per-backend route's two sends: each collects a call's notifications and
+/// drops them.
+const DIRECT: [(&str, &str); 2] = [
+    (
+        "src/gateway/router/backend_handlers/direct_send.rs",
+        "send_in_scope",
+    ),
+    (
+        "src/gateway/router/backend_handlers/direct_send.rs",
+        "dispatch_handshake",
+    ),
+];
 
 /// Where an `sse_channel` map may be built.
 const MAP_FILES: &str = "src/transport/http/";
@@ -653,20 +660,19 @@ fn differences(scan: &Egress, sends: &str) -> Vec<String> {
         }
     }
     wrong.extend(helper_failures(scan));
-    let direct = scan.bodies_of(DIRECT.0, DIRECT.1);
-    // Every `collect` call's notifications are bound unread: one kept beside a
-    // dropped one fails.
-    let dropped = !direct.is_empty()
-        && direct.iter().all(|body| {
-            body.collects > 0
-                && body.discarded.len() == body.collects
-                && body.discarded.iter().all(|name| body.unread(name))
-        });
-    if !dropped {
-        wrong.push(format!(
-            "keeps its notifications: {}::{}",
-            DIRECT.0, DIRECT.1
-        ));
+    for (file, func) in DIRECT {
+        let direct = scan.bodies_of(file, func);
+        // Every `collect` call's notifications are bound unread: one kept
+        // beside a dropped one fails.
+        let dropped = !direct.is_empty()
+            && direct.iter().all(|body| {
+                body.collects > 0
+                    && body.discarded.len() == body.collects
+                    && body.discarded.iter().all(|name| body.unread(name))
+            });
+        if !dropped {
+            wrong.push(format!("keeps its notifications: {file}::{func}"));
+        }
     }
     wrong
 }

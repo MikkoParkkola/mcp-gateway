@@ -294,25 +294,27 @@ fn a_direct_route_that_keeps_its_notifications_fails() {
             tracing::debug!(?_discarded);
         }),
     ];
-    for block in &kept {
-        let scan = replaced(scanned(), DIRECT.0, DIRECT.1, block);
+    for (file, func) in DIRECT {
+        for block in &kept {
+            let scan = replaced(scanned(), file, func, block);
+            assert!(
+                fails_with(&scan, "keeps its notifications"),
+                "a kept notification passed in {func}"
+            );
+        }
+        let dropped = replaced(
+            scanned(),
+            file,
+            func,
+            &syn::parse_quote!({
+                let (response, _) = crate::transport::notification_sink::collect(None, call).await;
+            }),
+        );
         assert!(
-            fails_with(&scan, "keeps its notifications"),
-            "a kept notification passed"
+            !fails_with(&dropped, "keeps its notifications"),
+            "a dropped notification failed in {func}"
         );
     }
-    let dropped = replaced(
-        scanned(),
-        DIRECT.0,
-        DIRECT.1,
-        &syn::parse_quote!({
-            let (response, _) = crate::transport::notification_sink::collect(None, call).await;
-        }),
-    );
-    assert!(
-        !fails_with(&dropped, "keeps its notifications"),
-        "a dropped notification failed"
-    );
 }
 
 /// The pin's own proof: a reviewed send row whose send is gone fails.
