@@ -8673,7 +8673,7 @@
      "mcp-gateway (https://github.com/MikkoParkkola/mcp-gateway)"
     ]
    ],
-   "definition": "",
+   "definition": "18df586eae7bce31d0636fc0058890aa9ff2e13b46ecd051f299437a234bb6af",
    "shorten": "allowed"
   },
   "github_gitignore_templates_by_name": {
@@ -11891,7 +11891,7 @@
      "mcp-gateway (https://github.com/MikkoParkkola/mcp-gateway)"
     ]
    ],
-   "definition": "",
+   "definition": "4ab6792116e4464bb26be2cac8c5c1cfa7f5fe5a4df7a3dccb3894182e66fb9e",
    "shorten": "allowed"
   },
   "github_zen": {
