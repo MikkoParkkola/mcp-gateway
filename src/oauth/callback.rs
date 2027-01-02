@@ -9,7 +9,7 @@
 //! 127.0.0.1 **and** `[::1]` on the same port so that browsers which resolve
 //! `localhost` to either address family work without extra configuration.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 
 use axum::{
@@ -25,6 +25,11 @@ use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
 
 use crate::{Error, Result};
+
+mod listening;
+use listening::{Listed, Waiting};
+#[cfg(feature = "webui")]
+pub(crate) use listening::{PortHolder, holder_of};
 
 /// OAuth callback query parameters
 #[derive(Debug, Deserialize)]
@@ -65,7 +70,7 @@ pub struct CallbackResult {
 
 /// State shared with the callback handler
 struct CallbackState {
-    page: SuccessPage,
+    waiting: Arc<Waiting>,
     expected_state: String,
     tx: Option<oneshot::Sender<Result<CallbackResult>>>,
 }
@@ -80,9 +85,33 @@ pub struct CallbackServer {
     server_handles: Vec<tokio::task::JoinHandle<Result<()>>>,
     /// Dropped only once every listener has let go of its socket (MIK-7982).
     closed: Option<tokio_util::sync::DropGuard>,
+    /// Whose login this is, for a start that finds the port taken.
+    waiting: Arc<Waiting>,
+}
+
+/// Why a callback server did not start.
+#[derive(Debug)]
+pub(crate) struct NotListening {
+    /// The address something else holds, if that is why.
+    pub(crate) taken: Option<SocketAddr>,
+    pub(crate) reason: String,
+}
+
+impl NotListening {
+    fn on(addr: SocketAddr, error: &std::io::Error) -> Self {
+        Self {
+            taken: (error.kind() == std::io::ErrorKind::AddrInUse).then_some(addr),
+            reason: format!("Failed to bind callback server on {addr}: {error}"),
+        }
+    }
 }
 
 impl CallbackServer {
+    /// The link is out: this login ends at `at` if nobody completes it.
+    pub(crate) fn waits_until(&self, at: std::time::SystemTime) {
+        let _ = self.waiting.until.set(at);
+    }
+
     /// Hold `guard` until the listeners are closed, however this server ends.
     pub(crate) fn hold_until_closed(&mut self, guard: tokio_util::sync::DropGuard) {
         self.closed = Some(guard);
@@ -242,7 +271,16 @@ pub async fn start_callback_server(
     port: Option<u16>,
     path: Option<&str>,
 ) -> Result<CallbackServer> {
-    start_callback_server_with(SuccessPage::Close, expected_state, host, port, path).await
+    start_callback_server_with(
+        SuccessPage::Close,
+        "a-server",
+        expected_state,
+        host,
+        port,
+        path,
+    )
+    .await
+    .map_err(|failed| Error::OAuth(failed.reason))
 }
 
 /// What the page of a good callback tells the person.
@@ -268,14 +306,17 @@ impl SuccessPage {
     }
 }
 
-/// [`start_callback_server`] with the page a good callback shows chosen.
+/// [`start_callback_server`] for the login of `backend`, with the page a good
+/// callback shows chosen.
 pub(crate) async fn start_callback_server_with(
     page: SuccessPage,
+    backend: &str,
     expected_state: String,
     host: Option<&str>,
     port: Option<u16>,
     path: Option<&str>,
-) -> Result<CallbackServer> {
+) -> std::result::Result<CallbackServer, NotListening> {
+    let waiting = Waiting::new(page, backend);
     let effective_host = host.unwrap_or("localhost");
     let callback_path = path.unwrap_or("/oauth/callback");
     let dual_bind = effective_host == "localhost";
@@ -287,21 +328,21 @@ pub(crate) async fn start_callback_server_with(
         loopback_ip.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)),
         port.unwrap_or(0),
     );
-    let primary_listener = TcpListener::bind(primary_addr).await.map_err(|e| {
-        Error::OAuth(format!(
-            "Failed to bind callback server on {primary_addr}: {e}"
-        ))
-    })?;
+    let primary_listener = TcpListener::bind(primary_addr)
+        .await
+        .map_err(|e| NotListening::on(primary_addr, &e))?;
 
-    let actual_port = primary_listener
-        .local_addr()
-        .map_err(|e| Error::OAuth(format!("Failed to get callback server address: {e}")))?
-        .port();
+    let bound_addr = primary_listener.local_addr().map_err(|e| NotListening {
+        taken: None,
+        reason: format!("Failed to get callback server address: {e}"),
+    })?;
+    let primary_listed = Listed::new(bound_addr, &waiting);
+    let actual_port = bound_addr.port();
 
     // #144: when using localhost, also try to bind the IPv6 loopback so
     // browsers that resolve localhost → ::1 can reach the server.
+    let ipv6_addr = SocketAddr::from((Ipv6Addr::LOCALHOST, actual_port));
     let ipv6_listener: Option<TcpListener> = if dual_bind {
-        let ipv6_addr: SocketAddr = format!("[::1]:{actual_port}").parse().unwrap();
         match TcpListener::bind(ipv6_addr).await {
             Ok(l) => {
                 info!(
@@ -311,6 +352,11 @@ pub(crate) async fn start_callback_server_with(
                     "OAuth callback server also bound on IPv6 loopback"
                 );
                 Some(l)
+            }
+            // A browser may open `localhost` there and hand the code to
+            // whatever listens. Only a fixed port is refused for it.
+            Err(e) if port.unwrap_or(0) != 0 && e.kind() == std::io::ErrorKind::AddrInUse => {
+                return Err(NotListening::on(ipv6_addr, &e));
             }
             Err(e) => {
                 debug!(
@@ -346,7 +392,7 @@ pub(crate) async fn start_callback_server_with(
     let (tx, rx) = oneshot::channel();
 
     let state = Arc::new(tokio::sync::Mutex::new(CallbackState {
-        page,
+        waiting: Arc::clone(&waiting),
         expected_state,
         tx: Some(tx),
     }));
@@ -359,22 +405,16 @@ pub(crate) async fn start_callback_server_with(
     let mut handles: Vec<tokio::task::JoinHandle<Result<()>>> = Vec::with_capacity(2);
 
     // Spawn IPv4 listener task
-    handles.push(tokio::spawn({
-        let app = app.clone();
-        async move {
-            axum::serve(primary_listener, app)
-                .await
-                .map_err(|e| Error::OAuth(format!("Callback server error: {e}")))
-        }
-    }));
+    handles.push(tokio::spawn(serve(
+        primary_listener,
+        app.clone(),
+        primary_listed,
+    )));
 
     // Spawn IPv6 listener task if available
     if let Some(l6) = ipv6_listener {
-        handles.push(tokio::spawn(async move {
-            axum::serve(l6, app)
-                .await
-                .map_err(|e| Error::OAuth(format!("Callback server (IPv6) error: {e}")))
-        }));
+        let listed = Listed::new(ipv6_addr, &waiting);
+        handles.push(tokio::spawn(serve(l6, app, listed)));
     }
 
     Ok(CallbackServer {
@@ -382,7 +422,18 @@ pub(crate) async fn start_callback_server_with(
         receiver: rx,
         server_handles: handles,
         closed: None,
+        waiting,
     })
+}
+
+/// Serve `app` on `listener`, which is `listed` while it is open.
+async fn serve(listener: TcpListener, app: Router, listed: Listed) -> Result<()> {
+    let serving = std::pin::pin!(axum::serve(listener, app).into_future());
+    // Declared after the socket, so dropped before it.
+    let _listed = listed;
+    serving
+        .await
+        .map_err(|e| Error::OAuth(format!("Callback server error: {e}")))
 }
 
 /// Handle the OAuth callback
@@ -478,7 +529,7 @@ async fn handle_callback(
     // #143 — structured telemetry: successful callback event.
     let code_len = code.len();
     let tx = state.tx.take();
-    let page = state.page.html().to_string();
+    let page = state.waiting.page.html().to_string();
     drop(state);
     info!(
         event = "oauth.callback.success",

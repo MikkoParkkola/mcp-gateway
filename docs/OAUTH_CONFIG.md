@@ -276,7 +276,8 @@ bounded at 30 s, a start's whole OAuth phase takes at most about 420 s.
   rather than a timeout.
 - **Restart and shutdown end it.** A forced restart (the web UI's revive
   action) and a config reload that retires the backend cancel the open login
-  and free its callback port before anything else. The health loop's rebuild
+  and free its callback port before anything else. The web UI's restart opens no
+  browser: if the server needs a sign-in, it says so, and Sign in starts one. The health loop's rebuild
   never ends a login: while one is open it skips the rebuild.
 - **Health checks never log in.** A health probe that would need a login, or
   that finds a start in flight, skips its tick instead of opening a browser or
