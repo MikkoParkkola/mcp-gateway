@@ -23,7 +23,7 @@ async fn a_switch_during_the_code_exchange_hands_back_nothing(entry: Entry, labe
     let switch = async {
         server.arrivals(1, crate::test_wait::HANG_BOUND).await;
         cell.record_install("cov3-backend-other-issuer");
-        cell.set_held(Some(4_000_000_000), false);
+        cell.set_held(Some(4_000_000_000), false, false);
         server.release.notify_one();
     };
 

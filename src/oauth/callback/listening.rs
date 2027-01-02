@@ -19,16 +19,20 @@ static LISTENING: Mutex<Vec<(SocketAddr, Arc<Waiting>)>> = Mutex::new(Vec::new()
 #[derive(Debug)]
 pub(super) struct Waiting {
     pub(super) page: SuccessPage,
-    pub(super) backend: OnceLock<String>,
+    #[cfg_attr(
+        not(feature = "webui"),
+        expect(dead_code, reason = "only the web UI names who holds a port")
+    )]
+    backend: String,
     /// When it ends if nobody completes it, set once its link is out.
     pub(super) until: OnceLock<SystemTime>,
 }
 
 impl Waiting {
-    pub(super) fn new(page: SuccessPage) -> Arc<Self> {
+    pub(super) fn new(page: SuccessPage, backend: &str) -> Arc<Self> {
         Arc::new(Self {
             page,
-            backend: OnceLock::new(),
+            backend: backend.to_owned(),
             until: OnceLock::new(),
         })
     }
@@ -60,13 +64,11 @@ pub(crate) enum PortHolder {
     /// A sign-in of this gateway.
     SignIn {
         backend: String,
-        /// Whether a person started it in the dashboard, and can end it there.
-        from_dashboard: bool,
         until: Option<SystemTime>,
     },
     /// A program this gateway knows nothing of.
     OtherProgram,
-    /// Nobody any more.
+    /// Nobody any more, as far as this gateway can tell.
     Nobody,
 }
 
@@ -76,25 +78,21 @@ pub(crate) async fn holder_of(addr: SocketAddr) -> PortHolder {
     if let Some(ours) = sign_in_on(addr) {
         return ours;
     }
-    if tokio::net::TcpListener::bind(addr).await.is_ok() {
-        return PortHolder::Nobody;
+    match tokio::net::TcpListener::bind(addr).await {
+        // Taken by a sign-in of ours between the two looks, or not ours.
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            sign_in_on(addr).unwrap_or(PortHolder::OtherProgram)
+        }
+        _ => PortHolder::Nobody,
     }
-    // Taken by a sign-in of ours between the two looks, or not ours.
-    sign_in_on(addr).unwrap_or(PortHolder::OtherProgram)
 }
 
 #[cfg(feature = "webui")]
 fn sign_in_on(addr: SocketAddr) -> Option<PortHolder> {
     let listening = LISTENING.lock();
     let (_, waiting) = listening.iter().find(|(held, _)| *held == addr)?;
-    Some(
-        waiting
-            .backend
-            .get()
-            .map_or(PortHolder::Nobody, |backend| PortHolder::SignIn {
-                backend: backend.clone(),
-                from_dashboard: waiting.page == SuccessPage::ConfirmInDashboard,
-                until: waiting.until.get().copied(),
-            }),
-    )
+    Some(PortHolder::SignIn {
+        backend: waiting.backend.clone(),
+        until: waiting.until.get().copied(),
+    })
 }

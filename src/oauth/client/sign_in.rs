@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 
 use super::OAuthClient;
 use crate::oauth::TokenInfo;
+use crate::oauth::metadata::AuthorizationServerMetadata;
 #[cfg(feature = "webui")]
 use crate::personal_accounts::{GOOGLE_NOT_ASKED, ProviderOutcome};
 use crate::personal_accounts::{GoogleElsewhere, ProviderFamily};
@@ -105,6 +106,7 @@ enum Stored {
     Held {
         expires_at: Option<u64>,
         refreshable: bool,
+        alone: bool,
     },
 }
 
@@ -120,8 +122,6 @@ pub(crate) struct SignInStatus {
     install_key: parking_lot::Mutex<Option<String>>,
     /// Whose sign-ins these are, once a discovery in this process said so.
     provider: parking_lot::Mutex<Option<ProviderFamily>>,
-    /// Whether that provider offers a grant the gateway renews with alone.
-    renews_alone: std::sync::atomic::AtomicBool,
 }
 
 /// How the removal of a server ended its saved sign-in.
@@ -222,7 +222,6 @@ impl SignInStatus {
             installed: std::sync::atomic::AtomicU64::new(0),
             install_key: parking_lot::Mutex::new(None),
             provider: parking_lot::Mutex::new(None),
-            renews_alone: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -304,9 +303,10 @@ impl SignInStatus {
         raised
     }
 
-    /// Keep a held token's expiry and whether it can be refreshed, so the
-    /// status ages with the clock instead of freezing at publish time.
-    pub(crate) fn set_held(&self, expires_at: Option<u64>, refreshable: bool) {
+    /// Keep a held token's expiry, whether it can be refreshed, and whether
+    /// its provider lets the gateway renew `alone` without that, so the status
+    /// ages with the clock instead of freezing at publish time.
+    pub(crate) fn set_held(&self, expires_at: Option<u64>, refreshable: bool, alone: bool) {
         let mut cell = self.cell.lock();
         if matches!(*cell, Stored::Fixed(SignIn::ProviderChanged)) {
             return;
@@ -314,6 +314,7 @@ impl SignInStatus {
         *cell = Stored::Held {
             expires_at,
             refreshable,
+            alone,
         };
     }
 
@@ -328,6 +329,7 @@ impl SignInStatus {
             Stored::Held {
                 expires_at,
                 refreshable,
+                alone,
             } => {
                 let mut token = TokenInfo::from_response_at(
                     String::new(),
@@ -338,7 +340,6 @@ impl SignInStatus {
                     0,
                 );
                 token.expires_at = expires_at;
-                let alone = self.renews_alone.load(std::sync::atomic::Ordering::SeqCst);
                 token_state(&token, alone)
             }
         }
@@ -525,11 +526,14 @@ impl OAuthClient {
     pub(super) fn note_provider(&self) {
         if let (Some(status), Some(meta)) = (&self.sign_in_status, &self.auth_metadata) {
             *status.provider.lock() = Some(ProviderFamily::of_issuer(&meta.issuer));
-            status.renews_alone.store(
-                meta.lists_client_credentials(),
-                std::sync::atomic::Ordering::SeqCst,
-            );
         }
+    }
+
+    /// Whether the provider offers a grant the gateway renews with alone.
+    fn renews_alone(&self) -> bool {
+        self.auth_metadata
+            .as_ref()
+            .is_some_and(AuthorizationServerMetadata::lists_client_credentials)
     }
 
     /// What the task that completes a refresh runs once the state is settled:
@@ -542,10 +546,11 @@ impl OAuthClient {
             self.resource_url.clone(),
             key.to_owned(),
         );
+        let alone = self.renews_alone();
         Some(Box::new(move || {
             status.if_current(Some(&key), || {
                 if let Some(token) = storage.stored(&key, &resource_url).token() {
-                    status.set_held(token.expires_at, token.refresh_token.is_some());
+                    status.set_held(token.expires_at, token.refresh_token.is_some(), alone);
                 }
             });
         }))
@@ -678,8 +683,8 @@ impl OAuthClient {
             self.publish_pause.pause_blocking();
             match held {
                 Some(token) if self.auth_metadata.is_some() => {
-                    self.note_provider();
-                    status.set_held(token.expires_at, token.refresh_token.is_some());
+                    let refreshable = token.refresh_token.is_some();
+                    status.set_held(token.expires_at, refreshable, self.renews_alone());
                 }
                 _ => status.set(self.sign_in_of(held)),
             }
@@ -687,11 +692,11 @@ impl OAuthClient {
     }
 
     fn sign_in_of(&self, held: Option<&TokenInfo>) -> SignIn {
-        let Some(meta) = &self.auth_metadata else {
+        if self.auth_metadata.is_none() {
             return SignIn::NotYetChecked;
-        };
+        }
         match held {
-            Some(token) => token_state(token, meta.lists_client_credentials()),
+            Some(token) => token_state(token, self.renews_alone()),
             None if self
                 .storage
                 .legacy_token_exists(&self.backend_name, &self.resource_url) =>

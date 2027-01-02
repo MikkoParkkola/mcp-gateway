@@ -244,6 +244,9 @@ async fn a_port_is_another_programs_only_while_it_holds_it() {
     assert_eq!(holder_of(addr).await, PortHolder::OtherProgram);
     drop(other);
     assert_eq!(holder_of(addr).await, PortHolder::Nobody);
+    // An address this machine does not have cannot be held by a program on it.
+    let elsewhere = std::net::SocketAddr::from(([192, 0, 2, 1], port));
+    assert_eq!(holder_of(elsewhere).await, PortHolder::Nobody);
 
     let message = super::port_busy(port, &PortHolder::Nobody);
     assert!(message.contains("was taken a moment ago"), "{message}");
