@@ -15,8 +15,9 @@ use crate::secrets::{fill_placeholders, names_secret};
 /// The keys in `headers`: what the sign-in of a call put there, and what the
 /// tool file itself has in a header with the name of a credential.
 ///
-/// A `Cookie` line gives the value of each cookie too: an answer may repeat only
-/// one of them.
+/// A `Cookie` line gives the value of each cookie too, any other header that of
+/// each parameter: an answer may repeat only one of them. A short parameter does
+/// not count, as words like `auth` are in ordinary messages.
 pub(super) fn keys_in(headers: &HeaderMap) -> Vec<String> {
     let mut keys = Vec::new();
     for (name, value) in headers {
@@ -24,6 +25,9 @@ pub(super) fn keys_in(headers: &HeaderMap) -> Vec<String> {
             let text = String::from_utf8_lossy(value.as_bytes()).into_owned();
             if name == COOKIE {
                 keys.extend(cookie_values(&text).map(str::to_string));
+            } else {
+                let long = parameter_values(&text).filter(|value| stores_header_value(value));
+                keys.extend(long.map(str::to_string));
             }
             keys.push(text);
         }
@@ -57,7 +61,7 @@ pub(super) fn repeats_a_part(
     let keys = [Some(text), behind].into_iter().flatten();
     // The `=` that end a key in Base64 are no value.
     let keys = keys
-        .chain(values_in(text, &[' ', ',']))
+        .chain(parameter_values(text))
         .filter(|part| whole && !part.trim_matches('=').is_empty());
     let cookies = cookie_values(text).filter(|_| name == COOKIE);
     long.chain(keys).chain(cookies).any(seen)
@@ -66,6 +70,11 @@ pub(super) fn repeats_a_part(
 /// The value of each cookie in `line` that has one.
 fn cookie_values(line: &str) -> impl Iterator<Item = &str> {
     values_in(line, &[';'])
+}
+
+/// The value of each parameter in a header such as `Token token="…", id=1`.
+fn parameter_values(line: &str) -> impl Iterator<Item = &str> {
+    values_in(line, &[' ', ','])
 }
 
 /// The value of each `name=value` in `line`, which one of `ends` separates.
