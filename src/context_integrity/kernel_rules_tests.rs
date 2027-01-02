@@ -179,6 +179,22 @@ fn a_calendar_date_is_no_phone_number() {
     }
 }
 
+/// A plus makes a phone number of what would be a date, wherever the match
+/// starts: after a space or a bracket it starts behind the plus.
+#[test]
+fn a_date_with_a_plus_is_a_phone_number() {
+    let unseen: Vec<_> = [
+        "Call +2026-01-01 10:30",
+        "+2026-01-01 10:30",
+        "(+2026-01-01)",
+    ]
+    .into_iter()
+    .filter(|number| shared_passes(number).is_empty())
+    .collect();
+    assert!(unseen.is_empty(), "taken for a date: {unseen:?}");
+    assert!(shared_passes("Call 2026-01-01 10:30").is_empty());
+}
+
 #[test]
 fn a_shared_set_holds_every_pattern_of_its_rules() {
     for scan in &RULE_SCANS {
