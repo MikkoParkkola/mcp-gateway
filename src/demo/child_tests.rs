@@ -198,6 +198,8 @@ impl Folders {
             "demo::child_tests::demo_child",
             "--ignored",
             "--nocapture",
+            // With one thread the runner prints the test's name on stdout too.
+            "--test-threads=2",
         ];
         let program = std::env::current_exe().expect("the running test binary");
         let mut command = if cfg!(unix) {
