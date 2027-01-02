@@ -297,6 +297,22 @@ impl MetaMcp {
         )
     }
 
+    /// Tell the demo's user how many tools are connected, and the size of the
+    /// list its AI gets. On stderr: stdout is the client's.
+    pub(crate) fn tell_demo_size(&self) {
+        use std::io::Write as _;
+
+        let scope = InvokeScope::unscoped(CallerStanding::Standard);
+        let list = self.served_tools_list(RequestId::Number(0), None, scope);
+        if let Some(connected) = self.get_capabilities()
+            && let Some(list) = list.result.as_ref().map(|result| &result["tools"])
+        {
+            let line = crate::demo::told::size(connected.tools_size(), list);
+            // A client may have closed stderr; the demo runs on without it.
+            let _ = writeln!(std::io::stderr(), "{line}");
+        }
+    }
+
     /// Session-aware variant of `handle_tools_list` used by the router.
     pub fn handle_tools_list_for_session(
         &self,

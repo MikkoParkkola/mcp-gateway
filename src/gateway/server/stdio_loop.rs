@@ -262,6 +262,9 @@ impl Gateway {
             nudge_rx,
             writer.clone(),
         );
+        if self.demo.is_some() {
+            meta_mcp.tell_demo_size();
+        }
         // The demo's tools are part of the program: there is nothing to watch.
         let watched = (meta_mcp.get_capabilities()).filter(|_| self.demo.is_none());
         let _capability_watcher = watched.and_then(|cap_backend| {

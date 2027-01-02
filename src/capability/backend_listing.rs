@@ -31,6 +31,20 @@ impl CapabilityBackend {
             .collect()
     }
 
+    /// How many tools [`Self::get_tools`] has, and the bytes of that list as
+    /// JSON. Each is written on its own, so a large one is not held twice.
+    pub(crate) fn tools_size(&self) -> (usize, usize) {
+        let caps = self.capabilities.read();
+        let mut oauth_seen = HashMap::new();
+        // The list's two brackets less the comma that the last tool has not.
+        caps.winners()
+            .filter(|(entry, _tool)| self.executor.missing_key(entry, &mut oauth_seen).is_none())
+            .filter_map(|(_entry, tool)| serde_json::to_vec(tool).ok())
+            .fold((0, 1), |(count, bytes), text| {
+                (count + 1, bytes + text.len() + 1)
+            })
+    }
+
     /// Get tools visible in `current_state`.
     ///
     /// A capability is included when its `visible_in_states` list is **empty**

@@ -11,6 +11,8 @@ In any other AI client, add a server with the command `mcp-gateway` and the argu
 
 Two tools: `gateway_search` finds a tool in the catalogue and `gateway_execute` runs it. All tools behind them only read.
 
+At its start the demo prints one line on stderr for you: how many tools are connected, the measured size of the list your AI gets, and the modelled size of that list with every tool in it. An AI client usually keeps this line in its log.
+
 ## What the services see
 
 A request goes from your computer straight to the service that answers it. It contains what the tool was asked for and, as with every request, your network address. Some services ask who is calling: they are told `mcp-gateway`, for some with the address of this project. The demo adds nothing about you.
