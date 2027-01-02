@@ -1,0 +1,88 @@
+name: Demo trial
+
+# Throwaway, never merged. The first push fills in the pack's hashes, builds the
+# program and makes the calls of trial/trial.py once. A later start, on the
+# branch -again, takes the finished program.
+on:
+  push:
+    branches:
+      - "throwaway/demo-trial-2"
+      - "throwaway/demo-trial-2-again"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  trial:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Add swap
+        if: github.ref_name == 'throwaway/demo-trial-2'
+        uses: ./.github/actions/add-swap
+      - name: Install system packages
+        if: github.ref_name == 'throwaway/demo-trial-2'
+        run: |
+          bash scripts/ci/apt-drop-microsoft.sh
+          sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Install Rust
+        if: github.ref_name == 'throwaway/demo-trial-2'
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          targets: x86_64-unknown-linux-musl
+      # The row fails and names each new hash; the pack script takes them, and the row must then pass.
+      - name: Fill in the hashes
+        if: github.ref_name == 'throwaway/demo-trial-2'
+        run: |
+          row=every_tool_in_the_pack_has_the_hash_of_its_content
+          cargo test --locked --lib "$row" > "$RUNNER_TEMP/row.log" 2>&1 || true
+          grep '^HASH ' "$RUNNER_TEMP/row.log" > hashes.txt || { tail -n 60 "$RUNNER_TEMP/row.log"; exit 1; }
+          wc -l hashes.txt
+          python3 -c 'import yaml' || python3 -m pip install --quiet pyyaml
+          python3 scripts/release/build_demo_pack.py --hashes hashes.txt
+          git diff --stat
+          cargo test --locked --lib "$row" 2>&1 | tail -n 5 | tee "$RUNNER_TEMP/again.log"
+          grep -q 'test result: ok. 1 passed' "$RUNNER_TEMP/again.log"
+      - name: Build
+        if: github.ref_name == 'throwaway/demo-trial-2'
+        run: |
+          cargo install cargo-auditable --locked --version 0.7.6
+          cargo auditable build --release --target x86_64-unknown-linux-musl
+          mkdir program
+          cp target/x86_64-unknown-linux-musl/release/mcp-gateway hashes.txt src/demo/pack.json program/
+      - name: Keep the program, the hashes and the pack
+        if: github.ref_name == 'throwaway/demo-trial-2'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: demo-program
+          path: program
+          if-no-files-found: error
+          retention-days: 5
+      - name: Get the finished program
+        if: github.ref_name == 'throwaway/demo-trial-2-again'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --branch throwaway/demo-trial-2 --limit 1 --json databaseId --jq '.[0].databaseId')
+          gh run download "$run" --name demo-program --dir program
+      - name: Make the calls
+        run: |
+          chmod +x program/mcp-gateway
+          sha256sum program/*
+          python3 -u trial/trial.py program/mcp-gateway "$RUNNER_TEMP/answers"
+      - name: Keep the answers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: answers
+          path: ${{ runner.temp }}/answers
+          if-no-files-found: ignore
+          retention-days: 5
