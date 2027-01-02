@@ -252,6 +252,11 @@ fn https_is_taken_when_the_list_has_the_same_address_with_both() {
             json!([url("http://own.test:8080"), url("https://own.test")]),
             "http://own.test:8080",
         ),
+        // A relative one names no host, and none is made up for it.
+        (
+            json!([url("http://own.test/v1"), url("/v2")]),
+            "http://own.test/v1",
+        ),
     ] {
         let described = served_by(&servers);
         assert_eq!(address(&described).expect("imported"), wanted, "{servers}");
