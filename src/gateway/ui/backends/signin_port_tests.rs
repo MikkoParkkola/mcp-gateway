@@ -82,7 +82,7 @@ async fn a_restart_frees_the_port_of_a_sign_in_a_call_began() {
     let call = spawn_call(&first);
     browser.opened(1, "the call opening the browser").await;
     let message = busy(&gw.start_named(&gw.session(), SECOND).await, port);
-    names_the_first(&message, "Restart");
+    names_the_first(&message, "Restart first-server");
     assert!(
         !message.contains("ancel"),
         "no cancel reaches it: {message}"
