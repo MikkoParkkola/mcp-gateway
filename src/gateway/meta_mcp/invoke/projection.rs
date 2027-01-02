@@ -84,7 +84,7 @@ pub(super) fn apply_capability_projection(
     if projected == inner {
         return response;
     }
-    apply_validated_output(&response, projected)
+    apply_validated_output(response, projected)
 }
 
 /// Emit one A/B telemetry record for an eligible (experimental-mode,

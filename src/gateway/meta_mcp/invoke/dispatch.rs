@@ -356,7 +356,7 @@ impl MetaMcp {
                         "response_transform produced an empty payload; returning projected result (pass _full:true to bypass projection)"
                     );
                 }
-                response = apply_validated_output(&response, transformed);
+                response = apply_validated_output(response, transformed);
             }
 
             // The licence credit, on every successful call to a capability
@@ -370,7 +370,7 @@ impl MetaMcp {
                 let inner = crate::protocol::tool_result_payload(&response)
                     .unwrap_or_else(|| response.clone());
                 let attributed = crate::capability::apply_attribution(&cap_def, inner);
-                response = apply_validated_output(&response, attributed);
+                response = apply_validated_output(response, attributed);
             }
 
             let output_schema =

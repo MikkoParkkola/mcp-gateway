@@ -42,7 +42,8 @@ pub(in crate::gateway::meta_mcp) fn enforce_output_schema(
     };
     let validation = validate_output(&validation_target, schema);
     if validation.is_valid() {
-        apply_validated_output(&result, validation.coerced)
+        drop(validation_target);
+        apply_validated_output(result, validation.coerced)
     } else {
         // Output-schema mismatch is ADVISORY, not fatal, for proxied tools.
         // Upstream APIs (e.g. open-meteo, travel providers) legitimately return
@@ -63,7 +64,8 @@ pub(in crate::gateway::meta_mcp) fn enforce_output_schema(
             ),
             "tool output did not match its declared output schema; passing through (advisory)"
         );
-        apply_validated_output(&result, validation_target)
+        drop(validation);
+        apply_validated_output(result, validation_target)
     }
 }
 
@@ -126,16 +128,18 @@ fn is_mcp_envelope(result: &Value) -> bool {
     })
 }
 
-pub(super) fn apply_validated_output(result: &Value, validated: Value) -> Value {
-    if !is_mcp_envelope(result) {
+/// `result` with `validated` as its payload. It takes both over: a copy of a
+/// large answer costs many times the size of its text.
+pub(super) fn apply_validated_output(mut result: Value, validated: Value) -> Value {
+    if !is_mcp_envelope(&result) {
         return validated;
     }
-    let Some(obj) = result.as_object() else {
+    let Some(obj) = result.as_object_mut() else {
         return validated;
     };
 
-    let mut obj = obj.clone();
-    obj.insert("structuredContent".to_owned(), validated.clone());
+    // The old payload goes before the new text is made.
+    obj.insert("structuredContent".to_owned(), Value::Null);
     if let Some(content) = obj.get_mut("content").and_then(Value::as_array_mut)
         && content.len() == 1
         && let Some(text_obj) = content[0].as_object_mut()
@@ -148,7 +152,8 @@ pub(super) fn apply_validated_output(result: &Value, validated: Value) -> Value 
             ),
         );
     }
-    Value::Object(obj)
+    obj.insert("structuredContent".to_owned(), validated);
+    result
 }
 
 #[cfg(tp4)]
