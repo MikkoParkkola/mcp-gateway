@@ -11,6 +11,7 @@
 # means the machine is of the fast kind: nothing was measured, run the job again.
 # No arm's time is printed before the verdict. The rule is in arms_read.py.
 set -euo pipefail
+export DO_NOT_TRACK=1 # no gateway started here or below sends a usage report
 
 BEFORE="fa55a5be7e56acf2bcad0a2e1b1c28b89778eea1"
 BATCH="" # the one value to fill in: the full id of the batch commit
