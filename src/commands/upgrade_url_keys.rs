@@ -59,19 +59,24 @@ fn upgrade_with_config(
         );
     }
     let mut blocking = 0;
-    // A dry run leaves a rewrite pending when it would change the text.
+    // A dry run leaves the config pending when it would change its text or access.
     let mut pending = false;
     if let Some(path) = super::super::doctor::resolve_config_path(config).filter(|p| p.exists()) {
         let mode = RewriteMode::from_dry_run(dry_run);
-        match rewrite_url_aliases_in(&path, mode) {
-            Ok(rewrite) => {
+        // First, so the strict read below accepts a config 3.x left open.
+        #[cfg(windows)]
+        let due = super::private_config::make_private(&path, mode, quiet);
+        #[cfg(not(windows))]
+        let due: Result<bool, String> = Ok(false);
+        match due.and_then(|due| Ok((due, rewrite_url_aliases_in(&path, mode)?))) {
+            Ok((due, rewrite)) => {
                 if !quiet {
                     for line in url_report(&path, &rewrite, mode) {
                         println!("{line}");
                     }
                 }
                 blocking = rewrite.blocking();
-                pending = dry_run && rewrite.saves;
+                pending = due || (dry_run && rewrite.saves);
             }
             Err(e) => {
                 return fail(

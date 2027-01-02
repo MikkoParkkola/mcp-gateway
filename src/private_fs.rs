@@ -503,6 +503,9 @@ fn runnable_path(path: &str) -> bool {
     })
 }
 
+#[path = "private_fs_upgrade.rs"]
+pub(crate) mod upgrade;
+
 /// Judge an open file handle against reparse, regular-file and P1-P5.
 pub(crate) fn judge_file(file: &File) -> Result<(), PrivacyRefusal> {
     let attrs = attributes(file)?;

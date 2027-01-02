@@ -3124,10 +3124,21 @@ first and `icacls '<path>' /setowner '*<sid>'` last; the refusal prints them in 
 A path with characters outside letters, digits, space and `\ : . _ - ( )` gets a description of
 the same repair instead of commands.
 
+`mcp-gateway upgrade` repairs the config file itself when the file is yours, no account but you,
+SYSTEM and Administrators can change it, and no entry denies anyone access. It changes the access
+rights in place and nothing else. `--dry-run` says what it would do. It names a file that others
+could read, so that you can replace the keys in it. A config in your own profile folder is repaired
+this way; one in a shared place such as `C:\mcp` usually needs the printed lines, because other
+accounts can change files there. A file made by a program you ran as administrator belongs to
+Administrators and needs them too. On a FAT or exFAT drive, move the file to an NTFS folder.
+`upgrade` changes no other file: it names an env file that is refused, with the lines that
+repair it.
+
 Unix behaviour is unchanged.
 
-**Action (Windows only):** if a file is refused, run the printed lines in PowerShell (as an
-administrator when it says the file has another owner) and retry.
+**Action (Windows only):** run `mcp-gateway --config <your gateway.yaml> upgrade`. If a file is
+still refused, run the printed lines in PowerShell (as an administrator when it says the file has
+another owner) and retry.
 
 ## 100. Proven identifiers are compared verbatim
 
@@ -4934,6 +4945,9 @@ per-tool and per-key rows only, so spend 4.0 kept in its overflow totals is not 
 if 3.x will not reach the same `costs.json` 4.0 saved (a different state directory, not a symlink to the same one), it does not see this file.
 
 Keep the 3.x `gateway.yaml` you had before making the 4.0 edits, and put it back to roll back.
+On Windows, if 3.x runs under another account than yours, do not copy it over the 4.0 file, which
+only your account can open. Put the copy beside that file, check that the 3.x account can read it,
+then swap the two names.
 Starting 4.0.0 does not edit the file, but `mcp-gateway upgrade` can, and several items ask you
 to, and 3.x cannot read the result: 3.x reads `key` and not `key_sha256` (item 41), and reads a `file:` secret as the
 literal text `file:...` (item 44). The upgrade leaves the 3.x token files in place — its
