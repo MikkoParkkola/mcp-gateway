@@ -1,0 +1,32 @@
+name: Demo recording
+
+# Throwaway, never merged.
+on:
+  push:
+    branches:
+      - "throwaway/own-list-proof"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  rows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Add swap
+        uses: ./.github/actions/add-swap
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: The touched rows pass
+        run: |
+          cargo test --locked --lib -- issue_555 egress_ > rows.log 2>&1 || { grep -E 'panicked|FAILED|^error|test result' -A12 rows.log | cut -c1-900 | head -n 150; exit 1; }
+          grep -E 'test result' rows.log
