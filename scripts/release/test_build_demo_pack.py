@@ -334,7 +334,7 @@ class Lists(unittest.TestCase):
 
     def test_l5_the_entries_follow_from_the_tool_texts_in_the_pack(self):
         """This does not show where the texts came from. Words changed in a text leave its entry as it is: the hash
-        row in src/demo/check_tests.rs finds those."""
+        row in src/demo/pack_tests.rs finds those."""
         shipped = json.loads(build.PACK.read_text(encoding="utf-8"))
         made, left_out = self.again(shipped)
         self.assertEqual((build.written(made), left_out), (build.PACK.read_text(encoding="utf-8"), {}))

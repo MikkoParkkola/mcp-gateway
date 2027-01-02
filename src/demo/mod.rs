@@ -21,6 +21,9 @@ mod child_tests;
 #[cfg(tp3)]
 #[cfg(test)]
 mod limits_tests;
+#[cfg(tp3)]
+#[cfg(test)]
+mod pack_tests;
 #[cfg(test)]
 #[path = "small_pack_tests.rs"]
 pub(crate) mod small_pack;
