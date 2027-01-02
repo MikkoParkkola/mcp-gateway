@@ -359,6 +359,18 @@ jobs:
             chmod +x ${{ matrix.artifact }}
           fi
 
+      # A file that cannot start is not published. Each machine can run the
+      # file it built; the arm64 Mac runs the Intel one through Rosetta.
+      - name: Start the built file
+        shell: bash
+        env:
+          FILE: ./${{ matrix.artifact }}${{ matrix.suffix }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          answer="$("$FILE" --version)"
+          echo "$answer"
+          [[ "$answer" == "mcp-gateway $VERSION "* ]] || { echo "::error::$FILE is not version $VERSION"; exit 1; }
+
       # One man page, from the linux x86_64 build: same target, profile and
       # features as the shipped binary, and checked against that binary's own
       # --help and --version before it leaves the leg.
