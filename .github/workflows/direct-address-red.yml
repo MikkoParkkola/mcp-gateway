@@ -1,8 +1,8 @@
 name: Direct address proof
 
 # Throwaway: the tests of an older client on the address of a modern-only
-# server, on the commit before the change. Exactly the listed tests must fail.
-# Never merged.
+# server. Without the change exactly the listed tests must fail; with it none
+# may, nor any other test of the backend and the gateway. Never merged.
 on:
   push:
     branches: ["breaks/direct-address"]
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  proof:
+  red:
     name: Without the change
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -20,7 +20,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Take the code from before the change, and today's tests
+        run: |
+          git checkout -q e75411b1d07b446c5858d98808b2694e4c8bd64c -- src
+          git checkout -q "$GITHUB_SHA" -- src/gateway/router/direct_modern_only_tests.rs
       - uses: ./.github/actions/add-swap
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
@@ -28,12 +33,10 @@ jobs:
       - name: Build the library test part
         timeout-minutes: 90
         run: scripts/ci/lib-parts.sh export 1 "$RUNNER_TEMP/lib-bin"
-      - name: Run the tests
+      - name: Run the tests and compare with the list
         run: |
           "$RUNNER_TEMP/lib-bin/p1/lib-tests-p1" direct_modern_only_tests 2>&1 | tee "$RUNNER_TEMP/lib.log" || true
           grep -E '^test .* \.\.\. FAILED$' "$RUNNER_TEMP/lib.log" | sed -E 's/^test (.*::)?([a-z0-9_]+) .*/\2/' | LC_ALL=C sort -u > "$RUNNER_TEMP/red.txt" || true
-      - name: Compare with the list
-        run: |
           cat > "$RUNNER_TEMP/listed.txt" <<'LIST'
           a_ping_asks_a_modern_server_that_is_already_running
           a_ping_fails_when_the_server_no_longer_answers_well
@@ -47,3 +50,37 @@ jobs:
           diff "$RUNNER_TEMP/listed.txt" "$RUNNER_TEMP/red.txt"
           # The three controls hold before the change too.
           grep -F '3 passed; 8 failed' "$RUNNER_TEMP/lib.log"
+
+  green:
+    name: With the change, part ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CI: "true"
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - name: Build the library test part
+        timeout-minutes: 90
+        run: scripts/ci/lib-parts.sh export "$PART" "$RUNNER_TEMP/lib-bin"
+      - name: Run the tests of the backend and the gateway
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/lib-bin/p$PART/lib-tests-p$PART" backend:: gateway:: 2>&1 | tee "$RUNNER_TEMP/lib.log"
+      - name: See that the eleven rows ran
+        if: ${{ !cancelled() && matrix.part == 1 }}
+        run: test "$(grep -cE '^test .*direct_modern_only_tests::.* \.\.\. ok$' "$RUNNER_TEMP/lib.log")" -eq 11
+      - name: Lint the gateway
+        if: ${{ !cancelled() && matrix.part == 4 }}
+        run: cargo clippy --lib --bins -- -D warnings
