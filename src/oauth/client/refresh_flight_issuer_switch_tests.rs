@@ -109,7 +109,7 @@ async fn an_old_issuer_publish_keeps_the_new_sign_ins_status() {
     let owned = client(dir.path(), &server).with_sign_in_status(Arc::clone(&cell));
     hold(&owned, &token("a1", Some("r1"), false));
     cell.record_install(OTHER_ISSUER_KEY);
-    cell.set_held(Some(4_000_000_000), false);
+    cell.set_held(Some(4_000_000_000), false, false);
     let published = cell.snapshot();
 
     owned.publish_sign_in();
@@ -611,7 +611,7 @@ async fn a_switch_while_a_refresh_is_in_flight_installs_nothing_old() {
     let switch = async {
         server.arrivals(1, HANG_BOUND).await;
         cell.record_install(OTHER_ISSUER_KEY);
-        cell.set_held(Some(4_000_000_000), false);
+        cell.set_held(Some(4_000_000_000), false, false);
         server.release.notify_one();
     };
 
@@ -701,7 +701,7 @@ fn a_switch_while_a_client_credentials_grant_is_in_flight_renews_nothing() {
                 let switch = async {
                     server.arrivals(1, HANG_BOUND).await;
                     cell.record_install(OTHER_ISSUER_KEY);
-                    cell.set_held(Some(4_000_000_000), false);
+                    cell.set_held(Some(4_000_000_000), false, false);
                     server.release.notify_one();
                 };
                 let (renewal, ()) = tokio::join!(owned.attempt_background_renewal(), switch);

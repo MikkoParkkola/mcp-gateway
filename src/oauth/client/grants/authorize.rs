@@ -83,6 +83,7 @@ impl OAuthClient {
     ) -> Result<CallbackServer> {
         let started = start_callback_server_with(
             page,
+            self.backend_name(),
             state.to_owned(),
             self.callback_host.as_deref(),
             self.callback_port,
@@ -97,7 +98,6 @@ impl OAuthClient {
             }
             Error::OAuth(failed.reason)
         })?;
-        server.held_by(self.backend_name());
         if let Some(guard) = listeners {
             server.hold_until_closed(guard);
         }

@@ -107,11 +107,6 @@ impl NotListening {
 }
 
 impl CallbackServer {
-    /// Name the server this login is for.
-    pub(crate) fn held_by(&self, backend: &str) {
-        let _ = self.waiting.backend.set(backend.to_owned());
-    }
-
     /// The link is out: this login ends at `at` if nobody completes it.
     pub(crate) fn waits_until(&self, at: std::time::SystemTime) {
         let _ = self.waiting.until.set(at);
@@ -276,9 +271,16 @@ pub async fn start_callback_server(
     port: Option<u16>,
     path: Option<&str>,
 ) -> Result<CallbackServer> {
-    start_callback_server_with(SuccessPage::Close, expected_state, host, port, path)
-        .await
-        .map_err(|failed| Error::OAuth(failed.reason))
+    start_callback_server_with(
+        SuccessPage::Close,
+        "a-server",
+        expected_state,
+        host,
+        port,
+        path,
+    )
+    .await
+    .map_err(|failed| Error::OAuth(failed.reason))
 }
 
 /// What the page of a good callback tells the person.
@@ -304,15 +306,17 @@ impl SuccessPage {
     }
 }
 
-/// [`start_callback_server`] with the page a good callback shows chosen.
+/// [`start_callback_server`] for the login of `backend`, with the page a good
+/// callback shows chosen.
 pub(crate) async fn start_callback_server_with(
     page: SuccessPage,
+    backend: &str,
     expected_state: String,
     host: Option<&str>,
     port: Option<u16>,
     path: Option<&str>,
 ) -> std::result::Result<CallbackServer, NotListening> {
-    let waiting = Waiting::new(page);
+    let waiting = Waiting::new(page, backend);
     let effective_host = host.unwrap_or("localhost");
     let callback_path = path.unwrap_or("/oauth/callback");
     let dual_bind = effective_host == "localhost";
@@ -350,7 +354,7 @@ pub(crate) async fn start_callback_server_with(
                 Some(l)
             }
             // A browser may open `localhost` there and hand the code to
-            // whatever listens. A port the system picked has no such rival.
+            // whatever listens. Only a fixed port is refused for it.
             Err(e) if port.unwrap_or(0) != 0 && e.kind() == std::io::ErrorKind::AddrInUse => {
                 return Err(NotListening::on(ipv6_addr, &e));
             }

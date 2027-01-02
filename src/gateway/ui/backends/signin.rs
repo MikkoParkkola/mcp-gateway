@@ -297,12 +297,8 @@ fn log_reason(state: &AppState, name: &str, mut reason: String) {
 /// What an administrator reads when the callback port is taken: by whom, as
 /// far as that is known, and what ends it.
 fn port_busy(port: u16, holder: &PortHolder) -> String {
-    let (backend, from_dashboard, until) = match holder {
-        PortHolder::SignIn {
-            backend,
-            from_dashboard,
-            until,
-        } => (backend, *from_dashboard, *until),
+    let (backend, until) = match holder {
+        PortHolder::SignIn { backend, until } => (backend, *until),
         PortHolder::OtherProgram => {
             return format!(
                 "Port {port} is taken by another program on the gateway's machine. \
@@ -317,14 +313,10 @@ fn port_busy(port: u16, holder: &PortHolder) -> String {
         let at = chrono::DateTime::<chrono::Utc>::from(at);
         format!(" until {}", at.format("%Y-%m-%d %H:%M UTC"))
     });
-    let remedy = if from_dashboard {
-        "Finish or cancel that one first.".to_owned()
-    } else {
-        format!(
-            "Finish it in the browser on the gateway's machine, or Restart {backend} to end it."
-        )
-    };
-    format!("Port {port} is taken: the sign-in to {backend} is still waiting{until}. {remedy}")
+    format!(
+        "Port {port} is taken: the sign-in to {backend} is still waiting{until}. Finish it where \
+         it was started, or Restart {backend} to end it."
+    )
 }
 
 fn in_progress(

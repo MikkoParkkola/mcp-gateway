@@ -17,11 +17,14 @@ async fn a_fixed_localhost_port_taken_on_ipv6_is_refused() {
     let _other = std::net::TcpListener::bind(("::1", port)).unwrap();
     let started = start_callback_server_with(
         SuccessPage::Close,
+        "a-server",
         "state".into(),
         Some("localhost"),
         Some(port),
         Some("/cb"),
     )
     .await;
-    assert!(started.is_err(), "the callback server started");
+    let refused = started.err().expect("the callback server started");
+    let ipv6 = std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port));
+    assert_eq!(refused.taken, Some(ipv6));
 }
