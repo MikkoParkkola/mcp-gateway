@@ -1,0 +1,77 @@
+name: Clear the slot proof
+
+# Throwaway: without the fix exactly one named test must fail; with it none
+# may, in the two library parts that hold the backend's and the router's
+# tests, and CI's own lint must pass. Never merged.
+on:
+  push:
+    branches: ["breaks/clear-the-slot"]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: ${{ matrix.code }}, part ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        code: ["With the fix", "Without the fix"]
+        part: [1, 2, 3, 4, 5]
+        exclude:
+          - { code: "Without the fix", part: 2 }
+          - { code: "Without the fix", part: 3 }
+          - { code: "Without the fix", part: 4 }
+          - { code: "Without the fix", part: 5 }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CI: "true"
+      CODE: ${{ matrix.code }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Take the code from before the fix
+        if: ${{ matrix.code == 'Without the fix' }}
+        run: git checkout -q 9b8db43a3151fa87407ccfbbeb905920c7e8677c -- src/backend/ops.rs
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: Build the library test part
+        timeout-minutes: 90
+        run: scripts/ci/lib-parts.sh export "$PART" "$RUNNER_TEMP/lib-bin"
+      - name: Run the tests of the backend and the gateway
+        run: |
+          set -o pipefail
+          status=0
+          "$RUNNER_TEMP/lib-bin/p$PART/lib-tests-p$PART" backend:: gateway:: 2>&1 | tee "$RUNNER_TEMP/lib.log" || status=$?
+          if [ "$CODE" = "With the fix" ]; then
+            exit "$status"
+          fi
+          grep -E '^test .* \.\.\. FAILED$' "$RUNNER_TEMP/lib.log" | sed -E 's/^test (.*::)?([a-z0-9_]+) .*/\2/' > "$RUNNER_TEMP/red.txt" || true
+          echo method_not_found_clears_the_slot_as_any_answer_does > "$RUNNER_TEMP/listed.txt"
+          diff "$RUNNER_TEMP/listed.txt" "$RUNNER_TEMP/red.txt"
+          grep -F '(sign-in wait, failed request)' "$RUNNER_TEMP/lib.log"
+      - name: See whether the new rows ran here
+        if: ${{ !cancelled() }}
+        run: grep -E 'method_not_found_clears_the_slot|an_answer_over_the_limit_leaves' "$RUNNER_TEMP/lib.log" || echo "not in this part"
+
+  lint:
+    name: CI's lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy, rustfmt
+      - run: cargo fmt --all --check
+      - run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
