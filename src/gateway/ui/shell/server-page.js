@@ -183,6 +183,10 @@ function signInCard(s, ctx, again) {
   const start = el('button', { type: 'button', class: 'btn' }, 'Sign in again');
   const flow = el('div', { class: 'sp-flow' });
   const node = card('Sign in again', `${s.name} signs in with its provider.`, start, flow);
+  if (s.sign_in.renews === false) {
+    const ends = utc(s.sign_in.expires_at);
+    node.querySelector('p').after(el('p', {}, `${ends ? `This sign-in ends at ${ends}. ` : ''}The provider gave no way to renew it, so you will have to sign in again.`));
+  }
   const error = (err) => {
     node.querySelector('.sp-error')?.remove();
     if (err) {

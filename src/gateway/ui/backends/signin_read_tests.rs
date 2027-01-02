@@ -9,7 +9,10 @@ use crate::oauth::client::sign_in::SignIn;
 /// Every state, and whether a person must sign in for it with no wait
 /// recorded. A wait always needs one.
 fn truth_table() -> [(SignIn, &'static str, bool); 8] {
-    let held = SignIn::SignedIn { expires_at: None };
+    let held = SignIn::SignedIn {
+        expires_at: None,
+        renews: true,
+    };
     [
         (SignIn::NotOAuth, "not_o_auth", false),
         (SignIn::NotYetChecked, "not_yet_checked", false),

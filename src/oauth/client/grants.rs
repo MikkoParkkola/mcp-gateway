@@ -64,11 +64,7 @@ impl OAuthClient {
     ) -> Result<String> {
         let auth_meta = self.auth_meta()?;
 
-        if !auth_meta
-            .grant_types_supported
-            .iter()
-            .any(|g| g == "client_credentials")
-        {
+        if !auth_meta.lists_client_credentials() {
             return Err(Error::OAuth(
                 "Server does not support client_credentials grant".to_string(),
             ));

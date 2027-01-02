@@ -118,9 +118,11 @@ fn oauth_backend_at(name: &str, url: Option<&str>) -> Backend {
 async fn each_sign_in_variant_from_its_fixture() {
     let signed_in = SignIn::SignedIn {
         expires_at: Some(UNIX_EPOCH + Duration::from_secs(FAR_FUTURE)),
+        renews: true,
     };
     let refreshable = SignIn::SignedIn {
         expires_at: Some(UNIX_EPOCH + Duration::from_secs(LONG_PAST)),
+        renews: true,
     };
     let plain = Backend::new(
         "plain",
@@ -194,10 +196,10 @@ async fn only_a_sign_in_a_person_must_repeat_reads_as_not_renewing() {
 #[tokio::test]
 async fn a_token_with_auth_wait_reads_expired() {
     let backend = oauth_backend("waiting");
-    backend
-        .sign_in
-        .status
-        .set(SignIn::SignedIn { expires_at: None });
+    backend.sign_in.status.set(SignIn::SignedIn {
+        expires_at: None,
+        renews: true,
+    });
     backend.shared_entry_for_test().auth_wait.set();
 
     assert_eq!(backend.sign_in(), SignIn::Expired);
@@ -261,6 +263,7 @@ async fn the_status_survives_a_transport_restart() {
     let backend = oauth_backend("restarting");
     let seeded = SignIn::SignedIn {
         expires_at: Some(UNIX_EPOCH + Duration::from_secs(FAR_FUTURE)),
+        renews: true,
     };
     backend.sign_in.status.set(seeded);
     assert_eq!(backend.sign_in(), seeded, "the seeded status is read back");
@@ -304,7 +307,7 @@ async fn a_never_started_oauth_backend_reads_not_yet_checked() {
 
 fn expires_of(status: SignIn) -> Option<u64> {
     match status {
-        SignIn::SignedIn { expires_at } => expires_at
+        SignIn::SignedIn { expires_at, .. } => expires_at
             .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
             .map(|since| since.as_secs()),
         other => panic!("expected SignedIn, got {other:?}"),
