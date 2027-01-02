@@ -308,6 +308,18 @@ be able to show forms, and [some connections cannot carry one](PROTOCOL_COMPATIB
 form, Google refuses the call with an error it names `MissingRequiredClientCapability`, and the
 action is not done.
 
+### Several Google accounts
+
+- **On your own gateway:** have one entry per account. Copy the entry `add` wrote in `gateway.yaml`
+  under a second name, for example `gmail-private` and `gmail-work`, and sign in to each with its own
+  account. Your AI sees them as separate servers. Both can use the same OAuth client if it accepts both
+  accounts. A client from a **Personal** project accepts only the account that made it: make a second
+  client with the other account, and name its id and secret in that account's entry.
+- **On a gateway with several users:** each person can connect one Google account, because the gateway
+  accepts only one `personal_managed` account definition for Google.
+
+We have not tried two accounts live yet.
+
 ### A gateway with several users
 
 An entry written by `add` is refused to everyone there until you choose one of these:
@@ -323,8 +335,10 @@ An entry written by `add` is refused to everyone there until you choose one of t
 ### From the `gws_*` tools to Google's servers
 
 The gateway's own 18 `gws_*` tools are still there and on by default. This table shows what Google's
-servers offer for each. It follows Google's reference pages as of 2 January 2027; we have not tried the
-replacements against a live account yet. "Writes" means the server entry must keep its write scopes.
+servers offer for each. It follows Google's reference pages as of 2 January 2027. Tried against a live
+account that day, with 4.0.0-beta.6 and read-only scopes: Gmail's `search_threads` and Calendar's
+`list_calendars`, which is not in this table. Both worked. No other tool has been tried yet, and none
+that writes. "Writes" means the server entry must keep its write scopes.
 
 | Tool | On Google's servers | What differs |
 |---|---|---|
