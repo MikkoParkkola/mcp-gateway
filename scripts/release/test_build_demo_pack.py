@@ -5,6 +5,7 @@ made-up lists; rows L read the lists the program ships with."""
 
 import collections
 import copy
+import hashlib
 import json
 import pathlib
 import tempfile
@@ -137,11 +138,17 @@ class Script(unittest.TestCase):
         plain, _ = make(services={"birds": {**SERVICE, "credit": ""}})
         self.assertNotIn("attribution", yaml.safe_load(plain["files"]["birds_list"]))
 
-    def test_p10_the_pack_has_a_limit(self):
-        self.assertEqual(build.MAX_BYTES, 2 * 1024 * 1024)
-        large, _ = make(changed("description", "a" * build.MAX_BYTES))
-        with self.assertRaisesRegex(build.Refused, "2097152"):
+    def test_p10_the_pack_has_a_limit_for_the_program_and_one_for_the_download(self):
+        self.assertEqual((build.MAX_BYTES, build.MAX_PACKED_BYTES), (4_194_304, 262_144))
+        large = {"files": "a" * build.MAX_BYTES}
+        with self.assertRaisesRegex(build.Refused, "the pack has 41943[0-9]+ bytes, more than 4194304"):
             build.written(large)
+        # Words that do not repeat, so that packing them gains little.
+        words = "".join(hashlib.sha256(str(at).encode()).hexdigest() for at in range(8000))
+        self.assertLess(len(words), build.MAX_BYTES)
+        with self.assertRaisesRegex(build.Refused, "the pack has [0-9]+ bytes when packed, more than 262144"):
+            build.written({"files": words})
+        self.assertEqual(build.packed(b"birds"), build.packed(b"birds"))
 
     def test_p14_a_fixed_query_value_must_be_a_reviewed_one(self):
         for field, value in [("api_key", "abc123"), ("size", "abc123")]:

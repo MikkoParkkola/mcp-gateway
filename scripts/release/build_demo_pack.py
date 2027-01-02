@@ -14,6 +14,7 @@ mark come from the lists, whatever the file says.
 import collections
 import csv
 import fnmatch
+import gzip
 import json
 import pathlib
 import re
@@ -23,7 +24,9 @@ import yaml
 
 LISTS = pathlib.Path(__file__).with_name("demo_pack")
 PACK = pathlib.Path(__file__).parents[2] / "src/demo/pack.json"
-MAX_BYTES = 2 * 1024 * 1024
+# Two limits: the program on disk grows by the pack as it is, the download by the packed one.
+MAX_BYTES = 4 * 1024 * 1024
+MAX_PACKED_BYTES = 256 * 1024
 LONG_TEXT = 2000
 TIMEOUT_SECONDS = 15
 # The fields a tool file may hold. The program holds the finished file to its own list (src/demo/check.rs).
@@ -234,11 +237,18 @@ def content(text):
     return json.dumps(yaml.load(text, LOADER), sort_keys=True)
 
 
+def packed(content):
+    """How many bytes `content` has when packed, the same each time."""
+    return len(gzip.compress(content, 9, mtime=0))
+
+
 def written(pack):
-    """The pack as text, within its limit."""
+    """The pack as text, within its limits."""
     text = json.dumps(pack, indent=1, ensure_ascii=False) + "\n"
     if (size := len(text.encode())) > MAX_BYTES:
         raise Refused(f"the pack has {size} bytes, more than {MAX_BYTES}")
+    if (size := packed(text.encode())) > MAX_PACKED_BYTES:
+        raise Refused(f"the pack has {size} bytes when packed, more than {MAX_PACKED_BYTES}")
     return text
 
 
@@ -318,7 +328,8 @@ def main(arguments):
         pack = with_hashes(old, pathlib.Path(arguments[1]).read_text(encoding="utf-8"))
     elif len(arguments) == 1:
         pack, left_out = build(pathlib.Path(arguments[0]), operations(), services(), old)
-        print(f"{len(pack['entries'])} tools, {len(written(pack).encode())} bytes")
+        content = written(pack).encode()
+        print(f"{len(pack['entries'])} tools, {len(content)} bytes, {packed(content)} when packed")
         for what, times in left_out.items():
             print(f"left out: {what}, {times}")
         for name, text in pack["files"].items():
