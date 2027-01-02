@@ -286,7 +286,6 @@ src/mutant.rs:normal_build
 src/oauth/client/discovery.rs:tests
 src/oauth/client/mod.rs:cwe532_debug_redaction
 src/oauth/client/mod.rs:token_server_fixture
-src/oauth/client/refresh_flight.rs:tests
 src/oauth/login_gate.rs:tests
 src/oauth/metadata.rs:tests
 src/personal_accounts/commit.rs:next_scratch

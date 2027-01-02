@@ -41,7 +41,13 @@ fn sent_of(template: &str, named: &str) -> (Vec<String>, String) {
 
 #[test]
 fn a_type_that_is_not_json_sends_the_template_as_written() {
-    for named in ["text/plain", "application/jwt", "text/csv; charset=utf-8"] {
+    for named in [
+        "text/plain",
+        "application/jwt",
+        "text/csv; charset=utf-8",
+        // One JSON text on each line: as a whole it is not JSON.
+        "application/x-ndjson",
+    ] {
         let expected = (vec![named.to_string()], "a.\"b\".c".to_string());
         assert_eq!(sent(named), expected);
     }
@@ -50,9 +56,15 @@ fn a_type_that_is_not_json_sends_the_template_as_written() {
 /// A service that takes only merge patches refuses `application/json`.
 #[test]
 fn a_json_type_of_its_own_goes_out_by_its_name() {
-    let named = "application/merge-patch+json";
-    let expected = (vec![named.to_string()], r#""a.\"b\".c""#.to_string());
-    assert_eq!(sent(named), expected);
+    for named in [
+        "application/merge-patch+json",
+        "text/json",
+        "Text/JSON; charset=utf-8",
+        "application/vnd.shop.json",
+    ] {
+        let expected = (vec![named.to_string()], r#""a.\"b\".c""#.to_string());
+        assert_eq!(sent(named), expected);
+    }
 }
 
 /// Guard: a tool written by hand may want to send an empty JSON text.

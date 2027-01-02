@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The keys one call sent, so that the text of a refusal shows none of them.
 
-use reqwest::header::HeaderMap;
+use reqwest::header::{COOKIE, HeaderMap};
 
 use super::CapabilityExecutor;
 use super::cli::redact_untruncated;
@@ -12,12 +12,45 @@ use crate::secrets::{fill_placeholders, names_secret};
 
 /// The keys in `headers`: what the sign-in of a call put there, and what the
 /// tool file itself has in a header with the name of a credential.
+///
+/// A `Cookie` line gives the value of each cookie too: an answer may repeat only
+/// one of them.
 pub(super) fn keys_in(headers: &HeaderMap) -> Vec<String> {
-    headers
-        .iter()
-        .filter(|(name, value)| value.is_sensitive() || credential_name(name.as_str()))
-        .map(|(_, value)| String::from_utf8_lossy(value.as_bytes()).into_owned())
-        .collect()
+    let mut keys = Vec::new();
+    for (name, value) in headers {
+        if value.is_sensitive() || credential_name(name.as_str()) {
+            let text = String::from_utf8_lossy(value.as_bytes()).into_owned();
+            if name == COOKIE {
+                keys.extend(cookie_values(&text).map(str::to_string));
+            }
+            keys.push(text);
+        }
+    }
+    keys
+}
+
+/// The value of each cookie in `line` that has one. Without its quotes: that
+/// also finds it where an answer repeats it with them.
+fn cookie_values(line: &str) -> impl Iterator<Item = &str> {
+    let mut rest = Some(line);
+    let cookies = std::iter::from_fn(move || {
+        let text = rest?;
+        let mut quoted = false;
+        let end = text.find(|letter: char| {
+            quoted ^= letter == '"';
+            letter == ';' && !quoted
+        });
+        // A quote that never closes is a letter like any other.
+        let end = if quoted { text.find(';') } else { end };
+        let (cookie, after) =
+            end.map_or((text, None), |end| (&text[..end], Some(&text[end + 1..])));
+        rest = after;
+        Some(cookie)
+    });
+    let values = cookies.filter_map(|cookie| cookie.split_once('='));
+    values
+        .map(|(_, value)| value.trim().trim_matches('"'))
+        .filter(|value| !value.is_empty())
 }
 
 /// `error`, made of an answer's own text, without the `keys` of this call. A
@@ -64,3 +97,8 @@ impl CapabilityExecutor {
         sent.into_iter().flat_map(forms).collect()
     }
 }
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "sent_keys_tests.rs"]
+mod tests;

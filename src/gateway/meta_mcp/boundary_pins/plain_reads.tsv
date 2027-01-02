@@ -24,6 +24,7 @@ src/commands/kubernetes.rs	read_cluster_apply_plan	fs::read_to_string	1	not-conf
 src/commands/kubernetes.rs	read_controller_report	fs::read_to_string	1	not-config	Kubernetes plan or report input
 src/commands/kubernetes.rs	read_plan	fs::read_to_string	1	not-config	Kubernetes plan or report input
 src/commands/mod.rs	read_ca_files	fs::read_to_string	1	not-config	the CA certificate (public); the CA key goes through load_private_key
+src/commands/protocol_import.rs	is_free_or_holds	fs::read_to_string	1	not-config	one tool file that a forced import would remove, for its name; public definition
 src/commands/protocol_import.rs	preview_plan_from_file	fs::read_to_string	1	not-config	protocol import plan input
 src/commands/ranking.rs	evaluate_ranking_file	fs::read_to_string	1	not-config	ranking evaluation input
 src/commands/regular_file.rs	read_regular_text	open_nonblocking	1	read-only	doctor reads gateway.yaml for its key names (a report row) and the upgrade dry run for its URL-key report; neither writes, and the real rewrite reads under the lock through the guard

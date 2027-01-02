@@ -265,7 +265,7 @@ A name over 128 characters, prefix included, is cut to fit and gets such a mark 
 | `body_content_type` | What is sent |
 |---|---|
 | Not set, or `application/json` | JSON |
-| A type that ends in `+json`, for example `application/merge-patch+json` | JSON, under that type |
+| Another type whose last word is `json`, for example `application/merge-patch+json` or `text/json` | JSON, under that type |
 | `application/x-www-form-urlencoded` | A form |
 | `multipart/form-data` | An upload |
 | Any other type, for example `text/plain` or `application/jwt` | The filled `body` template as plain text |
@@ -317,7 +317,7 @@ The same source always gives the same plan. It names the risks and what needs a 
 | `--context-integrity-profile <PROFILE>` | `imported_tool_baseline` | Policy profile attached to the drafts |
 | `-o, --output <DIR>` | `capability-drafts` | `apply` only: where the drafts and the manifest go |
 | `--access <ACCESS>` | `read-only` | `apply` only: `read-write` saves the tools that change data switched on |
-| `--force` | Off | `apply` only: replace existing drafts and the manifest |
+| `--force` | Off | `apply` only: replace existing drafts and the manifest. If a file it would remove, such as `a.yml` for the tool `a`, holds something else, nothing is imported and the message names the file |
 
 For review tools, the JSON has `draft.trust_card.activation_review` with the fixed fields `enabled_by_default`, `verdict`, `highest_risk_level`, `risk_count`, `review_gate_count`, `manual_review_gate_count`, `auto_resolvable_gate_count` and `human_review_required`.
 
