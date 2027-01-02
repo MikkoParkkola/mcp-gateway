@@ -225,6 +225,104 @@ fn neither_error_nor_log_shows_a_host_with_a_sent_value() {
     assert!(!log.to_lowercase().contains(KEY), "{log}");
 }
 
+/// A call over TLS, which a sign-in needs, with one header line and perhaps a
+/// line of `config`. The first server sends it on to `host` and `target`.
+async fn over_tls(
+    (header, config): (&str, &str),
+    (host, target): (&str, &str),
+) -> (Tool, CapabilityExecutor, Site, Site) {
+    let (second, second_ca) = Site::start_tls(&["second.test", host], |_, _| Say::Json("{}")).await;
+    let to = format!("https://{host}:{}{target}", second.port);
+    let (first, ca) = Site::start_tls(&["first.test"], move |_, _| moved(to.clone())).await;
+    let tool = Tool::get(format!("https://first.test:{}/start", first.port))
+        .headers(&[header])
+        .config(&[config]);
+    (tool, trusting(&[&ca, &second_ca]), first, second)
+}
+
+/// A key counts at any length. Each row runs, so that a failure names them all.
+#[tokio::test]
+async fn a_short_key_in_the_new_address_is_known_too() {
+    use futures::FutureExt as _;
+    const SHORT: &str = "abc1234";
+    let plain = "second.test";
+    let mut wrong = Vec::new();
+    for (row, header, config, host, target) in [
+        (
+            "bearer",
+            "Authorization: Bearer abc1234",
+            "",
+            plain,
+            "/l?k=abc1234",
+        ),
+        (
+            "cookie",
+            "Cookie: s=abc1234; theme=dark",
+            "",
+            plain,
+            "/l?c=abc1234",
+        ),
+        ("api key", "x-api-key: abc1234", "", plain, "/l?k=abc1234"),
+        (
+            "query",
+            KEYED,
+            "params: { token: abc1234 }",
+            "abc1234.second.test",
+            "/l",
+        ),
+    ] {
+        let seen = async {
+            let (tool, executor, first, second) = over_tls((header, config), (host, target)).await;
+            let what = (row, header, SHORT);
+            stays_hidden(&tool, &executor, (&first, &second), what).await;
+        };
+        let seen = std::panic::AssertUnwindSafe(Box::pin(seen));
+        if seen.catch_unwind().await.is_err() {
+            wrong.push(row);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A short value that is no key is in many addresses, and the scheme of a
+/// sign-in is no key at any length.
+#[tokio::test]
+async fn what_is_no_key_does_not_stop_a_read() {
+    use futures::FutureExt as _;
+    let mut wrong = Vec::new();
+    for (row, header, host, target) in [
+        ("version", "x-version: \"1\"", "second.test", "/l?v=1"),
+        (
+            "scheme",
+            "Authorization: Bearer abc1234",
+            "bearer.second.test",
+            "/l",
+        ),
+        (
+            "long scheme",
+            "Authorization: Negotiate abc1234",
+            "negotiate.second.test",
+            "/l",
+        ),
+    ] {
+        let goes_on = async {
+            let (tool, executor, first, second) = over_tls((header, ""), (host, target)).await;
+            let outcome = tool.call(&executor).await;
+            let (name, _) = header.split_once(": ").expect("a header line");
+            assert!(first.got()[0].header(name).is_some(), "premise, {row}");
+            assert_eq!(outcome.expect(row), json!({}), "{row}");
+            let got = second.got();
+            assert_eq!(got.len(), 1, "{row}");
+            assert!(got[0].is_bare() && got[0].header(name).is_none(), "{row}");
+        };
+        let goes_on = std::panic::AssertUnwindSafe(Box::pin(goes_on));
+        if goes_on.catch_unwind().await.is_err() {
+            wrong.push(row);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 /// Kind c: the word after the scheme of a sign-in, which needs TLS.
 #[tokio::test]
 async fn the_word_of_a_sign_in_in_the_new_address_refuses_the_hop() {
