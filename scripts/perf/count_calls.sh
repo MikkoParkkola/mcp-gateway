@@ -1,37 +1,45 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Mikko Parkkola
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# Throwaway: allocations and instructions of one tools/call, for each commit
-# named as an argument. The harness file of this checkout goes over each one,
-# so all of them are counted by the same code.
+# Throwaway: the raw allocations and instructions of tiny tools/calls at one
+# commit, into the folder OUT. It reads no result: compare_counts.py does, in
+# a job of its own. The harness file of this checkout goes over the commit, so
+# every commit is counted by the same code.
+# Usage: count_calls.sh COMMIT OUT
 set -euo pipefail
+commit="$1" out="$2"
 harness=src/gateway/server/tests/per_call_timing.rs
 row=gateway::server::signing_allocation_tests::per_call_timing::per_call_counts
-out="${RUNNER_TEMP:?}/counts"
 mkdir -p "$out"
-head="$(git rev-parse HEAD)"
 export CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
 
-total() { sed -n 's/^summary: *\([0-9]*\).*/\1/p' "$1"; }
+git log -1 --format='%h %s' "$commit" | tee "$out/commit.txt"
+git checkout -q "$commit" -- src
+git checkout -q HEAD -- "$harness"
+MCP_GATEWAY_TEST_PART=5 cargo test --release --lib --no-run --message-format=json > "$out/build.json"
+# `--lib` makes one executable, the library's test binary.
+binary="$(jq -r 'select(.executable != null and .profile.test) | .executable' "$out/build.json" | tail -n 1)"
+{
+  rustc -vV
+  cargo -V
+  valgrind --version
+  jq -c 'select(.executable != null and .profile.test) | {features, profile}' "$out/build.json"
+} | tee "$out/toolchain.txt"
+rm "$out/build.json"
+echo "binary: $binary"
+test -x "$binary"
 
-for commit in "$@"; do
-  echo "== $(git log -1 --format='%h %s' "$commit")"
-  git checkout -q "$commit" -- src
-  git checkout -q "$head" -- "$harness"
-  MCP_GATEWAY_TEST_PART=5 cargo test --release --lib --no-run --message-format=json > "$out/build.json"
-  binary="$(grep -o '"executable":"[^"]*mcp_gateway-[^"]*"' "$out/build.json" | tail -n 1 | cut -d '"' -f 4)"
-  test -x "$binary"
-  for round in 1 2 3; do
-    PER_CALL_COUNTS=1000 "$binary" --ignored --exact "$row" --nocapture --test-threads=1 | grep '^PER_CALL_COUNTS'
-    for calls in 100 1100; do
-      PER_CALL_COUNTS=$calls valgrind --tool=callgrind --callgrind-out-file="$out/$calls" \
-        "$binary" --ignored --exact "$row" --nocapture --test-threads=1 > "$out/log" 2>&1 || { tail -n 40 "$out/log"; exit 1; }
-      grep -q '^PER_CALL_COUNTS' "$out/log"
-    done
-    echo "INSTRUCTIONS round=$round per_call=$((($(total "$out/1100") - $(total "$out/100")) / 1000))"
-  done
-  echo "-- SHA-256 share, 1100 calls and 100 calls"
-  for calls in 1100 100; do
-    callgrind_annotate --threshold=100 "$out/$calls" 2> /dev/null | grep -iE 'sha2|sha256' | head -n 4 || true
+run() {
+  local log="$1" calls="$2"
+  shift 2
+  PER_CALL_COUNTS="$calls" "$@" "$binary" --ignored --exact "$row" --nocapture --test-threads=1 2>&1 | tee "$out/$log.log"
+}
+for round in 1 2 3; do
+  run "plain-$round" 1000 env
+done
+for round in 1 2 3; do
+  for calls in 100 1100; do
+    run "callgrind-$round-$calls" "$calls" valgrind --tool=callgrind --callgrind-out-file="$out/callgrind-$round-$calls.out"
+    grep -E '^(summary|totals):' "$out/callgrind-$round-$calls.out" || true
   done
 done

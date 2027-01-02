@@ -1,19 +1,30 @@
 name: Per-call counts
 
 # Throwaway: counts the allocations and instructions of one tools/call before
-# and after each of three commits. One runner, one job. Never merged.
+# and after each of two commits, side by side. Each job keeps its raw output;
+# the last one reads and compares it. Never merged.
 on:
   push:
-    branches: ["breaks/per-call-savings"]
+    branches: ["breaks/per-call-counts-2"]
 
 permissions:
   contents: read
 
 jobs:
   counts:
-    name: Count one call per commit
+    name: Count ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: base, commit: f7f8943f48ce70a9b26533781dec0160c8ff469b }
+          - { name: commit-1, commit: 5d271fea29 }
+          - { name: commit-2, commit: 16942b88ec }
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 240
+    timeout-minutes: 120
+    env:
+      NAME: ${{ matrix.name }}
+      COMMIT: ${{ matrix.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,5 +37,28 @@ jobs:
       - name: Install valgrind
         run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
       - name: Count
-        run: |
-          bash scripts/perf/count_calls.sh f7f8943f48ce70a9b26533781dec0160c8ff469b 5d271fea29 16942b88ec ad42193594
+        run: bash scripts/perf/count_calls.sh "$COMMIT" "$RUNNER_TEMP/raw/$NAME"
+      - name: Keep the raw output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-${{ matrix.name }}
+          path: ${{ runner.temp }}/raw
+          retention-days: 7
+
+  compare:
+    name: Compare
+    needs: counts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: raw-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/raw
+      - run: python3 scripts/perf/compare_counts.py --self-test
+      - run: python3 scripts/perf/compare_counts.py "$RUNNER_TEMP/raw" base commit-1 commit-2
