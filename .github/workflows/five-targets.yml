@@ -21,6 +21,11 @@ jobs:
           persist-credentials: false
       - name: Build, train, build again, check
         run: bash benchmarks/workload-trial/five.sh x86_64-apple-darwin "$RUNNER_TEMP/five"
-      - name: The end of each log
-        if: ${{ !cancelled() }}
-        run: tail -n 30 "$RUNNER_TEMP"/five/*.log
+      # A failed training can then be looked into without 36 minutes of building.
+      - name: Keep the recording program of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: recorder
+          path: target-gen/x86_64-apple-darwin/release/mcp-gateway
+          retention-days: 3

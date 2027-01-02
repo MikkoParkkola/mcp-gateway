@@ -34,7 +34,13 @@ RUSTFLAGS="-Cprofile-generate=$OUT/raw" CARGO_TARGET_DIR=target-gen \
   cargo build --release --locked --target "$TARGET"
 phase "instrumented build"
 
-python3 "$HERE/train.py" "target-gen/$TARGET/release/mcp-gateway$EXE" "$OUT/train"
+# The first start alone: under Rosetta it may take longer than the training waits.
+LLVM_PROFILE_FILE="$OUT/first.profraw" "target-gen/$TARGET/release/mcp-gateway$EXE" --version
+phase "first start"
+python3 "$HERE/train.py" "target-gen/$TARGET/release/mcp-gateway$EXE" "$OUT/train" || {
+  for log in "$OUT"/train/*/log; do echo "GATEWAY LOG $log"; tail -n 40 "$log"; done
+  exit 1
+}
 ls "$OUT/raw" | sed 's/^/PROFILE file /'
 phase "training"
 
