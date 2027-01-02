@@ -652,6 +652,8 @@ mod tests {
             "expected INV-2 isolation refusal, got: {}",
             err.message
         );
+        let sole_user = crate::config::AuthConfig::SOLE_USER_REMEDY;
+        assert!(err.message.contains(sole_user), "{}", err.message);
     }
 
     // MIK-6746 R2-1 BLOCKER-1/2: aggregation must OMIT an OAuth-isolated backend

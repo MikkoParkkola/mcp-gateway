@@ -566,36 +566,29 @@ fn redirect_target(sent: &reqwest::Response, at: &url::Url) -> Option<url::Url> 
 }
 
 /// Whether the address `to` repeats a value of `headers`: a server can copy
-/// what it was sent. Compared whole, word by word and, for cookies, value by
-/// value, without regard to case, as a host name loses its capitals. What is
-/// shorter than a stored header value, `Accept` and `Content-Type` are no
-/// secrets. A plus counts as itself and as a space. An address that cannot be
-/// decoded counts as one that does.
+/// what it was sent. [`super::sent_keys::repeats_a_part`] says what of a header
+/// counts; `Accept` and `Content-Type` are no secrets. Compared without regard
+/// to case, as a host name loses its capitals. A plus counts as itself and as a
+/// space. An address that cannot be decoded counts as one that does.
 /// A copy in another form (split, hashed or encoded twice) is not seen.
 fn holds_a_sent_value(headers: &reqwest::header::HeaderMap, to: &str) -> bool {
-    use reqwest::header::{ACCEPT, CONTENT_TYPE, COOKIE};
+    use reqwest::header::{ACCEPT, CONTENT_TYPE};
     let read = |to: &str| Some(crate::security::agent_identity::percent_decode(to)?.to_lowercase());
     let (Some(plain), Some(spaced)) = (read(to), read(&to.replace('+', " "))) else {
         return true;
     };
-    headers.iter().any(|(name, value)| {
-        if name == ACCEPT || name == CONTENT_TYPE {
-            return false;
-        }
-        let value = String::from_utf8_lossy(value.as_bytes()).to_lowercase();
-        let cookies = super::sent_keys::cookie_values(&value).filter(|_| name == COOKIE);
-        std::iter::once(value.trim())
-            .chain(value.split_whitespace())
-            .chain(cookies)
-            .any(|piece| {
-                crate::config::secret_values::stores_header_value(piece)
-                    && (plain.contains(piece) || spaced.contains(piece))
-            })
-    })
+    let seen = |part: &str| {
+        let part = part.to_lowercase();
+        plain.contains(&part) || spaced.contains(&part)
+    };
+    let mut headers = headers
+        .iter()
+        .filter(|(name, _)| **name != ACCEPT && **name != CONTENT_TYPE);
+    headers.any(|header| super::sent_keys::repeats_a_part(header, seen))
 }
 
-/// Whether the other host that a refusal of `sent` would name repeats a value
-/// that went to `at`, in a header or in the query.
+/// Whether the other host and port that a refusal of `sent` would name repeat a
+/// value that went to `at`, in a header or in the query.
 fn names_a_sent_value(
     at: &url::Url,
     headers: &reqwest::header::HeaderMap,
@@ -611,14 +604,16 @@ fn names_a_sent_value(
         }),
     };
     let named = named.filter(|to| !crate::transport::same_origin(at, to));
-    named
-        .as_ref()
-        .and_then(url::Url::host_str)
-        .is_some_and(|host| {
-            let stored = crate::config::secret_values::stores_header_value;
-            holds_a_sent_value(headers, host)
-                || (at.query_pairs()).any(|(_, v)| stored(&v) && host.contains(&v.to_lowercase()))
-        })
+    named.is_some_and(|to| {
+        use crate::config::secret_values::{credential_name, stores_header_value};
+        let shown = &to[url::Position::BeforeHost..url::Position::AfterPort];
+        let counts = |name: &str, value: &str| {
+            stores_header_value(value) || (credential_name(name) && !value.is_empty())
+        };
+        holds_a_sent_value(headers, shown)
+            || (at.query_pairs())
+                .any(|(name, v)| counts(&name, &v) && shown.contains(&v.to_lowercase()))
+    })
 }
 
 /// Sends `first` and follows its redirects within its time limit: as it is
