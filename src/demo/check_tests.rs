@@ -454,28 +454,28 @@ fn only_a_list_is_sent_as_often_as_it_has_entries() {
     assert_eq!(wrong, Vec::<String>::new());
 }
 
-/// The same through a whole call: the list loads, and arrives in the way that
-/// its tool says.
+/// The same through a whole call: the list loads, and the service receives it
+/// in the way that its tool says, letter by letter.
 #[tokio::test]
 async fn a_list_leaves_as_its_tool_says() {
     for (host, style, want) in [
-        ("repeated.demo.test", "", &["a", "b"][..]),
-        ("commas.demo.test", COMMAS, &["a,b"][..]),
+        ("repeated.demo.test", "", &["q=a+%26+b", "q=c"][..]),
+        ("commas.demo.test", COMMAS, &["q=a+%26+b,c"][..]),
     ] {
         let (stub, ca) = Stub::start_tls(Reply::json(r#"{"ok":1}"#), &[host]).await;
         let text = list_tool(host, style);
         let reviewed = manifest_of(host, &text);
         assert_eq!(load(&reviewed, &text), Ok(1));
-        let (backend, demo) = running(reviewed, &[&text], &[(host, stub.port)], &ca);
+        let (backend, _) = running(reviewed, &[&text], &[(host, stub.port)], &ca);
         backend
-            .call_tool(TOOL, json!({ "id": "a", "q": ["a", "b"] }))
+            .call_tool(TOOL, json!({ "id": "a", "q": ["a & b", "c"] }))
             .await
             .expect("answered");
-        let url = url::Url::parse(&demo.handed.lock()[0].url).expect("an address");
-        let sent = url.query_pairs().filter(|(name, _)| name == "q");
-        let sent: Vec<String> = sent.map(|(_, text)| text.into_owned()).collect();
+        let seen = stub.seen();
+        assert_eq!(seen.len(), 1, "{host}");
+        let sent = seen[0].raw_query.split('&');
+        let sent: Vec<&str> = sent.filter(|field| field.starts_with("q=")).collect();
         assert_eq!(sent, want, "{host}");
-        assert_eq!(stub.seen().len(), 1, "{host}");
     }
 }
 
