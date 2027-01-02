@@ -1,0 +1,44 @@
+name: Planted faults (redirect tests)
+
+# Throwaway: runs only the named library tests on a branch with redirect rules
+# switched off, to see each of them fail for its own reason. The last test is a
+# control that no fault touches. Never merged.
+on:
+  push:
+    branches: ["breaks/redirect-3a"]
+
+permissions:
+  contents: read
+
+jobs:
+  named:
+    name: Named tests (part 4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: Build the part
+        timeout-minutes: 30
+        run: scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/lib-bin"
+      - name: Run the named tests
+        env:
+          TESTS: >-
+            capability::executor::bare_hop_tests::refused::a_write_is_never_sent_on
+            capability::executor::bare_hop_tests::refused::graphql_and_jsonrpc_are_not_sent_on
+            capability::executor::bare_hop_tests::refused::a_read_that_changes_data_is_not_sent_on
+            capability::executor::redirect_tests::a_single_attempt_rejected_redirect_records_refused
+            capability::executor::redirect_tests::a_single_attempt_rejected_redirect_leaves_health_alone
+            capability::executor::redirect_tests::a_redirect_to_another_name_is_refused_before_a_lookup
+            capability::executor::redirect_tests::a_refused_redirect_hop_notes_a_failed_send
+            capability::executor::ssrf_denial_tests::a_single_attempt_ssrf_denial_records_refused
+            capability::executor::ssrf_denial_tests::a_redirect_refused_at_dns_notes_a_failed_send
+            capability::executor::bare_hop_tests::followed::a_read_arrives_at_another_origin_with_nothing_attached
+        run: |
+          read -r -a names <<< "$TESTS"
+          "$RUNNER_TEMP/lib-bin/p4/lib-tests-p4" --exact "${names[@]}"
