@@ -83,7 +83,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.99.1
+      - name: Allow unprivileged user namespaces (preview sandbox tests)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Binaries, integration tests and examples
+        env:
+          PREVIEW_SANDBOX_REQUIRED: "1"
         run: python3 scripts/ci/shard_tests.py with-home -- cargo test --all-features --no-fail-fast --bins --test '*' --examples
       - name: Documentation tests
         if: ${{ !cancelled() }}
