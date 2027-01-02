@@ -354,7 +354,7 @@ fn check_acl(
     path: &Path,
     what: SecretFile,
 ) -> std::result::Result<(), GuardedRead> {
-    use crate::private_fs::{file_refusals_for, refusal_detail};
+    use crate::private_fs::{file_refusals_for, refusal_detail, upgrade::config_refusal_detail};
 
     let found = file_refusals_for(file, what.protects());
     if found.is_empty() {
@@ -364,8 +364,9 @@ fn check_acl(
     let head = format!("Refusing to load {} {shown}", what.noun());
     // A recovery file gets the guard's facts and no repair line: an icacls
     // repair would make the next recovery restore a plant.
-    let text = acl_refusal_text(what, &head, &format!("{found:?}"), || {
-        refusal_detail(&shown, &found, what.protects())
+    let text = acl_refusal_text(what, &head, &format!("{found:?}"), || match what {
+        SecretFile::Config => config_refusal_detail(file, &shown, &found),
+        _ => refusal_detail(&shown, &found, what.protects()),
     });
     Err(GuardedRead::Refused(text))
 }

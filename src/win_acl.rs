@@ -24,9 +24,10 @@ use windows_sys::Win32::Security::{
     GetSecurityDescriptorLength, GetSecurityDescriptorOwner, GetSecurityDescriptorSacl,
     GetTokenInformation, InitializeAcl, InitializeSecurityDescriptor, IsValidSid,
     LABEL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION,
-    PSECURITY_DESCRIPTOR, PSID, SCOPE_SECURITY_INFORMATION, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES,
-    SECURITY_DESCRIPTOR, SetSecurityDescriptorControl, SetSecurityDescriptorDacl,
-    SetSecurityDescriptorOwner, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TokenOwner, TokenUser,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SCOPE_SECURITY_INFORMATION,
+    SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SetKernelObjectSecurity,
+    SetSecurityDescriptorControl, SetSecurityDescriptorDacl, SetSecurityDescriptorOwner,
+    TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TokenOwner, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE, FILE_ALL_ACCESS,
@@ -332,6 +333,19 @@ pub(crate) fn create_file_private(path: &Path, user: &Sid, share: Share) -> io::
     }
     after_create(path, Some(&file));
     Ok(file)
+}
+
+/// Replace the DACL of an OPEN file, whose handle must carry `WRITE_DAC`, with
+/// the one a private create gives. Its owner and content stay as they are.
+pub(crate) fn set_file_private(file: &File, user: &Sid) -> io::Result<()> {
+    let mut sd = private_descriptor(ObjectKind::File, user)?;
+    let parts = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+    // SAFETY: contract 1/4/6 — a live borrowed handle, and a descriptor whose
+    // owned buffers outlive the call; BOOL checked.
+    if unsafe { SetKernelObjectSecurity(file.as_raw_handle(), parts, sd.as_ptr()) } == 0 {
+        return Err(last());
+    }
+    Ok(())
 }
 
 /// Owner, DACL and protection of an OPEN handle, which must carry
