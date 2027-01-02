@@ -1,0 +1,26 @@
+name: Profiled build trial
+
+# Throwaway, never merged, publishes nothing. Intel macOS goes first, because
+# its time decides whether 90 minutes are enough. The limit here is higher, so
+# a longer build is measured and not cut off.
+on:
+  push:
+    branches: ["proof/five-targets"]
+
+permissions:
+  contents: read
+
+jobs:
+  intel-mac:
+    name: Intel macOS
+    runs-on: macos-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build, train, build again, check
+        run: bash benchmarks/workload-trial/five.sh x86_64-apple-darwin "$RUNNER_TEMP/five"
+      - name: The end of each log
+        if: ${{ !cancelled() }}
+        run: tail -n 30 "$RUNNER_TEMP"/five/*.log
