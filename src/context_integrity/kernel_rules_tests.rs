@@ -161,6 +161,7 @@ fn a_calendar_date_is_no_phone_number() {
         "0401-12-12",
         "2025 11 25",
         "x+2025-1-25",
+        "x+2026-01-01",
         "1899-12-31",
         "2200-01-01",
         // Behind a date, but no time of the clock.

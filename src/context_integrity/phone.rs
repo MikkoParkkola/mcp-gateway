@@ -19,7 +19,7 @@ static MATCHES: LazyLock<Regex> = LazyLock::new(|| {
 /// whole, so a number beside a date, or glued to one, still counts.
 pub(super) fn only_dates(text: &str) -> bool {
     MATCHES.find_iter(text).all(|found| {
-        // A plus stands inside the match only behind a letter or digit;
+        // A plus stands inside the match only behind a word character;
         // elsewhere the match starts after it.
         let number = found.as_str().trim_start_matches('+');
         let (before, after) = (&text[..found.end() - number.len()], &text[found.end()..]);
