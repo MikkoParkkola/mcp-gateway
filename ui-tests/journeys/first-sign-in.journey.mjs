@@ -21,7 +21,8 @@ test('a person signed in by the start-up link finds the sign-in of a waiting ser
   await page.goto(await dashboardLink(gw));
   await expect(page.getByRole('heading', { name: /Operator Dashboard/ })).toBeVisible();
 
-  await page.goto('/ui#servers');
+  await page.getByRole('link', { name: 'Servers', exact: true }).click();
+  await expect(page).toHaveURL(`${gw.origin}/ui#servers`);
   const waiting = page.getByRole('link', { name: 'Sign in to signin', exact: true });
   // The gateway reads the provider's metadata after its start; until then nobody is asked to sign in.
   await expect(async () => {

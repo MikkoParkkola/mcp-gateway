@@ -32,19 +32,20 @@ test('the classic page has no link to the new UI', async ({ page }) => {
 });
 
 test('a server that waits for a sign-in says so and links to it; another does neither', async ({ page }) => {
+  const name = 'mail "& co/1';
   await openServers(page, [
-    { name: 'mail & co/1', running: false, needs_sign_in: true },
+    { name, running: false, needs_sign_in: true },
     { name: 'up', running: true, needs_sign_in: false },
     { name: 'stopped', running: false, needs_sign_in: false },
   ]);
-  const waiting = row(page, 'mail & co/1');
+  const waiting = row(page, name);
   await expect(waiting).toContainText('Needs sign-in');
   await expect(waiting).not.toContainText('Down');
-  await expect(waiting.getByRole('link', { name: 'Sign in to mail & co/1', exact: true }))
-    .toHaveAttribute('href', '/ui/servers/mail%20%26%20co%2F1/actions');
-  for (const [name, word] of [['up', 'Running'], ['stopped', 'Down']]) {
-    await expect(row(page, name)).toContainText(word);
-    await expect(row(page, name)).not.toContainText(/sign.in/i);
-    await expect(row(page, name).getByRole('link')).toHaveCount(0);
+  await expect(waiting.getByRole('link', { name: `Sign in to ${name}`, exact: true }))
+    .toHaveAttribute('href', '/ui/servers/mail%20%22%26%20co%2F1/actions');
+  for (const [other, word] of [['up', 'Running'], ['stopped', 'Down']]) {
+    await expect(row(page, other)).toContainText(word);
+    await expect(row(page, other)).not.toContainText(/sign.in/i);
+    await expect(row(page, other).getByRole('link')).toHaveCount(0);
   }
 });
