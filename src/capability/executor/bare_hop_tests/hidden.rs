@@ -240,40 +240,15 @@ async fn over_tls(
     (tool, trusting(&[&ca, &second_ca]), first, second)
 }
 
-/// A key counts at any length. Each row runs, so that a failure names them all.
-#[tokio::test]
-async fn a_short_key_in_the_new_address_is_known_too() {
+/// Each row is its name, a header line, a line of `config`, where the first
+/// server sends the call, and the key. All run, so that a failure names each.
+async fn all_hidden(rows: &[[&str; 6]]) {
     use futures::FutureExt as _;
-    const SHORT: &str = "abc1234";
-    let plain = "second.test";
     let mut wrong = Vec::new();
-    for (row, header, config, host, target) in [
-        (
-            "bearer",
-            "Authorization: Bearer abc1234",
-            "",
-            plain,
-            "/l?k=abc1234",
-        ),
-        (
-            "cookie",
-            "Cookie: s=abc1234; theme=dark",
-            "",
-            plain,
-            "/l?c=abc1234",
-        ),
-        ("api key", "x-api-key: abc1234", "", plain, "/l?k=abc1234"),
-        (
-            "query",
-            KEYED,
-            "params: { token: abc1234 }",
-            "abc1234.second.test",
-            "/l",
-        ),
-    ] {
+    for &[row, header, config, host, target, key] in rows {
         let seen = async {
             let (tool, executor, first, second) = over_tls((header, config), (host, target)).await;
-            let what = (row, header, SHORT);
+            let what = (row, header, key);
             stays_hidden(&tool, &executor, (&first, &second), what).await;
         };
         let seen = std::panic::AssertUnwindSafe(Box::pin(seen));
@@ -282,6 +257,66 @@ async fn a_short_key_in_the_new_address_is_known_too() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A key counts at any length.
+#[tokio::test]
+async fn a_short_key_in_the_new_address_is_known_too() {
+    let bearer = "Authorization: Bearer abc1234";
+    let cookie = "Cookie: s=abc1234; theme=dark";
+    let (query, host) = ("params: { token: abc1234 }", "abc1234.second.test");
+    let (to, key) = ("/l?k=abc1234", "abc1234");
+    all_hidden(&[
+        ["bearer", bearer, "", "second.test", to, key],
+        ["cookie", cookie, "", "second.test", to, key],
+        ["api key", "x-api-key: abc1234", "", "second.test", to, key],
+        ["query", KEYED, query, host, "/l", key],
+    ])
+    .await;
+}
+
+/// A server can copy the value of a parameter without its name and quotes.
+#[tokio::test]
+async fn a_parameter_of_a_sign_in_is_known_by_its_value() {
+    let quoted = "Authorization: Token token=\"fixture-key\"";
+    let short = "Authorization: Custom token=abc1234";
+    let two = "Authorization: Custom token=\"abc1234\", id=\"zz99\"";
+    let spaced = "Authorization: Custom token=\"ab, 1234\", id=\"zz99\"";
+    let padded = "Authorization: Custom token=YWJjZA==";
+    let (host, to) = ("second.test", "/l?k=abc1234");
+    all_hidden(&[
+        ["quoted", quoted, "", host, "/l?k=fixture-key", KEY],
+        ["short", short, "", host, to, "abc1234"],
+        ["two", two, "", host, to, "abc1234"],
+        ["spaced", spaced, "", host, "/l?k=ab%2C%201234", "1234"],
+        ["padded", padded, "", host, "/l?k=YWJjZA%3D%3D", "YWJjZA"],
+    ])
+    .await;
+}
+
+/// A refusal names the other server with its port.
+#[tokio::test]
+async fn a_header_value_that_is_the_new_port_is_not_shown() {
+    let second = Site::landing().await;
+    let key = second.port.to_string();
+    let first = Site::to(second.url("second.test", "/l")).await;
+    let tool = Tool::get(first.url("first.test", "/start"))
+        .method("POST")
+        .headers(&[&format!("x-api-key: \"{key}\"")]);
+    let header = format!("x-api-key: {key}");
+    let what = ("header", header.as_str(), key.as_str());
+    stays_hidden(&tool, &plain(), (&first, &second), what).await;
+}
+
+#[tokio::test]
+async fn a_query_value_that_is_the_new_port_is_not_shown() {
+    let second = Site::landing().await;
+    let key = second.port.to_string();
+    let first = Site::to(second.url("second.test", "/l")).await;
+    let tool = Tool::get(first.url("first.test", "/start"))
+        .config(&[&format!("params: {{ token: \"{key}\" }}")]);
+    let what = ("query", KEYED, key.as_str());
+    stays_hidden(&tool, &plain(), (&first, &second), what).await;
 }
 
 /// A short value that is no key is in many addresses, and the scheme of a
@@ -303,6 +338,13 @@ async fn what_is_no_key_does_not_stop_a_read() {
             "Authorization: Negotiate abc1234",
             "negotiate.second.test",
             "/l",
+        ),
+        // What ends a key in Base64 is no parameter.
+        (
+            "padding",
+            "Authorization: Bearer abc12==",
+            "second.test",
+            "/l?v=1",
         ),
     ] {
         let goes_on = async {

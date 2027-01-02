@@ -16,6 +16,26 @@ use super::xml::xml_to_json;
 use super::{super::RestConfig, CapabilityExecutor};
 use super::{form, json_text};
 
+/// The steps of a `response_path`, which dots separate.
+pub(super) fn path_steps(path: &str) -> impl Iterator<Item = &str> {
+    path.split('.').filter(|step| !step.is_empty())
+}
+
+/// What `steps` lead to in `value`; null if they lead nowhere. `a[0]` is the
+/// field of that very name, or else the first of the list `a`.
+pub(super) fn value_at<'a>(value: &Value, mut steps: impl Iterator<Item = &'a str>) -> Value {
+    let found = steps.try_fold(value, |at, step| {
+        let mut parts = step.split(['[', ']']).filter(|part| !part.is_empty());
+        at.get(step).or_else(|| {
+            parts.try_fold(at, |at, part| match at {
+                Value::Array(list) => list.get(part.parse::<usize>().ok()?),
+                other => other.get(part),
+            })
+        })
+    });
+    found.cloned().unwrap_or(Value::Null)
+}
+
 fn graphql_error_message(body: &Value) -> Option<String> {
     let errors = body.get("errors").and_then(Value::as_array)?;
     if errors.is_empty() {
@@ -178,30 +198,10 @@ impl CapabilityExecutor {
         }
     }
 
-    /// Extract a value at a dot-separated path from a JSON response.
+    /// Extract the value at a `response_path` from a JSON response.
     #[allow(clippy::unused_self, clippy::unnecessary_wraps)]
     pub(super) fn extract_path(&self, value: &Value, path: &str) -> Result<Value> {
-        let mut current = value;
-
-        for segment in path.split('.') {
-            if segment.is_empty() {
-                continue;
-            }
-
-            current = match current {
-                Value::Object(map) => map.get(segment).unwrap_or(&Value::Null),
-                Value::Array(arr) => {
-                    if let Ok(index) = segment.parse::<usize>() {
-                        arr.get(index).unwrap_or(&Value::Null)
-                    } else {
-                        &Value::Null
-                    }
-                }
-                _ => &Value::Null,
-            };
-        }
-
-        Ok(current.clone())
+        Ok(value_at(value, path_steps(path)))
     }
 
     /// Substitute `{param}` references in a string template.

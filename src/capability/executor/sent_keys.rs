@@ -37,7 +37,8 @@ fn holds_a_key(name: &HeaderName, value: &HeaderValue) -> bool {
 
 /// Whether `seen` finds a part of a sent header: the whole value, a word of it
 /// or the value of a cookie. A key counts at any length: each cookie, and in
-/// another header with a key the value and what stands behind its first word.
+/// another header with a key the value, what stands behind its first word and
+/// the value of each parameter (`token="…"`).
 /// The rest counts from the length of a stored header value on, as a `1` is in
 /// most addresses. The scheme of a sign-in (`Bearer`) never counts.
 pub(super) fn repeats_a_part(
@@ -54,30 +55,37 @@ pub(super) fn repeats_a_part(
         .filter(|part| stores_header_value(part));
     let whole = holds_a_key(name, value) && name != COOKIE;
     let keys = [Some(text), behind].into_iter().flatten();
-    let keys = keys.filter(|part| whole && !part.is_empty());
+    // The `=` that end a key in Base64 are no value.
+    let keys = keys
+        .chain(values_in(text, &[' ', ',']))
+        .filter(|part| whole && !part.trim_matches('=').is_empty());
     let cookies = cookie_values(text).filter(|_| name == COOKIE);
     long.chain(keys).chain(cookies).any(seen)
 }
 
-/// The value of each cookie in `line` that has one. Without its quotes: that
-/// also finds it where an answer repeats it with them.
+/// The value of each cookie in `line` that has one.
 fn cookie_values(line: &str) -> impl Iterator<Item = &str> {
+    values_in(line, &[';'])
+}
+
+/// The value of each `name=value` in `line`, which one of `ends` separates.
+/// Without its quotes: that also finds it where an answer repeats it with them.
+fn values_in<'a>(line: &'a str, ends: &'static [char]) -> impl Iterator<Item = &'a str> {
     let mut rest = Some(line);
-    let cookies = std::iter::from_fn(move || {
+    let pairs = std::iter::from_fn(move || {
         let text = rest?;
         let mut quoted = false;
         let end = text.find(|letter: char| {
             quoted ^= letter == '"';
-            letter == ';' && !quoted
+            ends.contains(&letter) && !quoted
         });
         // A quote that never closes is a letter like any other.
-        let end = if quoted { text.find(';') } else { end };
-        let (cookie, after) =
-            end.map_or((text, None), |end| (&text[..end], Some(&text[end + 1..])));
+        let end = if quoted { text.find(ends) } else { end };
+        let (pair, after) = end.map_or((text, None), |end| (&text[..end], Some(&text[end + 1..])));
         rest = after;
-        Some(cookie)
+        Some(pair)
     });
-    let values = cookies.filter_map(|cookie| cookie.split_once('='));
+    let values = pairs.filter_map(|pair| pair.split_once('='));
     values
         .map(|(_, value)| value.trim().trim_matches('"'))
         .filter(|value| !value.is_empty())
