@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{
     ERROR_INSUFFICIENT_BUFFER, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
 };
+use windows_sys::Win32::Security::Authorization::{SE_FILE_OBJECT, SetSecurityInfo};
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_REVISION, ATTRIBUTE_SECURITY_INFORMATION,
     AddAccessAllowedAceEx, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, GetAce,
@@ -25,9 +26,9 @@ use windows_sys::Win32::Security::{
     GetTokenInformation, InitializeAcl, InitializeSecurityDescriptor, IsValidSid,
     LABEL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION,
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SCOPE_SECURITY_INFORMATION,
-    SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SetKernelObjectSecurity,
-    SetSecurityDescriptorControl, SetSecurityDescriptorDacl, SetSecurityDescriptorOwner,
-    TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TokenOwner, TokenUser,
+    SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SetSecurityDescriptorControl,
+    SetSecurityDescriptorDacl, SetSecurityDescriptorOwner, TOKEN_INFORMATION_CLASS, TOKEN_QUERY,
+    TokenOwner, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE, FILE_ALL_ACCESS,
@@ -158,7 +159,7 @@ fn token_sid(class: TOKEN_INFORMATION_CLASS) -> io::Result<Sid> {
 pub(crate) struct OwnedSd {
     sd: Vec<u64>,
     _owner: Vec<u64>,
-    _acl: Vec<u64>,
+    acl: Vec<u64>,
 }
 
 impl OwnedSd {
@@ -205,7 +206,7 @@ pub(crate) fn private_descriptor(kind: ObjectKind, user: &Sid) -> io::Result<Own
     Ok(OwnedSd {
         sd,
         _owner: owner,
-        _acl: acl,
+        acl,
     })
 }
 
@@ -338,14 +339,24 @@ pub(crate) fn create_file_private(path: &Path, user: &Sid, share: Share) -> io::
 /// Replace the DACL of an OPEN file, whose handle must carry `WRITE_DAC`, with
 /// the one a private create gives. Its owner and content stay as they are.
 pub(crate) fn set_file_private(file: &File, user: &Sid) -> io::Result<()> {
-    let mut sd = private_descriptor(ObjectKind::File, user)?;
-    let parts = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
-    // SAFETY: contract 1/4/6 — a live borrowed handle, and a descriptor whose
-    // owned buffers outlive the call; BOOL checked.
-    if unsafe { SetKernelObjectSecurity(file.as_raw_handle(), parts, sd.as_ptr()) } == 0 {
-        return Err(last());
+    let private = private_descriptor(ObjectKind::File, user)?;
+    // SAFETY: contract 1/4/6 — a live borrowed handle and an initialised ACL
+    // whose owned buffer outlives the call; the returned code is checked.
+    let code = unsafe {
+        SetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            private.acl.as_ptr().cast(),
+            std::ptr::null(),
+        )
+    };
+    match code {
+        0 => Ok(()),
+        code => Err(io::Error::from_raw_os_error(code.cast_signed())),
     }
-    Ok(())
 }
 
 /// Owner, DACL and protection of an OPEN handle, which must carry

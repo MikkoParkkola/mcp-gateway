@@ -20,9 +20,12 @@ use crate::private_fs::upgrade::{ConfigAccess, Repair, config_access_at, make_co
 pub(super) fn make_private(path: &Path, mode: RewriteMode, quiet: bool) -> Result<bool, String> {
     crate::config_persistence::refuse_pending_journal(path)?;
     let access = config_access_at(path);
-    if access.repair == Repair::ByUpgrade && mode == RewriteMode::Apply {
-        make_config_private(path)
-            .map_err(|e| format!("Failed to make {} private: {e}", path.display()))?;
+    if access.repair == Repair::ByUpgrade
+        && mode == RewriteMode::Apply
+        && let Err(e) = make_config_private(path)
+    {
+        // The refusal carries the lines that repair it by hand.
+        strict_read(path).map_err(|why| format!("It was not made private: {e}. {why}"))?;
     }
     if !quiet {
         for line in lines(path, access, mode) {
@@ -30,13 +33,18 @@ pub(super) fn make_private(path: &Path, mode: RewriteMode, quiet: bool) -> Resul
         }
     }
     if access.repair == Repair::ByUser {
-        crate::config::read_config_text(path).map_err(|e| {
-            use crate::config::UnreadConfig as U;
-            let (U::Refused(why) | U::Failed(why) | U::NotTheConfig(why)) = e;
-            why
-        })?;
+        strict_read(path)?;
     }
     Ok(access.repair == Repair::ByUpgrade && mode == RewriteMode::DryRun)
+}
+
+/// The guarded read's refusal of the config at `path`, if it refuses it.
+fn strict_read(path: &Path) -> Result<(), String> {
+    use crate::config::UnreadConfig::{Failed, NotTheConfig, Refused};
+    match crate::config::read_config_text(path) {
+        Ok(_) => Ok(()),
+        Err(Refused(why) | Failed(why) | NotTheConfig(why)) => Err(why),
+    }
 }
 
 /// What to tell the user about the config's permissions.

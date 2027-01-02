@@ -164,6 +164,55 @@ fn upgrade_makes_a_config_that_everyone_reads_private() {
     assert_eq!(std::fs::read_to_string(&install.config).unwrap(), CONFIG);
 }
 
+/// 2: the advice to replace the keys is for a file that another account could
+/// read, repaired or not; on an ordinary PC nobody gets it.
+#[test]
+fn only_a_config_others_could_read_gets_the_advice_to_replace_its_keys() {
+    use super::super::config_write::RewriteMode::{Apply, DryRun};
+    let row = "UPGRADE-PRIVATE-2D";
+    let install = from_3x(row);
+    let said = |mode| {
+        let access = crate::private_fs::upgrade::config_access_at(&install.config);
+        super::private_config::lines(&install.config, access, mode).join("\n")
+    };
+    for (mode, made) in [(Apply, "Made "), (DryRun, "Would make ")] {
+        assert!(said(mode).starts_with(made), "{row}: {}", said(mode));
+        assert!(!said(mode).contains("Replace"), "{row}: {}", said(mode));
+    }
+    plant_file_with(row, &install.config, "(A;;FR;;;WD)");
+    assert!(said(Apply).starts_with("Made "), "{row}: {}", said(Apply));
+    assert!(said(Apply).contains("Replace"), "{row}: {}", said(Apply));
+    plant_file_with(row, &install.config, "(A;;FA;;;WD)");
+    assert!(!said(Apply).contains("Made"), "{row}: {}", said(Apply));
+    assert!(said(Apply).contains("Replace"), "{row}: {}", said(Apply));
+}
+
+/// Rows that need the privileged CI step, which makes a FAT32 drive.
+mod win_privileged {
+    /// 5: without access rights on the drive, no repair is offered.
+    #[test]
+    #[ignore = "needs the privileged CI step"]
+    fn a_config_on_a_drive_without_access_rights_is_told_to_move() {
+        let root = std::env::var("MGW_FAT32_ROOT").expect("WT-FIXTURE: MGW_FAT32_ROOT unset");
+        let config = std::path::Path::new(&root).join("gateway.yaml");
+        std::fs::write(&config, super::CONFIG).unwrap();
+        let why = super::load(&config).expect_err("the start must refuse it");
+        assert!(why.contains("NTFS"), "{why}");
+        assert!(!why.contains("PowerShell"), "{why}");
+        assert!(!why.contains(" upgrade"), "{why}");
+        for dry_run in [true, false] {
+            let code = super::super::run_upgrade_with_config(
+                dry_run,
+                true,
+                Some(std::path::Path::new(&root)),
+                Some(&config),
+            );
+            assert_ne!(code, std::process::ExitCode::SUCCESS);
+        }
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), super::CONFIG);
+    }
+}
+
 /// 4: a preview succeeds and changes nothing.
 #[test]
 fn a_preview_leaves_the_config_as_it_is() {
@@ -206,7 +255,9 @@ fn upgrade_leaves_another_accounts_config_alone() {
 }
 
 /// 5: a file another account put into a folder everyone can write to belongs
-/// to that account, and that alone refuses it.
+/// to that account, and that alone refuses it. The owner is planted here: that
+/// Windows gives a new file to the account that made it, and lets no ordinary
+/// account name another owner, is Windows' rule and not shown by this row.
 #[test]
 fn upgrade_leaves_a_config_another_account_put_there_alone() {
     let row = "UPGRADE-PRIVATE-5B";
