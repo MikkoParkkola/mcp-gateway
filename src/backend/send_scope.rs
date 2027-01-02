@@ -10,6 +10,7 @@
 use serde_json::Value;
 
 use super::Backend;
+use super::old_client::OnModern;
 use super::ops::Attempts;
 use crate::Result;
 use crate::protocol::JsonRpcResponse;
@@ -21,7 +22,7 @@ impl Backend {
         params: Option<Value>,
         extra_headers: crate::transport::LentCredential,
         identity_key: Option<&str>,
-        attempts: Attempts,
+        attempts: (Attempts, &mut OnModern),
     ) -> Result<JsonRpcResponse> {
         crate::transport::notify_ingress::in_backend(
             std::sync::Arc::clone(&self.notify_origin),
