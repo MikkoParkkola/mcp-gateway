@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The keys one call sent, so that the text of a refusal shows none of them.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use reqwest::header::{
     AUTHORIZATION, COOKIE, HeaderMap, HeaderName, HeaderValue, PROXY_AUTHORIZATION,
 };
@@ -67,34 +70,36 @@ pub(super) fn repeats_a_part(
     long.chain(keys).chain(cookies).any(seen)
 }
 
-/// The value of each cookie in `line` that has one.
-fn cookie_values(line: &str) -> impl Iterator<Item = &str> {
-    values_in(line, &[';'])
-}
-
-/// The value of each parameter in a header such as `Token token="…", id=1`.
+/// The value of each parameter in a header such as `Token token="…", id = 1`: what
+/// is quoted behind the `=`, or else all up to a space or a comma.
 fn parameter_values(line: &str) -> impl Iterator<Item = &str> {
-    values_in(line, &[' ', ','])
+    static VALUE: LazyLock<Regex> = LazyLock::new(|| {
+        // invariant: a constant pattern, which the tests of this file compile.
+        Regex::new(r#"=\s*(?:"((?:[^"\\]|\\.)*)"|"?([^\s,]+))"#).expect("a constant pattern")
+    });
+    let found = VALUE.captures_iter(line);
+    found.filter_map(|value| Some(value.get(1).or(value.get(2))?.as_str()))
 }
 
-/// The value of each `name=value` in `line`, which one of `ends` separates.
-/// Without its quotes: that also finds it where an answer repeats it with them.
-fn values_in<'a>(line: &'a str, ends: &'static [char]) -> impl Iterator<Item = &'a str> {
+/// The value of each cookie in `line` that has one. Without its quotes: that
+/// also finds it where an answer repeats it with them.
+fn cookie_values(line: &str) -> impl Iterator<Item = &str> {
     let mut rest = Some(line);
-    let pairs = std::iter::from_fn(move || {
+    let cookies = std::iter::from_fn(move || {
         let text = rest?;
         let mut quoted = false;
         let end = text.find(|letter: char| {
             quoted ^= letter == '"';
-            ends.contains(&letter) && !quoted
+            letter == ';' && !quoted
         });
         // A quote that never closes is a letter like any other.
-        let end = if quoted { text.find(ends) } else { end };
-        let (pair, after) = end.map_or((text, None), |end| (&text[..end], Some(&text[end + 1..])));
+        let end = if quoted { text.find(';') } else { end };
+        let (cookie, after) =
+            end.map_or((text, None), |end| (&text[..end], Some(&text[end + 1..])));
         rest = after;
-        Some(pair)
+        Some(cookie)
     });
-    let values = pairs.filter_map(|pair| pair.split_once('='));
+    let values = cookies.filter_map(|cookie| cookie.split_once('='));
     values
         .map(|(_, value)| value.trim().trim_matches('"'))
         .filter(|value| !value.is_empty())
