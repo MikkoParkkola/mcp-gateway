@@ -4,6 +4,7 @@
 
 use super::super::OAuthClient;
 use super::OAUTH_AUTHORIZATION_WINDOW;
+use crate::personal_accounts::config::{AuthorizeExtra, is_google_issuer};
 use crate::{Error, Result};
 use url::Url;
 
@@ -24,6 +25,7 @@ impl OAuthClient {
     ) -> Result<Url> {
         let mut auth_url = Url::parse(authorization_endpoint)
             .map_err(|e| Error::OAuth(format!("Invalid auth endpoint: {e}")))?;
+        self.ask_google_for_a_lasting_grant(&mut auth_url);
 
         {
             let mut params = auth_url.query_pairs_mut();
@@ -45,6 +47,27 @@ impl OAuthClient {
         }
 
         Ok(auth_url)
+    }
+
+    /// Google gives a web client no refresh token unless the address asks for
+    /// one; without it the sign-in ends within the hour. Our values replace
+    /// any the address already carries. Every other provider's stays as it is.
+    fn ask_google_for_a_lasting_grant(&self, auth_url: &mut Url) {
+        let issuer = self.auth_metadata.as_ref().map(|meta| meta.issuer.as_str());
+        let Some(issuer) = issuer.filter(|issuer| is_google_issuer(issuer)) else {
+            return;
+        };
+        let asked = AuthorizeExtra::LASTING.pairs(issuer);
+        let kept: Vec<(String, String)> = auth_url
+            .query_pairs()
+            .filter(|(key, _)| asked.iter().all(|(ours, _)| key != ours))
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect();
+        auth_url
+            .query_pairs_mut()
+            .clear()
+            .extend_pairs(kept)
+            .extend_pairs(asked);
     }
 
     /// Perform the authorization flow

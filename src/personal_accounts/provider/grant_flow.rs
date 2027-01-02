@@ -21,7 +21,7 @@ use super::{
 use crate::key_server::email_trust::GoogleDomains;
 use crate::oauth::AuthorizationServerMetadata;
 use crate::personal_accounts::config::{
-    AccessType, AccountDescriptor, AuthorizeExtra, DescriptorMode, Prompt, is_google_grant,
+    AccountDescriptor, DescriptorMode, Prompt, is_google_grant,
 };
 use crate::personal_accounts::service::{ProviderRefreshError, TokenRefresh};
 use crate::personal_accounts::storage::journey::{JourneyError, JourneyRefusal};
@@ -389,37 +389,8 @@ pub(super) fn warn_of_a_silent_google_prompt(account_id: &str, descriptor: &Acco
     }
 }
 
-/// The descriptor's `authorize_extra` as query pairs. Every key and value is
-/// a literal chosen by an exhaustive match on the closed config type, so no
-/// pair can shadow a pinned parameter. Google always gets the account chooser,
-/// so the person sees which account they connect; `none` cannot go with it.
+/// The descriptor's `authorize_extra` as query pairs.
 fn authorize_extra(descriptor: &AccountDescriptor) -> Vec<(&'static str, &'static str)> {
-    let AuthorizeExtra {
-        access_type,
-        prompt,
-        include_granted_scopes,
-    } = descriptor.authorize_extra.unwrap_or_default();
-    let access_type = access_type.map(|value| match value {
-        AccessType::Offline => ("access_type", "offline"),
-        AccessType::Online => ("access_type", "online"),
-    });
-    let prompt = match (is_google_grant(descriptor), prompt) {
-        (true, Some(Prompt::Consent)) => Some("consent select_account"),
-        (true, None | Some(Prompt::SelectAccount | Prompt::Silent))
-        | (false, Some(Prompt::SelectAccount)) => Some("select_account"),
-        (false, Some(Prompt::Consent)) => Some("consent"),
-        (false, Some(Prompt::Silent)) => Some("none"),
-        (false, None) => None,
-    };
-    let prompt = prompt.map(|value| ("prompt", value));
-    let include = include_granted_scopes.map(|value| {
-        (
-            "include_granted_scopes",
-            if value { "true" } else { "false" },
-        )
-    });
-    [access_type, prompt, include]
-        .into_iter()
-        .flatten()
-        .collect()
+    let extra = descriptor.authorize_extra.unwrap_or_default();
+    extra.pairs(descriptor.issuer.as_deref().unwrap_or_default())
 }
