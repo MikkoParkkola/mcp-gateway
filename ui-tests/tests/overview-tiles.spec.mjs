@@ -26,6 +26,19 @@ test('a key that may not read the Overview gets no link to the live statistics',
   await expect(statistics(page)).toHaveCount(0);
 });
 
+test('signed in with a typed key the Overview has no link to the live statistics: a click carries no key', async ({ page }) => {
+  await serve(page);
+  await page.route('**/ui/api/status', (r) => r.fulfill({
+    json: { auth: { enabled: true, signed_in: Boolean(r.request().headers().authorization), admin: true } },
+  }));
+  await page.goto('/ui/overview/status');
+  await page.locator('#signin-key').fill('mcpg_fixture_key_0123456789');
+  await page.locator('#signin-key').press('Enter');
+  await expect(page.locator('#signin')).toBeHidden();
+  await expect(page.locator('#content [data-overview-painted]')).toHaveCount(1);
+  await expect(statistics(page)).toHaveCount(0);
+});
+
 const tile = (page, id) => page.locator(`#content [data-tile="${id}"]`);
 const num = (page, id) => tile(page, id).locator('.ov-num');
 const ctx = (page, id) => tile(page, id).locator('.ov-ctx');
