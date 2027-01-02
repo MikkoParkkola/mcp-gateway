@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  COMMIT: f7f8943f48ce70a9b26533781dec0160c8ff469b
+  COMMIT: 83dc956ca9445c49b74164378c2350de57410f2b
 
 jobs:
   build:
