@@ -1,0 +1,61 @@
+name: New tests without the fix
+
+# Throwaway: runs only the named tests on the commit before their fix, to see
+# each of them fail for its own reason. The last test of each job is a control
+# that was there before. Never merged.
+on:
+  push:
+    branches: ["breaks/importer-5"]
+
+permissions:
+  contents: read
+
+jobs:
+  library:
+    name: Library tests (part 4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: Build the part
+        timeout-minutes: 30
+        run: scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/lib-bin"
+      - name: Run the named tests
+        env:
+          TESTS: >-
+            capability::executor::params::secret_tests::each_cookie_of_a_written_header_counts_as_sent
+            capability::executor::readiness::list_tests::a_body_that_is_never_sent_hides_no_tool
+            capability::executor::tests::body_content_type::a_json_type_of_its_own_goes_out_by_its_name
+            capability::executor::tests::body_content_type::a_type_that_is_not_json_sends_the_template_as_written
+            capability::executor::tests::imported_bodies::a_whole_text_goes_out_as_json_under_every_json_type
+            capability::executor::tests::form_body::a_form_body_writes_lists_and_objects_with_brackets
+        run: |
+          read -r -a names <<< "$TESTS"
+          "$RUNNER_TEMP/lib-bin/p4/lib-tests-p4" --exact "${names[@]}"
+
+  command:
+    name: Tests of the command
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: Run the named tests
+        env:
+          TESTS: >-
+            import_access_kinds::a_forced_write_replaces_a_yml_file_too
+            import_access_kinds::a_forced_write_never_leaves_a_writing_tool_on_unasked
+        run: |
+          read -r -a names <<< "$TESTS"
+          cargo test --locked --test webui_management_tests -- --exact "${names[@]}"
