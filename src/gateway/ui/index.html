@@ -1256,7 +1256,7 @@ function renderControlPlaneCoverage(entries, limits) {
 function signInCell({ name, sign_in }) {
   const way = sign_in?.status === 'waiting_elsewhere'
     ? '<span class="muted">Sign in at the server itself, or turn on OAuth for it in the gateway\'s configuration.</span>'
-    : `<a href="/ui/servers/${encodeURIComponent(name)}/actions" aria-label="Sign in to ${esc(name)}">Sign in</a>`;
+    : `<a href="/ui/servers/${esc(encodeURIComponent(name))}/actions" aria-label="Sign in to ${esc(name)}">Sign in</a>`;
   return `<span class="badge badge-halfopen">Needs sign-in</span> ${way}`;
 }
 
