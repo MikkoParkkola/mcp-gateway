@@ -172,8 +172,9 @@ fn not_taken(lock_path: &Path, error: &std::io::Error) -> crate::Error {
         // A spent contention budget, not proof the holder stalled: try again later.
         busy_error("the refresh lock stayed held past the contention budget")
     } else {
+        let file = lock_path.display();
         warn!(
-            lock_path = %lock_path.display(),
+            lock_path = %file,
             %error,
             "could not take the refresh lock of a saved sign-in"
         );
