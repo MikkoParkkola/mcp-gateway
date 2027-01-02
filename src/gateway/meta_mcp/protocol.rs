@@ -251,7 +251,8 @@ impl MetaMcp {
         params: Option<&Value>,
         surface: SurfaceRequest,
     ) -> Option<JsonRpcResponse> {
-        let name = extract_nested_optional_str(params, "name")?;
+        let name = extract_nested_optional_str(params, "name")
+            .filter(|name| name.starts_with(GATEWAY_PROMPT_PREFIX))?;
         let arguments = params.and_then(|p| p.get("arguments"));
         let counts = self.backend_counts();
         let shown = self.shown_meta_tools(CallerStanding::Standard, surface, counts);
