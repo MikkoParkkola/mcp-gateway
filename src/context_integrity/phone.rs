@@ -10,8 +10,10 @@ use regex::Regex;
 /// Digits in any grouping, so a calendar date matches as well.
 pub(super) const PHONE: &str = r"\b(?:\+?\d[\d .-]{7,}\d)\b";
 
-static MATCHES: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(PHONE).expect("the phone pattern must compile"));
+static MATCHES: LazyLock<Regex> = LazyLock::new(|| {
+    // invariant: a fixed pattern; each row of the rule's tests compiles it.
+    Regex::new(PHONE).expect("the phone pattern must compile")
+});
 
 /// Whether all that [`PHONE`] matches in `text` is dates. Each match is judged
 /// whole, so a number beside a date, or glued to one, still counts.
