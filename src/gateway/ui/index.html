@@ -1261,6 +1261,9 @@ function refreshServersTable(servers) {
     tbody.innerHTML = '<tr><td colspan="10" style="color:var(--fg2)">No servers</td></tr>';
     return;
   }
+  // The rebuild drops a focused sign-in link; a keyboard user gets it back.
+  const active = document.activeElement;
+  const focused = tbody.contains(active) ? active.getAttribute('href') : null;
   tbody.innerHTML = servers.map(s => `<tr>
     <td><strong>${esc(s.name)}</strong></td>
     <td>${esc(s.transport)}</td>
@@ -1273,6 +1276,9 @@ function refreshServersTable(servers) {
     <td>${fmtMs(s.latency_p95_ms)}</td>
     <td><button class="btn btn-sm btn-danger" data-action="remove-server" data-value="${esc(s.name)}">Remove</button></td>
   </tr>`).join('');
+  if (focused) {
+    [...tbody.querySelectorAll('a')].find(a => a.getAttribute('href') === focused)?.focus({ preventScroll: true });
+  }
 }
 
 async function removeServer(name) {

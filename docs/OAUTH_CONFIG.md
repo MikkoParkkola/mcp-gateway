@@ -209,7 +209,8 @@ machine: sign in again there, or use a key of your own.
 | the gateway's config was not read here | This command cannot open the sign-in: use the running gateway |
 
 To sign in again, open the dashboard's Servers page (`/ui#servers`) and use Sign in
-beside the backend. Without the dashboard, copy the server's entry out of the config
+beside the backend. The link shows only while the gateway knows that the backend
+needs a sign-in; `/ui/servers/NAME/actions` always works. Without the dashboard, copy the server's entry out of the config
 file, run `mcp-gateway remove NAME`, and put the entry back; for a server from the
 built-in list, `mcp-gateway add NAME` writes it again. The next use of the backend
 then starts a new sign-in. If the
@@ -241,7 +242,7 @@ The first call from the client that triggered the handshake will still see
 its `tools/list` / `tools/call` time out — only the second call sees the
 fully authenticated backend. To have the backend signed in before any
 client calls it, open the dashboard's Servers page (`/ui#servers`) and use
-Sign in beside it. Listing
+Sign in beside it, or open `/ui/servers/NAME/actions` if no link shows. Listing
 the backend in `meta_mcp.warm_start` does not sign it in: a warm start has
 nobody at the browser, so it begins no login. It refreshes a refreshable
 grant when it can; otherwise it logs one line naming the backend and the two
