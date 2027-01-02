@@ -590,7 +590,7 @@ impl CapabilityExecutor {
         // Per-host pacing: one lookup decides admission, the client (no
         // redirects, no protocol retries) and the attempts together, taken
         // immediately before the send: nothing between can fail or wait.
-        let (paced, max_answer) = self.permit(capability, &request, &url, config)?;
+        let (paced, max_answer) = self.permit(capability, params, &request, &url, config)?;
         let client = if paced {
             &self.client.paced
         } else {
@@ -644,13 +644,15 @@ impl CapabilityExecutor {
     /// The last step before sending: says if the call is paced, and how large
     /// a reply to accept.
     ///
-    /// In the demo, `request` must first match its reviewed entry; only then
+    /// In the demo, `request` must first match its reviewed entry and, for a
+    /// list, the inputs `given`; only then
     /// is a slot taken, on the host found in `request` and not in `url`.
     /// Hosts with no limit are turned away there: only paced calls use the
     /// client that ignores redirects.
     fn permit(
         &self,
         capability: &CapabilityDefinition,
+        given: &Value,
         request: &reqwest::Request,
         url: &str,
         config: &RestConfig,
@@ -660,7 +662,12 @@ impl CapabilityExecutor {
             return Ok((super::pacing::admit(url)?, max_answer));
         };
         let tool = &capability.name;
-        demo.admits(Stage::BeforeSend, tool, &Subject::Request(request))?;
+        let call = Subject::Request {
+            request,
+            tool: capability,
+            given,
+        };
+        demo.admits(Stage::BeforeSend, tool, &call)?;
         let paced = super::pacing::admit(request.url().as_str())?;
         demo.admits(Stage::BeforeSend, tool, &Subject::Paced(paced))?;
         #[cfg(test)]

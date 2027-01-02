@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+use serde_json::json;
+
 use super::check::{Stage, Subject, check};
 use super::manifest::{Entry, Manifest};
 use super::small_pack::{
@@ -62,6 +64,31 @@ const FAULTS: &[(&str, &str, &str)] = &[
         "    rate_limit:\n      interval_ms: 60000\n",
         "",
         "it has no rate limit",
+    ),
+    (
+        "      params:",
+        "      styles:\n        q: brackets\n      params:",
+        "the style of q is not commas",
+    ),
+    (
+        "      params:",
+        "      styles:\n        q: repeat\n      params:",
+        "the style of q is not commas",
+    ),
+    (
+        "      params:",
+        "      styles:\n        q: json\n      params:",
+        "the style of q is not commas",
+    ),
+    (
+        "      params:",
+        "      styles:\n        q: file\n      params:",
+        "the style of q is not commas",
+    ),
+    (
+        "      params:",
+        "      styles:\n        other: commas\n      params:",
+        "the style of other belongs to no query input",
     ),
     (
         "metadata:",
@@ -344,6 +371,8 @@ fn value(text: &'static str) -> reqwest::header::HeaderValue {
 #[test]
 fn a_finished_request_must_match_its_reviewed_entry() {
     let reviewed = manifest("direct.demo.test");
+    let tool = parsed(&tool("direct.demo.test"));
+    let given = json!({ "id": "a", "q": "x" });
     let verdict = |change: fn(&mut reqwest::Request)| {
         let good = "https://direct.demo.test/items/a?q=x&format=json";
         let mut request =
@@ -352,7 +381,11 @@ fn a_finished_request_must_match_its_reviewed_entry() {
             .headers_mut()
             .insert(HEADER, value("mcp-gateway-demo"));
         change(&mut request);
-        let subject = Subject::Request(&request);
+        let subject = Subject::Request {
+            request: &request,
+            tool: &tool,
+            given: &given,
+        };
         let refusal = check(&reviewed, Stage::BeforeSend, TOOL, &subject).err();
         refusal.map(|refusal| refusal.why)
     };
@@ -362,18 +395,103 @@ fn a_finished_request_must_match_its_reviewed_entry() {
     }
 }
 
+/// The good tool with a list as its query input, and with `style` lines.
+fn list_tool(host: &str, style: &str) -> String {
+    let list = "q:\n        type: array\n        items:\n          type: string";
+    let text = changed(host, "q:\n        type: string", list);
+    text.replacen("      params:", &format!("{style}      params:"), 1)
+}
+
+const COMMAS: &str = "      styles:\n        q: commas\n";
+
+/// What is sent for a list is what the caller gave: each entry, in the
+/// caller's order and number. No other input is sent twice.
+#[test]
+fn only_a_list_is_sent_as_often_as_it_has_entries() {
+    let host = "lists.demo.test";
+    let (plain, repeated, commas) = (tool(host), list_tool(host, ""), list_tool(host, COMMAS));
+    let two = json!(["a", "b"]);
+    let refused = Some("the request has another query");
+    let mut wrong = Vec::new();
+    for (text, given, query, want) in [
+        (&repeated, &two, "q=a&q=b", None),
+        (&repeated, &json!(["a", null, 3]), "q=a&q=3", None),
+        (&repeated, &json!("a"), "q=a", None),
+        (&repeated, &json!([]), "", None),
+        (&repeated, &two, "q=a&q=c", refused),
+        (&repeated, &two, "q=b&q=a", refused),
+        (&repeated, &two, "q=a&q=b&q=b", refused),
+        (&repeated, &two, "q=a", refused),
+        (&repeated, &two, "", refused),
+        (&repeated, &two, "q=a,b", refused),
+        (&repeated, &json!([]), "q=a", refused),
+        (&repeated, &two, "q=a&q=b&format=json", refused),
+        (&commas, &two, "q=a,b", None),
+        (&commas, &two, "q=a%2Cb", None),
+        (&commas, &two, "q=a&q=b", refused),
+        (&commas, &two, "q=a,c", refused),
+        (&commas, &two, "q=b,a", refused),
+        (&plain, &json!("a"), "q=a", None),
+        (&plain, &json!("a"), "q=a&q=a", refused),
+        (&plain, &two, "q=a&q=b", refused),
+    ] {
+        let address = format!("https://{host}/items/a?format=json&{query}");
+        let mut request =
+            reqwest::Request::new(reqwest::Method::GET, address.parse().expect("an address"));
+        let headers = request.headers_mut();
+        headers.insert(HEADER, value("mcp-gateway-demo"));
+        let subject = Subject::Request {
+            request: &request,
+            tool: &parsed(text),
+            given: &json!({ "id": "a", "q": given }),
+        };
+        let refusal = check(&manifest_of(host, text), Stage::BeforeSend, TOOL, &subject);
+        let why = refusal.err().map(|refusal| refusal.why);
+        if why.as_deref() != want {
+            wrong.push(format!("{query} for {given}: {why:?}"));
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// The same through a whole call: the list loads, and arrives in the way that
+/// its tool says.
+#[tokio::test]
+async fn a_list_leaves_as_its_tool_says() {
+    for (host, style, want) in [
+        ("repeated.demo.test", "", &["a", "b"][..]),
+        ("commas.demo.test", COMMAS, &["a,b"][..]),
+    ] {
+        let (stub, ca) = Stub::start_tls(Reply::json(r#"{"ok":1}"#), &[host]).await;
+        let text = list_tool(host, style);
+        let reviewed = manifest_of(host, &text);
+        assert_eq!(load(&reviewed, &text), Ok(1));
+        let (backend, demo) = running(reviewed, &[&text], &[(host, stub.port)], &ca);
+        backend
+            .call_tool(TOOL, json!({ "id": "a", "q": ["a", "b"] }))
+            .await
+            .expect("answered");
+        let url = url::Url::parse(&demo.handed.lock()[0].url).expect("an address");
+        let sent = url.query_pairs().filter(|(name, _)| name == "q");
+        let sent: Vec<String> = sent.map(|(_, text)| text.into_owned()).collect();
+        assert_eq!(sent, want, "{host}");
+        assert_eq!(stub.seen().len(), 1, "{host}");
+    }
+}
+
 /// The rule on its own: each text is one piece of the address's path, either
 /// written there as the gateway writes a value, or standing there as it is.
 #[test]
 fn only_a_plain_name_fills_a_place_in_the_address() {
     let reviewed = manifest("names.demo.test");
+    let tool = parsed(&tool("names.demo.test"));
     let asked = |fill: &dyn Fn(&mut url::Url)| {
         let mut address = url::Url::parse("https://names.demo.test/items?format=json").unwrap();
         fill(&mut address);
         let mut request = reqwest::Request::new(reqwest::Method::GET, address);
         let sender = value("mcp-gateway-demo");
         request.headers_mut().insert(HEADER, sender);
-        super::request::difference(&reviewed.entries[TOOL], &request)
+        super::request::difference(&reviewed.entries[TOOL], &request, &tool, &json!({}))
     };
     let written = |text: &str| {
         asked(&|a| {
