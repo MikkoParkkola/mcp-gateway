@@ -1,6 +1,8 @@
-name: Google sign-in tests without the change
+name: Google sign-in proof
 
-# Throwaway: exactly the listed tests must fail. Never merged.
+# Throwaway: the tests of the Google sign-in, once on the commit before the
+# change (exactly the listed tests must fail) and once with it (none may).
+# Never merged.
 on:
   push:
     branches: ["breaks/google-sign-in"]
@@ -9,40 +11,56 @@ permissions:
   contents: read
 
 jobs:
-  red:
-    name: Without the change
+  proof:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Without the change
+            ref: 9085c22d6a3e73d9a4a83474c113bb52d81b7b08
+            want: red
+          - name: With the change
+            ref: ""
+            want: green
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 150
     env:
       CI: "true"
+      WANT: ${{ matrix.want }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ matrix.ref }}
           persist-credentials: false
       - uses: ./.github/actions/add-swap
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.99.1
+          components: clippy
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: Build the two library test parts
-        timeout-minutes: 75
-        run: scripts/ci/lib-parts.sh export 2,3 "$RUNNER_TEMP/lib-bin"
+      - name: Build the library test parts
+        timeout-minutes: 90
+        run: scripts/ci/lib-parts.sh export 1,2,3,5 "$RUNNER_TEMP/lib-bin"
       - name: Run the library tests
         run: |
-          "$RUNNER_TEMP/lib-bin/p2/lib-tests-p2" gateway::ui::backends::signin | tee "$RUNNER_TEMP/lib.log" || true
-          "$RUNNER_TEMP/lib-bin/p3/lib-tests-p3" oauth::client | tee -a "$RUNNER_TEMP/lib.log" || true
+          for part in 1 2 3 5; do
+            "$RUNNER_TEMP/lib-bin/p$part/lib-tests-p$part" gateway::ui::backends overview_needs_you oauth:: personal_accounts:: || true
+          done | tee "$RUNNER_TEMP/lib.log"
           grep -E '^test .* \.\.\. FAILED$' "$RUNNER_TEMP/lib.log" | sed -E 's/^test (.*::)?([a-z0-9_]+) .*/\2/' > "$RUNNER_TEMP/red.txt" || true
-          grep -cE '^test .* \.\.\. ok$' "$RUNNER_TEMP/lib.log"
-      - name: Run the browser tests of the server page
+          grep -E '^test .* \.\.\. ok$' "$RUNNER_TEMP/lib.log" | sed -E 's/^test (.*::)?([a-z0-9_]+) .*/\2/' > "$RUNNER_TEMP/green.txt" || true
+      - name: Run the browser tests
         working-directory: ui-tests
         run: |
           npm ci --ignore-scripts
           npx playwright install chromium
           timeout 300 npx playwright install-deps chromium || echo "::warning::relying on the hosted image's libraries"
-          PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/ui.json" npx playwright test --project=chromium server-page-actions --reporter=list,json || true
-          jq -r '.. | objects | select(has("ok") and has("title")) | select(.ok | not) | .title' "$RUNNER_TEMP/ui.json" >> "$RUNNER_TEMP/red.txt"
+          PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/ui.json" npx playwright test --project=chromium --reporter=list,json || true
+          titles='.. | objects | select(has("ok") and has("title")) | select(.ok == $ok) | .title'
+          jq -r --argjson ok false "$titles" "$RUNNER_TEMP/ui.json" >> "$RUNNER_TEMP/red.txt"
+          jq -r --argjson ok true "$titles" "$RUNNER_TEMP/ui.json" >> "$RUNNER_TEMP/green.txt"
       - name: Compare with the list
         run: |
           cat > "$RUNNER_TEMP/listed.txt" <<'LIST'
@@ -60,7 +78,25 @@ jobs:
           T5 a restart that finds no sign-in points at the sign-in, not at a shutdown
           T6 the card says when a sign-in that cannot renew itself ends, and nothing about one that can
           LIST
+          # Right before the change and after it.
+          cat > "$RUNNER_TEMP/guards.txt" <<'LIST'
+          a_restart_waits_out_a_busy_start
+          a_caller_without_admin_rights_learns_no_server_that_waits
+          no_other_provider_is_asked_that_way
+          LIST
           cd "$RUNNER_TEMP"
-          for list in listed red; do LC_ALL=C sort -u "$list.txt" > "$list.sorted"; done
+          for list in listed guards red green; do LC_ALL=C sort -u "$list.txt" > "$list.sorted"; done
+          echo "green: $(wc -l < green.sorted), red: $(wc -l < red.sorted)"
           cat red.sorted
-          diff listed.sorted red.sorted
+          test -z "$(LC_ALL=C comm -23 guards.sorted green.sorted)"
+          if [ "$WANT" = red ]; then
+            diff listed.sorted red.sorted
+          else
+            test ! -s red.sorted
+            test -z "$(LC_ALL=C comm -23 listed.sorted green.sorted)"
+          fi
+      - name: Lint the gateway, with and without the web page
+        if: ${{ !cancelled() && matrix.want == 'green' }}
+        run: |
+          cargo clippy --lib --bins -- -D warnings
+          cargo clippy --lib --bins --no-default-features -- -D warnings
