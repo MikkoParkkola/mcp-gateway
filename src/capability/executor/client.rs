@@ -587,8 +587,8 @@ fn holds_a_sent_value(headers: &reqwest::header::HeaderMap, to: &str) -> bool {
     headers.any(|header| super::sent_keys::repeats_a_part(header, seen))
 }
 
-/// Whether the other host that a refusal of `sent` would name repeats a value
-/// that went to `at`, in a header or in the query.
+/// Whether the other host and port that a refusal of `sent` would name repeat a
+/// value that went to `at`, in a header or in the query.
 fn names_a_sent_value(
     at: &url::Url,
     headers: &reqwest::header::HeaderMap,
@@ -604,18 +604,16 @@ fn names_a_sent_value(
         }),
     };
     let named = named.filter(|to| !crate::transport::same_origin(at, to));
-    named
-        .as_ref()
-        .and_then(url::Url::host_str)
-        .is_some_and(|host| {
-            use crate::config::secret_values::{credential_name, stores_header_value};
-            let counts = |name: &str, value: &str| {
-                stores_header_value(value) || (credential_name(name) && !value.is_empty())
-            };
-            holds_a_sent_value(headers, host)
-                || (at.query_pairs())
-                    .any(|(name, v)| counts(&name, &v) && host.contains(&v.to_lowercase()))
-        })
+    named.is_some_and(|to| {
+        use crate::config::secret_values::{credential_name, stores_header_value};
+        let shown = &to[url::Position::BeforeHost..url::Position::AfterPort];
+        let counts = |name: &str, value: &str| {
+            stores_header_value(value) || (credential_name(name) && !value.is_empty())
+        };
+        holds_a_sent_value(headers, shown)
+            || (at.query_pairs())
+                .any(|(name, v)| counts(&name, &v) && shown.contains(&v.to_lowercase()))
+    })
 }
 
 /// Sends `first` and follows its redirects within its time limit: as it is

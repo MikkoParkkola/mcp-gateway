@@ -158,6 +158,7 @@ fn a_response_path_takes_an_index_in_brackets() {
     let executor = CapabilityExecutor::new();
     let value = serde_json::json!({ "a": [{ "b": [[1, 2]] }], "c": { "b": 3 } });
     let list = serde_json::json!([{ "b": 4 }]);
+    let named = serde_json::json!({ "result[0]": { "meta": 7 }, "result": [{ "meta": 8 }] });
     for (value, path, wanted) in [
         (&value, "a[0].b", serde_json::json!([[1, 2]])),
         (&value, "a.0.b", serde_json::json!([[1, 2]])),
@@ -165,6 +166,8 @@ fn a_response_path_takes_an_index_in_brackets() {
         (&list, "[0].b", serde_json::json!(4)),
         (&value, "c.b", serde_json::json!(3)),
         (&value, "a[1].b", serde_json::Value::Null),
+        // A name that holds brackets itself comes first.
+        (&named, "result[0].meta", serde_json::json!(7)),
     ] {
         let found = executor.extract_path(value, path).unwrap();
         assert_eq!(found, wanted, "{path}");
