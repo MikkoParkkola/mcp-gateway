@@ -1,0 +1,2 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/commands/upgrade_private_config.rs	make_private	refuse_pending_journal	1	no-record	upgrade refuses a config with a pending write journal before it changes its access; an offline command, no tool call to record
