@@ -168,7 +168,7 @@ fn without_flag_or_variable_the_config_address_is_used() {
 }
 
 /// One operation, enough for the importer to write a capability.
-const SPEC: &str = "openapi: 3.0.0\ninfo:\n  title: probe\n  version: \"1\"\npaths:\n  /ping:\n    get:\n      operationId: ping\n      responses:\n        \"200\":\n          description: ok\n";
+const SPEC: &str = "openapi: 3.0.0\nservers:\n  - url: https://api.example.com\ninfo:\n  title: probe\n  version: \"1\"\npaths:\n  /ping:\n    get:\n      operationId: ping\n      responses:\n        \"200\":\n          description: ok\n";
 
 /// Imports `SPEC` with `auth_key`; returns the run and the text of every file
 /// it wrote.
@@ -341,4 +341,231 @@ fn the_local_cap_commands_run_with_local_despite_the_variable() {
     );
     assert_eq!(gateway.finish(), 0, "a request reached the gateway");
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+}
+
+/// Imports a document with one GET for each of `operations` (its name and its
+/// `security`); returns the exit code, what was said, the folder, and the files.
+fn import_signed(
+    schemes: &serde_json::Value,
+    operations: &[(&str, Option<serde_json::Value>)],
+    auth_key: Option<&str>,
+) -> (Option<i32>, String, String, Vec<String>) {
+    let mut paths = serde_json::Map::new();
+    for (name, security) in operations {
+        let mut operation = serde_json::json!({ "operationId": name, "responses": {} });
+        if let Some(security) = security {
+            operation["security"] = security.clone();
+        }
+        paths.insert(format!("/{name}"), serde_json::json!({ "get": operation }));
+    }
+    let document = serde_json::json!({
+        "openapi": "3.0.0",
+        "info": { "title": "probe", "version": "1" },
+        "servers": [{ "url": "https://api.example.com" }],
+        "components": { "securitySchemes": schemes },
+        "paths": paths,
+    });
+    let work = tempfile::tempdir().expect("work dir");
+    let spec = work.path().join("spec.json");
+    std::fs::write(&spec, document.to_string()).expect("write spec");
+    let caps = work.path().join("caps");
+    let caps_arg = caps.to_str().expect("utf-8 path").to_string();
+    let mut args = vec!["cap", "import", spec.to_str().expect("utf-8 path")];
+    args.extend(["--output", &caps_arg]);
+    if let Some(key) = auth_key {
+        args.extend(["--auth-key", key]);
+    }
+    let out = invoke(&args, None, "");
+    let files = operations
+        .iter()
+        .filter_map(|(name, _)| std::fs::read_to_string(caps.join(format!("{name}.yaml"))).ok())
+        .collect();
+    let said = format!("{}{}", stdout(&out), stderr(&out));
+    (out.status.code(), said, caps_arg, files)
+}
+
+fn key_in_header() -> serde_json::Value {
+    serde_json::json!({ "type": "apiKey", "in": "header", "name": "X-Key" })
+}
+
+/// The file is there and was read, so a guess about it would send the user the
+/// wrong way.
+#[test]
+fn an_import_with_a_known_fault_does_not_ask_whether_the_file_exists() {
+    let work = tempfile::tempdir().expect("work dir");
+    let spec = work.path().join("spec.json");
+    let caps = work.path().join("caps");
+    let run = |text: &str| {
+        std::fs::write(&spec, text).expect("write spec");
+        let spec = spec.to_str().expect("utf-8 path");
+        let caps = caps.to_str().expect("utf-8 path");
+        let out = invoke(&["cap", "import", spec, "--output", caps], None, "");
+        assert_ne!(out.status.code(), Some(0));
+        stderr(&out)
+    };
+    let known = serde_json::json!({
+        "openapi": "3.0.0",
+        "info": { "title": "probe", "version": "1" },
+        "servers": [{ "url": "/api/v1" }],
+        "paths": { "/a": { "get": { "operationId": "a" } } },
+    });
+    let said = run(&known.to_string());
+    assert!(said.contains("write the whole address"), "{said}");
+    assert!(!said.contains("Check that"), "{said}");
+
+    let said = run("[");
+    assert!(said.contains("is an OpenAPI document"), "{said}");
+}
+
+/// The document names a sign-in and never says where it is used: the tools get
+/// it, and one line says why a call without the key will not work.
+#[test]
+fn an_import_says_once_that_the_use_of_a_sign_in_is_not_stated() {
+    let schemes = serde_json::json!({ "auth": key_in_header() });
+    let (code, said, _, files) =
+        import_signed(&schemes, &[("a", None), ("b", None), ("c", None)], None);
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(files.len(), 3);
+    assert_eq!(said.matches("never says").count(), 1, "{said}");
+    assert!(said.contains("API_EXAMPLE_COM__AUTH_TOKEN"), "{said}");
+}
+
+/// The document never says that a call needs it, so the tools are written
+/// without a key, and the one warning names the sign-in.
+#[test]
+fn an_import_names_a_sign_in_it_cannot_do_and_keeps_the_tools() {
+    let schemes = serde_json::json!({ "odd": { "type": "http", "scheme": "digest" } });
+    let (code, said, _, files) = import_signed(&schemes, &[("a", None), ("b", None)], None);
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(files.len(), 2, "{said}");
+    assert!(
+        files.iter().all(|text| !text.contains("  key:")),
+        "{files:?}"
+    );
+    let lines: Vec<_> = said
+        .lines()
+        .filter(|line| line.contains("never says"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{said}");
+    assert!(
+        lines[0].contains("odd") && lines[0].contains("not supported"),
+        "{lines:?}"
+    );
+
+    let operations = [("a", None), ("b", None)];
+    let (_, said, _, files) = import_signed(&schemes, &operations, Some("env:MY_KEY"));
+    assert!(said.contains("2 tools stay without a key"), "{said}");
+    assert!(
+        files.iter().all(|text| !text.contains("MY_KEY")),
+        "{files:?}"
+    );
+}
+
+/// An optional sign-in is left out, and the way to add it must work for a
+/// second import too: an import never replaces a file.
+#[test]
+fn an_import_says_how_to_add_an_optional_sign_in() {
+    let schemes = serde_json::json!({ "auth": key_in_header() });
+    let needed = serde_json::json!([{ "auth": [] }]);
+    let optional = serde_json::json!([{ "auth": [] }, {}]);
+    let operations = [
+        ("alpha", Some(optional.clone())),
+        ("beta", Some(needed)),
+        ("gamma", Some(optional)),
+    ];
+    let (code, said, folder, files) = import_signed(&schemes, &operations, None);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains("2 tools can be used with or without a sign-in"),
+        "{said}"
+    );
+    let advice = said
+        .lines()
+        .find(|line| line.contains("with or without"))
+        .expect("the line");
+    for part in [
+        "alpha",
+        "gamma",
+        folder.as_str(),
+        "never replaces",
+        "--auth-key env:",
+    ] {
+        assert!(advice.contains(part), "{part} is not in: {advice}");
+    }
+    assert!(!advice.contains("beta"), "{advice}");
+    assert!(!files[0].contains("  key:"), "{}", files[0]);
+
+    let (code, said, _, files) = import_signed(&schemes, &operations, Some("env:MY_KEY"));
+    assert_eq!(code, Some(0), "{said}");
+    assert!(!said.contains("with or without"), "{said}");
+    assert!(
+        files.iter().all(|text| text.contains("env:MY_KEY")),
+        "{files:?}"
+    );
+}
+
+/// Where the document offers several ways, the import says which one it took.
+/// The name is the document's text, so it cannot steer the terminal.
+#[test]
+fn an_import_names_the_sign_in_it_chose() {
+    let schemes = serde_json::json!({
+        "ke\u{1b}y": key_in_header(),
+        "plain": { "type": "http", "scheme": "basic" },
+    });
+    let ways = serde_json::json!([{ "plain": [] }, { "ke\u{1b}y": [] }]);
+    let (code, said, _, _) = import_signed(&schemes, &[("a", Some(ways))], None);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains(r#"Sign-in: "ke\u{1b}y""#), "{said}");
+    // Not any escape: the log lines have colours of their own.
+    assert!(!said.contains("ke\u{1b}y"), "{said:?}");
+
+    let one = serde_json::json!([{ "plain": [] }]);
+    let (code, said, _, _) = import_signed(&schemes, &[("a", Some(one))], None);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains(r#"Sign-in: "plain"; set "#), "{said}");
+    assert!(!said.contains("offers several"), "{said}");
+}
+
+/// A given key stays out of a tool the document wants without one, and the
+/// import says how many those are. A tool that needs two keys together keeps
+/// its own two names, and the import says which.
+#[test]
+fn an_import_with_a_given_key_counts_the_tools_that_stay_without_it() {
+    let schemes = serde_json::json!({
+        "auth": key_in_header(),
+        "other": { "type": "apiKey", "in": "query", "name": "key" },
+    });
+    let needed = serde_json::json!([{ "auth": [] }]);
+    let together = serde_json::json!([{ "auth": [], "other": [] }]);
+    let operations = [
+        ("alpha", Some(needed)),
+        ("beta", Some(serde_json::json!([]))),
+        ("gamma", Some(serde_json::json!([]))),
+        ("delta", Some(together)),
+    ];
+    let (code, said, _, files) = import_signed(&schemes, &operations, Some("env:MY_KEY"));
+    assert_eq!(code, Some(0), "{said}");
+    assert!(files[0].contains("env:MY_KEY"), "{}", files[0]);
+    assert!(!files[1].contains("env:MY_KEY"), "{}", files[1]);
+    let line = said
+        .lines()
+        .find(|line| line.contains("2 tools stay without a key"))
+        .unwrap_or_else(|| panic!("no such line: {said}"));
+    assert!(line.contains("beta") && line.contains("gamma"), "{line}");
+    assert!(!files[3].contains("env:MY_KEY"), "{}", files[3]);
+    let line = said
+        .lines()
+        .find(|line| line.contains("needs several keys"))
+        .unwrap_or_else(|| panic!("no such line: {said}"));
+    for part in [
+        "delta",
+        "API_EXAMPLE_COM__AUTH_TOKEN",
+        "API_EXAMPLE_COM__OTHER_TOKEN",
+    ] {
+        assert!(line.contains(part), "{part} is not in: {line}");
+    }
+
+    let (_, said, _, _) = import_signed(&schemes, &operations, None);
+    assert!(!said.contains("stay without a key"), "{said}");
+    assert!(!said.contains("needs several keys"), "{said}");
 }

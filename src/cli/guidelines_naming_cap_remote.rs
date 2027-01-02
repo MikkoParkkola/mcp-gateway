@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! N1's table, continued: the `cap remote` leaves' rows, read with the
-//! main table (kept apart for the 800-line ceiling).
+//! N1's table, continued: the rows of the `cap remote` leaves and of
+//! `--access`, read with the main table (kept apart for the 800-line ceiling).
 
 use super::*;
 
@@ -15,11 +15,18 @@ const LEAVES: [&str; 6] = [
     "cap remote validate",
 ];
 
-pub(super) const RULED: &[Ruled] = &[Ruled {
-    long: "--if-match",
-    meaning: "The revision `cap remote show` printed, unchanged",
-    signature: sig_if_match,
-}];
+pub(super) const RULED: &[Ruled] = &[
+    Ruled {
+        long: "--access",
+        meaning: "Whether the tools that can change data are on",
+        signature: sig_access,
+    },
+    Ruled {
+        long: "--if-match",
+        meaning: "The revision `cap remote show` printed, unchanged",
+        signature: sig_if_match,
+    },
+];
 
 /// The same `--file` meaning on each leaf that sends YAML.
 const fn yaml_file(leaf: &'static str) -> Exception {
@@ -127,7 +134,7 @@ pub(super) const EXCEPTIONS: &[Exception] = &[
 /// The other gateway leaves of this slice: the same four destination flags, none with a default.
 const GATEWAY_LEAVES: [&str; 2] = ["backends preview", "cap import"];
 
-/// Each leaf's literal defaults: none of its flags has one.
+/// Each leaf's literal defaults.
 pub(super) fn defaults() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
     let mut rows = Vec::new();
     for leaf in LEAVES.into_iter().chain(GATEWAY_LEAVES) {
@@ -160,7 +167,22 @@ pub(super) fn defaults() -> Vec<(&'static str, &'static str, Option<&'static str
     for leaf in ["cap remote update", "cap remote remove"] {
         rows.push(("--if-match", leaf, None));
     }
+    for leaf in ["cap import", "cap import-url", "import apply"] {
+        rows.push(("--access", leaf, Some("read-only")));
+    }
     rows
+}
+
+fn sig_access() -> Signature {
+    Signature {
+        short: None,
+        takes_value: true,
+        value_name: Some("ACCESS".into()),
+        repeated: false,
+        required: false,
+        env: None,
+        possible: vec!["read-only".into(), "read-write".into()],
+    }
 }
 
 fn sig_if_match() -> Signature {

@@ -293,7 +293,7 @@ fn try_parse_scalar(raw: &str) -> Value {
 
 // ── tests ─────────────────────────────────────────────────────────────────────
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 mod tests {
     use super::*;

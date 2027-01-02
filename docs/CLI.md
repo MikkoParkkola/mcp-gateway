@@ -180,6 +180,19 @@ revision. A delete takes `--if-match` the same way: load the file, check it is t
 `api DELETE /ui/api/capabilities/NAME --if-match '"<sha256>"'`. If the delete is refused because the file changed,
 load it again and check the new version before deleting with the new revision.
 
+## What an imported API may do: cap access
+
+A new import is read only: tools that only read work at once, and tools that can change data are saved but off.
+
+- `mcp-gateway cap access` shows your imports and what each may do.
+- `mcp-gateway cap access NAME read-write` switches on all tools of that API; `read-only` switches those that can
+  change data off again.
+- `--access read-write` at the import, for example with `cap import`, switches them on from the start.
+
+Files from imports made before this setting existed stay on, and `cap access` counts them but cannot switch them. To
+make such an API read only, delete its files and import the document again. Keep a copy of files you edited; the import
+does not know your changes. To switch off one tool, rename its file to `NAME.yaml.off`.
+
 ## Command classes
 
 Every command is in one class:
@@ -206,6 +219,7 @@ Every command is in one class:
 | `backends preview` | `JSON_DEFAULT` |
 | `backends revive` | `JSON_DEFAULT` |
 | `backends update` | `JSON_DEFAULT` |
+| `cap access` | `ACTION` |
 | `cap discover` | `JSON_CAPABLE` |
 | `cap import` | `ACTION` |
 | `cap import-url` | `ACTION` |

@@ -18,6 +18,7 @@
 //! - `{env.VAR}` - Template format for environment variables
 
 mod address;
+mod body;
 mod cli;
 mod cli_argv;
 mod cli_run;
@@ -45,6 +46,9 @@ pub(crate) use readiness::SeenLogins;
 #[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "webui"))]
 pub(crate) use cli_run::resolve_command;
 pub use save_file::SaveFileSpec;
+mod sent_keys;
+mod sigv4;
+mod upload;
 mod xml;
 
 use std::sync::Arc;
@@ -513,6 +517,7 @@ impl CapabilityExecutor {
         // Each refusal here is the call's answer: its record says so.
         super::require_tls_for_rest(&url, &capability.auth, config)
             .inspect_err(|e| record_refusal(e, RefusalTest::Cleartext(&url)))?;
+        sigv4::require_amazon(&url, &capability.auth)?;
         validate_capability_url_for_context(&url, context)
             .inspect_err(|e| record_refusal(e, RefusalTest::Destination))?;
         tracing::debug!(method = %config.method, "Executing REST request");
@@ -526,6 +531,7 @@ impl CapabilityExecutor {
         let headers = self
             .build_headers(config, &capability.auth, params, context)
             .await?;
+        let signer = self.signer(&capability.auth, context).await?;
         // Inject auth credential as a query parameter when auth.param is specified
         // (e.g., Spoonacular uses ?apiKey=..., Google Maps uses ?key=...)
         let query_credential = match capability.auth.param {
@@ -536,6 +542,10 @@ impl CapabilityExecutor {
             _ => None,
         };
 
+        let mut keys = sent_keys::keys_in(&headers);
+        keys.extend(query_credential.iter().map(|(_, key)| key.clone()));
+        keys.extend(signer.iter().flat_map(|signer| signer.keys.all()));
+
         // The whole request is assembled, and every fallible step taken, on
         // the normal client first, so a call that fails here spends no permit.
         let mut request = self.client.http.request(method, &url).headers(headers);
@@ -543,18 +553,9 @@ impl CapabilityExecutor {
             request = request.query(&[(*param_name, credential.as_str())]);
         }
 
-        // Add query parameters (from config.params with substitution)
-        if !config.params.is_empty() {
-            let query_params = self.substitute_params(&config.params, params)?;
-            request = request.query(&query_params);
-        }
-
-        // Add query parameters from param_map
-        if !config.param_map.is_empty() {
-            let mapped_params = self.map_params(&config.param_map, params)?;
-            if !mapped_params.is_empty() {
-                request = request.query(&mapped_params);
-            }
+        let query = self.query_fields(config, params)?;
+        if !query.is_empty() {
+            request = request.query(&query);
         }
 
         // For GET requests, append static_params not already covered by
@@ -566,9 +567,15 @@ impl CapabilityExecutor {
             }
         }
 
-        // Add body for POST/PUT/PATCH
+        // A DELETE has a body only where the file writes one: without
+        // `body:`, the others send every input.
         let method_upper = config.method.to_uppercase();
-        if matches!(method_upper.as_str(), "POST" | "PUT" | "PATCH") {
+        let sends_body = match method_upper.as_str() {
+            "POST" | "PUT" | "PATCH" => true,
+            "DELETE" => config.body.is_some(),
+            _ => false,
+        };
+        if sends_body {
             request = self.attach_request_body(request, config, params, &body_nulls)?;
         }
 
@@ -593,13 +600,14 @@ impl CapabilityExecutor {
         // mutating method may have already been processed upstream.
         let idempotent = matches!(method_upper.as_str(), "GET" | "HEAD" | "OPTIONS" | "TRACE");
         let response = send_attempts(
-            reqwest::RequestBuilder::from_parts(client.clone(), request),
+            request::with_plain_commas(client, request, &config.styles),
             &self.client.redirects,
             "Request",
             idempotent,
             &self.health,
             if paced { 1 } else { MAX_SEND_ATTEMPTS },
             max_answer,
+            signer.as_ref(),
         )
         .await?;
         // The paced client follows no redirect: its 3xx is the call's answer.
@@ -607,7 +615,10 @@ impl CapabilityExecutor {
             return Err(paced_redirect_error(&url, &response));
         }
 
-        let body = self.handle_response(response, config).await?;
+        let status = response.status();
+        let body = self.handle_response(response, config, keys).await;
+        let body =
+            body.map_err(|e| readiness::explain_refusal(e, status, &capability.auth, config))?;
         match &config.save_file {
             Some(spec) => {
                 Box::pin(save_file::save(

@@ -16,16 +16,19 @@ use std::sync::Arc;
 use axum::extract::{Extension, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::super::router::AppState;
-use super::capabilities::find_capability_file;
 use super::errors::{CAPABILITIES_OFF, DIGEST_REQUIRED, DOCUMENT_CHANGED, flat_error};
 use super::guard::Guard;
-use crate::capability::{GeneratedCapability, OpenApiConverter, SPEC_LIMIT};
+use super::imports;
+use crate::capability::{
+    Access, Converted, Folder, GeneratedCapability, Import, NotImported, OpenApiConverter,
+    SPEC_LIMIT, Servers, Source, holds_name,
+};
 use crate::security::http_diagnostics::answering_host;
 use crate::security::sanitize::redact_url_for_diagnostics;
 use crate::security::{safe_reqwest_message, validate_url_not_ssrf};
@@ -48,14 +51,24 @@ pub struct ImportRequest {
     /// send it; with an inline `spec` it is checked only if present. The
     /// preview ignores it.
     pub digest: Option<String>,
+    /// Whether the tools that can change data are on. Not given means they are
+    /// off. The preview ignores it.
+    pub(crate) access: Option<Access>,
 }
 
-/// Hex-encoded (lowercase) SHA-256 of the text the parser is given. Two
-/// equal digests mean the same text, and conversion depends on the text
-/// alone, so an import carrying the preview's digest writes what was shown.
-fn document_digest(text: &str) -> String {
+/// Hex-encoded (lowercase) SHA-256 of what decides the tools: the text the
+/// parser is given and, when an address was joined to it, the host the text
+/// came from. So an import carrying the preview's digest writes what was shown.
+fn document_digest(text: &str, joined_to: Option<&str>) -> String {
     use sha2::Digest as _;
-    hex::encode(sha2::Sha256::digest(text.as_bytes()))
+    let mut digest = sha2::Sha256::new();
+    if let Some(host) = joined_to {
+        // No document that parses holds a NUL, so no other text gives this.
+        digest.update(host);
+        digest.update([0_u8]);
+    }
+    digest.update(text);
+    hex::encode(digest.finalize())
 }
 
 /// One tool entry returned by the preview endpoint.
@@ -71,8 +84,7 @@ pub struct ToolPreview {
     pub path: String,
     /// Query/path/body parameter names.
     pub parameters: Vec<String>,
-    /// `read` for an operation the converter marks `read_only` (GET and
-    /// HEAD), else `write`.
+    /// `read` for an operation the converter marks `read_only`, else `write`.
     pub class: &'static str,
     /// Always `inferred`: a spec declares no MCP annotations.
     pub class_source: &'static str,
@@ -87,6 +99,16 @@ pub struct PreviewResponse {
     pub tools: Vec<ToolPreview>,
     /// The previewed text's digest, for the import to send back.
     pub digest: String,
+    /// The servers the importer had to fill in, choose or join; absent when
+    /// the document writes every one out.
+    #[serde(skip_serializing_if = "Servers::is_empty")]
+    pub(crate) servers: Servers,
+    /// What to know about the sign-ins; absent when there is nothing to say.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sign_in: Vec<String>,
+    /// What gave no tool, and why; absent when nothing was left out.
+    #[serde(skip_serializing_if = "NotImported::is_empty")]
+    pub(crate) not_imported: NotImported,
 }
 
 /// Response from `POST /ui/api/import/openapi`.
@@ -98,7 +120,28 @@ pub struct ImportResponse {
     pub skipped: Vec<String>,
     /// Errors encountered while writing individual files.
     pub errors: Vec<String>,
+    /// The setting of this import.
+    pub(crate) access: Access,
+    /// The written tools that can change data and are off.
+    pub(crate) off: Vec<String>,
+    /// Tools of the same import from before that are set otherwise; absent
+    /// when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) earlier: Option<String>,
+    /// As in the preview.
+    #[serde(skip_serializing_if = "Servers::is_empty")]
+    pub(crate) servers: Servers,
+    /// As in the preview.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sign_in: Vec<String>,
+    /// As in the preview.
+    #[serde(skip_serializing_if = "NotImported::is_empty")]
+    pub(crate) not_imported: NotImported,
 }
+
+/// Where the sign-in lines say the files are: a page does not show a path of
+/// the gateway's machine.
+const FOLDER: &str = "the capability folder";
 
 // ── Router ──────────────────────────────────────────────────────────
 
@@ -107,6 +150,11 @@ pub fn import_router() -> Router<Arc<AppState>> {
     Router::new()
         .route(routes::UI_IMPORT_PREVIEW, post(preview_handler))
         .route(routes::UI_IMPORT, post(import_handler))
+        .route(
+            routes::UI_IMPORTS,
+            get(imports::list_handler).post(import_handler),
+        )
+        .route(routes::UI_IMPORT_ACCESS, post(imports::access_handler))
 }
 
 // ── Handlers ────────────────────────────────────────────────────────
@@ -131,19 +179,20 @@ async fn preview_handler(
         return flat_error(StatusCode::CONFLICT, CAPABILITIES_OFF.to_string()).into_response();
     }
 
-    let spec_content = match resolve_spec(&generation, &body).await {
+    let (spec_content, source) = match resolve_spec(&generation, &body).await {
         Ok(s) => s,
         Err((status, msg)) => {
             return flat_error(status, msg).into_response();
         }
     };
 
-    let caps = match parse_spec(&spec_content) {
+    let converted = match parse_spec(&spec_content, &source) {
         Ok(c) => c,
         Err(msg) => {
             return flat_error(StatusCode::UNPROCESSABLE_ENTITY, msg).into_response();
         }
     };
+    let caps = &converted.tools;
 
     let tools: Vec<ToolPreview> = caps.iter().map(tool_preview_from_cap).collect();
     // The same block a server preview carries. The URL is fetched
@@ -160,12 +209,15 @@ async fn preview_handler(
     let answer = PreviewResponse {
         preview,
         tools,
-        digest: document_digest(&spec_content),
+        digest: document_digest(&spec_content, converted.joined_to.as_deref()),
+        servers: converted.servers,
+        sign_in: converted.sign_in.lines(FOLDER),
+        not_imported: converted.not_imported,
     };
     (StatusCode::OK, Json(answer)).into_response()
 }
 
-/// `POST /ui/api/import/openapi`
+/// `POST /ui/api/imports`, and `POST /ui/api/import/openapi` for older commands
 ///
 /// Fetches and parses the spec, then writes the selected tools as YAML files
 /// into the first configured capability directory. A tool whose file name is
@@ -193,58 +245,48 @@ async fn import_handler(
         return flat_error(StatusCode::UNPROCESSABLE_ENTITY, DIGEST_REQUIRED).into_response();
     }
 
-    let spec_content = match resolve_spec(&generation, &body).await {
+    let (spec_content, source) = match resolve_spec(&generation, &body).await {
         Ok(s) => s,
         Err((status, msg)) => {
             return flat_error(status, msg).into_response();
         }
     };
-    // The text fetched now must be the text previewed.
-    let sent = body.digest.as_deref();
-    if sent.is_some_and(|digest| digest != document_digest(&spec_content)) {
+    let parsed = parse_spec(&spec_content, &source);
+    // The document fetched now must be the one previewed.
+    let joined_to = parsed.as_ref().ok().and_then(|c| c.joined_to.as_deref());
+    let digest = document_digest(&spec_content, joined_to);
+    if body.digest.is_some_and(|sent| sent != digest) {
         return flat_error(StatusCode::CONFLICT, DOCUMENT_CHANGED.to_string()).into_response();
     }
 
-    let caps = match parse_spec(&spec_content) {
+    let Converted {
+        tools: caps,
+        not_imported,
+        servers,
+        sign_in,
+        ..
+    } = match parsed {
         Ok(c) => c,
         Err(msg) => {
             return flat_error(StatusCode::UNPROCESSABLE_ENTITY, msg).into_response();
         }
     };
 
-    let mut imported = Vec::new();
-    let mut skipped = Vec::new();
-    let mut errors = Vec::new();
-    // How many of `errors` are names already taken, which the operator
-    // resolves, rather than writes that failed.
-    let mut taken = 0_usize;
-    let refusal = |name: &str| format!("{name}: {}", crate::capability::name_taken(name));
-
-    for cap in &caps {
-        // Filter by selected_tools when provided.
-        if let Some(ref selected) = body.selected_tools
-            && !selected.iter().any(|s| s == &cap.name)
-        {
-            skipped.push(cap.name.clone());
-            continue;
-        }
-
-        // The gateway loads every directory, so a file of this name in any of
-        // them is taken; the writer itself refuses one in `output_dir`.
-        if find_capability_file(&state.capability_dirs, &cap.name).is_some() {
-            taken += 1;
-            errors.push(refusal(&cap.name));
-            continue;
-        }
-        match cap.write_to_file(&output_dir) {
-            Ok(()) => imported.push(format!("{}.yaml", cap.name)),
-            Err(e) if crate::capability::is_name_taken(&e) => {
-                taken += 1;
-                errors.push(refusal(&cap.name));
-            }
-            Err(e) => errors.push(format!("{}: {e}", cap.name)),
-        }
-    }
+    let dirs = state.capability_dirs.clone();
+    let access = body.access.unwrap_or_default();
+    let selected = body.selected_tools;
+    let write = move || write_tools(&caps, selected.as_deref(), &dirs, &output_dir, access);
+    let Ok(written) = tokio::task::spawn_blocking(write).await else {
+        let why = "the import stopped early; the list of capabilities shows what was written";
+        return flat_error(StatusCode::INTERNAL_SERVER_ERROR, why).into_response();
+    };
+    let Written {
+        import,
+        imported,
+        skipped,
+        errors,
+        taken,
+    } = written;
 
     // Anything written, or nothing wrong: 200. Nothing written and every
     // error a taken name: 409, the operator's to resolve. Otherwise a write
@@ -261,18 +303,95 @@ async fn import_handler(
         imported,
         skipped,
         errors,
+        access: import.access,
+        off: import.off().to_vec(),
+        earlier: import.earlier(),
+        servers,
+        sign_in: sign_in.lines(FOLDER),
+        not_imported,
     };
 
-    (status, Json(json!(response))).into_response()
+    let mut response = (status, Json(json!(response))).into_response();
+    imports::record(
+        &mut response,
+        import.name(),
+        import.access,
+        &import.changing,
+    );
+    response
 }
 
 // ── Private helpers ─────────────────────────────────────────────────
+
+/// What one import did.
+struct Written {
+    import: Import,
+    imported: Vec<String>,
+    skipped: Vec<String>,
+    errors: Vec<String>,
+    taken: usize,
+}
+
+/// Writes the `selected` tools of `caps`, or all. It reads every tool file
+/// there is first, so it must not run on a thread that serves requests.
+fn write_tools(
+    caps: &[crate::capability::GeneratedCapability],
+    selected: Option<&[String]>,
+    dirs: &[String],
+    output_dir: &str,
+    access: Access,
+) -> Written {
+    let earlier = Folder::held_to_write(dirs, output_dir.as_ref());
+    let mut import = Import::new(earlier, None, access);
+    let mut imported = Vec::new();
+    let mut skipped = Vec::new();
+    let mut errors = Vec::new();
+    // How many of `errors` are names already taken, which the operator
+    // resolves, rather than writes that failed.
+    let mut taken = 0_usize;
+    let refusal = |name: &str| format!("{name}: {}", crate::capability::name_taken(name));
+
+    for cap in caps {
+        // Filter by selected_tools when provided.
+        if let Some(selected) = selected
+            && !selected.iter().any(|s| s == &cap.name)
+        {
+            skipped.push(cap.name.clone());
+            continue;
+        }
+
+        // The gateway loads every directory, so a file of this name in any of
+        // them is taken; the writer itself refuses one in `output_dir`.
+        let mut dirs = dirs.iter();
+        if dirs.any(|dir| holds_name(dir.as_ref(), &cap.name)) {
+            taken += 1;
+            errors.push(refusal(&cap.name));
+            continue;
+        }
+        match import.write(cap, output_dir) {
+            Ok(file) => imported.push(file),
+            Err(e) if crate::capability::is_name_taken(&e) => {
+                taken += 1;
+                errors.push(refusal(&cap.name));
+            }
+            Err(e) => errors.push(format!("{}: {e}", cap.name)),
+        }
+    }
+
+    Written {
+        import,
+        imported,
+        skipped,
+        errors,
+        taken,
+    }
+}
 
 /// Resolve the raw spec content from either a URL (fetch) or an inline string.
 async fn resolve_spec(
     generation: &crate::config_reload::Generation,
     body: &ImportRequest,
-) -> Result<String, (StatusCode, String)> {
+) -> Result<(String, Source), (StatusCode, String)> {
     match (&body.url, &body.spec) {
         (Some(url), None) => fetch_spec(url, generation.ssrf_protection()).await,
         (None, Some(spec)) => {
@@ -282,7 +401,7 @@ async fn resolve_spec(
                     "spec field is empty".to_string(),
                 ))
             } else {
-                Ok(spec.clone())
+                Ok((spec.clone(), Source::default()))
             }
         }
         (Some(_), Some(_)) => Err((
@@ -308,8 +427,11 @@ fn fetch_error_message(url: &str, e: &reqwest::Error) -> String {
     )
 }
 
-/// Fetch an `OpenAPI` spec from a remote URL.
-async fn fetch_spec(url: &str, ssrf_protection: bool) -> Result<String, (StatusCode, String)> {
+/// Fetch an `OpenAPI` spec from a remote URL; its text, and where it was read.
+async fn fetch_spec(
+    url: &str,
+    ssrf_protection: bool,
+) -> Result<(String, Source), (StatusCode, String)> {
     // Validate URL is well-formed.
     let parsed = url::Url::parse(url).map_err(|e| {
         (
@@ -396,7 +518,8 @@ async fn fetch_spec(url: &str, ssrf_protection: bool) -> Result<String, (StatusC
         ));
     }
 
-    read_spec_body(resp).await
+    let source = Source::fetched(url, resp.url().as_str());
+    Ok((read_spec_body(resp).await?, source))
 }
 
 /// `resp`'s body as text, refused with a 502 the moment it passes
@@ -417,11 +540,11 @@ async fn read_spec_body(resp: reqwest::Response) -> Result<String, (StatusCode, 
     body.map_err(|e| refused(safe_reqwest_message(unread, &e)))
 }
 
-/// Parse a spec string into generated capabilities.
-fn parse_spec(content: &str) -> Result<Vec<GeneratedCapability>, String> {
+/// Parse a spec string into generated capabilities and what gave none.
+fn parse_spec(content: &str, source: &Source) -> Result<Converted, String> {
     let converter = OpenApiConverter::new();
     converter
-        .convert_string(content)
+        .report_from(content, source)
         .map_err(|e| format!("Failed to parse OpenAPI spec: {e}"))
 }
 

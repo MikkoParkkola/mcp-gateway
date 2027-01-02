@@ -29,6 +29,147 @@ fn a_secret_reference_in_a_caller_value_is_not_expanded() {
     assert!(!value.contains("gateway-owned"));
 }
 
+/// A service may repeat the refused request in its answer, keys included.
+#[tokio::test]
+async fn an_answer_that_repeats_the_request_shows_no_key() {
+    const KEY: &str = "sk/live+4711=";
+    let repeat = |request: axum::extract::Request| async move {
+        let (parts, body) = request.into_parts();
+        let body = axum::body::to_bytes(body, 9_000).await.unwrap();
+        let text = format!("no right: {} {:?} {body:?}", parts.uri, parts.headers);
+        (axum::http::StatusCode::FORBIDDEN, text)
+    };
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = socket.local_addr().unwrap().port();
+    let service = axum::Router::new().fallback(repeat);
+    tokio::spawn(async move { axum::serve(socket, service).await });
+
+    let (_dir, mut executor) = executor_holding(&format!("THE_KEY={KEY}\n"));
+    executor.client = reqwest::Client::new().into();
+    for (place, config, auth) in [
+        ("a bearer", json!({}), json!({ "type": "bearer" })),
+        (
+            "a header",
+            json!({}),
+            json!({ "type": "api_key", "header": "X-Key" }),
+        ),
+        (
+            "the query",
+            json!({}),
+            json!({ "type": "api_key", "param": "key" }),
+        ),
+        (
+            "a header of the file",
+            json!({ "headers": { "X-Key": "Token {env.THE_KEY}" } }),
+            json!(null),
+        ),
+        (
+            "a query field of the file",
+            json!({ "params": { "key": "{env.THE_KEY}" } }),
+            json!(null),
+        ),
+        (
+            "the body",
+            json!({ "body": { "key": "{env.THE_KEY}" } }),
+            json!(null),
+        ),
+    ] {
+        let mut tool = json!({
+            "name": "refused",
+            "description": "d",
+            "providers": { "primary": { "service": "rest", "config": config } },
+        });
+        let called = &mut tool["providers"]["primary"]["config"];
+        called["base_url"] = json!(format!("http://127.0.0.1:{port}"));
+        called["path"] = json!("/x");
+        called["method"] = json!("POST");
+        if auth.is_object() {
+            tool["auth"] = auth;
+            tool["auth"]["required"] = json!(true);
+            tool["auth"]["key"] = json!("env:THE_KEY");
+        }
+        let tool = crate::capability::parse_capability(&tool.to_string()).expect(place);
+        let context = crate::capability::CapabilityExecutionContext::default()
+            .with_isolated_loopback_egress();
+        let answer = executor.execute_with_context(&tool, json!({}), context);
+        let error = answer.await.expect_err(place).to_string();
+        assert!(error.contains("no right"), "{place}: {error}");
+        assert!(!error.contains("4711"), "{place}: {error}");
+    }
+}
+
+/// A service can refuse a call with status 200 too. JSON-RPC shows the field
+/// `data` of such a refusal as well.
+#[tokio::test]
+async fn a_refusal_in_a_good_answer_shows_nothing_that_was_sent() {
+    use crate::test_fixture_host::{fixture_client, fixture_https_url, serve_https};
+    const SENT: &str = "placeholder";
+    let repeat = |headers: axum::http::HeaderMap| async move {
+        let sent = headers["x-sent"].to_str().unwrap();
+        let data = [sent, headers["authorization"].to_str().unwrap()];
+        let error = json!({ "code": 1, "message": format!("no right: {sent}"), "data": data });
+        axum::Json(json!({ "errors": [error], "error": error }))
+    };
+    let port = serve_https(axum::Router::new().fallback(repeat)).await;
+    let url = fixture_https_url(port);
+
+    let (_dir, mut executor) = executor_holding(&format!("SENT={SENT}\n"));
+    executor.client = fixture_client(crate::test_wait::HANG_BOUND).into();
+    for (service, mut config) in [
+        ("graphql", json!({ "endpoint": url, "body": "{ me }" })),
+        ("jsonrpc", json!({ "endpoint": url, "method": "me" })),
+        (
+            "rest",
+            json!({ "base_url": url, "path": "/x", "method": "GET", "response_path": "data.me" }),
+        ),
+    ] {
+        // In `data` the quote comes back as JSON writes it.
+        config["headers"] = json!({ "X-Sent": "{env.SENT}", "Authorization": "qu\"ote-mark" });
+        let tool = json!({
+            "name": "refused",
+            "description": "d",
+            "providers": { "primary": { "service": service, "config": config } },
+        });
+        let tool = crate::capability::parse_capability(&tool.to_string()).expect(service);
+        let error = executor.execute(&tool, json!({})).await;
+        let error = error.expect_err(service).to_string();
+        assert!(error.contains("no right"), "{service}: {error}");
+        assert!(!error.contains(SENT), "{service}: {error}");
+        assert!(!error.contains("ote-mark"), "{service}: {error}");
+    }
+    // JSON text and a query write a quote in their own ways.
+    for sent in ["a\"b", "Bearer a\"b"] {
+        let forms = executor.every_key(vec![sent.to_string()], []);
+        for form in ["a\"b", "a\\\"b", "a%22b"] {
+            assert!(forms.iter().any(|one| one == form), "{form}: {forms:?}");
+        }
+    }
+}
+
+/// A tool file can hold its key as plain text, without a placeholder.
+#[test]
+fn a_header_with_the_name_of_a_credential_counts_as_sent() {
+    let mut headers = axum::http::HeaderMap::new();
+    for name in ["authorization", "x-api-key", "accept"] {
+        headers.insert(name, axum::http::HeaderValue::from_static(name));
+    }
+    let mut found = crate::capability::executor::sent_keys::keys_in(&headers);
+    found.sort_unstable();
+    assert_eq!(found, ["authorization", "x-api-key"]);
+}
+
+/// A key of no or hardly any letters leaves the message readable.
+#[tokio::test]
+async fn a_very_short_key_does_not_hide_the_message() {
+    let answer = axum::http::Response::builder().status(403);
+    let answer = answer.body("no right to send: 4711").unwrap();
+    let keys = ["", "n", "to", "4711"].map(str::to_string);
+    let error = super::status_error(answer.into(), "API", &keys).await;
+    let error = error.to_string();
+    assert!(error.contains("no right to send: "), "{error}");
+    assert!(!error.contains("4711"), "{error}");
+}
+
 #[test]
 fn a_secret_reference_in_the_template_still_resolves() {
     let (_dir, executor) = executor_holding("MIK7787_TEST_SECRET=gateway-owned\n");

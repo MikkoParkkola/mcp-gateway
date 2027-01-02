@@ -101,6 +101,9 @@ src/gateway/ui/decisions/accept.rs	write_then_finish	spawn	1	raised-at-join	owns
 src/gateway/ui/decisions/accept.rs	write_then_finish	spawn-blocking	1	raised-at-join	writes the capability lock (one entry, or all of a migration) off the async workers under the config sidecar; the owning task awaits it and hands its refusal back, and a panicked write is a JoinError answered as the fixed 503; not a tool call
 src/gateway/ui/decisions/migrate.rs	candidates_decision	spawn-blocking	1	raised-at-join	reads every eligible capability file and encodes the candidates answer on the blocking pool under the one-scan permit; a panicked scan is a JoinError answered as the fixed 503; not a tool call
 src/gateway/ui/discovery.rs	list_discovery	spawn-blocking	1	no-refusal-inside	reads gateway.yaml off the async workers for the discovery list; a read failure returns as a 503
+src/gateway/ui/import.rs	import_handler	spawn-blocking	1	no-refusal-inside	writes imported tool files for the admin page; no tool call
+src/gateway/ui/imports.rs	access_handler	spawn-blocking	1	no-refusal-inside	switches imported tool files for the admin page; no tool call
+src/gateway/ui/imports.rs	list_handler	spawn-blocking	1	no-refusal-inside	reads imported tool files for the admin page; no tool call
 src/gateway/ui/discovery_adopt.rs	adopt_discovery	spawn-blocking	1	no-refusal-inside	reads gateway.yaml off the async workers before an adopt; a read failure returns as a 503
 src/gateway/ui/keys.rs	keys	spawn-blocking	1	no-refusal-inside	reads gateway.yaml off the async workers for the key list; a read failure lists the live keys as file unloadable
 src/gateway/ui/keys_create.rs	preconditions	spawn-blocking	1	no-refusal-inside	reads gateway.yaml off the async workers before a key create; a read failure returns as a 503

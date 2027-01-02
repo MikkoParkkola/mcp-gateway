@@ -6,6 +6,71 @@ use super::*;
 
 // ── body_content_type tests ──────────────────────────────────────────────────
 
+/// The content types and the body text `named` sends for one token.
+fn sent(named: &str) -> (Vec<String>, String) {
+    sent_of("{token}", named)
+}
+
+fn sent_of(template: &str, named: &str) -> (Vec<String>, String) {
+    let config = RestConfig {
+        body: Some(serde_json::json!(template)),
+        body_content_type: named.to_string(),
+        ..Default::default()
+    };
+    let executor = CapabilityExecutor::new();
+    // A tool file may name a type in `headers` too: it must not go twice.
+    let request = executor
+        .client
+        .post("https://api.invalid/")
+        .header(header::CONTENT_TYPE, "text/other");
+    let args = serde_json::json!({ "token": "a.\"b\".c" });
+    let request = executor
+        .attach_request_body(request, &config, &args, &[])
+        .unwrap()
+        .build()
+        .unwrap();
+    let types = request
+        .headers()
+        .get_all(header::CONTENT_TYPE)
+        .iter()
+        .map(|value| value.to_str().unwrap().to_string())
+        .collect();
+    let body = request.body().and_then(reqwest::Body::as_bytes).unwrap();
+    (types, String::from_utf8(body.to_vec()).unwrap())
+}
+
+#[test]
+fn a_type_that_is_not_json_sends_the_template_as_written() {
+    for named in ["text/plain", "application/jwt", "text/csv; charset=utf-8"] {
+        let expected = (vec![named.to_string()], "a.\"b\".c".to_string());
+        assert_eq!(sent(named), expected);
+    }
+}
+
+/// A service that takes only merge patches refuses `application/json`.
+#[test]
+fn a_json_type_of_its_own_goes_out_by_its_name() {
+    let named = "application/merge-patch+json";
+    let expected = (vec![named.to_string()], r#""a.\"b\".c""#.to_string());
+    assert_eq!(sent(named), expected);
+}
+
+/// Guard: a tool written by hand may want to send an empty JSON text.
+#[test]
+fn an_empty_template_is_an_empty_json_text() {
+    let expected = (vec!["text/other".to_string()], r#""""#.to_string());
+    assert_eq!(sent_of("", ""), expected);
+}
+
+/// `headers` may name the type of a plain JSON body, as before.
+#[test]
+fn a_json_type_still_sends_json() {
+    for named in ["", "application/json"] {
+        let expected = (vec!["text/other".to_string()], r#""a.\"b\".c""#.to_string());
+        assert_eq!(sent(named), expected, "{named}");
+    }
+}
+
 #[test]
 fn body_content_type_text_plain_uses_raw_string_body() {
     // Verify that when body_content_type = "text/plain" and the body template
@@ -70,7 +135,10 @@ async fn handle_response_binary_returns_base64_payload() {
         ..Default::default()
     };
 
-    let body = executor.handle_response(response, &config).await.unwrap();
+    let body = executor
+        .handle_response(response, &config, Vec::new())
+        .await
+        .unwrap();
     assert_eq!(body["mime_type"], "video/mp4");
     assert_eq!(body["size"], 6);
     assert_eq!(body["data"], STANDARD.encode([0_u8, 1, 2, 3, 4, 5]));
@@ -113,7 +181,7 @@ async fn handle_response_graphql_error_with_null_projection_returns_error() {
     };
 
     let err = executor
-        .handle_response(response, &config)
+        .handle_response(response, &config, Vec::new())
         .await
         .unwrap_err();
     let message = err.to_string();
@@ -162,7 +230,10 @@ async fn handle_response_graphql_success_with_response_path_is_unchanged() {
         ..Default::default()
     };
 
-    let body = executor.handle_response(response, &config).await.unwrap();
+    let body = executor
+        .handle_response(response, &config, Vec::new())
+        .await
+        .unwrap();
     assert_eq!(body["success"], true);
     assert_eq!(body["issue"]["identifier"], "MIK-3181");
 }
@@ -421,7 +492,7 @@ async fn an_unparseable_answer_leaves_out_the_address_key() {
         .await
         .unwrap();
     let message = executor
-        .handle_response(response, &RestConfig::default())
+        .handle_response(response, &RestConfig::default(), Vec::new())
         .await
         .expect_err("the body is not JSON")
         .to_string();
@@ -511,7 +582,7 @@ async fn a_real_capability_429_is_excluded_by_the_shared_rate_limit_predicate() 
             .unwrap();
         errors.push(
             executor
-                .handle_response(response, &config)
+                .handle_response(response, &config, Vec::new())
                 .await
                 .unwrap_err()
                 .to_string(),

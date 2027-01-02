@@ -245,14 +245,21 @@ pub(super) fn check_providers(cap: &CapabilityDefinition, issues: &mut Vec<Issue
 /// CAP-015: a file imported from an `OpenAPI` document fills a gateway secret
 /// into a request. Earlier importers let the document ask for one; the file
 /// looks the same as one whose owner added the reference, hence a warning.
+/// Today's importer writes one only for a key of the server the file calls,
+/// under that server's name.
 fn check_imported_secrets(cap: &CapabilityDefinition, issues: &mut Vec<Issue>) {
     let tagged = |tag: &str| cap.metadata.tags.iter().any(|t| t == tag);
     if !(tagged("openapi") && tagged("generated")) {
         return;
     }
     for (name, provider) in &cap.providers.named {
-        for (field, template) in crate::capability::secret_templates(&provider.config) {
-            if crate::secrets::names_secret(template) {
+        let config = &provider.config;
+        let address = format!("{}{}", config.base_url, config.path);
+        for (field, template) in crate::capability::secret_templates(config) {
+            let own = field != "body"
+                && !config.uses_endpoint()
+                && reads_only_own_keys(template, &address);
+            if crate::secrets::names_secret(template) && !own {
                 issues.push(
                     Issue::warning(
                         "CAP-015",
@@ -267,6 +274,21 @@ fn check_imported_secrets(cap: &CapabilityDefinition, issues: &mut Vec<Issue>) {
             }
         }
     }
+}
+
+/// Whether every secret in `template` has the name an import gives a key for
+/// `address`.
+fn reads_only_own_keys(template: &str, address: &str) -> bool {
+    let mut own = true;
+    let _ = crate::secrets::fill_placeholders(template, |name| {
+        if crate::secrets::names_secret(&format!("{{{name}}}")) {
+            own &= name
+                .strip_prefix("env.")
+                .is_some_and(|name| crate::capability::openapi::is_own_name(name, address));
+        }
+        Ok(None)
+    });
+    own
 }
 
 /// Service types that require a `base_url` or endpoint.
@@ -339,9 +361,30 @@ fn check_rest_config(
     }
 
     // CAP-006: dangling placeholders.
-    check_placeholders_in_text(&config.path, context, "path", schema_props, issues);
-    check_placeholders_in_text(&config.base_url, context, "base_url", schema_props, issues);
-    check_placeholders_in_text(&config.endpoint, context, "endpoint", schema_props, issues);
+    check_placeholders_in_text(
+        &config.path,
+        context,
+        "path",
+        schema_props,
+        &config.static_params,
+        issues,
+    );
+    check_placeholders_in_text(
+        &config.base_url,
+        context,
+        "base_url",
+        schema_props,
+        &config.static_params,
+        issues,
+    );
+    check_placeholders_in_text(
+        &config.endpoint,
+        context,
+        "endpoint",
+        schema_props,
+        &config.static_params,
+        issues,
+    );
 
     if let Some(selector) = &config.path_selector {
         check_path_selector(
@@ -361,6 +404,7 @@ fn check_rest_config(
             context,
             &format!("params.{key}"),
             schema_props,
+            &config.static_params,
             issues,
         );
     }
@@ -371,6 +415,7 @@ fn check_rest_config(
             context,
             &format!("headers.{key}"),
             schema_props,
+            &config.static_params,
             issues,
         );
     }
@@ -469,6 +514,7 @@ fn check_path_selector(
             &selector_context,
             &format!("paths.{value}"),
             schema_props,
+            &config.static_params,
             issues,
         );
     }
@@ -573,7 +619,19 @@ pub(crate) fn is_known_placeholder(placeholder: &str, schema_props: &HashSet<Str
     !placeholder.is_empty() && schema_props.contains(root)
 }
 
-/// Scan `text` for `{placeholder}` patterns and report any not in `schema_props`.
+/// Whether a call has a value for `{placeholder}`: it is exactly an input or a
+/// fixed value, whatever its name looks like, or known in another way.
+pub(super) fn is_filled(
+    placeholder: &str,
+    schema_props: &HashSet<String>,
+    fixed: &HashMap<String, serde_json::Value>,
+) -> bool {
+    schema_props.contains(placeholder)
+        || fixed.contains_key(placeholder)
+        || is_known_placeholder(placeholder, schema_props)
+}
+
+/// Scan `text` for `{placeholder}` patterns and report any that no call fills.
 ///
 /// Skips `{env.VAR}` style references — those are not schema parameters.
 fn check_placeholders_in_text(
@@ -581,6 +639,7 @@ fn check_placeholders_in_text(
     context: &str,
     field: &str,
     schema_props: &HashSet<String>,
+    fixed: &HashMap<String, serde_json::Value>,
     issues: &mut Vec<Issue>,
 ) {
     for placeholder in extract_placeholders(text) {
@@ -591,7 +650,7 @@ fn check_placeholders_in_text(
             continue;
         }
 
-        if !is_known_placeholder(&placeholder, schema_props) {
+        if !is_filled(&placeholder, schema_props, fixed) {
             issues.push(Issue::error(
                 "CAP-006",
                 format!(

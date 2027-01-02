@@ -242,7 +242,7 @@ async fn a_typed_429_reports_a_backend_fault_rpc_code() {
             .unwrap();
         codes.push(
             executor
-                .handle_response(response, &rest_config)
+                .handle_response(response, &rest_config, Vec::new())
                 .await
                 .unwrap_err()
                 .to_rpc_code(),
@@ -308,7 +308,7 @@ async fn a_capability_429_is_a_typed_http_error_at_every_protocol_site() {
             .unwrap();
         rest.push(
             executor
-                .handle_response(response, &rest_config)
+                .handle_response(response, &rest_config, Vec::new())
                 .await
                 .unwrap_err(),
         );

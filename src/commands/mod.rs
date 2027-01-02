@@ -31,6 +31,7 @@ mod audit_lookup;
 pub(crate) mod auth_status;
 mod backend_url_keys;
 mod cap;
+mod cap_access;
 pub(crate) mod capability_dirs;
 /// The shared exit table and error shape: the remote commands' transport half (web UI only) and the three local exits every command leaves through.
 mod cli_exit;

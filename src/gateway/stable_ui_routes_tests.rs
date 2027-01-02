@@ -95,6 +95,9 @@ fn the_capability_import_and_preview_routes_are_listed() {
         (Method::POST, routes::UI_CAPABILITY_VALIDATE),
         (Method::POST, routes::UI_IMPORT_PREVIEW),
         (Method::POST, routes::UI_IMPORT),
+        (Method::GET, routes::UI_IMPORTS),
+        (Method::POST, routes::UI_IMPORTS),
+        (Method::POST, routes::UI_IMPORT_ACCESS),
         (Method::POST, routes::UI_PREVIEWS),
     ];
     for (method, template) in sent {

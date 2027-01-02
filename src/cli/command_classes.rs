@@ -80,6 +80,7 @@ pub(crate) const ACTION: &[&str] = &[
     "accounts init-store",
     "accounts migrate-credentials",
     "add",
+    "cap access",
     "cap import",
     "cap import-url",
     "cap install",
@@ -172,6 +173,7 @@ pub(crate) const NEITHER: &[&str] = &[
     "audit show",
     "audit verify",
     "auth status",
+    "cap access",
     "cap install",
     "cap list",
     "cap pin",
@@ -401,17 +403,17 @@ pub(crate) fn check(
     }
 }
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 #[path = "command_classes_tests.rs"]
 mod tests;
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 #[path = "raw_exit_scan_tests.rs"]
 mod raw_exit_scan_tests;
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(all(test, feature = "webui"))]
 #[path = "passthrough_class_tests.rs"]
 mod passthrough_class_tests;

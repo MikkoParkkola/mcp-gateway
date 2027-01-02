@@ -782,11 +782,11 @@ pub(crate) use discovered_write::{
 
 #[path = "main_discovered_config.rs"]
 pub(crate) mod discovered_config;
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(all(test, feature = "webui"))]
 #[path = "entry_remote_tests.rs"]
 mod remote_tests;
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 #[path = "main_tests.rs"]
 mod tests;

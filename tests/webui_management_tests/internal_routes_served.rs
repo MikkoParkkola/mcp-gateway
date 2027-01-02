@@ -109,6 +109,16 @@ const SERVED_BY: &[(&str, Method, &[Citation])] = &[
         Method::DELETE,
         &[(CAPABILITIES, "test_capability_create_read_delete_lifecycle")],
     ),
+    // The table's folder holds no import, so its admin answer is 404; this
+    // test imports one and pins the served 200 and the files it renames.
+    (
+        "/ui/api/imports/{name}/access",
+        Method::POST,
+        &[(
+            "tests/webui_management_tests/import_access_kinds.rs",
+            "the_web_page_lists_the_imports_and_switches_one",
+        )],
+    ),
     // The table's body names no find, so its admin answer is 422; this test
     // adopts real finds from a client file and pins the served 201.
     // The table's fixture never starts the decision set, so its admin

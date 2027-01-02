@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 use serde_json::{Value, json};
 
-use crate::{Error, Result, capability::OpenApiConverter, hashing::sha256_hex};
+use crate::capability::{Entry, OpenApiConverter, ServerAndKey, is_safe_method};
+use crate::{Error, Result, hashing::sha256_hex};
 
 use super::{
     CapabilityDraft, DraftRoute, GraphqlImportSpec, GraphqlOperationImport, GraphqlOperationType,
@@ -12,8 +13,8 @@ use super::{
     helpers::{
         PostmanRequest, aggregate_gates, classify_route_risks, classify_schema_risks,
         collect_postman_requests, digest_for, empty_object_schema, gates_for_risks,
-        graphql_exceeds_limits, human_title, is_safe_method, lacks_graphql_bounds, plan_digest,
-        policy_for_gates, postman_input_schema, slugify, source_kind_slug,
+        graphql_exceeds_limits, human_title, lacks_graphql_bounds, plan_digest, policy_for_gates,
+        postman_input_schema, slugify, source_kind_slug,
     },
 };
 
@@ -62,10 +63,10 @@ impl ProtocolImportPlanner {
             license: None,
             provenance: None,
         };
-        let capabilities = OpenApiConverter::new().convert_string(content)?;
-        let mut drafts = Vec::with_capacity(capabilities.len());
+        let converted = OpenApiConverter::new().report_string(content)?;
+        let mut drafts = Vec::with_capacity(converted.tools.len());
 
-        for generated in capabilities {
+        for generated in converted.tools {
             drafts.push(self.draft_from_capability_yaml(
                 &source,
                 &source_digest,
@@ -73,7 +74,12 @@ impl ProtocolImportPlanner {
             )?);
         }
 
-        Ok(self.finalize_plan(source, source_digest, drafts))
+        let plan = self.finalize_plan(source, source_digest, drafts);
+        Ok(ImportPlan {
+            called: ServerAndKey::new(&converted.servers, &converted.sign_in),
+            not_imported: converted.not_imported,
+            ..plan
+        })
     }
 
     /// Plan a safe import from selected GraphQL operations.
@@ -123,6 +129,7 @@ impl ProtocolImportPlanner {
             .pointer("/info/name")
             .and_then(Value::as_str)
             .unwrap_or("postman-collection");
+        let title = value.pointer("/info/name").and_then(Value::as_str);
         let source_digest = digest_for(ImportSourceKind::Postman, content.as_bytes());
         let source = ImportSource {
             name: source_name.to_string(),
@@ -146,9 +153,10 @@ impl ProtocolImportPlanner {
             ));
         }
 
+        let import = Entry::of(title.unwrap_or_default(), &requests[0].url);
         let mut drafts = requests
             .iter()
-            .map(|request| self.draft_from_postman(&source, &source_digest, request))
+            .map(|request| self.draft_from_postman(&source, &source_digest, request, &import))
             .collect::<Vec<_>>();
         drafts.sort_by(|left, right| left.id.cmp(&right.id));
 
@@ -277,6 +285,7 @@ impl ProtocolImportPlanner {
             GraphqlOperationType::Mutation => "MUTATION",
             GraphqlOperationType::Subscription => "SUBSCRIPTION",
         };
+        let reads = graphql_reads(operation);
         let route = DraftRoute {
             protocol: "graphql".to_string(),
             method: Some(method.to_string()),
@@ -287,7 +296,7 @@ impl ProtocolImportPlanner {
             &route,
             &operation.variables_schema,
             true,
-            matches!(operation.operation_type, GraphqlOperationType::Query),
+            reads,
             &operation.query,
         );
 
@@ -318,8 +327,11 @@ impl ProtocolImportPlanner {
             &operation.query,
             &operation.variables_schema,
             &operation.response_schema,
-            matches!(operation.operation_type, GraphqlOperationType::Query),
+            reads,
         );
+        // Such a document has no title of its own.
+        let import = Entry::of("", &spec.endpoint);
+        let generated_yaml = generated_yaml.map(|yaml| import.put_into(&yaml));
 
         self.build_draft(
             source,
@@ -339,6 +351,7 @@ impl ProtocolImportPlanner {
         source: &ImportSource,
         source_digest: &str,
         request: &PostmanRequest,
+        import: &Entry,
     ) -> CapabilityDraft {
         let route = DraftRoute {
             protocol: "rest".to_string(),
@@ -363,6 +376,7 @@ impl ProtocolImportPlanner {
             &input_schema,
             is_safe_method(&request.method),
         );
+        let generated_yaml = generated_yaml.map(|yaml| import.put_into(&yaml));
 
         self.build_draft(
             source,
@@ -512,6 +526,8 @@ impl ProtocolImportPlanner {
             review_gates,
             safe_defaults: self.safe_defaults.clone(),
             reversible: true,
+            called: ServerAndKey::default(),
+            not_imported: crate::capability::NotImported::default(),
         }
     }
 }
@@ -545,6 +561,16 @@ fn activation_review_for(
         auto_resolvable_gate_count,
         human_review_required,
     }
+}
+
+/// Whether a GraphQL call only reads. What the document declares is not enough:
+/// its text must not name another kind anywhere. A query that happens to
+/// contain the word counts as one that can change data, which is safe.
+fn graphql_reads(operation: &GraphqlOperationImport) -> bool {
+    let text = operation.query.to_ascii_lowercase();
+    matches!(operation.operation_type, GraphqlOperationType::Query)
+        && !text.contains("mutation")
+        && !text.contains("subscription")
 }
 
 fn graphql_capability_yaml(

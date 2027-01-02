@@ -188,7 +188,7 @@ pub(crate) fn block_on<F: std::future::Future>(
     (output, left_running)
 }
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 #[path = "main_runtime_tests.rs"]
 mod tests;

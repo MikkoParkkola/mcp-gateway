@@ -319,6 +319,7 @@ pub(super) async fn send_with_retry(
         health,
         MAX_SEND_ATTEMPTS,
         MAX_ANSWER_BYTES,
+        None,
     )
     .await
 }
@@ -330,6 +331,8 @@ pub(super) const MAX_ANSWER_BYTES: usize = crate::transport::DEFAULT_MAX_FRAME_B
 /// [`send_with_retry`] with at most `max_attempts` attempts: a call to a
 /// paced host makes one, since a second attempt is a request its pacer never
 /// admitted. An answer over `max_answer` bytes is refused while it is read.
+/// `signer` signs each attempt anew: Amazon refuses an old time.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn send_attempts(
     request: reqwest::RequestBuilder,
     redirects: &AtomicU64,
@@ -338,6 +341,7 @@ pub(super) async fn send_attempts(
     health: &crate::failsafe::HealthTracker,
     max_attempts: u32,
     max_answer: usize,
+    signer: Option<&super::sigv4::Signer>,
 ) -> Result<reqwest::Response> {
     let started = std::time::Instant::now();
     let mut backoff_ms: u64 = 100;
@@ -354,6 +358,10 @@ pub(super) async fn send_attempts(
                 // Taken only for a final attempt, which always returns.
                 None => return Err(Error::Internal(format!("{label}: request already sent"))),
             },
+        };
+        let this = match signer {
+            Some(signer) => signer.signed(this)?,
+            None => this,
         };
         let e = match timed_attempt(this, redirects, label, max_answer).await {
             Ok(resp) => {

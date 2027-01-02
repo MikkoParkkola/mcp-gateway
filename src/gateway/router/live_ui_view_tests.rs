@@ -154,7 +154,7 @@ async fn rc1_the_request_checks_as_in_force() {
     }
 }
 
-const SPEC: &str = "openapi: 3.0.0\ninfo:\n  title: T\n  version: '1'\npaths:\n  /items:\n    get:\n      operationId: listItems\n      responses:\n        '200':\n          description: ok\n";
+const SPEC: &str = "openapi: 3.0.0\nservers:\n  - url: https://api.example.com\ninfo:\n  title: T\n  version: '1'\npaths:\n  /items:\n    get:\n      operationId: listItems\n      responses:\n        '200':\n          description: ok\n";
 
 /// Serve `SPEC` on loopback; the counter records each fetch.
 async fn spec_server() -> (String, Arc<std::sync::atomic::AtomicUsize>) {

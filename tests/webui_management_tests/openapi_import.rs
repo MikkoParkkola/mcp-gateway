@@ -14,6 +14,7 @@ use super::*;
 /// Minimal inline `OpenAPI` 3.0 spec with two operations.
 const MINIMAL_OPENAPI_SPEC: &str = r#"
 openapi: "3.0.0"
+servers: [{ url: https://api.example.com }]
 info:
   title: Test API
   version: "1.0"
@@ -111,17 +112,13 @@ async fn test_import_inline_spec_creates_yaml_files() {
     assert!(!imported.is_empty(), "At least one file should be imported");
 
     // AND: YAML files exist in the output directory
-    let files: Vec<_> = std::fs::read_dir(&cap_dir)
-        .unwrap()
-        .filter_map(std::result::Result::ok)
-        .filter(|e| {
-            e.path()
-                .extension()
-                .and_then(|x| x.to_str())
-                .is_some_and(|x| x == "yaml")
-        })
-        .collect();
-    assert!(!files.is_empty(), "Import should create YAML files on disk");
+    let files = names_in(tmp.path());
+    let mut kinds = files.iter().filter_map(|name| Path::new(name).extension());
+    let written = kinds.any(|kind| kind == "yaml");
+    assert!(
+        written,
+        "Import should create YAML files on disk: {files:?}"
+    );
 
     // AND: errors list is empty
     let errors = body["errors"].as_array().expect("errors must be array");
@@ -329,6 +326,7 @@ async fn a_spec_over_its_budget_is_a_502_naming_the_budget() {
 /// Two read operations: `listUsers` (file `listusers.yaml`) and `getUser`.
 const USERS_SPEC: &str = r#"
 openapi: "3.0.0"
+servers: [{ url: https://api.example.com }]
 info:
   title: Users
   version: "1.0"
@@ -363,11 +361,12 @@ fn dir_with_listusers() -> TempDir {
     dir
 }
 
-/// The file names in `dir`, sorted.
-fn names_in(dir: &Path) -> Vec<String> {
+/// The file names in `dir`, sorted, without the lock that an import leaves.
+pub(super) fn names_in(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name != ".import.lock")
         .collect();
     names.sort();
     names
@@ -452,18 +451,17 @@ async fn impow1_an_import_with_no_tool_selected_is_200_and_writes_nothing() {
 }
 
 /// IMPOW.1, status edge: a refusal beside a write the file system fails is
-/// still a 500, as any failed write is. The failing write is a file name no
-/// file system takes (256 letters), so nothing is pre-created for it.
+/// still a 500, as any failed write is. The write fails because a file stands
+/// where the first folder should be, which stops every user, root as well.
 #[tokio::test]
 async fn impow1_a_taken_name_beside_a_failed_write_is_a_500() {
     let dir = dir_with_listusers();
-    let (router, _store) = router_over(&[dir.path()]).await;
-    let long = "a".repeat(256);
-    let spec = format!(
-        "{USERS_SPEC}  /long:\n    get:\n      operationId: {long}\n      responses:\n        \"200\":\n          description: ok\n"
-    );
+    let work = TempDir::new().unwrap();
+    let no_folder = work.path().join("caps");
+    std::fs::write(&no_folder, "a file").unwrap();
+    let (router, _store) = router_over(&[&no_folder, dir.path()]).await;
 
-    let body = json!({ "spec": spec, "selected_tools": ["listusers", long] });
+    let body = json!({ "spec": USERS_SPEC, "selected_tools": ["listusers", "getuser"] });
     let (status, body) = import(&router, body).await;
 
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
@@ -471,8 +469,14 @@ async fn impow1_a_taken_name_beside_a_failed_write_is_a_500() {
     let errors = body["errors"].as_array().expect("errors");
     assert_eq!(errors.len(), 2, "{body}");
     assert!(errors.contains(&refused("listusers")), "{body}");
+    let failed = |error: &Value| {
+        let text = error.as_str().unwrap_or_default();
+        text.starts_with("getuser: ") && text.contains("Failed to write capability file")
+    };
+    assert!(errors.iter().any(failed), "{body}");
     assert_kept(dir.path());
     assert_eq!(names_in(dir.path()), ["listusers.yaml"]);
+    assert_eq!(std::fs::read(&no_folder).unwrap(), b"a file");
 }
 
 /// IMPOW.1: the gateway loads every capability directory, so a name taken in
@@ -521,8 +525,8 @@ fn impow1_cap_import_keeps_an_existing_file_and_exits_1() {
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains(&name_taken("listusers")), "{stderr}");
     // The summary counts what was written, not what was generated.
-    assert!(stdout.contains("Imported 1 tools"), "{stdout}");
-    assert!(stderr.contains("1 tools could not be written"), "{stderr}");
+    assert!(stdout.contains("Imported 1 tool "), "{stdout}");
+    assert!(stderr.contains("1 tool could not be written"), "{stderr}");
     assert_kept(dir.path());
     assert_eq!(names_in(dir.path()), ["getuser.yaml", "listusers.yaml"]);
 
@@ -537,12 +541,12 @@ fn impow1_cap_import_keeps_an_existing_file_and_exits_1() {
 }
 
 /// IMPOW.2: two operations of one document whose names format the same
-/// (`listUsers`, `ListUsers`): one is written, the other refused, the name
-/// listed once, and the file is exactly one operation's conversion.
+/// (`listUsers`, `ListUsers`): both are written, each under a name of its own.
 #[tokio::test]
-async fn impow2_two_operations_with_one_file_name_write_one_of_them() {
+async fn impow2_two_operations_with_one_name_write_two_files() {
     const SPEC: &str = r#"
 openapi: "3.0.0"
+servers: [{ url: https://api.example.com }]
 info:
   title: Users
   version: "1.0"
@@ -560,25 +564,20 @@ paths:
         "200":
           description: ok
 "#;
-    let candidates: Vec<String> = OpenApiConverter::new()
-        .convert_string(SPEC)
-        .expect("the document converts")
-        .into_iter()
-        .filter(|cap| cap.name == "listusers")
-        .map(|cap| cap.yaml)
-        .collect();
-    assert_eq!(candidates.len(), 2, "both operations convert to listusers");
-    assert_ne!(candidates[0], candidates[1], "the two conversions differ");
+    let tools = OpenApiConverter::new().convert_string(SPEC);
+    let tools = tools.expect("the document converts");
     let dir = TempDir::new().unwrap();
     let (router, _store) = router_over(&[dir.path()]).await;
 
     let (status, body) = import(&router, json!({ "spec": SPEC })).await;
 
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["imported"], json!(["listusers.yaml"]), "{body}");
-    assert_eq!(body["errors"], json!([refused("listusers")]), "{body}");
-    let written = std::fs::read_to_string(dir.path().join("listusers.yaml")).unwrap();
-    assert!(candidates.contains(&written), "a mix: {written}");
+    assert_eq!(body["errors"], json!([]), "{body}");
+    assert_eq!(names_in(dir.path()).len(), 2);
+    for tool in tools {
+        let file = dir.path().join(format!("{}.yaml", tool.name));
+        assert_eq!(std::fs::read_to_string(file).unwrap(), tool.yaml);
+    }
 }
 
 /// IMPOW.3: with no clash, an import answers and writes as before.
@@ -596,6 +595,9 @@ async fn impow3_an_import_with_no_clash_answers_as_before() {
             "imported": ["getuser.yaml", "listusers.yaml"],
             "skipped": [],
             "errors": [],
+            "access": "read-only",
+            "off": [],
+            "servers": ["https://api.example.com"],
         })
     );
     for cap in OpenApiConverter::new().convert_string(USERS_SPEC).unwrap() {
@@ -607,14 +609,14 @@ async fn impow3_an_import_with_no_clash_answers_as_before() {
 // ── An import writes only the document that was previewed ───────────────────
 
 /// One read operation, `listusers`, a GET.
-const DOC_A: &str = "openapi: 3.0.0\ninfo:\n  title: a\n  version: \"1\"\npaths:\n  /users:\n    get:\n      operationId: listUsers\n      responses:\n        \"200\":\n          description: ok\n";
+const DOC_A: &str = "openapi: 3.0.0\nservers:\n  - url: https://api.example.com\ninfo:\n  title: a\n  version: \"1\"\npaths:\n  /users:\n    get:\n      operationId: listUsers\n      responses:\n        \"200\":\n          description: ok\n";
 
 /// The same name, `listusers`, now a DELETE: what an operator never approved.
-const DOC_B: &str = "openapi: 3.0.0\ninfo:\n  title: a\n  version: \"1\"\npaths:\n  /users:\n    delete:\n      operationId: listUsers\n      responses:\n        \"200\":\n          description: ok\n";
+const DOC_B: &str = "openapi: 3.0.0\nservers:\n  - url: https://api.example.com\ninfo:\n  title: a\n  version: \"1\"\npaths:\n  /users:\n    delete:\n      operationId: listUsers\n      responses:\n        \"200\":\n          description: ok\n";
 
 /// A local server answering request `n` with `bodies[n]` (the last one
 /// again past the end); its address and how many requests it took.
-async fn serving(bodies: Vec<Vec<u8>>) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+pub(super) async fn serving(bodies: Vec<Vec<u8>>) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let hits = Arc::new(AtomicUsize::new(0));
     let (count, bodies) = (Arc::clone(&hits), Arc::new(bodies));
@@ -632,7 +634,7 @@ async fn serving(bodies: Vec<Vec<u8>>) -> (String, Arc<std::sync::atomic::Atomic
 }
 
 /// A router over capability directory `dir` that may fetch from loopback.
-async fn fetching_router(dir: &Path) -> (Router, TempDir) {
+pub(super) async fn fetching_router(dir: &Path) -> (Router, TempDir) {
     let (mut state, store) = make_app_state(dir.to_str(), None).await;
     let seat = Arc::get_mut(&mut state).expect("test AppState should be uniquely owned");
     let mut config = (*seat.live_config.get()).clone();

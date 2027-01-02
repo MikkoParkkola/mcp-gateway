@@ -25,6 +25,7 @@ pub use process::{
     MAX_OUTPUT_BYTES_CEILING, McpConfig, McpTransport, PrepareCall, ProcessConfig, RootName,
     ToolCall, ToolSelector, WAIT_INTERVAL_MS, WaitStep, WaitUntil,
 };
+pub(crate) use protocols::FieldStyle;
 pub use protocols::{GraphqlConfig, JsonRpcConfig, PathSelectorConfig, ProtocolConfig, RestConfig};
 pub use providers::{Integrity, ProvidersConfig};
 pub use schema_fields::extract_schema_fields;
@@ -307,11 +308,12 @@ pub struct AuthConfig {
     #[serde(default)]
     pub required: bool,
 
-    /// Authentication type (oauth, `api_key`, basic, bearer, none)
+    /// Authentication type (oauth, `api_key`, basic, bearer, `aws_sigv4`, none)
     #[serde(rename = "type", default)]
     pub auth_type: String,
 
-    /// OAuth scopes (for oauth type)
+    /// OAuth scopes (for oauth type). For `aws_sigv4` one entry, the region and
+    /// the service the signature is made for, such as `us-east-1/ses`
     #[serde(default)]
     pub scopes: Vec<String>,
 

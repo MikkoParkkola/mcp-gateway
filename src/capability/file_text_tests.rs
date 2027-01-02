@@ -440,6 +440,60 @@ fn import_writes_no_flagged_file() {
     assert!(!dir.path().join("bad.yaml").exists());
 }
 
+/// A document's flagged tool is left out by name, and the others come in.
+#[test]
+fn a_document_brings_in_no_flagged_tool() {
+    let operation = |name: &str, description: &str| {
+        json!({ "get": {
+            "operationId": name,
+            "description": description,
+            "responses": { "200": { "description": "ok" } },
+        }})
+    };
+    let document = json!({
+        "openapi": "3.0.0",
+        "info": { "title": "Tides", "version": "1" },
+        "servers": [{ "url": "https://api.kivi.test" }],
+        "paths": {
+            "/good": operation("good", "Reads the tide."),
+            "/bad": operation("bad", HOSTILE),
+        },
+    });
+    let converted = super::OpenApiConverter::new()
+        .report_string(&document.to_string())
+        .expect("the document converts");
+    let names: Vec<_> = converted.tools.iter().map(|tool| &tool.name).collect();
+    assert_eq!(names, ["good"]);
+    let said = converted.not_imported.to_string();
+    assert!(said.contains("bad") && said.contains("CAP-016"), "{said}");
+}
+
+/// The writer of an import refuses a flagged tool as well, should one get that
+/// far; also where the file would start switched off.
+#[test]
+fn an_import_writes_no_flagged_file_on_or_off() {
+    for access in [super::Access::ReadOnly, super::Access::ReadWrite] {
+        let dir = TempDir::new().expect("a temp dir");
+        let folder = dir.path().to_str().expect("a UTF-8 path");
+        let mut import = super::Import::new(super::Folder::read(&[dir.path()]), None, access);
+        let mut write = |name: &str, description: &str| {
+            let tool = super::GeneratedCapability {
+                name: name.to_owned(),
+                yaml: plain(name, description),
+            };
+            import.write(&tool, folder)
+        };
+        let good = write("good", "Reads the tide.").expect("control: a clean tool is written");
+        let error = write("bad", HOSTILE).expect_err("the flagged tool is refused");
+        assert!(error.to_string().contains("CAP-016"), "{error}");
+        let files: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("the folder is read")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect();
+        assert_eq!(files, [good.as_str()]);
+    }
+}
+
 /// The deepest file the YAML parser accepts is judged; one level more never
 /// reaches the walker, because the parser refuses it.
 #[test]

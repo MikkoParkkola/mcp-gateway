@@ -91,6 +91,25 @@ pub(crate) fn only_secrets(template: &str) -> bool {
     only
 }
 
+/// The variables without which `template` cannot be filled: every `{env.X}`
+/// but `{env.X:-}`, which may be empty. Reads nothing.
+pub(crate) fn needed_variables(template: &str) -> Vec<String> {
+    let mut needed = Vec::new();
+    // Most templates name none, and every listing asks for every tool.
+    if !template.contains("{env.") {
+        return needed;
+    }
+    let _ = fill_placeholders(template, |name| {
+        if let Some(SecretName::Env(name)) = secret_name(name)
+            && !name.ends_with(":-")
+        {
+            needed.push(name.to_string());
+        }
+        Ok(None)
+    });
+    needed
+}
+
 /// Secret resolver with caching
 pub struct SecretResolver {
     /// Cached resolved secrets for the session

@@ -19,6 +19,9 @@ pub(super) const EXCEPTIONS: &[Exception] = &[Exception {
 }];
 
 pub(super) const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
+    ("--access", "cap import", Some("read-only")),
+    ("--access", "cap import-url", Some("read-only")),
+    ("--access", "import apply", Some("read-only")),
     ("--trust", "provenance public-key", None),
     ("--trust", "provenance verify", None),
 ];

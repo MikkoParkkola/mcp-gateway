@@ -32,6 +32,7 @@
 //! The executor injects credentials at runtime, so they never appear in
 //! logs, error messages, or MCP responses.
 
+pub(crate) mod amazon;
 mod attribution;
 mod backend;
 #[cfg(tp1)]
@@ -194,15 +195,24 @@ pub use executor::rest::{ExecutionContext, ProtocolExecutor};
 pub use hash::{compute_capability_hash, rewrite_with_pin, strip_sha256_line};
 pub use loader::CapabilityLoader;
 use loader::check_import;
-#[cfg(feature = "webui")]
-pub(crate) use loader::unloadable_issues;
-pub(crate) use loader::{IssueLog, refuse_unloadable};
+pub(crate) use loader::{IssueLog, refuse_unloadable, unloadable_issues};
 #[cfg(any(feature = "discovery", feature = "webui"))]
 pub(crate) use openapi::SPEC_LIMIT;
 #[cfg(feature = "webui")]
+pub(crate) use openapi::Servers;
+#[cfg(feature = "webui")]
+pub(crate) use openapi::holds_name;
+#[cfg(feature = "webui")]
 pub(crate) use openapi::is_name_taken;
 pub(crate) use openapi::name_taken;
+pub(crate) use openapi::{
+    Access, Entry, Folder, Import, Listed, NoSwitch, held_by, is_absolute, is_safe_method, refusal,
+    several, some_names,
+};
 pub use openapi::{AuthTemplate, CacheTemplate, GeneratedCapability, OpenApiConverter};
+#[cfg(any(feature = "discovery", feature = "webui"))]
+pub(crate) use openapi::{Converted, Source};
+pub(crate) use openapi::{NotImported, ServerAndKey, counted};
 pub(crate) use parser::validate_cli_templates;
 pub use parser::{parse_capability, parse_capability_file, validate_capability};
 pub use pin_file::pin_file;

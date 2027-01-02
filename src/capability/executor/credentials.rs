@@ -212,6 +212,13 @@ impl CapabilityExecutor {
         crate::secrets::lookup_probe::hit();
         let key = &auth.key;
 
+        // Its key signs a REST call. Whoever asks for it here would send it.
+        if auth.auth_type == crate::capability::amazon::SIGNED {
+            return Err(Error::Config(
+                "only a `rest` tool can be signed for Amazon".to_string(),
+            ));
+        }
+
         // A managed or external account's credential is a per-caller HEADER
         // minted by the shared resolver, not an opaque secret this function can
         // return: the provider's own `token_type` and any additional header

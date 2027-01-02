@@ -118,7 +118,6 @@ fn classify_brace(value: &str, parameters: &HashSet<String>) -> ValueClass {
 /// Whether `name` names a credential: the shared rule's credential words, or
 /// an HTTP authentication header (`Authorization`, `Proxy-Authorization`,
 /// `Cookie`). Dashes count as underscores, leading dashes are dropped.
-#[cfg(feature = "webui")]
 pub(crate) fn credential_name(name: &str) -> bool {
     let name = name.trim_start_matches('-').replace('-', "_");
     let lower = name.to_ascii_lowercase();

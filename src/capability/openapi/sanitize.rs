@@ -5,6 +5,8 @@
 //! Single responsibility: escape values into safe YAML scalars and scrub
 //! tool descriptions of prompt-injection payloads at import time.
 
+use serde_json::Value;
+
 use crate::yaml::double_quoted;
 use crate::{Error, Result};
 
@@ -23,29 +25,29 @@ pub(crate) fn yaml_scalar(value: &str) -> String {
     }
 }
 
+/// `value` as JSON on one line, with every line break of YAML escaped.
+pub(super) fn json_line(value: &serde_json::Value) -> String {
+    let mut text = value.to_string();
+    for c in ('\u{7f}'..='\u{9f}').chain(['\u{2028}', '\u{2029}', '\u{feff}']) {
+        text = text.replace(c, &format!("\\u{:04x}", u32::from(c)));
+    }
+    text
+}
+
 /// `schema` as YAML lines, indented for their place under `schema:`.
 pub(crate) fn schema_block(schema: &serde_json::Value) -> String {
     let mut text = crate::yaml::to_string(schema).unwrap_or_default();
     // The writer can leave these line breaks bare, and the indent below would
-    // miss the text after one. JSON on one line, with them escaped, is YAML too.
+    // miss the text after one. JSON on one line is YAML too.
     if text.contains(['\u{85}', '\u{2028}', '\u{2029}']) {
-        text = schema.to_string();
-        for c in ('\u{7f}'..='\u{9f}').chain(['\u{2028}', '\u{2029}', '\u{feff}']) {
-            text = text.replace(c, &format!("\\u{:04x}", u32::from(c)));
-        }
+        text = json_line(schema);
     }
     text.lines().flat_map(|line| ["    ", line, "\n"]).collect()
 }
 
-/// The template that stands for the caller's value of the parameter `name`.
-fn template_of(name: &str) -> String {
+/// The template that stands for the value of the input `name`.
+pub(super) fn template_of(name: &str) -> String {
     format!("{{{name}}}")
-}
-
-/// `"name": "{name}"`: the parameter `name`, filled in by the caller.
-pub(crate) fn filled_by_caller(name: &str) -> String {
-    let [name, template] = [name, &template_of(name)].map(double_quoted);
-    format!("{name}: {template}")
 }
 
 /// Refuse a parameter whose template the gateway would fill with one of its
@@ -58,6 +60,56 @@ pub(crate) fn refuse_secret_name(name: &str, path: &str) -> Result<()> {
         "the parameter {name:?} of {path:?} names one of the gateway's own secrets; \
          nothing was imported"
     )))
+}
+
+/// `raw` without its tags. All other text stays, also a lone `<`, for the check
+/// at load time to judge. One pass on purpose: a tag that only the removal puts
+/// together stays too, and that check refuses it.
+fn without_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find('<') {
+        let (before, from) = rest.split_at(start);
+        out.push_str(before);
+        let after = &from[1..];
+        if !after.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?')) {
+            out.push('<');
+            rest = after;
+            continue;
+        }
+        let Some(end) = after.find('>') else {
+            // No tag ends in what is left.
+            rest = from;
+            break;
+        };
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Takes the tags out of every description in `schema`, at any depth. Values
+/// that are sent, such as a default, stay as they are.
+pub(super) fn strip_tags(schema: &mut Value) {
+    match schema {
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                match (name.as_str(), value) {
+                    ("description", Value::String(text)) => *text = without_tags(text),
+                    // The document chose the names in these, `default` for example.
+                    (
+                        "properties" | "patternProperties" | "dependentSchemas" | "$defs"
+                        | "definitions",
+                        Value::Object(named),
+                    ) => named.values_mut().for_each(strip_tags),
+                    ("default" | "const" | "enum" | "example" | "examples", _) => {}
+                    (_, value) => strip_tags(value),
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(strip_tags),
+        _ => {}
+    }
 }
 
 /// Sanitise a tool description so it cannot smuggle prompt-injection payloads
@@ -81,26 +133,8 @@ pub(crate) fn sanitize_description(raw: &str) -> String {
     /// warning threshold.
     const MAX_LEN: usize = 480;
 
-    // Pass 1: strip suspicious HTML-ish tags — match the tag name + any
-    // content + closing tag, non-greedy.
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while !rest.is_empty() {
-        if let Some(start) = rest.find('<') {
-            out.push_str(&rest[..start]);
-            let after = &rest[start..];
-            if let Some(end) = after.find('>') {
-                // Drop everything inside the angle brackets.
-                rest = &after[end + 1..];
-                continue;
-            }
-            // No closing bracket — drop the stray '<'.
-            rest = &after[1..];
-        } else {
-            out.push_str(rest);
-            break;
-        }
-    }
+    // Pass 1: strip HTML-style tags.
+    let out = without_tags(raw);
 
     // Pass 2: drop ASCII control chars, keep spaces/tabs/newlines.
     let cleaned: String = out

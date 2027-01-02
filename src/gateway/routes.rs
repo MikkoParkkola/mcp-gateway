@@ -82,7 +82,12 @@ owned_routes! {
     UI_EVENTS_HELD = "/ui/api/events/held",
     UI_EVENTS_LEASES = "/ui/api/events/leases",
     UI_IMPORT_PREVIEW = "/ui/api/import/openapi/preview",
+    /// For older commands, which cannot ask for more than reading.
     UI_IMPORT = "/ui/api/import/openapi",
+    /// Imports, and lists what was imported. An address older gateways do not
+    /// have: they would ignore the setting and switch every tool on.
+    UI_IMPORTS = "/ui/api/imports",
+    UI_IMPORT_ACCESS = "/ui/api/imports/{name}/access",
     /// Start-once preview of a server before it is added. Its own
     /// prefix, so it can never shadow a backend name under `/ui/api/backends`.
     UI_PREVIEWS = "/ui/api/previews",

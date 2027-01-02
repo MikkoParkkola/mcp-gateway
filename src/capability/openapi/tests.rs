@@ -504,28 +504,6 @@ fn sanitize_truncates_oversized_descriptions() {
     );
 }
 
-// ── base url resolution ─────────────────────────────────────────────────
-
-#[test]
-fn resolve_base_url_variants() {
-    assert_eq!(
-        OpenApiConverter::resolve_base_url(Some("https://api.example.com"), None),
-        "https://api.example.com"
-    );
-    assert_eq!(
-        OpenApiConverter::resolve_base_url(Some("/api/v3"), Some("https://host.example")),
-        "https://host.example/api/v3"
-    );
-    assert_eq!(
-        OpenApiConverter::resolve_base_url(None, Some("https://host.example")),
-        "https://host.example"
-    );
-    assert_eq!(
-        OpenApiConverter::resolve_base_url(None, None),
-        "https://api.example.com"
-    );
-}
-
 // ── security scheme selection ─────────────────────────────────────────
 
 #[test]
@@ -611,17 +589,16 @@ fn converted_afresh(text: &str) -> Vec<Vec<GeneratedCapability>> {
 /// indented for `securitySchemes`).
 fn with_schemes(schemes: &str) -> String {
     format!(
-        "openapi: 3.0.0\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /x:\n    get:\n      operationId: getX\n      responses:\n        \"200\":\n          description: ok\ncomponents:\n  securitySchemes:\n{schemes}"
+        "openapi: 3.0.0\nservers:\n  - url: https://api.example.com\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /x:\n    get:\n      operationId: getX\n      responses:\n        \"200\":\n          description: ok\ncomponents:\n  securitySchemes:\n{schemes}"
     )
 }
 
-/// Every run writes a `key:` that starts with `key` in its one capability's
-/// auth block; a name taken from a title ends in a mark not spelled out here.
+/// Every run writes exactly `key` into the auth block of its one capability.
 fn assert_every_run_picks(schemes: &str, key: &str) {
     for (run, caps) in converted_afresh(&with_schemes(schemes)).iter().enumerate() {
-        let start = format!("  key: {key}__");
+        let line = format!("  key: {key}");
         assert!(
-            caps[0].yaml.lines().any(|l| l.starts_with(&start)),
+            caps[0].yaml.lines().any(|l| l == line),
             "run {run}: not {key}:\n{}",
             caps[0].yaml
         );
@@ -633,7 +610,7 @@ fn assert_every_run_picks(schemes: &str, key: &str) {
 fn impbind6_two_bearer_schemes_name_the_first_by_name() {
     assert_every_run_picks(
         "    zeta:\n      type: http\n      scheme: bearer\n    alpha:\n      type: http\n      scheme: bearer\n",
-        "env:T__ALPHA_TOKEN",
+        "env:API_EXAMPLE_COM__ALPHA_TOKEN",
     );
 }
 
@@ -642,7 +619,7 @@ fn impbind6_two_bearer_schemes_name_the_first_by_name() {
 fn impbind6_two_api_key_schemes_name_the_first_by_name() {
     assert_every_run_picks(
         "    zeta:\n      type: apiKey\n      in: header\n      name: X-Zeta\n    alpha:\n      type: apiKey\n      in: header\n      name: X-Alpha\n",
-        "env:T__ALPHA_TOKEN",
+        "env:API_EXAMPLE_COM__ALPHA_TOKEN",
     );
 }
 
@@ -651,7 +628,7 @@ fn impbind6_two_api_key_schemes_name_the_first_by_name() {
 fn impbind6_the_fallback_names_the_first_by_name() {
     assert_every_run_picks(
         "    zeta:\n      type: openIdConnect\n      openIdConnectUrl: https://id.example/zeta\n    alpha:\n      type: openIdConnect\n      openIdConnectUrl: https://id.example/alpha\n",
-        "env:T__ALPHA_TOKEN",
+        "env:API_EXAMPLE_COM__ALPHA_TOKEN",
     );
 }
 
@@ -660,7 +637,7 @@ fn impbind6_the_fallback_names_the_first_by_name() {
 fn impbind6_two_oauth2_schemes_name_the_first_by_name() {
     assert_every_run_picks(
         "    zeta:\n      type: oauth2\n      flows: {}\n    alpha:\n      type: oauth2\n      flows: {}\n",
-        "oauth:t__alpha",
+        "oauth:api_example_com__alpha",
     );
 }
 
@@ -669,7 +646,7 @@ fn impbind6_two_oauth2_schemes_name_the_first_by_name() {
 fn impbind6_two_basic_schemes_name_the_first_by_name() {
     assert_every_run_picks(
         "    zeta:\n      type: http\n      scheme: basic\n    alpha:\n      type: http\n      scheme: basic\n",
-        "env:T__ALPHA_TOKEN",
+        "env:API_EXAMPLE_COM__ALPHA_TOKEN",
     );
 }
 
@@ -677,11 +654,11 @@ fn impbind6_two_basic_schemes_name_the_first_by_name() {
 /// form: the input takes the one whose name sorts first.
 #[test]
 fn impbind6_the_media_type_fallback_takes_the_first_by_name() {
-    const SPEC: &str = "openapi: 3.0.0\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /x:\n    post:\n      operationId: putX\n      requestBody:\n        content:\n          text/plain:\n            schema:\n              type: object\n              properties:\n                zeta_field:\n                  type: string\n          application/xml:\n            schema:\n              type: object\n              properties:\n                alpha_field:\n                  type: string\n      responses:\n        \"200\":\n          description: ok\n";
+    const SPEC: &str = "openapi: 3.0.0\nservers:\n  - url: https://api.example.com\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /x:\n    post:\n      operationId: putX\n      requestBody:\n        content:\n          text/plain:\n            schema:\n              type: string\n          application/xml:\n            schema:\n              type: string\n      responses:\n        \"200\":\n          description: ok\n";
     for (run, caps) in converted_afresh(SPEC).iter().enumerate() {
         let yaml = &caps[0].yaml;
-        assert!(yaml.contains("alpha_field"), "run {run}:\n{yaml}");
-        assert!(!yaml.contains("zeta_field"), "run {run}:\n{yaml}");
+        assert!(yaml.contains("application/xml"), "run {run}:\n{yaml}");
+        assert!(!yaml.contains("text/plain"), "run {run}:\n{yaml}");
     }
 }
 
@@ -701,7 +678,7 @@ fn endpoints(caps: &[GeneratedCapability]) -> Vec<(String, String)> {
 /// the one on the path that sorts first comes first, every run.
 #[test]
 fn impbind6_equal_names_on_two_paths_order_by_path() {
-    const SPEC: &str = "openapi: 3.0.0\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /b:\n    get:\n      operationId: listUsers\n      responses:\n        \"200\":\n          description: ok\n  /a:\n    get:\n      operationId: ListUsers\n      responses:\n        \"200\":\n          description: ok\n";
+    const SPEC: &str = "openapi: 3.0.0\nservers:\n  - url: https://api.example.com\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /b:\n    get:\n      operationId: listUsers\n      responses:\n        \"200\":\n          description: ok\n  /a:\n    get:\n      operationId: ListUsers\n      responses:\n        \"200\":\n          description: ok\n";
     for (run, caps) in converted_afresh(SPEC).iter().enumerate() {
         let got = endpoints(caps);
         let want = [("/a", "GET"), ("/b", "GET")].map(|(p, m)| (p.to_string(), m.to_string()));
@@ -712,7 +689,7 @@ fn impbind6_equal_names_on_two_paths_order_by_path() {
 /// IMPBIND.6 leg 6: two equal-named operations on one path: GET before POST.
 #[test]
 fn impbind6_equal_names_on_one_path_order_by_method() {
-    const SPEC: &str = "openapi: 3.0.0\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /a:\n    post:\n      operationId: listUsers\n      responses:\n        \"200\":\n          description: ok\n    get:\n      operationId: ListUsers\n      responses:\n        \"200\":\n          description: ok\n";
+    const SPEC: &str = "openapi: 3.0.0\nservers:\n  - url: https://api.example.com\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /a:\n    post:\n      operationId: listUsers\n      responses:\n        \"200\":\n          description: ok\n    get:\n      operationId: ListUsers\n      responses:\n        \"200\":\n          description: ok\n";
     for (run, caps) in converted_afresh(SPEC).iter().enumerate() {
         let got = endpoints(caps);
         let want = [("/a", "GET"), ("/a", "POST")].map(|(p, m)| (p.to_string(), m.to_string()));
@@ -724,7 +701,7 @@ fn impbind6_equal_names_on_one_path_order_by_method() {
 /// operations told apart by summary: the key as written decides, every run.
 #[test]
 fn impbind6_method_keys_that_differ_only_in_case_keep_one_order() {
-    const SPEC: &str = "openapi: 3.0.0\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /a:\n    get:\n      operationId: listUsers\n      summary: lower key\n      responses:\n        \"200\":\n          description: ok\n    GET:\n      operationId: ListUsers\n      summary: upper key\n      responses:\n        \"200\":\n          description: ok\n";
+    const SPEC: &str = "openapi: 3.0.0\nservers:\n  - url: https://api.example.com\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /a:\n    get:\n      operationId: listUsers\n      summary: lower key\n      responses:\n        \"200\":\n          description: ok\n    GET:\n      operationId: ListUsers\n      summary: upper key\n      responses:\n        \"200\":\n          description: ok\n";
     for (run, caps) in converted_afresh(SPEC).iter().enumerate() {
         assert_eq!(caps.len(), 2, "run {run}");
         assert!(
@@ -738,4 +715,28 @@ fn impbind6_method_keys_that_differ_only_in_case_keep_one_order() {
             caps[1].yaml
         );
     }
+}
+
+/// Guard: a sound document loses no tool because the importer asks the loader.
+/// The counts keep this from passing on nothing.
+#[test]
+fn a_sound_document_keeps_every_tool() {
+    let petstore = OpenApiConverter::new().with_host_override("https://petstore3.swagger.io");
+    let mut checked = 0;
+    for (converter, document, count) in [
+        (OpenApiConverter::new(), SAMPLE_OPENAPI, 1),
+        (petstore, PETSTORE_FIXTURE, 5),
+    ] {
+        let converted = converter.report_string(document).unwrap();
+        assert_eq!(converted.tools.len(), count);
+        assert_eq!(converted.not_imported.to_string(), "");
+        for tool in &converted.tools {
+            let file = std::path::Path::new("a.yaml");
+            let parsed = parse_capability(&tool.yaml).unwrap();
+            let log = crate::capability::IssueLog::EachIssue;
+            crate::capability::refuse_unloadable(&parsed, file, log).unwrap();
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 6);
 }

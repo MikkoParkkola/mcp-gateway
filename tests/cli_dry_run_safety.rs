@@ -150,6 +150,9 @@ fn export_dry_run_refuses_watch() {
 /// `cap import-url --dry-run` prints nothing derived from the URL, on either stream, logs included: not its
 /// credential (userinfo, a token query) and not a host name that is itself the token. Refused at the address check,
 /// and for a name that does not resolve.
+///
+/// This holds for a run that fails. Once the document was read, the plan shows which server the tools would call,
+/// so that whoever approves it sees where a key goes; user name and password stay hidden there too.
 #[test]
 fn import_url_dry_run_never_prints_url_credentials() {
     for url in [

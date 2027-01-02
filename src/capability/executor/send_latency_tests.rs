@@ -125,7 +125,7 @@ async fn a_refusal_with_a_stalled_body_keeps_its_status() {
             .is_none(),
         "the empty body carries no length"
     );
-    let error = super::params::status_error(response, "API").await;
+    let error = super::params::status_error(response, "API", &[]).await;
     assert!(
         matches!(&error, crate::Error::Http(e) if e.status() == Some(reqwest::StatusCode::TOO_MANY_REQUESTS)),
         "{error}"
@@ -179,7 +179,7 @@ async fn a_refusal_with_a_truncated_body_keeps_its_status() {
             .get(reqwest::header::CONTENT_LENGTH)
             .is_none()
     );
-    let error = super::params::status_error(response, "API").await;
+    let error = super::params::status_error(response, "API", &[]).await;
     assert!(
         matches!(&error, crate::Error::Http(e) if e.status() == Some(reqwest::StatusCode::UNAUTHORIZED)),
         "{error}"
