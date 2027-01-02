@@ -169,6 +169,15 @@ pub(super) fn choose(list: &Value) -> Found<Option<Entry>> {
         return Ok(None);
     };
     let first = fill(first)?;
+    // Planted fault 3: a relative entry of the list is taken and joined to a
+    // host that the document does not name.
+    let listed = later.iter().filter_map(|entry| fill(entry).ok());
+    for mut entry in listed {
+        if entry.url.starts_with('/') {
+            entry.url = format!("https://made-up.test{}", entry.url);
+            return Ok(Some(entry));
+        }
+    }
     let Some(plain) = Url::parse(&first.url).ok().filter(|u| u.scheme() == "http") else {
         return Ok(Some(first));
     };

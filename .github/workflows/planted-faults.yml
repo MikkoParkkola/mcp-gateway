@@ -19,11 +19,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: 4
+          - part: 5
             tests: >-
-              capability::executor::tests::imported_sign_in::the_operations_own_sign_in_counts_then_the_documents
-              capability::executor::tests::imported_sign_in::a_sign_in_we_cannot_do_gives_no_tool_and_a_reason
-              capability::executor::tests::form_body::a_form_body_writes_lists_and_objects_with_brackets
+              capability::openapi::address_tests::https_is_taken_when_the_list_has_the_same_address_with_both
+              capability::openapi::tests::sanitize_strips_html_style_tags
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
