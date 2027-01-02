@@ -263,7 +263,13 @@ impl Gateway {
             writer.clone(),
         );
         // The demo's tools are part of the program: there is nothing to watch.
-        let watched = (meta_mcp.get_capabilities()).filter(|_| self.demo.is_none());
+        let (told, watched) = match meta_mcp.get_capabilities() {
+            connected if self.demo.is_some() => (connected, None),
+            connected => (None, connected),
+        };
+        if let Some(connected) = told {
+            meta_mcp.tell_demo_size(&connected);
+        }
         let _capability_watcher = watched.and_then(|cap_backend| {
             cap_backend.spawn_listing_watch(Arc::clone(&self.backends), announcer.shutdown());
             #[allow(

@@ -193,7 +193,6 @@ root_doc_allowlist=(
   "LICENSE-MIT"
   "LICENSE-NONCOMMERCIAL"
   "Makefile"
-  "demo.gif"
   "demo.tape"
   "gateway.example.yaml"
   "glama.json"

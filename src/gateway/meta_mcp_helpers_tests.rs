@@ -574,7 +574,7 @@ fn expose_all_reproduces_the_unfiltered_preamble() {
          \n\
          Discovery pattern:\n\
          1. gateway_search_tools(query=\"your keyword\") -- find tools matching your need\n\
-         2. gateway_invoke(server=\"X\", tool=\"Y\", arguments={...}) -- call the tool\n\
+         2. gateway_invoke(server=\"X\", tool=\"Y\", arguments={...}) -- run it\n\
          \n\
          Direct listing (when you know the backend):\n\
          - gateway_list_tools(server=\"brave\") -- list tools from a specific backend\n\

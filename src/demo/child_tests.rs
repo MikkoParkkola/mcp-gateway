@@ -198,6 +198,8 @@ impl Folders {
             "demo::child_tests::demo_child",
             "--ignored",
             "--nocapture",
+            // With one thread the runner prints the test's name on stdout too.
+            "--test-threads=2",
         ];
         let program = std::env::current_exe().expect("the running test binary");
         let mut command = if cfg!(unix) {
@@ -237,6 +239,13 @@ impl Folders {
     }
 }
 
+/// The message in a line of stdout, which holds nothing else: it is the
+/// client's alone.
+fn message(line: &str) -> Value {
+    let message = serde_json::from_str(line).ok().filter(Value::is_object);
+    message.unwrap_or_else(|| panic!("no message on stdout: {line}"))
+}
+
 /// A started child.
 struct Running {
     child: Child,
@@ -258,7 +267,9 @@ impl Running {
         let stdout = BufReader::new(child.stdout.take().expect("piped"));
         let (send, lines) = channel();
         std::thread::spawn(move || {
-            for line in stdout.lines().map_while(Result::ok) {
+            let lines = stdout.lines().map_while(Result::ok);
+            // The child is a test itself: its runner prints this before it.
+            for line in lines.skip_while(|line| ["", "running 1 test"].contains(&line.as_str())) {
                 if send.send(line).is_err() {
                     return;
                 }
@@ -278,9 +289,8 @@ impl Running {
         writeln!(stdin, "{request}").expect("stdin takes the line");
         loop {
             let line = self.lines.recv_timeout(HANG_BOUND).expect("an answer");
-            if let Ok(answer) = serde_json::from_str::<Value>(&line)
-                && answer["id"] == method
-            {
+            let answer = message(&line);
+            if answer["id"] == method {
                 return answer;
             }
         }
@@ -336,14 +346,13 @@ impl Running {
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.lines.recv_timeout(left) {
-                Ok(line) => messages.extend(serde_json::from_str::<Value>(&line).ok()),
+                Ok(line) => messages.push(message(&line)),
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {
                     panic!("the child did not end within {HANG_BOUND:?}")
                 }
             }
         }
-        messages.retain(Value::is_object);
         let well = self.child.wait().expect("the child ends").success();
         let errors = errors.join().expect("the reader ends");
         (well, messages, errors.expect("stderr reads"))
@@ -514,9 +523,36 @@ fn a_thousand_tools_are_served_and_found() {
         assert_eq!(all["total_available"], count, "not all are served");
         let peak = running.peak_memory();
         println!("{count} tools: search in {searched:?}, {peak}");
+        let answer = running.ask("tools/list", &json!({}));
         let (well, _, errors) = running.end();
         assert!(well, "{errors}");
+        says_its_size(&errors, count, &answer["result"]["tools"]);
     }
+}
+
+/// The user reads the number of tools and the size of `list`, the one the AI
+/// gets, and that the figure for all tools in the list is no measurement.
+fn says_its_size(errors: &str, count: usize, list: &Value) {
+    let told = errors.replace(',', "");
+    let bytes = list.to_string().len();
+    for part in [
+        format!("{count} tools are connected"),
+        format!(
+            "has 2 tools: {bytes} bytes (measured) about {} tokens.",
+            bytes / 4
+        ),
+        "tokens (modelled). Tokens are estimated at 4 bytes each.".to_owned(),
+    ] {
+        assert!(told.contains(&part), "not said: {part}: {errors}");
+    }
+    let all = told.split_once("would be about ").expect("the figure").1;
+    let all: usize = all
+        .split(' ')
+        .next()
+        .and_then(|figure| figure.parse().ok())
+        .expect("a number");
+    // No tool of the pack is described in less than 80 bytes.
+    assert!(all >= count * 20, "{count} tools: {all} tokens");
 }
 
 /// Row R3. The user reads which tool, why, and whose fault it is.
