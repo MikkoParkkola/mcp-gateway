@@ -1,0 +1,49 @@
+name: Planted faults (redirect tests)
+
+# Throwaway: runs only the named library tests, on a branch that has the new
+# tests without the repairs, to see each fail for its own reason. Those of part
+# 2 and the last three of part 4 should pass. Never merged.
+on:
+  push:
+    branches: ["breaks/redirect-4"]
+
+permissions:
+  contents: read
+
+jobs:
+  named:
+    name: Named tests (parts 2 and 4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: Build the parts
+        timeout-minutes: 35
+        run: scripts/ci/lib-parts.sh export 2,4 "$RUNNER_TEMP/lib-bin"
+      - name: Run the renewal tests
+        run: |
+          "$RUNNER_TEMP/lib-bin/p2/lib-tests-p2" refreshes_and_says_retry
+      - name: Run the redirect tests
+        if: ${{ !cancelled() }}
+        env:
+          TESTS: >-
+            capability::executor::bare_hop_tests::hidden::a_quoted_cookie_is_known_without_its_quotes
+            capability::executor::bare_hop_tests::hidden::a_quoted_cookie_is_not_cut_at_its_semicolon
+            capability::executor::bare_hop_tests::hidden::a_plus_in_the_new_address_counts_as_a_space
+            capability::executor::bare_hop_tests::hidden::a_refused_write_shows_no_host_with_a_sent_value
+            capability::executor::bare_hop_tests::hidden::a_refused_keyed_read_shows_no_host_with_its_key
+            capability::executor::bare_hop_tests::hidden::neither_error_nor_log_shows_a_host_with_a_sent_value
+            capability::executor::bare_hop_tests::limits::a_fault_after_the_way_back_is_the_first_servers_own
+            capability::executor::bare_hop_tests::limits::a_paced_host_named_by_the_second_server_is_not_held_against_the_first
+            capability::executor::bare_hop_tests::refused::a_name_that_resolves_to_a_private_address_is_not_asked
+            capability::executor::bare_hop_tests::sends::a_second_try_has_its_own_hops
+            capability::executor::bare_hop_tests::followed::a_read_arrives_at_another_origin_with_nothing_attached
+        run: |
+          read -r -a names <<< "$TESTS"
+          "$RUNNER_TEMP/lib-bin/p4/lib-tests-p4" --exact "${names[@]}"
