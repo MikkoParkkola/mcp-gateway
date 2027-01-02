@@ -316,7 +316,7 @@ The same source always gives the same plan. It names the risks and what needs a 
 | `--context-integrity-profile <PROFILE>` | `imported_tool_baseline` | Policy profile attached to the drafts |
 | `-o, --output <DIR>` | `capability-drafts` | `apply` only: where the drafts and the manifest go |
 | `--access <ACCESS>` | `read-only` | `apply` only: `read-write` saves the tools that change data switched on |
-| `--force` | Off | `apply` only: replace existing drafts and the manifest |
+| `--force` | Off | `apply` only: replace existing drafts and the manifest. If a file it would remove, such as `a.yml` for the tool `a`, holds something else, nothing is imported and the message names the file |
 
 For review tools, the JSON has `draft.trust_card.activation_review` with the fixed fields `enabled_by_default`, `verdict`, `highest_risk_level`, `risk_count`, `review_gate_count`, `manual_review_gate_count`, `auto_resolvable_gate_count` and `human_review_required`.
 
