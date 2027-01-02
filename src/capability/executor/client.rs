@@ -474,8 +474,12 @@ impl Hop {
         }
         if crate::capability::pacing::is_paced(to.as_str()) {
             crate::gateway::delivery_facts::refused_while_vouched();
-            let text = format!("{label} failed: error following redirect");
-            return Err(Failed::Body(Error::Transport(text)));
+            let text = Error::Transport(format!("{label} failed: error following redirect"));
+            return Err(if self.away(first) {
+                Failed::Final(text)
+            } else {
+                Failed::Body(text)
+            });
         }
         match redirect_decision(self.made, to.as_str()) {
             RedirectDecision::Stop => return Ok(false),
@@ -483,7 +487,7 @@ impl Hop {
             RedirectDecision::Follow => {}
         }
         if self.bare || !crate::transport::same_origin(first.url(), &to) {
-            if holds_a_sent_value(first.headers(), &to) {
+            if holds_a_sent_value(first.headers(), to.as_str()) {
                 return Err(refused_hop(UNNAMED.to_owned()));
             }
             let protected = crate::gateway::is_tls_or_loopback;
@@ -496,6 +500,13 @@ impl Hop {
         }
         self.at = to;
         Ok(true)
+    }
+
+    /// Whether the address asked last is another server's: its faults do not
+    /// speak against the service the tool names. A call that came back is bare
+    /// and no longer away.
+    fn away(&self, first: &reqwest::Request) -> bool {
+        !crate::transport::same_origin(first.url(), &self.at)
     }
 
     /// The request for the address this hop stands at.
@@ -558,14 +569,15 @@ fn redirect_target(sent: &reqwest::Response, at: &url::Url) -> Option<url::Url> 
 /// what it was sent. Compared whole, word by word and, for cookies, value by
 /// value, without regard to case, as a host name loses its capitals. What is
 /// shorter than a stored header value, `Accept` and `Content-Type` are no
-/// secrets. An address that cannot be decoded counts as one that does.
+/// secrets. A plus counts as itself and as a space. An address that cannot be
+/// decoded counts as one that does.
 /// A copy in another form (split, hashed or encoded twice) is not seen.
-fn holds_a_sent_value(headers: &reqwest::header::HeaderMap, to: &url::Url) -> bool {
+fn holds_a_sent_value(headers: &reqwest::header::HeaderMap, to: &str) -> bool {
     use reqwest::header::{ACCEPT, CONTENT_TYPE, COOKIE};
-    let Some(to) = crate::security::agent_identity::percent_decode(to.as_str()) else {
+    let read = |to: &str| Some(crate::security::agent_identity::percent_decode(to)?.to_lowercase());
+    let (Some(plain), Some(spaced)) = (read(to), read(&to.replace('+', " "))) else {
         return true;
     };
-    let to = to.to_lowercase();
     headers.iter().any(|(name, value)| {
         if name == ACCEPT || name == CONTENT_TYPE {
             return false;
@@ -577,14 +589,42 @@ fn holds_a_sent_value(headers: &reqwest::header::HeaderMap, to: &url::Url) -> bo
             .chain(value.split_whitespace())
             .chain(cookies)
             .any(|piece| {
-                crate::config::secret_values::stores_header_value(piece) && to.contains(piece)
+                crate::config::secret_values::stores_header_value(piece)
+                    && (plain.contains(piece) || spaced.contains(piece))
             })
     })
 }
 
+/// Whether the other host that a refusal of `sent` would name repeats a value
+/// that went to `at`, in a header or in the query.
+fn names_a_sent_value(
+    at: &url::Url,
+    headers: &reqwest::header::HeaderMap,
+    sent: &reqwest::Result<reqwest::Response>,
+) -> bool {
+    let named = match sent {
+        Ok(sent) => redirect_target(sent, at),
+        // The client tells the new address only in the text of its refusal.
+        Err(e) => crate::security::http_diagnostics::ssrf_refusal(e).and_then(|refusal| {
+            let text = refusal.to_string();
+            let mut words = text.split(' ').map(|word| word.trim_end_matches(':'));
+            words.find_map(|word| url::Url::parse(word).ok())
+        }),
+    };
+    let named = named.filter(|to| !crate::transport::same_origin(at, to));
+    named
+        .as_ref()
+        .and_then(url::Url::host_str)
+        .is_some_and(|host| {
+            let stored = crate::config::secret_values::stores_header_value;
+            holds_a_sent_value(headers, host)
+                || (at.query_pairs()).any(|(_, v)| stored(&v) && host.contains(&v.to_lowercase()))
+        })
+}
+
 /// Sends `first` and follows its redirects within its time limit: as it is
 /// inside its origin, bare from the first hop that leaves it. Gives back the
-/// answer, unread, and whether it came from a bare request.
+/// answer, unread, and whether it is another server's.
 async fn follow(
     client: &Client,
     first: reqwest::Request,
@@ -610,7 +650,9 @@ async fn follow(
                     RedirectEvidence::MayHaveRedirected
                 };
                 end_send(timer, &e, evidence);
-                if !hop.bare || crate::security::http_diagnostics::ssrf_refusal(&e).is_some() {
+                if !hop.away(&first)
+                    || crate::security::http_diagnostics::ssrf_refusal(&e).is_some()
+                {
                     return Err(Failed::Send(e));
                 }
                 let origin = hop.at.origin().ascii_serialization();
@@ -621,16 +663,19 @@ async fn follow(
             }
         };
         let status = sent.status();
-        if hop.bare && (status.is_client_error() || status.is_server_error()) {
+        // Back at the first origin without its key, a 4xx is still a refusal: no
+        // sign-in is to be renewed for it.
+        if (hop.bare && status.is_client_error()) || (hop.away(&first) && status.is_server_error())
+        {
             timer.finish(End::Answered);
             return Err(hop.turned_away(status));
         }
         let Some(to) = redirect_target(&sent, &hop.at) else {
-            return Ok((sent, timer, hop.bare));
+            return Ok((sent, timer, hop.away(&first)));
         };
         match hop.go_on(&first, to, label) {
             Ok(true) => {}
-            Ok(false) => return Ok((sent, timer, hop.bare)),
+            Ok(false) => return Ok((sent, timer, hop.away(&first))),
             Err(refused) => {
                 timer.finish(End::Failed);
                 return Err(refused);
@@ -654,11 +699,17 @@ async fn timed_attempt(
     let (client, built) = request.build_split();
     let request = built.map_err(Failed::Send)?;
     let timer = SendTimer::start();
-    let (sent, timer, bare) = match hops {
+    let (sent, timer, away) = match hops {
         Hops::Here => follow(&client, request, timer, label).await?,
         Hops::ByClient(redirects) => {
             let before = redirects.load(Ordering::SeqCst);
-            match client.execute(request).await {
+            let (at, headers) = (request.url().clone(), request.headers().clone());
+            let sent = client.execute(request).await;
+            if names_a_sent_value(&at, &headers, &sent) {
+                timer.finish(End::Failed);
+                return Err(refused_hop(UNNAMED.to_owned()));
+            }
+            match sent {
                 Ok(sent) => (sent, timer, false),
                 Err(e) => {
                     let evidence = if redirects.load(Ordering::SeqCst) == before {
@@ -708,7 +759,7 @@ async fn timed_attempt(
             // whose body failed is an error, never an empty success.
             if status.is_success() {
                 // Another server's broken answer is not held against this one.
-                let broke = bare && !matches!(e, Error::ResponseTooLarge { .. });
+                let broke = away && !matches!(e, Error::ResponseTooLarge { .. });
                 Err(if broke {
                     Failed::Final(e)
                 } else {
