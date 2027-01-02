@@ -193,6 +193,59 @@ async fn half_an_answer_at_home_after_a_hop_counts() {
     assert_eq!(counters(&executor), (0, 1));
 }
 
+/// A call sent back to its first server, still bare, meets that service's own
+/// fault: it counts as it would have at the start.
+#[tokio::test]
+async fn a_fault_after_the_way_back_is_the_first_servers_own() {
+    for (row, fault, counted) in [
+        ("half an answer", Say::BreaksOff, (0, 1)),
+        ("status 500", Say::Status(500), (1, 0)),
+        ("silence", Say::Silent, (0, 1)),
+    ] {
+        let back = Arc::new(Mutex::new(String::new()));
+        let to = Arc::clone(&back);
+        let second = Site::start(move |_, _| moved(to.lock().clone())).await;
+        let to = second.url("second.test", "/");
+        let first = Site::start(move |got, _| match got.target() {
+            "/start" => moved(to.clone()),
+            _ => fault.clone(),
+        })
+        .await;
+        *back.lock() = first.url("first.test", "/landed");
+        let executor = plain();
+        let tool = Tool::get(first.url("first.test", "/start")).limit(3);
+        let error = tool.call(&executor).await.expect_err(row).to_string();
+        let got = first.got();
+        assert_eq!(got[1].target(), "/landed", "premise, {row}: {got:?}");
+        assert!(got[1].is_bare(), "{row}: {got:?}");
+        assert!(!error.contains("where this service redirects"), "{error}");
+        assert_eq!(counters(&executor), counted, "{row}: {error}");
+    }
+}
+
+/// A server asked bare chose the paced host, not the service the tool names.
+#[tokio::test]
+async fn a_paced_host_named_by_the_second_server_is_not_held_against_the_first() {
+    use crate::capability::pacing::{host_key, seed};
+    let third = Site::landing().await;
+    let to = third.url("paced-third.test", "/landed");
+    let host = host_key(&to).expect("a host");
+    // No backend has this number, nor has another test.
+    let pace = std::collections::HashMap::from([(host, 30_000)]);
+    seed(u64::MAX - 2, &pace);
+    let second = Site::to(to).await;
+    let first = Site::to(second.url("second.test", "/a")).await;
+    let executor = plain();
+    let tool = Tool::get(first.url("first.test", "/start"));
+    let (outcome, effect) = recorded(tool.call(&executor)).await;
+    assert_eq!(second.count(), 1, "premise: {outcome:?}");
+    assert_eq!(third.count(), 0, "{outcome:?}");
+    let error = outcome.expect_err("paced").to_string();
+    assert!(error.contains("error following redirect"), "{error}");
+    assert!(says_refused(effect.as_ref()), "{effect:?}");
+    assert_eq!(counters(&executor), (0, 0));
+}
+
 /// Row 36: the status decides; a body without an end holds nobody up.
 #[tokio::test]
 async fn a_body_without_an_end_is_not_waited_for() {

@@ -243,6 +243,26 @@ async fn a_blocked_address_is_not_asked() {
     }
 }
 
+/// Row 11 over a whole tool call: the new name resolves to this machine, where
+/// a real server counts what reaches it. The pin is the one in use; only the
+/// first server's name is exempt from it, as a proxy's would be.
+#[tokio::test]
+async fn a_name_that_resolves_to_a_private_address_is_not_asked() {
+    use crate::security::ssrf::{DestinationPolicy, PinningResolver};
+    let executor = CapabilityExecutor::with_test_route(|| {
+        let pin = PinningResolver::new(Names::default())
+            .with_policy(DestinationPolicy::Public)
+            .with_proxies(vec!["first.test".to_owned()]);
+        reqwest::Client::builder().no_proxy().dns_resolver(pin)
+    });
+    let inner = Site::landing().await;
+    let first = Site::to(inner.url("inner.test", LANDED)).await;
+    let tool = Tool::get(first.url("first.test", "/start"));
+    let says = "'inner.test' resolves to a private/reserved address";
+    is_refused_by(&executor, &tool, (&first, &inner), 0, says, "pin").await;
+    first.got()[0].header("x-api-key").expect("premise: keyed");
+}
+
 /// Row 14, with its parts of rows 19, 20 and 28: no sign-in is renewed and no
 /// rate limit noted for what another server answers.
 #[tokio::test]

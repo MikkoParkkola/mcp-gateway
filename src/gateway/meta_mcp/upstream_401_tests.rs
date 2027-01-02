@@ -45,6 +45,21 @@ async fn managed_capability(
     Custody,
     Arc<Captured>,
 ) {
+    managed_capability_at("", statuses, steps, multi_user).await
+}
+
+/// [`managed_capability`] with `place` before the path of its tool.
+async fn managed_capability_at(
+    place: &str,
+    statuses: &[u16],
+    steps: &[ProviderStep],
+    multi_user: bool,
+) -> (
+    TempLog,
+    Arc<crate::capability::CapabilityBackend>,
+    Custody,
+    Arc<Captured>,
+) {
     let custody = custody_with_steps(
         &[(account_key("alice", WORK), grant(ALICE_WORK_TOKEN, FRESH))],
         ROTATED_TOKEN,
@@ -56,7 +71,7 @@ async fn managed_capability(
     let backend = backend_with(
         &registry,
         capability(
-            &format!("http://127.0.0.1:{port}"),
+            &format!("http://127.0.0.1:{port}{place}"),
             "oauth:google",
             Some(WORK),
         ),
@@ -137,8 +152,20 @@ async fn single_user_upstream_401_still_reaches_the_forced_refresh() {
 /// presents the rotated token.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn upstream_401_with_live_grant_refreshes_and_says_retry() {
+    refreshes_and_says_retry("").await;
+}
+
+/// The same when the service moved the path inside its own address: the 401
+/// comes after the redirect, and the retry carries the rotated token there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn upstream_401_after_a_redirect_at_home_refreshes_and_says_retry() {
+    refreshes_and_says_retry("/moved").await;
+}
+
+async fn refreshes_and_says_retry(place: &str) {
+    let steps = [ProviderStep::Rotate(FORCED_TOKEN)];
     let (_log, backend, custody, captured) =
-        managed_capability(&[401], &[ProviderStep::Rotate(FORCED_TOKEN)], true).await;
+        managed_capability_at(place, &[401], &steps, true).await;
 
     let first = call(&backend, Some("alice"))
         .await

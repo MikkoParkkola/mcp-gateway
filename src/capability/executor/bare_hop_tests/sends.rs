@@ -170,7 +170,8 @@ async fn every_hop_runs_on_the_same_limit() {
     assert_eq!(at_home, 1, "premise: and the one at home: {got:?}");
 }
 
-/// Row 26: a second try starts with all its hops.
+/// Row 26: a second try starts with all its hops, although the first one spent
+/// a hop before the silence.
 #[tokio::test]
 async fn a_second_try_has_its_own_hops() {
     let second = Site::start(|got, _| match got.target() {
@@ -183,7 +184,8 @@ async fn a_second_try_has_its_own_hops() {
     .await;
     let to = second.url("second.test", "/1");
     let first = Site::start(move |_, number| match number {
-        1 => Say::Silent,
+        1 => moved("/wait"),
+        2 => Say::Silent,
         _ => moved(to.clone()),
     })
     .await;
@@ -192,7 +194,9 @@ async fn a_second_try_has_its_own_hops() {
         .get(first.url("first.test", "/start"))
         .timeout(Duration::from_secs(10));
     let outcome = send(request, &HealthTracker::new("t"), 2, None).await;
-    assert_eq!(first.count(), 2, "premise: {outcome:?}");
+    let got = first.got();
+    let asked: Vec<_> = got.iter().map(Got::target).collect();
+    assert_eq!(asked, ["/start", "/wait", "/start"], "premise: {outcome:?}");
     let answer = outcome.expect("answered at the second try");
     assert!(answer.status().is_success(), "{answer:?}");
     assert_eq!(second.count(), 5);
