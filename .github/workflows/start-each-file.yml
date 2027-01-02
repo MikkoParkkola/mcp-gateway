@@ -1,0 +1,74 @@
+name: Start each release file (proof)
+
+# Throwaway, never merged. Builds nothing and publishes nothing: it runs the
+# new step's script on the published files of beta 6, on the release's machines.
+on:
+  push:
+    branches: ["proof/start-each-release-file"]
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    name: ${{ matrix.file }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { file: mcp-gateway-linux-x86_64, os: ubuntu-latest }
+          - { file: mcp-gateway-linux-aarch64, os: ubuntu-24.04-arm }
+          - { file: mcp-gateway-darwin-arm64, os: macos-latest }
+          - { file: mcp-gateway-darwin-x86_64, os: macos-latest }
+          - { file: mcp-gateway-windows-x86_64.exe, os: windows-2025 }
+    defaults:
+      run:
+        shell: bash
+    env:
+      FILE: ./${{ matrix.file }}
+    steps:
+      - name: Fetch the published file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ matrix.file }}
+        run: |
+          gh release download v4.0.0-beta.6 --repo "$GITHUB_REPOSITORY" --pattern "$NAME"
+          chmod +x "$NAME"
+      - name: The right version must pass
+        env:
+          VERSION: 4.0.0-beta.6
+        run: |
+          answer="$("$FILE" --version)"
+          echo "$answer"
+          [[ "$answer" == "mcp-gateway $VERSION "* ]] || { echo "::error::$FILE is not version $VERSION"; exit 1; }
+      - name: A wrong version must fail
+        id: wrong
+        continue-on-error: true
+        env:
+          VERSION: 4.0.0
+        run: |
+          answer="$("$FILE" --version)"
+          echo "$answer"
+          [[ "$answer" == "mcp-gateway $VERSION "* ]] || { echo "::error::$FILE is not version $VERSION"; exit 1; }
+      - name: A file that cannot start must fail
+        id: broken
+        continue-on-error: true
+        env:
+          FILE: ./broken
+          VERSION: 4.0.0-beta.6
+        run: |
+          printf '#!/bin/sh\necho "mcp-gateway 4.0.0-beta.6 (UI API 1)"\nexit 139\n' > broken
+          chmod +x broken
+          answer="$("$FILE" --version)"
+          echo "$answer"
+          [[ "$answer" == "mcp-gateway $VERSION "* ]] || { echo "::error::$FILE is not version $VERSION"; exit 1; }
+      - name: Both did fail
+        env:
+          WRONG: ${{ steps.wrong.outcome }}
+          BROKEN: ${{ steps.broken.outcome }}
+        run: |
+          echo "PROOF wrong version: $WRONG, crashing file: $BROKEN"
+          test "$WRONG" = failure
+          test "$BROKEN" = failure
