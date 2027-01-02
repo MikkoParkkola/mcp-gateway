@@ -294,6 +294,11 @@ fn ac_discover_3_initialize_result_is_unchanged() {
         golden["capabilities"]["resources"]["subscribe"] = Value::Bool(false);
         golden["capabilities"]["resources"]["listChanged"] = Value::Bool(false);
         golden["capabilities"]["prompts"]["listChanged"] = Value::Bool(false);
+        // 4.0 words one step anew: the old words match the rule for injected
+        // commands, and an enforcing inspection refuses an answer that does.
+        let told = golden["instructions"].as_str().unwrap_or_default();
+        assert_eq!(told.matches("-- call the tool\n").count(), 1, "{told}");
+        golden["instructions"] = told.replace("-- call the tool\n", "-- run it\n").into();
 
         assert_eq!(
             result, golden,
