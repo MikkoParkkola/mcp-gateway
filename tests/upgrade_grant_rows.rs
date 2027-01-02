@@ -24,7 +24,7 @@ const BAD_PORT: &str = "server:\n  port: not-a-port\n";
 const NAMELESS: &str = "1 row(s) name no one: grant 'g-empty' (empty subject)";
 const CONFIG_ERROR: &str =
     "error: the config does not load, so its identity grants were not checked";
-const DEFERRED: &str = "Identity grants are checked once the rewrite above is applied.";
+const DEFERRED: &str = "Identity grants are checked once the change above is applied.";
 
 struct Setup {
     dir: tempfile::TempDir,
