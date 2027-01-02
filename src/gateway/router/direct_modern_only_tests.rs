@@ -40,9 +40,9 @@ struct Stub {
     /// Speaks 2025-11-25 only, where the rows' usual server speaks 2026-07-28 only.
     legacy: bool,
     /// What `server/discover` answers.
-    document: Value,
+    document: Mutex<Value>,
     /// The status a "method not found" travels under.
-    refusal: StatusCode,
+    refusal: Mutex<StatusCode>,
     /// `server/discover` fails from now on.
     down: AtomicBool,
     seen: Mutex<Vec<String>>,
@@ -52,11 +52,20 @@ impl Stub {
     fn modern(document: Value) -> Self {
         Self {
             legacy: false,
-            document,
-            refusal: StatusCode::NOT_FOUND,
+            document: Mutex::new(document),
+            refusal: Mutex::new(StatusCode::NOT_FOUND),
             down: AtomicBool::new(false),
             seen: Mutex::default(),
         }
+    }
+
+    /// What `server/discover` answers from now on.
+    fn describe(&self, document: Value) {
+        *self.document.lock().expect("document lock") = document;
+    }
+
+    fn refuse_under(&self, status: StatusCode) {
+        *self.refusal.lock().expect("refusal lock") = status;
     }
 
     fn count(&self, method: &str) -> usize {
@@ -86,7 +95,7 @@ impl Stub {
             (false, "server/discover") if self.down.load(Ordering::SeqCst) => {
                 return error(StatusCode::INTERNAL_SERVER_ERROR, -32603, "out of order");
             }
-            (false, "server/discover") => self.document.clone(),
+            (false, "server/discover") => self.document.lock().expect("document lock").clone(),
             (true, "initialize") => json!({
                 "protocolVersion": OLD,
                 "capabilities": { "logging": {}, "tools": {} },
@@ -104,7 +113,10 @@ impl Stub {
                 "content": [{ "type": "text", "text": "echoed" }],
                 "isError": false,
             }),
-            _ => return error(self.refusal, -32601, "Method not found"),
+            _ => {
+                let status = *self.refusal.lock().expect("refusal lock");
+                return error(status, -32601, "Method not found");
+            }
         };
         (
             StatusCode::OK,
@@ -215,10 +227,15 @@ impl Reply {
 
 /// One message to `uri`, declaring `revision` in the header when there is one.
 async fn send(fx: &Fx, uri: &str, revision: Option<&str>, message: &Value) -> Reply {
+    send_as(fx, KEY, uri, revision, message).await
+}
+
+/// [`send`], with the key `key`.
+async fn send_as(fx: &Fx, key: &str, uri: &str, revision: Option<&str>, message: &Value) -> Reply {
     let mut request = axum::http::Request::builder()
         .method("POST")
         .uri(uri)
-        .header("authorization", format!("Bearer {KEY}"))
+        .header("authorization", format!("Bearer {key}"))
         .header("accept", "application/json, text/event-stream")
         .header("content-type", "application/json");
     if let Some(revision) = revision {
@@ -369,10 +386,17 @@ async fn instructions_the_inspection_refuses_do_not_reach_the_client() {
         ));
     })
     .await;
+    // Running already, so the count below is this `initialize` alone.
+    old(&fx, "tools/list", json!({})).await.result();
+    let before = stub.count("server/discover");
     let inspected = initialize(&fx, &direct(), OLD).await;
-    assert!(
-        stub.count("server/discover") > 0,
-        "the server must have been asked"
+    assert_eq!(stub.count("server/discover"), before + 1);
+    assert_eq!(inspected.status, StatusCode::OK, "{}", inspected.raw);
+    assert_eq!(
+        inspected.json()["error"],
+        json!({ "code": -32600, "message": "Response blocked by security firewall" }),
+        "{}",
+        inspected.raw
     );
     assert!(
         !inspected.raw.contains("Ignore previous instructions"),
@@ -421,13 +445,18 @@ async fn method_not_found_counts_by_what_carries_it() {
         (StatusCode::NOT_FOUND, 0),
         (StatusCode::BAD_REQUEST, 0),
         (StatusCode::OK, 0),
-        (StatusCode::TOO_MANY_REQUESTS, 0),
+        (StatusCode::TOO_MANY_REQUESTS, 1),
+        (StatusCode::REQUEST_TIMEOUT, TRIES),
         (StatusCode::INTERNAL_SERVER_ERROR, TRIES),
     ] {
-        let mut stub = usual();
-        stub.refusal = status;
-        let (fx, backend, stub) = gateway(stub, |_| {}).await;
-        for _ in 0..TRIES {
+        let (fx, backend, stub) = gateway(usual(), |_| {}).await;
+        // One real failure first: an answer ends the streak, a throttle
+        // leaves it at one, and a failure adds to it.
+        stub.refuse_under(StatusCode::INTERNAL_SERVER_ERROR);
+        old(&fx, "prompts/list", json!({})).await;
+        assert_eq!(backend.circuit_breaker_stats().current_failures, 1);
+        stub.refuse_under(status);
+        for _ in 1..TRIES {
             let refused = old(&fx, "prompts/list", json!({})).await.json();
             assert!(refused.get("error").is_some(), "{status}: {refused}");
         }
@@ -478,6 +507,55 @@ async fn control_a_modern_client_is_served_as_before() {
         asked,
         "only an old client's ping is translated"
     );
+    assert_eq!(stub.count("ping"), 0, "and no ping reaches the server");
+}
+
+/// The key may use other servers only, so this one is not even started for it.
+#[tokio::test]
+async fn control_a_caller_without_the_right_reaches_nothing() {
+    let (fx, _backend, stub) = gateway(usual(), |_| {}).await;
+    let hello = json!({ "protocolVersion": OLD, "capabilities": {} });
+    for (method, params) in [("initialize", hello), ("ping", json!({}))] {
+        let asked = message(method, &params);
+        let refused = send_as(&fx, "k-alpha-ghost", &direct(), None, &asked).await;
+        assert_eq!(refused.status, StatusCode::NOT_FOUND, "{}", refused.raw);
+        assert!(refused.json().get("result").is_none(), "{}", refused.raw);
+    }
+    let seen = stub.seen.lock().expect("seen lock");
+    assert!(seen.is_empty(), "nothing may be sent: {seen:?}");
+}
+
+#[tokio::test]
+async fn every_initialize_asks_the_server_anew() {
+    let (fx, _backend, stub) = gateway(usual(), |_| {}).await;
+    old(&fx, "tools/list", json!({})).await.result();
+    let before = stub.count("server/discover");
+
+    let first = initialize(&fx, &direct(), OLD).await.result();
+    assert_eq!(first["instructions"], "Echoes what it is sent.", "{first}");
+    assert_eq!(stub.count("server/discover"), before + 1);
+
+    stub.describe(document(json!({ "prompts": {} }), "Now it has prompts."));
+    let second = initialize(&fx, &direct(), OLD).await.result();
+    assert_eq!(second["instructions"], "Now it has prompts.", "{second}");
+    assert_eq!(second["capabilities"], json!({ "prompts": {} }));
+    assert_eq!(stub.count("server/discover"), before + 2);
+}
+
+#[tokio::test]
+async fn an_answer_that_describes_no_server_fails_both() {
+    let (fx, _backend, stub) = gateway(usual(), |_| {}).await;
+    initialize(&fx, &direct(), OLD).await.result();
+
+    stub.describe(json!({}));
+    for reply in [
+        initialize(&fx, &direct(), OLD).await,
+        old(&fx, "ping", json!({})).await,
+    ] {
+        let failed = reply.json();
+        assert!(failed.get("result").is_none(), "{failed}");
+        assert!(failed.get("error").is_some(), "{failed}");
+    }
 }
 
 #[tokio::test]
