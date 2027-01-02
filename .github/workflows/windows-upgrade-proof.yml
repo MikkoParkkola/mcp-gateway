@@ -10,6 +10,35 @@ permissions:
   contents: read
 
 jobs:
+  red:
+    name: the new rows before the fix, on Windows
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 8682f7ee7a744504b236e8eef349e45a192c56a6
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: Build the lib test exe
+        shell: pwsh
+        timeout-minutes: 75
+        run: python scripts/ci/shard_tests.py export-lib "$env:RUNNER_TEMP\lib-bin"
+      - name: Four rows fail
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $env:CARGO_MANIFEST_DIR = "$PWD"
+          $out = & "$env:RUNNER_TEMP\lib-bin\lib-tests.exe" private_config_tests --test-threads=1 2>&1 | Out-String
+          Write-Output $out
+          if ($out -notmatch "test result: FAILED\. \d+ passed; 4 failed;") { exit 1 }
+          exit 0
+
   rows:
     name: the private config rows on Windows
     runs-on: windows-2025
