@@ -72,9 +72,11 @@ class Demo:
         time.sleep(READ)
 
 
-def departure(train):
-    start = next(row for row in train["timeTableRows"] if row["type"] == "DEPARTURE")
-    return f"Train {train['trainType']} {train['trainNumber']} leaves {start['stationShortCode']} at {start['scheduledTime']}"
+def carriages(train):
+    first = train["journeySections"][0]
+    ends = [first[row]["stationShortCode"] for row in ("beginTimeTableRow", "endTimeTableRow")]
+    return (f"Train {train['trainNumber']} from {ends[0]} to {ends[1]} on {train['departureDate']}: "
+            f"{len(first['wagons'])} carriages, {first['totalLength']} m long")
 
 
 def main():
@@ -85,9 +87,9 @@ def main():
     time.sleep(READ)
     demo.find_and_call("metar", "demo:aviation_weather_api_data_metar", {"ids": "KJFK"}, "rawOb",
                        lambda report: report["rawOb"])
-    trains = "demo:digitraffic_rail_api_v1_live_trains_station_by_departure_station_by_arrival_station"
-    demo.find_and_call("live trains station", trains, {"departure_station": "HKI", "arrival_station": "TPE", "limit": 1},
-                       "timeTableRows", departure)
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    demo.find_and_call("train composition", "demo:digitraffic_rail_api_v1_compositions_by_departure_date_by_train_number",
+                       {"departure_date": today, "train_number": 27}, "journeySections", carriages)
     demo.program.stdin.close()
     demo.program.wait(timeout=30)
     print("\nThe demo has ended.", flush=True)
