@@ -69,6 +69,8 @@ mcp-gateway doctor                           # 4. verify everything is healthy
 
 That is it. Your AI clients now talk to the gateway, and the gateway routes to every backend you already had configured, at a flat `11 tools` instead of `~150` (4.0; 3.x shows about 15). Start with `gateway_search_tools` from your AI client to find any backend tool, then invoke it with `gateway_invoke`.
 
+> **Just want to try it?** Run `claude mcp add gateway-demo -- mcp-gateway demo` (any other AI client: command `mcp-gateway`, argument `demo`). Your AI can then find and use 1,003 read-only tools of public services, while only two take up room in its context. No configuration file, key or account; `claude mcp remove gateway-demo` removes it again. Requests go straight from your computer to those services, and nothing about you is added. [Credits and licences](NOTICE.md#services-in-the-demo).
+
 > **Nothing to import yet?** `mcp-gateway init` writes a working `gateway.yaml` with public capabilities so you can confirm the gateway is alive before adding your own servers.
 
 **Or tell your AI assistant** (recommended):

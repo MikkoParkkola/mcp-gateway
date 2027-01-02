@@ -85,7 +85,10 @@ fn answer(output: &Output, id: u64) -> Value {
         .filter_map(|line| serde_json::from_str::<Value>(line).ok());
     messages
         .find(|message| message["id"] == id)
-        .unwrap_or_else(|| panic!("no answer to {id}: {lines}"))
+        .unwrap_or_else(|| {
+            let err = String::from_utf8_lossy(&output.stderr);
+            panic!("no answer to {id}: {lines}\n{err}")
+        })
 }
 
 /// The state folders left in the row's temp folder.
@@ -183,6 +186,30 @@ fn serve_still_honours_them() {
     assert!(err.contains(MARKER), "the config file was not read: {err}");
     assert!(err.contains("TRACE"), "the log level was not read");
     assert!(root.path().join(STAMP).exists(), "no stamp file");
+}
+
+/// The program's own search counts the catalogue, and the README says that number.
+#[test]
+fn the_whole_catalogue_is_found_and_counted() {
+    let root = folders();
+    let everything = json!({ "query": "*", "limit": 1 });
+    let params = json!({ "name": "gateway_search", "arguments": everything });
+    let mut messages = hello();
+    messages.push(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": params }));
+    let output = talk(program(root.path(), &["demo"]), &messages);
+    let answer = answer(&output, 3);
+    let text = answer["result"]["content"][0]["text"].as_str();
+    let found: Value = serde_json::from_str(text.expect("a text")).expect("the text is JSON");
+    let count = found["total_available"].as_u64().expect("a count");
+
+    let pack: Value =
+        serde_json::from_str(include_str!("../src/demo/pack.json")).expect("the pack is JSON");
+    let carried = pack["entries"].as_object().expect("entries").len();
+    assert_eq!(usize::try_from(count), Ok(carried), "found and carried");
+    assert!(count >= 1001, "{count} tools are not over a thousand");
+    let said = format!("{},{:03} read-only tools", count / 1000, count % 1000);
+    let readme = include_str!("../README.md");
+    assert!(readme.contains(&said), "the README does not say {said:?}");
 }
 
 /// Row 17b: how often a stop right after the start leaves a folder. It is

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::answer::Shorten;
 use super::manifest::{Entry, Manifest};
-use crate::capability::definition::maps_rules::check_parsed;
+use crate::capability::definition::{FieldStyle, maps_rules::check_parsed};
 use crate::capability::{CapabilityDefinition, RestConfig};
 use crate::{Error, Result};
 
@@ -33,8 +33,13 @@ pub(crate) enum Subject<'a> {
     File(&'a str),
     /// A loaded tool.
     Definition(&'a CapabilityDefinition),
-    /// The request as it will leave.
-    Request(&'a reqwest::Request),
+    /// The request as it will leave, and the call it was made for.
+    Request {
+        request: &'a reqwest::Request,
+        tool: &'a CapabilityDefinition,
+        /// The caller's inputs, with the tool's own defaults for the others.
+        given: &'a serde_json::Value,
+    },
     /// Whether a rate limit admitted the request.
     Paced(bool),
 }
@@ -58,9 +63,14 @@ pub(crate) fn check(
         (None, _) => Some("not on the reviewed list".to_owned()),
         (Some(entry), Subject::File(text)) => file_fault(entry, tool, text),
         (Some(entry), Subject::Definition(definition)) => definition_fault(entry, tool, definition),
-        (Some(entry), Subject::Request(request)) => {
-            super::request::difference(entry, request).map(str::to_owned)
-        }
+        (
+            Some(entry),
+            Subject::Request {
+                request,
+                tool,
+                given,
+            },
+        ) => super::request::difference(entry, request, tool, given).map(str::to_owned),
         (Some(_), Subject::Paced(paced)) => {
             (!paced).then(|| "its host has no rate limit".to_owned())
         }
@@ -101,7 +111,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("/providers/primary/rate_limit", &["interval_ms"]),
     (
         "/providers/primary/config",
-        &["base_url", "path", "method", "headers", "params"],
+        &["base_url", "path", "method", "headers", "params", "styles"],
     ),
 ];
 
@@ -175,6 +185,14 @@ fn definition_fault(
     ];
     if let Some((_, why)) = rules.iter().find(|(holds, _)| !holds) {
         return Some((*why).to_owned());
+    }
+    for (name, style) in &config.styles {
+        if !entry.query.contains(name) {
+            return Some(format!("the style of {name} belongs to no query input"));
+        }
+        if *style != FieldStyle::Commas {
+            return Some(format!("the style of {name} is not commas"));
+        }
     }
     let same = serde_json::to_value(definition)
         .is_ok_and(|value| crate::hashing::canonical_json_sha256(&value) == entry.definition);
