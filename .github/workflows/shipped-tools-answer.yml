@@ -1,20 +1,49 @@
 name: Shipped tools answer
 
-# Throwaway: builds the program and calls each shipped tool that needs no key
-# once, two seconds apart. Never merged.
+# Throwaway: runs the tests of a response path with and without the fix, and
+# calls the shipped stock quote tool once. Never merged.
 on:
   push:
     branches: ["proof/shipped-tools-answer"]
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
-  answer:
-    name: Shipped tools answer
+  tests:
+    name: Response path tests and lint
     runs-on: ubuntu-24.04
-    timeout-minutes: 220
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - name: Build the part
+        timeout-minutes: 35
+        run: scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/lib-bin"
+      - name: Run the tests of the folder
+        run: |
+          "$RUNNER_TEMP/lib-bin/p4/lib-tests-p4" capability::executor:: maps_pacing
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
+      - name: The new tests without the fix (red is right here)
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q 6f16256de4dd809820ae1e90759d29cc5a53e9e0 -- src/capability/executor/params.rs src/capability/executor/graphql.rs
+          scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/lib-old"
+          "$RUNNER_TEMP/lib-old/p4/lib-tests-p4" an_index_in_brackets the_stock_quote_tool_finds
+
+  quote:
+    name: Stock quote tool answers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,110 +55,18 @@ jobs:
       - name: Build the program
         timeout-minutes: 60
         run: cargo build --release --locked --bin mcp-gateway
-      - name: Wait until the tests of this tree are green
-        timeout-minutes: 150
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Call the tool once
+        timeout-minutes: 5
         shell: python
         run: |
-          import json, subprocess, sys, time
-          RUN = "repos/MikkoParkkola/mcp-gateway/actions/runs/53251695497/jobs?per_page=100"
-          NEED = {"Format", "Clippy (pedantic)", "Linux shard lib-a", "Linux shard lib-b",
-                  "Linux shard int-a", "Linux shard int-b"}
-          while True:
-              got = subprocess.run(
-                  ["gh", "api", "--paginate", RUN, "--jq", ".jobs[] | [.name, .conclusion] | tojson"],
-                  capture_output=True, text=True)
-              if got.returncode == 0:
-                  ended = dict(json.loads(line) for line in got.stdout.splitlines())
-                  ended = {n: c for n, c in ended.items() if n in NEED and c}
-                  bad = {n: c for n, c in ended.items() if c != "success"}
-                  if bad:
-                      sys.exit(f"no call is made: {bad}")
-                  if set(ended) == NEED:
-                      print("green:", sorted(ended))
-                      break
-              time.sleep(120)
-      - name: Call each tool once
-        timeout-minutes: 30
-        shell: python
-        run: |
-          import json, os, subprocess, tempfile, time
-          TOWER = {"latitude": 48.8584, "longitude": 2.2945}
-          REPO = {"owner": "modelcontextprotocol", "repo": "servers"}
-          SITE = "https://www.iana.org/"
-          # file, arguments, a word a real answer holds
-          TOOLS = [
-              ("entertainment/musicbrainz_search", {"query": "abbey road", "type": "release", "limit": 2}, "releases"),
-              ("entertainment/random_joke", {"category": "Programming", "blacklist": "nsfw,racist"}, "joke"),
-              ("entertainment/trivia_question", {"amount": 1}, "question"),
-              ("examples/check_weather", TOWER, "temperature"),
-              ("finance/ecb_exchange_rates", {"currency": "USD", "date": "2024-01-15"}, "USD"),
-              ("finance/prh_company", {"business_id": "0112038-9"}, "0112038-9"),
-              ("finance/yahoo_stock_quote", {"symbol": "AAPL"}, "AAPL"),
-              ("food/openfoodfacts_product", {"barcode": "3017620422003"}, "3017620422003"),
-              ("knowledge/github_get_release", {"owner": "microsoft", "repo": "vscode"}, "tag_name"),
-              ("knowledge/github_get_repo", REPO, "modelcontextprotocol/servers"),
-              ("knowledge/github_search_repos", {"q": "mcp language:rust", "per_page": 2}, "total_count"),
-              ("knowledge/hackernews_ask", {}, ""),
-              ("knowledge/hackernews_get_item", {"id": 8863}, "8863"),
-              ("knowledge/hackernews_show", {}, ""),
-              ("knowledge/hackernews_top", {}, ""),
-              ("knowledge/hackernews_user", {"username": "whoishiring"}, "whoishiring"),
-              ("knowledge/internet_archive_changes", {"query": "collection:nasa", "since": "2026-06-01", "rows": "2"}, "docs"),
-              ("knowledge/internet_archive_metadata", {"identifier": "nasa"}, "metadata"),
-              ("knowledge/internet_archive_search", {"query": "apollo 11", "rows": "2"}, "docs"),
-              ("knowledge/public_holidays", {"year": 2026, "country_code": "NL"}, "2026-"),
-              ("knowledge/semantic_scholar", {"query": "machine learning transformers", "limit": 2}, "paperId"),
-              ("knowledge/wayback_availability", {"url": SITE}, "archived_snapshots"),
-              ("knowledge/wayback_cdx", {"url": SITE, "limit": "2"}, "iana"),
-              ("knowledge/weather", TOWER, "temperature"),
-              ("knowledge/weather_current", TOWER, "temperature"),
-              ("maps/geocode", {"name": "Paris", "count": 1}, "Paris"),
-              ("maps/nominatim_reverse", TOWER, "Paris"),
-              ("maps/nominatim_search", {"q": "Eiffel Tower", "limit": 1}, "Eiffel"),
-              ("maps/osrm_route", {"from_latitude": 48.8584, "from_longitude": 2.2945,
-                                   "to_latitude": 48.8606, "to_longitude": 2.3376}, "distance"),
-              ("maps/overpass_nearby", {**TOWER, "category": "library", "radius": 1500, "limit": 2}, "elements"),
-              ("maps/photon_search", {"q": "Eiffel Tower", "limit": 1}, "Eiffel"),
-              ("utility/random_user", {"results": 1}, "results"),
-              ("utility/uuid_generate", {"count": 1}, "-4"),
-          ]
-          assert len(TOOLS) == 33
-          root = os.environ["GITHUB_WORKSPACE"]
-          empty = tempfile.mkdtemp()
-          env = {"PATH": os.environ["PATH"], "HOME": empty, "MCP_GATEWAY_LOG_LEVEL": "info"}
-          bad = []
-          for name, args, word in TOOLS:
-              began = time.monotonic()
-              try:
-                  p = subprocess.run(
-                      [f"{root}/target/release/mcp-gateway", "cap", "test", f"{root}/capabilities/{name}.yaml",
-                       "--args", json.dumps(args), "--json"],
-                      cwd=empty, env=env, capture_output=True, text=True, timeout=120)
-                  code, out, err = p.returncode, p.stdout, p.stderr
-              except subprocess.TimeoutExpired:
-                  code, out, err = "none in 120 s", "", ""
-              try:
-                  answer = json.dumps(json.loads(out)["result"], ensure_ascii=False)
-              except (ValueError, KeyError, TypeError):
-                  answer = out.strip()
-              if "refusing a redirect" in out + err:
-                  hop = "REFUSED"
-                  bad.append(name)
-              elif "redirected: asking there" in err:
-                  hop = "followed to another server"
-              else:
-                  hop = "none seen"
-              state = "answered" if code == 0 else f"ERROR (exit {code})"
-              if code == 0 and (word not in answer or len(answer) < 20):
-                  state = "ANSWERED, BUT NOT AS EXPECTED"
-              print(f"TOOL {name} | {state} | redirect: {hop} | {len(answer)} characters, {time.monotonic() - began:.1f} s", flush=True)
-              if state != "answered":
-                  print("   answer:", answer[:300].replace("\n", " "))
-              if state != "answered" or hop != "none seen":
-                  for line in err.splitlines()[-8:]:
-                      print("   log:", line[:400])
-              time.sleep(2)
-          print(f"refused redirects: {bad}")
-          raise SystemExit(1 if bad else 0)
+          import json, os, subprocess, tempfile
+          root, empty = os.environ["GITHUB_WORKSPACE"], tempfile.mkdtemp()
+          p = subprocess.run(
+              [f"{root}/target/release/mcp-gateway", "cap", "test",
+               f"{root}/capabilities/finance/yahoo_stock_quote.yaml",
+               "--args", '{"symbol": "AAPL"}', "--json"],
+              cwd=empty, env={"PATH": os.environ["PATH"], "HOME": empty},
+              capture_output=True, text=True, timeout=120)
+          print("exit", p.returncode, p.stdout[:1500], p.stderr[-800:])
+          quote = json.loads(p.stdout)["result"]
+          assert quote["symbol"] == "AAPL" and quote["regularMarketPrice"] > 0
