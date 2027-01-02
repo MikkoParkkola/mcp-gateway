@@ -1,0 +1,77 @@
+name: Phone plus proof
+
+# Throwaway, never merged.
+on:
+  push:
+    branches:
+      - "throwaway/phone-plus-proof"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  CARGO_BUILD_JOBS: 2
+
+jobs:
+  rows:
+    name: the phone rows before the fix, planted and fixed, then the lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Add swap
+        uses: ./.github/actions/add-swap
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - name: Before the fix, the plus rows fail and the others pass
+        timeout-minutes: 35
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          cp src/context_integrity/phone.rs "$RUNNER_TEMP/phone-fixed.rs"
+          cp proof/phone-before.rs src/context_integrity/phone.rs
+          scripts/ci/with-memory-log.sh scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/before"
+          export CARGO_MANIFEST_DIR="$PWD"
+          "$RUNNER_TEMP/before/p4/lib-tests-p4" a_calendar_date_is_no_phone_number
+          if "$RUNNER_TEMP/before/p4/lib-tests-p4" a_date_with_a_plus > "$RUNNER_TEMP/logs/before.log" 2>&1; then
+            cat "$RUNNER_TEMP/logs/before.log"
+            echo "::error::the rows passed before the fix"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/logs/before.log"
+          grep -q 'taken for a date: \["Call +2026-01-01 10:30", "+2026-01-01 10:30", "(+2026-01-01)"\]' "$RUNNER_TEMP/logs/before.log"
+      - name: With only the plus before the match, the row with one inside fails
+        timeout-minutes: 35
+        shell: bash
+        run: |
+          cp proof/phone-planted.rs src/context_integrity/phone.rs
+          scripts/ci/with-memory-log.sh scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/planted"
+          export CARGO_MANIFEST_DIR="$PWD"
+          if "$RUNNER_TEMP/planted/p4/lib-tests-p4" a_calendar_date_is_no_phone_number > "$RUNNER_TEMP/logs/planted.log" 2>&1; then
+            cat "$RUNNER_TEMP/logs/planted.log"
+            echo "::error::the planted fault was not caught"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/logs/planted.log"
+          grep -qF "x+2025-1-25: []" "$RUNNER_TEMP/logs/planted.log"
+      - name: Fixed, every row of the rules passes
+        timeout-minutes: 35
+        shell: bash
+        run: |
+          cp "$RUNNER_TEMP/phone-fixed.rs" src/context_integrity/phone.rs
+          git diff --exit-code -- src
+          scripts/ci/with-memory-log.sh scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/fixed"
+          export CARGO_MANIFEST_DIR="$PWD"
+          "$RUNNER_TEMP/fixed/p4/lib-tests-p4" context_integrity:: 2>&1 | tee "$RUNNER_TEMP/logs/fixed.log"
+          grep -q "a_date_with_a_plus_is_a_phone_number ... ok" "$RUNNER_TEMP/logs/fixed.log"
+      - name: The lint CI runs
+        timeout-minutes: 60
+        shell: bash
+        run: scripts/ci/with-memory-log.sh scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
