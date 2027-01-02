@@ -7,6 +7,9 @@
 //! A server is marked for import only when everything that decides what it
 //! runs, who it signs in as and what it may do carries exactly; otherwise
 //! `import_skip` names the fields. Values are never named, only keys.
+//!
+//! The Continue reader (`config_scanner_continue.rs`) shares this file's
+//! `Reading`, `same_env_name` and `read_as_reference`.
 
 use std::path::Path;
 
@@ -97,7 +100,7 @@ fn same_header(a: &str, b: &str) -> bool {
 
 /// Environment names: one variable for the same text on Unix, for the same
 /// letters in any case on Windows, as each system keeps them.
-fn same_env_name(a: &str, b: &str) -> bool {
+pub(super) fn same_env_name(a: &str, b: &str) -> bool {
     if cfg!(windows) {
         a.eq_ignore_ascii_case(b)
     } else {
@@ -107,7 +110,7 @@ fn same_env_name(a: &str, b: &str) -> bool {
 
 /// A literal the gateway would not pass on as written: a whole-value
 /// reference, or a `${` it would expand. Codex sends both as written.
-fn read_as_reference(value: &str) -> bool {
+pub(super) fn read_as_reference(value: &str) -> bool {
     crate::config::secret_ref::is_reference(value) || value.contains("${")
 }
 
@@ -115,7 +118,7 @@ fn read_as_reference(value: &str) -> bool {
 /// a variable's name is a value too (a pasted key can look like one), so
 /// lines name the field that names it, never the name itself.
 #[derive(Default)]
-struct Reading {
+pub(super) struct Reading {
     /// Reasons that skip the server outright, in the words of its line.
     reasons: Vec<String>,
     /// Fields that cannot carry; any one skips the server.
@@ -124,12 +127,12 @@ struct Reading {
     /// other import route (`cap discover`, the web UI's adopt) takes the
     /// server either.
     refused: Vec<String>,
-    notes: Vec<String>,
+    pub(super) notes: Vec<String>,
 }
 
 impl Reading {
     /// Skip the server for `why`, a reason about `field`.
-    fn skip(&mut self, field: &str, why: String) {
+    pub(super) fn skip(&mut self, field: &str, why: String) {
         if !self.reasons.contains(&why) {
             self.reasons.push(why);
         }
@@ -137,9 +140,38 @@ impl Reading {
     }
 
     /// A field that cannot carry.
-    fn need(&mut self, field: String) {
+    pub(super) fn need(&mut self, field: String) {
         self.refused.push(field.clone());
         self.needs.push(field);
+    }
+
+    /// The tail every reader ends an entry with, once the shared conversion
+    /// has made `server`: what it could not carry joins the needs (the
+    /// on/off switch apart, which the wizard reports itself); every reason
+    /// goes into one skip line; each refused field becomes uncarried, so
+    /// adopt (`cap discover`, the web UI) refuses the server as well.
+    pub(super) fn finish(mut self, server: &mut DiscoveredServer) {
+        let not_carried: Vec<String> = server
+            .uncarried
+            .iter()
+            .filter(|field| !matches!(field.as_str(), "enabled" | "disabled"))
+            .filter(|field| !self.needs.contains(field))
+            .cloned()
+            .collect();
+        for field in not_carried {
+            self.need(field);
+        }
+        if !self.needs.is_empty() {
+            self.reasons
+                .push(format!("needs {}", self.needs.join(", ")));
+        }
+        for field in self.refused {
+            if !server.uncarried.contains(&field) {
+                server.uncarried.push(field);
+            }
+        }
+        server.import_skip = (!self.reasons.is_empty()).then(|| self.reasons.join("; "));
+        server.import_notes = self.notes;
     }
 
     /// A variable named by `field`; `false` (and a skip) when its name
@@ -367,6 +399,12 @@ fn server(name: &str, table: &Value, path: &Path) -> Option<DiscoveredServer> {
             _ => {}
         }
     }
+    if !reads.is_empty() {
+        reading.notes.push(format!(
+            "needs the variables named in {} set where the gateway runs",
+            reads.join(", ")
+        ));
+    }
     if !env.is_empty() {
         entry.insert("env".to_string(), Value::Object(env));
     }
@@ -380,37 +418,7 @@ fn server(name: &str, table: &Value, path: &Path) -> Option<DiscoveredServer> {
         &DiscoverySource::Codex,
         path,
     )?;
-    // What the shared conversion could not carry, apart from the switch the
-    // wizard reports on its own.
-    let dropped: Vec<String> = server
-        .uncarried
-        .iter()
-        .filter(|field| !matches!(field.as_str(), "enabled" | "disabled"))
-        .cloned()
-        .collect();
-    for field in dropped {
-        if !reading.needs.contains(&field) {
-            reading.need(field);
-        }
-    }
-    let mut reasons = reading.reasons;
-    if !reading.needs.is_empty() {
-        reasons.push(format!("needs {}", reading.needs.join(", ")));
-    }
-    // Uncarried too, so adopt (`cap discover`, the web UI) refuses it as well.
-    for field in reading.refused {
-        if !server.uncarried.contains(&field) {
-            server.uncarried.push(field);
-        }
-    }
-    if !reads.is_empty() {
-        reading.notes.push(format!(
-            "needs the variables named in {} set where the gateway runs",
-            reads.join(", ")
-        ));
-    }
     server.allowed_tools = allowed_tools;
-    server.import_skip = (!reasons.is_empty()).then(|| reasons.join("; "));
-    server.import_notes = reading.notes;
+    reading.finish(&mut server);
     Some(server)
 }

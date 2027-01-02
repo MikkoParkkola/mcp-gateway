@@ -1,0 +1,13 @@
+src/oauth/client/browser.rs	tell_on_stderr	1	Writes one finished sentence to stderr; it decides nothing
+src/oauth/client/binding.rs	disappeared	1	Builds the error for a record that vanished right after it was written
+src/oauth/client/destination.rs	is_sign_in_refusal	1	Recognises a refusal already made, so the call's record says refused; it refuses nothing itself
+src/oauth/client/judged.rs	proxy_refusal	1	Words the refusal check_beside already decided on
+src/oauth/client/judged.rs	internal_refusal	1	Words the refusal check_beside or the resolver already decided on
+src/oauth/metadata.rs	url	1	Builds the well-known address of an issuer's document; check_named and fetch_document decide whether it is fetched
+src/oauth/storage.rs	save_error	1	Words a failed save
+src/oauth/client/grants/removal.rs	cancelled_by_removal	1	Builds the cancel error of a login that store_unless_removed already refused
+src/oauth/client/sign_in.rs	user_note	1	Words the outcome a removal already reached; it changes no token and no access
+src/oauth/client/sign_in.rs	provider	1	Reads back the provider family note_provider recorded; google_server decides on it
+src/oauth/client/sign_in.rs	note_provider	1	Records the family of the issuer discovery already accepted; google_server decides on it
+src/personal_accounts/provider/http.rs	post_form	1	Posts a form to the address and through the client its caller chose, and returns the answer
+src/personal_accounts/revoke.rs	as_sent	1	Borrows the captured tokens with their hints, in order; of_tokens chose them

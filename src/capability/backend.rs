@@ -19,7 +19,7 @@
 //! representation is pre-built once and cached so `get_tools()` is a cheap
 //! `Vec::clone()` rather than N calls to `to_mcp_tool()`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use parking_lot::RwLock;
@@ -47,6 +47,8 @@ mod lock_part;
 mod owner_part;
 mod path_selector;
 mod revision_part;
+#[cfg(feature = "webui")]
+mod sweep_part;
 
 use indexed::{IndexedCapabilities, OperationUnread, ServedSource, definition_changed, part_from};
 use path_selector::path_selector_type_error;
@@ -107,7 +109,9 @@ pub struct CapabilityBackend {
     /// the active tool set. This map does not keep it out: `reload()` never
     /// reads it, and the loader's own pin check is what skips the file until
     /// its pin matches again (e.g. after `mcp-gateway cap pin`).
-    rug_pull_state: RwLock<HashMap<String, RugPullRecord>>,
+    /// Each record sits under the mark it was stored with, so a clear can
+    /// tell the mark it judged from a newer one of the same bytes.
+    rug_pull_state: RwLock<HashMap<String, (u64, RugPullRecord)>>,
     /// The name each file was last loaded under, its pin having matched.
     loaded_from: RwLock<HashMap<String, String>>,
     /// Declares whether the owning gateway serves more than one principal
@@ -192,6 +196,12 @@ impl Drop for CapabilityBackend {
     }
 }
 
+/// The next record mark: a process-wide count that rises with every store.
+fn next_mark() -> u64 {
+    static MARKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    MARKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Record of a detected rug-pull event for a single capability.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct RugPullRecord {
@@ -224,6 +234,12 @@ pub struct RugPullRecord {
     #[serde(skip)]
     #[cfg_attr(not(feature = "webui"), expect(dead_code))]
     pub(crate) lock_digest: String,
+    /// The key of the lock entry that judged a rebuilt record, when it is not
+    /// `root` and `relative` (an entry under another root reaching the same
+    /// file): what an accept writes at. The file is still read at its own.
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "webui"), expect(dead_code))]
+    pub(crate) accept_at: Option<(String, String)>,
 }
 
 /// Why a rug-pull record exists.
@@ -302,6 +318,11 @@ impl CapabilityBackend {
         self.executor.set_multi_user(multi_user);
     }
 
+    /// The cached answers of this backend's capabilities.
+    pub(crate) fn answers(&self) -> &crate::cache::ResponseCache {
+        &self.executor.cache
+    }
+
     /// Whether the capability backend is currently considered healthy by its
     /// outbound-transport health tracker (owned by the executor).
     #[must_use]
@@ -374,7 +395,7 @@ impl CapabilityBackend {
     pub fn mark_rug_pull(&self, record: RugPullRecord) {
         self.rug_pull_state
             .write()
-            .insert(record.file.clone(), record);
+            .insert(record.file.clone(), (next_mark(), record));
     }
 
     /// Check whether a capability is currently quarantined.
@@ -382,11 +403,21 @@ impl CapabilityBackend {
         let state = self.rug_pull_state.read();
         state
             .values()
-            .any(|r| r.loaded_as.as_deref().unwrap_or(&r.capability) == name)
+            .any(|(_, r)| r.loaded_as.as_deref().unwrap_or(&r.capability) == name)
     }
 
     /// Snapshot all active rug-pull records (e.g. for status / observability).
     pub fn rug_pull_records(&self) -> Vec<RugPullRecord> {
+        self.rug_pull_state
+            .read()
+            .values()
+            .map(|(_, record)| record.clone())
+            .collect()
+    }
+
+    /// Every record with the mark it was stored under.
+    #[cfg(feature = "webui")]
+    pub(crate) fn rug_pull_marks(&self) -> Vec<(u64, RugPullRecord)> {
         self.rug_pull_state.read().values().cloned().collect()
     }
 
@@ -528,38 +559,59 @@ impl CapabilityBackend {
     /// still holds the child; that call fails, uncertain if it was already
     /// sent (MIK-7923).
     pub fn register_capability(&self, capability: CapabilityDefinition) -> Result<()> {
-        validate_capability_account_binding(&capability, self.executor.account_strategies())?;
-        validate_cli_templates(&capability)?;
-        // The loader's rules for rate_limit and attribution hold for a
-        // definition registered directly too, before the catalogue changes.
-        super::definition::maps_rules::check_parsed(
-            std::path::Path::new(&capability.name),
-            &capability,
-        )?;
-        let name = capability.name.clone();
+        self.register_capabilities(vec![capability])
+    }
+
+    /// [`Self::register_capability`] for a whole list, as one change: when one
+    /// is refused, none is registered. Of two with one name the last wins, and
+    /// it replaces the first as a later registration would.
+    pub(crate) fn register_capabilities(
+        &self,
+        capabilities: Vec<CapabilityDefinition>,
+    ) -> Result<()> {
+        for capability in &capabilities {
+            validate_capability_account_binding(capability, self.executor.account_strategies())?;
+            validate_cli_templates(capability)?;
+            // The loader's rules for rate_limit and attribution hold for a
+            // definition registered directly too, before the catalogue changes.
+            super::definition::maps_rules::check_parsed(
+                std::path::Path::new(&capability.name),
+                capability,
+            )?;
+        }
         let mut caps = self.capabilities.write();
-        // A GraphQL or JSON-RPC provider on a host this catalogue, with this
-        // definition, or the process paces is refused, as the loader refuses it.
-        let intervals = crate::capability::pacing::declared_intervals(
-            caps.entries
-                .iter()
-                .filter(|c| c.name != name)
-                .chain([&capability]),
-        );
-        if let Some(reason) =
-            crate::capability::pacing::unpaced_protocol_refusal(&capability, &intervals)
-        {
-            return Err(crate::Error::Config(format!("{name}: {reason}")));
+        // A GraphQL or JSON-RPC provider on a host this catalogue, with these
+        // definitions, or the process paces is refused, as the loader refuses it.
+        let intervals = {
+            let names: HashSet<&str> = capabilities.iter().map(|c| c.name.as_str()).collect();
+            let kept = caps.entries.iter();
+            let kept = kept.filter(|c| !names.contains(c.name.as_str()));
+            crate::capability::pacing::declared_intervals(kept.chain(&capabilities))
+        };
+        for capability in &capabilities {
+            if let Some(reason) =
+                crate::capability::pacing::unpaced_protocol_refusal(capability, &intervals)
+            {
+                let name = &capability.name;
+                return Err(crate::Error::Config(format!("{name}: {reason}")));
+            }
         }
         // Only a definition that paces a host can put others on a paced one.
-        let paces = !crate::capability::pacing::declared_intervals([&capability]).is_empty();
-        let replaced = caps.contains(&name);
-        caps.upsert(capability);
-        caps.unloaded.remove(&name);
+        let paces = !crate::capability::pacing::declared_intervals(&capabilities).is_empty();
+        let mut replaced = Vec::new();
+        for capability in capabilities {
+            let name = capability.name.clone();
+            let known = caps.contains(&name);
+            caps.upsert(capability);
+            caps.unloaded.remove(&name);
+            if known {
+                replaced.push(name);
+            }
+        }
         // The host policy is the whole catalogue's.
         crate::capability::pacing::seed_from(self.pacing_owner, &caps.entries);
         self.bump_catalogue_generation(&caps);
-        if replaced {
+        for name in replaced {
             // A replacement is a live-policy change (MIK-7814): children
             // started under the old definition stop, and its cached answers
             // are stranded. The cache key also carries the definition's
@@ -634,8 +686,10 @@ fn build_success_tool_result(capability: &CapabilityDefinition, result: Value) -
 
 #[path = "backend_listing.rs"]
 mod listing;
+#[cfg(all(test, feature = "webui"))]
+pub(crate) use listing::catalogue_copies;
 #[cfg(test)]
-pub(crate) use listing::listing_watches_started;
+pub(crate) use listing::{FILE_WATCHERS, listing_watches_started};
 #[path = "backend_loading.rs"]
 mod loading;
 #[path = "backend_reload_roots.rs"]

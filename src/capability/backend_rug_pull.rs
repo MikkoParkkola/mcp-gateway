@@ -87,7 +87,7 @@ impl CapabilityBackend {
     /// The name an earlier record of `file` kept it under, for display only.
     fn earlier_name(&self, file: &str) -> Option<String> {
         let state = self.rug_pull_state.read();
-        state.get(file).and_then(|old| old.loaded_as.clone())
+        state.get(file).and_then(|(_, old)| old.loaded_as.clone())
     }
 
     /// Record the mismatches a load found, from its own findings: no file is
@@ -127,11 +127,21 @@ impl CapabilityBackend {
     /// file, not the name: another file may serve the same name.
     #[cfg(feature = "webui")]
     pub(crate) fn serves_file(&self, file: &str) -> bool {
+        // One key for every spelling: the folder held open when the file was
+        // read, and its name. A save by rename keeps both; a folder link
+        // pointed elsewhere names another folder. The folder is looked up
+        // before the catalogue lock is taken.
+        let file = Path::new(file);
+        let (Some(name), Some(folder)) = (file.file_name(), file.parent()) else {
+            return false;
+        };
+        let Some(folder) = super::super::reader::folder_id(folder) else {
+            return false;
+        };
         let caps = self.capabilities.read();
-        caps.sources
-            .iter()
-            .flatten()
-            .any(|source| source.path == file)
+        caps.sources.iter().flatten().any(|source| {
+            source.folder == Some(folder) && Path::new(&source.path).file_name() == Some(name)
+        })
     }
 
     /// Clear the record for `file` only if its observed hash is still
@@ -141,7 +151,7 @@ impl CapabilityBackend {
         let mut state = self.rug_pull_state.write();
         let current = state
             .get(file)
-            .is_some_and(|record| record.actual == actual);
+            .is_some_and(|(_, record)| record.actual == actual);
         if current {
             state.remove(file);
         }
@@ -157,93 +167,71 @@ impl CapabilityBackend {
         let mut mismatches = Mismatches::default();
         // The records first, then the locks: a mark made under a newer lock
         // meanwhile is judged by locks at least as new.
-        let records = self.rug_pull_records();
+        let records = self.rug_pull_marks();
+        #[cfg(test)]
+        super::super::op_gate::reach(super::super::op_gate::Step::TickRecords);
         let in_force = self.lock_in_force();
         let on_disk = self.lock_on_disk_raw();
-        for record in records {
-            // A record made against a lock is judged by both locks again.
-            if !record.root.is_empty() {
-                self.reconcile_locked(in_force.as_deref(), &on_disk, record, &mut mismatches);
-                continue;
-            }
-            // Re-read under the configured root it was found in, with the
-            // walk's confinement: a recorded path that now leads out of its
-            // root is never followed. A record under no configured root is
-            // not judged.
-            let roots = self.directories.read().clone();
-            let reader = super::super::reader::Bounds::DEFAULT;
-            let read = super::super::reader::split_root(&roots, &record.file)
-                .ok_or(super::super::reader::Why::OutsideRoot)
-                .and_then(|(root, rest)| {
-                    super::super::reader::read_in(Path::new(root), Path::new(rest), &reader)
-                })
-                .map(String::from_utf8);
-            let content = match read {
-                Ok(Ok(content)) => content,
-                // Gone: nothing is left to decide about.
-                Err(super::super::reader::Why::Failed(std::io::ErrorKind::NotFound)) => {
-                    self.clear_rug_pull_if(&record.file, &record.actual);
-                    continue;
-                }
-                // Not UTF-8: read, but not judgeable as text.
-                Ok(Err(_)) => {
-                    mismatches.unreadable.push((record, ReadFault::Unreadable));
-                    continue;
-                }
-                // Unreadable is not resolved: the record stays, and the file
-                // is reported as one the pass could not judge.
-                Err(why) => {
-                    let fault = if why
-                        == super::super::reader::Why::Failed(std::io::ErrorKind::PermissionDenied)
-                    {
-                        ReadFault::NoPermission
-                    } else {
-                        ReadFault::Unreadable
-                    };
-                    mismatches.unreadable.push((record, fault));
-                    continue;
-                }
+        for (mark, record) in records {
+            // A record made against a lock is judged by both locks again, a
+            // pin record by the pin its bytes declare.
+            let found = if record.root.is_empty() {
+                self.judge_pinned(&record)
+            } else {
+                Self::judge_locked((in_force.as_deref(), &on_disk), &record)
             };
-            let actual = compute_capability_hash(&content);
-            // Matching the pin these bytes declare (restored, or re-pinned
-            // by an admin) or declaring none resolves it; the pin recorded
-            // at detection is the changed bytes' own and decides nothing.
-            match declared_pin(&content) {
-                Ok(pin)
-                    if pin
-                        .as_deref()
-                        .is_none_or(|p| p.eq_ignore_ascii_case(&actual)) =>
-                {
-                    self.clear_rug_pull_if(&record.file, &record.actual);
-                    continue;
-                }
-                Ok(_) => {}
-                // Garbled bytes resolve nothing: the record stays, and its
-                // summary cannot be built, so it is reported as unjudged.
-                Err(()) => {
-                    mismatches.unreadable.push((record, ReadFault::Garbled));
-                    continue;
-                }
-            }
-            mismatches.changes.push((record, content, actual));
+            self.settle(&mut mismatches, mark, record, found);
         }
         mismatches
     }
 
+    /// A pin record's file, re-read under the configured root it was found in
+    /// with the walk's confinement (a path that now leads out of its root is
+    /// never followed; one under no configured root is not judged). Bytes
+    /// that match the pin they declare, or declare none, resolve it: the pin
+    /// recorded at detection is the changed bytes' own and decides nothing.
+    #[cfg(feature = "webui")]
+    fn judge_pinned(&self, record: &RugPullRecord) -> Judgement {
+        use super::super::reader::{Bounds, Why, read_in, split_root};
+        let roots = self.directories.read().clone();
+        let read = split_root(&roots, &record.file)
+            .ok_or(Why::OutsideRoot)
+            .and_then(|(root, rest)| read_in(Path::new(root), Path::new(rest), &Bounds::DEFAULT));
+        let bytes = match read {
+            Ok(bytes) => bytes,
+            Err(why) => return unread(why),
+        };
+        // Not UTF-8: read, but not judgeable as text.
+        let Ok(content) = String::from_utf8(bytes) else {
+            return Judgement::Unjudged(ReadFault::Unreadable);
+        };
+        let actual = compute_capability_hash(&content);
+        let resolved = |pin: &Option<String>| {
+            let same = |p: &str| p.eq_ignore_ascii_case(&actual);
+            pin.as_deref().is_none_or(same)
+        };
+        match declared_pin(&content) {
+            Ok(pin) if resolved(&pin) => Judgement::Clear,
+            Ok(_) => Judgement::Listed {
+                rebuilt: None,
+                content,
+                actual,
+            },
+            // Garbled bytes resolve nothing, and no summary can be built.
+            Err(()) => Judgement::Unjudged(ReadFault::Garbled),
+        }
+    }
+
     /// One record made against a lock, judged again from a confined re-read of
     /// its file under the lock in force and the lock on disk now (`Ok(None)`:
-    /// no lock file; `Err`: one that cannot be used). Gone clears it, an
-    /// unreadable file leaves it unjudged; otherwise [`decide`] says whether
-    /// it is cleared, kept as last judged, or rebuilt under the disk lock.
+    /// no lock file; `Err`: one that cannot be used). [`decide`] says whether
+    /// it clears, stays as last judged, or is rebuilt under the disk lock.
     #[cfg(feature = "webui")]
-    fn reconcile_locked(
-        &self,
-        in_force: Option<&Lock>,
-        on_disk: &Result<Option<Lock>, ()>,
-        record: RugPullRecord,
-        out: &mut Mismatches,
-    ) {
-        use super::super::reader::{Bounds, Why, read_in};
+    fn judge_locked(
+        (in_force, on_disk): (Option<&Lock>, &Result<Option<Lock>, ()>),
+        record: &RugPullRecord,
+    ) -> Judgement {
+        use super::super::reader::{Bounds, read_in};
         let read = read_in(
             Path::new(&record.root),
             Path::new(&record.relative),
@@ -251,19 +239,7 @@ impl CapabilityBackend {
         );
         let bytes = match read {
             Ok(bytes) => bytes,
-            Err(Why::Failed(std::io::ErrorKind::NotFound)) => {
-                self.clear_rug_pull_if(&record.file, &record.actual);
-                return;
-            }
-            Err(why) => {
-                let fault = if why == Why::Failed(std::io::ErrorKind::PermissionDenied) {
-                    ReadFault::NoPermission
-                } else {
-                    ReadFault::Unreadable
-                };
-                out.unreadable.push((record, fault));
-                return;
-            }
+            Err(why) => return unread(why),
         };
         let (root, relative, file) = (&record.root, &record.relative, &record.file);
         let in_force_says = in_force.map_or(Answer::Unavailable, |lock| {
@@ -281,27 +257,72 @@ impl CapabilityBackend {
         };
         let actual = crate::hashing::sha256_hex(&bytes);
         let content = String::from_utf8_lossy(&bytes).into_owned();
-        match decide(in_force_says, disk_says) {
-            Action::Clear => {
-                self.clear_rug_pull_if(&record.file, &record.actual);
-            }
-            Action::Keep => out.changes.push((record, content, actual)),
-            Action::Rebuild => {
-                // Both locks refuse, so the disk lock is present. What an
-                // accept is checked against comes from this same pass: the
-                // entry that judged the bytes, the lock it sits in, and the
-                // verdict now.
-                let rebuilt = disk
-                    .ok()
-                    .flatten()
-                    .and_then(|(lock, (_, (root, relative)))| {
-                        lock_record(lock, root, relative, &record.file, &bytes)
-                    });
-                let rebuilt = rebuilt.map(|found| RugPullRecord {
+        let rebuilt = match decide(in_force_says, disk_says) {
+            Action::Clear => return Judgement::Clear,
+            Action::Keep => None,
+            // Both locks refuse, so the disk lock is present. What an accept
+            // is checked against comes from this same pass: the entry that
+            // judged the bytes, the lock it sits in, and the verdict now. The
+            // file is still read where this record found it; the entry's own
+            // key, which may be under another root, is kept for the accept.
+            Action::Rebuild => disk
+                .ok()
+                .flatten()
+                .and_then(|(lock, (_, (root, relative)))| {
+                    lock_record(lock, root, relative, &record.file, &bytes)
+                })
+                .map(|found| RugPullRecord {
                     loaded_as: record.loaded_as.clone(),
+                    accept_at: Some((found.root.clone(), found.relative.clone())),
+                    root: record.root.clone(),
+                    relative: record.relative.clone(),
                     ..found
-                });
-                let listed = rebuilt.unwrap_or(record);
+                }),
+        };
+        Judgement::Listed {
+            rebuilt: rebuilt.map(Box::new),
+            content,
+            actual,
+        }
+    }
+
+    /// Apply what this pass found of `record`, only while it is still the one
+    /// stored under `mark`: the one place a pass clears, lists or stores. A
+    /// rebuilt record takes its place under a fresh mark, so a later pass that
+    /// keeps the item shows that judgement. A newer record made meanwhile was
+    /// not judged here: it is listed as unjudged, for the next pass to read.
+    /// One cleared meanwhile is left out.
+    #[cfg(feature = "webui")]
+    fn settle(&self, out: &mut Mismatches, mark: u64, record: RugPullRecord, found: Judgement) {
+        #[cfg(test)]
+        super::super::op_gate::reach(super::super::op_gate::Step::TickClear);
+        let mut state = self.rug_pull_state.write();
+        let Some(stored) = state.get_mut(&record.file) else {
+            return;
+        };
+        if stored.0 != mark {
+            let current = stored.1.clone();
+            out.unreadable.push((current, ReadFault::Overtaken));
+            return;
+        }
+        match found {
+            Judgement::Clear => {
+                state.remove(&record.file);
+            }
+            Judgement::Unjudged(fault) => out.unreadable.push((record, fault)),
+            Judgement::Listed {
+                rebuilt,
+                content,
+                actual,
+            } => {
+                let listed = match rebuilt {
+                    Some(rebuilt) => {
+                        let rebuilt = *rebuilt;
+                        *stored = (super::next_mark(), rebuilt.clone());
+                        rebuilt
+                    }
+                    None => record,
+                };
                 out.changes.push((listed, content, actual));
             }
         }
@@ -358,9 +379,12 @@ impl RugPullRecord {
             RugPullReason::Shadowing => ChangeReason::Shadowing,
             RugPullReason::PinMismatch => return None,
         };
+        // Accepted at the entry that judged it, which a rebuild keeps apart.
+        let own = || (self.root.clone(), self.relative.clone());
+        let (root, relative) = self.accept_at.clone().unwrap_or_else(own);
         Some(ChangeKey {
-            root: self.root.clone(),
-            relative: self.relative.clone(),
+            root,
+            relative,
             expected: self.expected.clone(),
             lock_digest: self.lock_digest.clone(),
             reason,
@@ -388,6 +412,7 @@ impl ReadFault {
             Self::NoPermission => crate::decisions::UnreadableReason::NoPermission,
             Self::Unreadable => crate::decisions::UnreadableReason::NotAReadableFile,
             Self::Garbled => crate::decisions::UnreadableReason::DidNotParse,
+            Self::Overtaken => crate::decisions::UnreadableReason::ChangedWhileChecked,
         }
     }
 }
@@ -402,6 +427,41 @@ pub(crate) enum ReadFault {
     Unreadable,
     /// It was read, but its pin line does not parse.
     Garbled,
+    /// A newer record of it was made while this pass judged the older one.
+    Overtaken,
+}
+
+/// What one pass found of one record, before [`CapabilityBackend::settle`]
+/// applies it under the record's mark.
+#[cfg(feature = "webui")]
+enum Judgement {
+    /// Resolved, or the file is gone: the record is cleared.
+    Clear,
+    /// Not judged this pass, and why: the record stays.
+    Unjudged(ReadFault),
+    /// Still changed: listed with the bytes read, under `rebuilt` when the
+    /// pass built a newer record for it.
+    Listed {
+        rebuilt: Option<Box<RugPullRecord>>,
+        content: String,
+        actual: String,
+    },
+}
+
+/// What a failed re-read says: a file missing under a root that opened is
+/// gone; any other failure, a root that did not open included, leaves the
+/// record unjudged.
+#[cfg(feature = "webui")]
+fn unread(why: super::super::reader::Why) -> Judgement {
+    use super::super::reader::Why;
+    use std::io::ErrorKind::{NotFound, PermissionDenied};
+    match why {
+        Why::Failed(NotFound) => Judgement::Clear,
+        Why::Failed(PermissionDenied) | Why::Root(PermissionDenied) => {
+            Judgement::Unjudged(ReadFault::NoPermission)
+        }
+        _ => Judgement::Unjudged(ReadFault::Unreadable),
+    }
 }
 
 /// The `sha256:` pin a capability file declares: `Ok(None)` for none,
@@ -456,6 +516,7 @@ fn record_of(finding: &Finding) -> Option<RugPullRecord> {
         root: finding.root.clone(),
         relative: finding.relative.clone(),
         lock_digest: String::new(),
+        accept_at: None,
     })
 }
 
@@ -526,6 +587,7 @@ async fn detect_rug_pulls_in_dir(
                 root: String::new(),
                 relative: String::new(),
                 lock_digest: String::new(),
+                accept_at: None,
             });
         }
     }

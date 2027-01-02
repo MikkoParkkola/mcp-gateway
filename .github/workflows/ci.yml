@@ -35,7 +35,7 @@ on:
         type: boolean
         default: false
       rehearse_packaged_suite:
-        description: Run the full test suite from the packaged crate (packaged-suite.yml), as a merge would
+        description: Run the full test suite as an official build (packaged-suite.yml), as a merge would
         type: boolean
         default: false
       rehearse_binary_signing:
@@ -92,9 +92,12 @@ jobs:
       contents: read
     outputs:
       docs_only: ${{ steps.decide.outputs.docs_only }}
+      windows_shards: ${{ steps.windows.outputs.windows_shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The merge commit and its two parents, for the Windows step's diff.
+          fetch-depth: 2
           persist-credentials: false
       - name: Decide
         id: decide
@@ -114,6 +117,15 @@ jobs:
             bash scripts/ci/changed-scope.sh "$MERGE_SHA" "$PR_NUMBER" "$HEAD_SHA" > "$RUNNER_TEMP/changed-scope.out"
             tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/changed-scope.out"
           fi
+      # Whether a lane's diff can matter on Windows (docs/design/lane-windows-shards.md). Lanes only: a train never
+      # asks, and the shards' own condition reads the answer on a lane alone. Only a printed `false` skips them.
+      - name: Decide whether a lane runs the Windows shards
+        id: windows
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'train/') && !startsWith(github.head_ref, 'throwaway/') }}
+        env:
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/os_sensitive_diff.py --windows-shards --base HEAD^1 --head HEAD --labels "$LABELS" --expect-second-parent "$PR_HEAD_SHA" >> "$GITHUB_OUTPUT"
   public-repo-hygiene:
     name: Public repo hygiene
     if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
@@ -243,6 +255,9 @@ jobs:
         run: scripts/ci/trusted-runner/job-started.sh --self-test
       - name: Validate the mutant batch classifier
         run: python3 scripts/ci/mutants/run_mutants.py --self-test
+      # A release gate's 68 rows pass only as one complete run: every refusal has a row.
+      - name: Test the mutation gate's judge
+        run: python3 scripts/ci/mutants/test_gate_batch.py
       - name: Every apt update step drops the Microsoft source first
         run: |
           python3 scripts/ci/check_apt_update_sites.py --self-test
@@ -253,6 +268,10 @@ jobs:
           python3 scripts/ci/check_swap_jobs.py
           # The helper's own rows: each part's lint carries its part, the rest none (the census reads only the call).
           python3 scripts/ci/test_lib_parts_run.py Run Clippy
+      - name: Every integration-test job installs fish and pwsh first
+        run: |
+          python3 scripts/ci/check_completion_shell_jobs.py --self-test
+          python3 scripts/ci/check_completion_shell_jobs.py
       # The shared lib test binary: a failed or hung build turns every consumer red, and no consumer builds its own.
       - name: The shared lib test binary fails closed
         run: |
@@ -561,6 +580,7 @@ jobs:
       - name: Validate supply-chain smoke script
         run: bash -n scripts/dev/helm-supply-chain-smoke.sh
       - name: Sign + verify chart and image by digest, assert SBOM
+        timeout-minutes: 5 # measured: 4 seconds
         run: scripts/dev/helm-supply-chain-smoke.sh
 
   helm-airgap:
@@ -591,6 +611,7 @@ jobs:
       - name: Validate air-gap smoke script
         run: bash -n scripts/dev/helm-airgap-smoke.sh
       - name: Export to bundle, import to isolated registry, verify + install offline
+        timeout-minutes: 5 # measured: 7 seconds
         run: scripts/dev/helm-airgap-smoke.sh
 
   k8s-kind-rollback:
@@ -834,26 +855,39 @@ jobs:
 
   # Feature combinations run on every release-line push (feature-combos.yml)
   # and, before a change lands, on its pull request into the release line, lane
-  # or merge train, so a feature-gating break fails the pull request that made
-  # it. A docs-only or throwaway pull request skips them. heavy-gate judges them
-  # on the train, where a lane run that predates them would leave them
-  # unrequired.
+  # or merge train. A lane runs two of the 14 shards and catches the breaks
+  # they see; its train runs all 14 and catches the rest. A pull request that
+  # scope successfully classified as docs-only, or a `throwaway/` branch of this
+  # repository, skips them; when the classification fails, they run. The merge-train tooling judges them on
+  # the train, where a lane run that predates them would leave them unrequired;
+  # it requires each shard's check, heavy-gate's rollback script only this job's
+  # overall result.
   feature-combos-pr:
     needs: scope
     permissions:
       contents: read
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') }}
     uses: ./.github/workflows/feature-combos.yml
+    # A merge train (a `train/` head in this repository) runs every shard; a lane runs the two lane shards, whose
+    # names its train then runs again with the rest (docs/design/lane-feature-combos.md;
+    # scripts/ci/test_feature_shards.py pins the value).
+    with:
+      shards: ${{ (startsWith(github.head_ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository) && 'all' || 'lane' }}
 
   # The Windows suite as shards (MIK-8482): `windows-check` below is the
   # aggregate that keeps the required name. Starts alongside the Linux suite,
   # not after it. Heads reach CI only after the local fast gate (fmt, clippy
   # on both feature sets, touched tests), so a red head that burns Windows
   # runner slots is the exception.
+  # A lane pull request skips the shards when scope succeeded and said its diff
+  # cannot matter there; its merge train runs them all
+  # (docs/design/lane-windows-shards.md). Fail-open: a decision that failed or
+  # never came runs them, hence !cancelled(), and outside a lane it is not read.
   windows-shards:
     name: Windows shard ${{ matrix.shard }}
-    # Anchored: windows-lib-build runs under exactly this guard (*windows-pr-guard).
-    if: &windows-pr-guard ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    needs: scope
+    # Anchored: windows-lib-shards runs under exactly this condition (*windows-shards-if).
+    if: &windows-shards-if ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'train/') && !startsWith(github.head_ref, 'throwaway/') && needs.scope.result == 'success' && needs.scope.outputs.windows_shards == 'false') }}
     runs-on: windows-2025
     timeout-minutes: 90
     strategy:
@@ -957,6 +991,8 @@ jobs:
 
   # The required name. Green only when every Windows shard and the clippy job
   # succeeded: a skipped or cancelled one is red (scripts/ci/check_needs.py).
+  # One exception: on a lane whose scope said the shards are not needed, the two
+  # shard jobs may be skipped, never clippy or the exe build.
   # !cancelled() so a failed shard still yields a verdict, but a cancelled run
   # (superseded by a newer push) creates no aggregate job: always() ran these
   # after the cancel and held the run, and the newer run behind it, for a
@@ -971,7 +1007,7 @@ jobs:
   # it on the train.
   windows-check:
     name: Windows check
-    needs: [windows-shards, windows-clippy, windows-lib-shards, windows-lib-build]
+    needs: [scope, windows-shards, windows-clippy, windows-lib-shards, windows-lib-build]
     if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}
     runs-on: ubuntu-24.04
     steps:
@@ -981,15 +1017,22 @@ jobs:
       - name: Every Windows shard and the clippy job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
-          ROLLUP_EXPECTS: windows-shards windows-clippy windows-lib-shards windows-lib-build
+          ROLLUP_EXPECTS: scope windows-shards windows-clippy windows-lib-shards windows-lib-build
+          # The shards' own skip condition, so they may be skipped here exactly when it skipped them.
+          SHARDS_UNNEEDED: ${{ github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'train/') && !startsWith(github.head_ref, 'throwaway/') && needs.scope.result == 'success' && needs.scope.outputs.windows_shards == 'false' }}
         run: |
+          skippable=()
+          if [ "$SHARDS_UNNEEDED" = true ]; then
+            skippable=(--allow-skipped "windows-shards,windows-lib-shards")
+          fi
           # shellcheck disable=SC2086 # ROLLUP_EXPECTS is a space-separated id list on purpose
-          python3 scripts/ci/check_needs.py $ROLLUP_EXPECTS
+          python3 scripts/ci/check_needs.py "${skippable[@]}" $ROLLUP_EXPECTS
 
   # The heavy jobs (the Windows shards, clippy and check, release tooling
   # tests, Task SDK recovery, gws dry-run, Linux keychain, Kani, upgrade
   # rehearsal, feature combinations) run on lane pull requests too, by their
-  # docs-only rule, so a break fails the pull request that made it. This job
+  # docs-only rule (the Windows shards by scope's own decision for them), so a
+  # break fails the pull request that made it. This job
   # is their verdict on every release-line pull request but a throwaway one: on
   # a lane it passes without judging (the lane's own checks fail it), which
   # makes it a check every lane passed, so the merge train needs it to pass on
@@ -1176,11 +1219,16 @@ jobs:
         with:
           binary: sudo -E ${{ steps.refusal-rows.outputs.exe }}
           filter: ""
+      # Part 5 holds the macOS preview's fetch rows, which start the gateway binary the suite built.
+      - name: The gateway binary and a node for the preview fetch rows
+        if: matrix.shard == 'int' && !cancelled()
+        timeout-minutes: 4
+        uses: ./.github/actions/preview-fetch-rows-setup
       # int: part 5, after its own suite, in the same job; it runs when the
       # suite failed too, so part 5's tests still report.
       - name: Lib test part 5, built and run
         if: matrix.shard == 'int' && !cancelled()
-        timeout-minutes: 50
+        timeout-minutes: 40
         run: python3 scripts/ci/shard_tests.py run-prebuilt-parts macos int-lib --build "$RUNNER_TEMP/parts"
       # The union gate (macos-lib-union) reads every leg's part lists, also
       # from a leg that failed.
@@ -1306,26 +1354,31 @@ jobs:
           persist-credentials: false
       - name: The check's own rows
         run: python3 scripts/ci/test_os_sensitive_diff.py
-      # The label is a repository setting, not a file: a rename or a delete would make `gh pr edit --add-label os-int`
-      # fail for every OS-sensitive pull request and block it with a message that names a label nobody can add.
-      - name: The os-int label exists in the repository
+      # A label is a repository setting, not a file: a rename or a delete would make `gh pr edit --add-label os-int`
+      # fail for every OS-sensitive pull request and block it with a message that names a label nobody can add, and
+      # leave no way to ask for the Windows shards by hand.
+      - name: The os-int and windows-shards labels exist in the repository
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! out="$(gh api "repos/$GITHUB_REPOSITORY/labels/os-int" --jq .name 2>&1)"; then
-            case "$out" in
-              *"Not Found"*|*"HTTP 404"*)
-                echo "::error::the os-int label does not exist in $GITHUB_REPOSITORY (renamed or deleted?); this check and the macOS int lane depend on it. Recreate it: gh label create os-int --description 'run the macOS int shard on this pull request'" ;;
-              *)
-                echo "::error::could not read the os-int label (not a missing label; a permission or API error): $out" ;;
-            esac
-            exit 1
-          fi
-          # The lookup ignores case; the check below matches the name exactly, so a rename to another case must fail here.
-          if [ "$out" != "os-int" ]; then
-            echo "::error::the label is now named '$out'; the check and the macOS int lane match 'os-int' exactly. Rename it back: gh label edit '$out' --name os-int"
-            exit 1
-          fi
+          exists() { # <label> <what it runs>
+            if ! out="$(gh api "repos/$GITHUB_REPOSITORY/labels/$1" --jq .name 2>&1)"; then
+              case "$out" in
+                *"Not Found"*|*"HTTP 404"*)
+                  echo "::error::the $1 label does not exist in $GITHUB_REPOSITORY (renamed or deleted?); CI reads it to run $2. Recreate it: gh label create $1 --description 'run $2 on this pull request'" ;;
+                *)
+                  echo "::error::could not read the $1 label (not a missing label; a permission or API error): $out" ;;
+              esac
+              exit 1
+            fi
+            # The lookup ignores case; CI matches the name exactly, so a rename to another case must fail here.
+            if [ "$out" != "$1" ]; then
+              echo "::error::the label is now named '$out'; CI matches '$1' exactly. Rename it back: gh label edit '$out' --name $1"
+              exit 1
+            fi
+          }
+          exists os-int 'the macOS int shard'
+          exists windows-shards 'the Windows shards'
       # HEAD is the pull request's merge with the base, so its first parent is the base the merge was cut from and the
       # diff against it is exactly this pull request's, however far the base has moved since. The script refuses (exit 2)
       # a checkout whose second parent is not the pull request's head: HEAD^1 would then cover only the tip commit.
@@ -1336,9 +1389,10 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/ci/os_sensitive_diff.py --base HEAD^1 --head HEAD --pr "$PR_NUMBER" --labels "$LABELS" --expect-second-parent "$PR_HEAD_SHA"
 
-  # The os-int label's macOS job: the int shard alone (the bins, every integration test, the doc tests and the
-  # examples build), as the merge train runs it, without the lib halves. The lane adds the label at READY, not on every
-  # push: about two macOS runners serve every train, and int takes 36 to 92 minutes (median 73).
+  # The os-int label's macOS job: the int shard alone (the bins, every integration test, the doc tests, the examples
+  # build and lib part 5), as the merge train runs it, without the other lib parts. The lane adds the label at READY,
+  # not on every push: about two macOS runners serve every train. In eleven trains of 2026-12-22 to 25 the suite took
+  # 36 to 41 minutes and part 5 took 18 to 22.
   macos-int-lane:
     name: macOS int (os-int label)
     if: ${{ github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'train/') && !startsWith(github.head_ref, 'throwaway/') && contains(github.event.pull_request.labels.*.name, 'os-int') }}
@@ -1359,8 +1413,18 @@ jobs:
           # Runs on pull requests only, never the release-line push, so it never saves.
           save-if: false
       - name: Shard suite
-        timeout-minutes: 145
+        timeout-minutes: 95
         run: python3 scripts/ci/shard_tests.py run macos int
+      # Lib part 5 as the train's int shard runs it, for the preview's fetch rows: they start the gateway binary the
+      # suite built, which no other macOS job of a pull request has. A limit of its own, so a hang here is named.
+      - name: The gateway binary and a node for the preview fetch rows
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        uses: ./.github/actions/preview-fetch-rows-setup
+      - name: Lib test part 5, built and run
+        if: ${{ !cancelled() }}
+        timeout-minutes: 40
+        run: python3 scripts/ci/shard_tests.py run-prebuilt-parts macos int-lib --build "$RUNNER_TEMP/parts"
 
   # The Linux suite as shards (MIK-8482); `test` below is the aggregate that
   # keeps the required name `Tests` (and docker-build's `needs: test`).
@@ -1422,8 +1486,7 @@ jobs:
   linux-lib-union:
     name: Linux lib test binary
     needs: [linux-lib-build]
-    # Anchored: windows-lib-shards runs under exactly this guard (*pr-guard-after-build).
-    if: &pr-guard-after-build ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1457,7 +1520,8 @@ jobs:
   # it was built in; the legs refuse an exe from another root. scripts/ci/check_shared_lib.py pins the wiring.
   windows-lib-build:
     name: Windows lib test exe
-    if: *windows-pr-guard
+    # Without the shards' lane skip: the exe is built on every lane, so a library that does not compile fails there.
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
     runs-on: windows-2025
     # The build step's own 80 min plus the 10 min reserve the step-limit rule keeps.
     timeout-minutes: 90
@@ -1491,11 +1555,11 @@ jobs:
           overwrite: true
 
   # The Windows lib legs, from the shared exe: no compile here. `!cancelled()` runs them when the build failed too,
-  # so they end red, never skipped. Same check names as windows-shards.
+  # so they end red, never skipped. Same check names as windows-shards, and the same lane skip.
   windows-lib-shards:
     name: Windows shard ${{ matrix.shard }}
-    needs: [windows-lib-build]
-    if: *pr-guard-after-build
+    needs: [scope, windows-lib-build]
+    if: *windows-shards-if
     runs-on: windows-2025
     timeout-minutes: 60
     strategy:
@@ -1617,12 +1681,7 @@ jobs:
       # which must stay directly in front of the shard step.
       - name: Install fish (completion rows)
         if: matrix.shard == 'int-a'
-        run: |
-          bash scripts/ci/apt-drop-microsoft.sh
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fish
-          fish --version
-          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+        uses: ./.github/actions/completion-shells
       # Affected tests, shadow only (scripts/ci/affected_select.py): on a lane PR this leg records which of its
       # tests the change can reach, then runs all of them anyway. The four steps may fail without failing the
       # leg, and no other step reads what they produce.
@@ -1682,6 +1741,10 @@ jobs:
         # Memory every 30 s while it builds (scripts/ci/with-memory-log.sh). No step limit yet: a healthy lib-b run
         # took 52 min on 2026-11-13, so it logs only until its tail is measured (check_swap_jobs.py LOG_ONLY).
         run: scripts/ci/with-memory-log.sh python3 scripts/ci/shard_tests.py run linux ${{ matrix.shard }}
+      # A test that rewrites a tracked file passes here and then stops the release: `cargo publish` refuses a changed
+      # tree. So it fails on its own PR, with the change in the log.
+      - name: The tests changed no tracked file
+        run: git diff --exit-code
       # The #[ignore] rows of tests/integration_tests.rs need a live gateway and an admin caller. int-a built both
       # binaries just above, so this starts that gateway with a per-run admin key, waits for /readyz, and runs the
       # rows in required mode (a row that cannot reach the gateway fails instead of skipping). The live-API caching
@@ -1710,7 +1773,7 @@ jobs:
           python3 scripts/release/upgrading_fragments.py assemble --dry-run > "$RUNNER_TEMP/UPGRADING-4.0.md"
           export UPGRADING_DOC="$RUNNER_TEMP/UPGRADING-4.0.md"
           # The lib target (upgrade_notice_tests) runs from the shared binary in lib-b (test-shards-lib).
-          for target in "--test upgrading_summary_rows"; do
+          for target in "--test upgrading_summary_rows --test upgrading_entry --test mik_8783_docs --test preview_sandbox_docs"; do
             echo "phase compile: $target at $(date -u +%T), runner user processes: $(ps -u "$(id -u)" -o pid= | wc -l), memory MB: $(free -m | awk '/^(Mem|Swap):/ {printf "%s total %s used %s free %s; ", $1, $2, $3, $4}')"
             # shellcheck disable=SC2086 # $target is two words on purpose
             scripts/ci/with-memory-log.sh cargo test --all-features $target --no-run
@@ -1935,6 +1998,16 @@ jobs:
       # Hosted runners only: the trusted machine sizes its own memory.
       - if: runner.environment == 'github-hosted'
         uses: ./.github/actions/add-swap
+      # The full suite below runs the completion rows in required mode; first, so no failed step skips it.
+      # Hosted runners only, like add-swap: the trusted machine's user has no sudo.
+      - name: Install fish (completion rows)
+        if: runner.environment == 'github-hosted'
+        uses: ./.github/actions/completion-shells
+      # As in the test shards: the read-only mount row (src/config_persistence_lock_read_only_tests.rs) and
+      # tests/preview_*.rs. Hosted runners only, for the same reason as the step above.
+      - name: Allow unprivileged user namespaces (preview sandbox tests)
+        if: runner.environment == 'github-hosted'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The release tooling's Python suites, which `release-script-tests` runs
       # but which that job skips here. Without this, a throwaway meant to show
       # a workflow-wiring or release-script test going red passes on cargo
@@ -2005,6 +2078,16 @@ jobs:
       # Hosted runners only: the trusted machine sizes its own memory.
       - if: runner.environment == 'github-hosted'
         uses: ./.github/actions/add-swap
+      # The full suite below runs the completion rows in required mode; first, so no failed step skips it.
+      # Hosted runners only, like add-swap: the trusted machine's user has no sudo.
+      - name: Install fish (completion rows)
+        if: runner.environment == 'github-hosted'
+        uses: ./.github/actions/completion-shells
+      # As in the test shards: the read-only mount row (src/config_persistence_lock_read_only_tests.rs) and
+      # tests/preview_*.rs. Hosted runners only, for the same reason as the step above.
+      - name: Allow unprivileged user namespaces (preview sandbox tests)
+        if: runner.environment == 'github-hosted'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The release tooling's Python suites, which `release-script-tests` runs
       # but which that job skips here. Without this, a throwaway meant to show
       # a workflow-wiring or release-script test going red passes on cargo
@@ -2102,7 +2185,7 @@ jobs:
   # (start, inspect, logs, restart, rm, and the restart policy); a missing daemon fails it, never skips.
   linux-keychain:
     name: Linux keychain against gnome-keyring
-    needs: [scope, linux-lib-build]
+    needs: [scope, linux-lib-build, linux-gateway-bin]
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.docs_only != 'true') && !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/docs/ranking-1-release-line') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -2158,6 +2241,26 @@ jobs:
             "$LIB_TEST_BIN" --ignored --exact config::keychain_linux::writer_tests::b18_the_real_secret_service_round_trips_then_refuses_locked 2>&1 | tee "$RUNNER_TEMP/b18.log"
             grep -Eq "^test result: ok\. 1 passed" "$RUNNER_TEMP/b18.log"
           '
+      # The real program, in a home of its own: the key for saved sign-ins goes into the keyring, and a new process
+      # opens the sign-in with it. Both steps also run after a red row above, so one cannot hide the other; without
+      # the binary the download fails the job.
+      - name: Fetch the gateway binary
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-gateway-bin
+          path: ${{ runner.temp }}/gateway-bin
+        id: gateway_bin
+      - name: The program keeps its sign-in key in the keyring
+        if: ${{ !cancelled() && steps.gateway_bin.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          MCP_GW_CI_KEYRING_ROW: "1"
+        run: |
+          set -euo pipefail
+          # The artifact round trip drops the exec bit.
+          chmod +x "$RUNNER_TEMP/gateway-bin/mcp-gateway"
+          scripts/ci/sign_in_keyring_row.sh "$RUNNER_TEMP/gateway-bin/mcp-gateway"
       # Runs after a red keychain step too, so one cannot hide the other; skipped only when the part binaries never
       # arrived, and then the shared-build gate above has already failed the job.
       - name: "Docker runtime provider: both rows pass against the runner's daemon"
@@ -2231,6 +2334,7 @@ jobs:
       - name: Install syft (SBOM)
         uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
       - name: Build, sign and write the SBOM
+        timeout-minutes: 45 # measured: 26 minutes, nearly all of it the build
         run: |
           set -euo pipefail
           cargo auditable build --release
@@ -2242,6 +2346,7 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           scripts/release/sign-release-assets.sh release "$version" --doc mcp-gateway.1 "$NAME"
       - name: Upload to a draft release and verify what it serves
+        timeout-minutes: 10 # measured: 29 seconds
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -2250,15 +2355,21 @@ jobs:
             --title "$DRAFT" --notes "Rehearsal of release signing; deleted by the same run."
           gh release download "$DRAFT" --dir published
           scripts/release/verify-release-assets.sh published "$VERSION" --doc mcp-gateway.1 "$NAME"
+      # Refused for its content, in cosign's words: a timeout or a missing file
+      # must not pass for the refusal.
       - name: A tampered copy is refused
+        timeout-minutes: 10 # measured: 2 seconds, before the retries
         run: |
           set -euo pipefail
           cp -r published tampered
           printf 'x' >> "tampered/$NAME"
-          if scripts/release/verify-release-assets.sh tampered "$VERSION" --doc mcp-gateway.1 "$NAME"; then
+          if scripts/release/verify-release-assets.sh tampered "$VERSION" --doc mcp-gateway.1 "$NAME" 2> "$RUNNER_TEMP/tampered.err"; then
             echo "::error::a tampered binary verified"
             exit 1
           fi
+          cat "$RUNNER_TEMP/tampered.err"
+          grep -q 'matching bundle to payload' "$RUNNER_TEMP/tampered.err" \
+            || { echo "::error::the tampered binary failed for another reason"; exit 1; }
       - name: Delete the draft release
         if: always()
         env:
@@ -2335,10 +2446,9 @@ jobs:
             -o "spdx-json=sbom/$name.spdx.json"
           version="$(cargo metadata --format-version 1 --no-deps --locked | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "mcp-gateway"))')"
           python3 scripts/release/check_release_assets.py sbom --version "$version" --sbom-only "$name"
-  # The published crate carries only what Cargo.toml `include` lists, so a test
-  # that reads a repository file left out of it compiles here and fails for
-  # anyone testing the package (#1812). Every ref builds the packaged tests;
-  # running them happens after a merge, in packaged-suite.yml.
+  # The published crate carries the product and no tests (Cargo.toml `include`).
+  # Every ref checks its size and contents, compiles it and starts it
+  # (#1812). The job and step keep their names: required checks match them.
   package-tests:
     name: Tests build from the packaged crate
     if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'docs/ranking-1-release-line' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'throwaway/')) }}
@@ -2356,10 +2466,9 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
       - name: Build the tests from the packaged crate
-        # The lib test binary part by part, then the other test targets (scripts/ci/packaged-tests.sh). The whole
-        # binary in one rustc lost this runner about 50 min in, four times on 2026-11-17. By part it took 20.1 and
-        # 27.6 min with nothing swapped (two samples, 2026-11-17): 45 leaves 63% over the slower. A stall ends here
-        # with its log.
+        # The crate's contents, a check of every feature and a release build that must serve a client
+        # (scripts/ci/packaged-tests.sh). Not timed yet; the 45 min come from the test builds it replaces.
+        # A stall ends here with its log.
         timeout-minutes: 45
         run: scripts/ci/with-memory-log.sh scripts/ci/packaged-tests.sh build
       - name: Memory tripwire
@@ -2517,6 +2626,8 @@ jobs:
         run: python3 scripts/release/test_build1_block.py
       - name: Test the identity-source check (MIK-8286)
         run: python3 scripts/release/test_check_identity_sources.py
+      - name: Test the check of the packaged crate's size and contents
+        run: python3 scripts/ci/test_check_crate_contents.py
       - name: Test the macOS exclusion check (MIK-8174)
         run: python3 scripts/release/test_check_macos_exclusions.py
       - name: Test the release-binary test-hook check, and that every workflow calls it
@@ -2549,6 +2660,12 @@ jobs:
         run: python3 scripts/release/test_surface_upgrading.py
       - name: Every pending UPGRADING fragment is well formed, and no new item is numbered (MIK-8185)
         run: python3 scripts/release/upgrading_fragments.py check
+      - name: Test the check of the release notes' start-refusal table
+        run: python3 scripts/release/test_notes_refusals.py
+      - name: The release notes list every upgrade item that can refuse the start
+        run: python3 scripts/release/notes_refusals.py check
+      - name: Every version site and pre-release literal agrees with Cargo.toml
+        run: python3 scripts/release/check_version_sites.py
       # The pre-push gate's own tests (MIK-8410.DRIFT.1): the workflow scanner
       # and its drift buckets, and the runner's fail-closed rows. Above the
       # wiring-mutation step, which the harness anchors as the job's last.
@@ -2556,6 +2673,8 @@ jobs:
         run: python3 scripts/dev/test_prepush_ci_checks.py
       - name: Test the pre-push CI-check runner (MIK-8410)
         run: python3 scripts/dev/test_run_prepush_ci_checks.py
+      - name: Test the quick pre-push script
+        run: python3 scripts/dev/test_prepush_quick_checks.py
       # Proves the workflow-wiring assertions still discriminate: each case
       # breaks one rule, or restates it in an equivalent spelling, and the
       # suite has to return the stated verdict. Runs against a copy of the
@@ -2974,6 +3093,8 @@ jobs:
       # MIK-8513: the digest and start checks' offline rows (no network, no Docker).
       - name: Check the content and start guards refuse what they claim to
         run: python3 scripts/dev/test_check_registry_content.py
+      - name: Check the daily outdated-pin report against recorded answers
+        run: python3 scripts/dev/test_registry_currency.py
       - name: Check every registry entry is pinned
         run: python3 scripts/dev/check-registry-packages.py --offline
 
@@ -3585,7 +3706,7 @@ jobs:
       || (github.event_name == 'workflow_dispatch'
       && (inputs.rehearse_chart_publish == true || inputs.rehearse_chart_publish == 'true')))
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     # One publisher per package at a time, queued, never cancelled: the lookup
     # that refuses to replace a version and the push must not interleave.
     concurrency:
@@ -3618,8 +3739,8 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: printf '%s' "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
       - name: Publish, sign and verify the chart
-        # Bounds the wrong-identity retries as well as the publish itself.
-        timeout-minutes: 15
+        # Signing and both signature checks may take 15:20; the rest is Helm's.
+        timeout-minutes: 20
         env:
           REHEARSAL: ${{ github.event_name == 'workflow_dispatch' }}
           SIGNED_LIST: ${{ needs.docker-manifest.outputs.list }}

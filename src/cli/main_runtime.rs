@@ -40,7 +40,9 @@ impl RuntimeShutdown {
     pub(crate) fn of(command: Option<&Command>) -> Self {
         match command {
             // No subcommand serves HTTP.
-            Some(Command::Serve { .. }) | None => Self::Bounded(SERVE_RUNTIME_SHUTDOWN_TIMEOUT),
+            Some(Command::Serve { .. } | Command::Demo) | None => {
+                Self::Bounded(SERVE_RUNTIME_SHUTDOWN_TIMEOUT)
+            }
             Some(Command::Doctor { .. }) => Self::Bounded(DOCTOR_RUNTIME_SHUTDOWN_TIMEOUT),
             Some(_) => Self::WaitForBlockingWork,
         }
@@ -186,7 +188,7 @@ pub(crate) fn block_on<F: std::future::Future>(
     (output, left_running)
 }
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 #[path = "main_runtime_tests.rs"]
 mod tests;

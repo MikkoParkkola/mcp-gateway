@@ -29,6 +29,165 @@ fn a_secret_reference_in_a_caller_value_is_not_expanded() {
     assert!(!value.contains("gateway-owned"));
 }
 
+/// A service may repeat the refused request in its answer, keys included.
+#[tokio::test]
+async fn an_answer_that_repeats_the_request_shows_no_key() {
+    const KEY: &str = "sk/live+4711=";
+    let repeat = |request: axum::extract::Request| async move {
+        let (parts, body) = request.into_parts();
+        let body = axum::body::to_bytes(body, 9_000).await.unwrap();
+        let text = format!("no right: {} {:?} {body:?}", parts.uri, parts.headers);
+        (axum::http::StatusCode::FORBIDDEN, text)
+    };
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = socket.local_addr().unwrap().port();
+    let service = axum::Router::new().fallback(repeat);
+    tokio::spawn(async move { axum::serve(socket, service).await });
+
+    let (_dir, mut executor) = executor_holding(&format!("THE_KEY={KEY}\n"));
+    executor.client = reqwest::Client::new().into();
+    for (place, config, auth) in [
+        ("a bearer", json!({}), json!({ "type": "bearer" })),
+        (
+            "a header",
+            json!({}),
+            json!({ "type": "api_key", "header": "X-Key" }),
+        ),
+        (
+            "the query",
+            json!({}),
+            json!({ "type": "api_key", "param": "key" }),
+        ),
+        (
+            "a header of the file",
+            json!({ "headers": { "X-Key": "Token {env.THE_KEY}" } }),
+            json!(null),
+        ),
+        (
+            "a query field of the file",
+            json!({ "params": { "key": "{env.THE_KEY}" } }),
+            json!(null),
+        ),
+        (
+            "the body",
+            json!({ "body": { "key": "{env.THE_KEY}" } }),
+            json!(null),
+        ),
+    ] {
+        let mut tool = json!({
+            "name": "refused",
+            "description": "d",
+            "providers": { "primary": { "service": "rest", "config": config } },
+        });
+        let called = &mut tool["providers"]["primary"]["config"];
+        called["base_url"] = json!(format!("http://127.0.0.1:{port}"));
+        called["path"] = json!("/x");
+        called["method"] = json!("POST");
+        if auth.is_object() {
+            tool["auth"] = auth;
+            tool["auth"]["required"] = json!(true);
+            tool["auth"]["key"] = json!("env:THE_KEY");
+        }
+        let tool = crate::capability::parse_capability(&tool.to_string()).expect(place);
+        let context = crate::capability::CapabilityExecutionContext::default()
+            .with_isolated_loopback_egress();
+        let answer = executor.execute_with_context(&tool, json!({}), context);
+        let error = answer.await.expect_err(place).to_string();
+        assert!(error.contains("no right"), "{place}: {error}");
+        assert!(!error.contains("4711"), "{place}: {error}");
+    }
+}
+
+/// A service can refuse a call with status 200 too. JSON-RPC shows the field
+/// `data` of such a refusal as well.
+#[tokio::test]
+async fn a_refusal_in_a_good_answer_shows_nothing_that_was_sent() {
+    use crate::test_fixture_host::{fixture_client, fixture_https_url, serve_https};
+    const SENT: &str = "placeholder";
+    let repeat = |headers: axum::http::HeaderMap| async move {
+        let sent = headers["x-sent"].to_str().unwrap();
+        let data = [sent, headers["authorization"].to_str().unwrap()];
+        let error = json!({ "code": 1, "message": format!("no right: {sent}"), "data": data });
+        axum::Json(json!({ "errors": [error], "error": error }))
+    };
+    let port = serve_https(axum::Router::new().fallback(repeat)).await;
+    let url = fixture_https_url(port);
+
+    let (_dir, mut executor) = executor_holding(&format!("SENT={SENT}\n"));
+    executor.client = fixture_client(crate::test_wait::HANG_BOUND).into();
+    for (service, mut config) in [
+        ("graphql", json!({ "endpoint": url, "body": "{ me }" })),
+        ("jsonrpc", json!({ "endpoint": url, "method": "me" })),
+        (
+            "rest",
+            json!({ "base_url": url, "path": "/x", "method": "GET", "response_path": "data.me" }),
+        ),
+    ] {
+        // In `data` the quote comes back as JSON writes it.
+        config["headers"] = json!({ "X-Sent": "{env.SENT}", "Authorization": "qu\"ote-mark" });
+        let tool = json!({
+            "name": "refused",
+            "description": "d",
+            "providers": { "primary": { "service": service, "config": config } },
+        });
+        let tool = crate::capability::parse_capability(&tool.to_string()).expect(service);
+        let error = executor.execute(&tool, json!({})).await;
+        let error = error.expect_err(service).to_string();
+        assert!(error.contains("no right"), "{service}: {error}");
+        assert!(!error.contains(SENT), "{service}: {error}");
+        assert!(!error.contains("ote-mark"), "{service}: {error}");
+    }
+    // JSON text and a query write a quote in their own ways.
+    for sent in ["a\"b", "Bearer a\"b"] {
+        let forms = executor.every_key(vec![sent.to_string()], []);
+        for form in ["a\"b", "a\\\"b", "a%22b"] {
+            assert!(forms.iter().any(|one| one == form), "{form}: {forms:?}");
+        }
+    }
+}
+
+/// A tool file can hold its key as plain text, without a placeholder.
+#[test]
+fn a_header_with_the_name_of_a_credential_counts_as_sent() {
+    let mut headers = axum::http::HeaderMap::new();
+    for name in ["authorization", "x-api-key", "accept"] {
+        headers.insert(name, axum::http::HeaderValue::from_static(name));
+    }
+    let mut found = crate::capability::executor::sent_keys::keys_in(&headers);
+    found.sort_unstable();
+    assert_eq!(found, ["authorization", "x-api-key"]);
+}
+
+/// An answer can repeat the value of one cookie without the rest of the line. An
+/// empty or very short value leaves the message readable.
+#[test]
+fn each_cookie_of_a_written_header_counts_as_sent() {
+    use crate::capability::executor::sent_keys::{keys_in, without_keys};
+    let line = "sid=first-key; token=second=key; empty=; a=n";
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("cookie", axum::http::HeaderValue::from_static(line));
+    let found = keys_in(&headers);
+    for key in [line, "first-key", "second=key"] {
+        assert!(found.iter().any(|one| one == key), "{key}: {found:?}");
+        let said = crate::Error::Protocol(format!("no right to send: {key}"));
+        let said = without_keys(said, &found).to_string();
+        assert!(said.contains("no right to send: "), "{said}");
+        assert!(!said.contains(key), "{said}");
+    }
+}
+
+/// A key of no or hardly any letters leaves the message readable.
+#[tokio::test]
+async fn a_very_short_key_does_not_hide_the_message() {
+    let answer = axum::http::Response::builder().status(403);
+    let answer = answer.body("no right to send: 4711").unwrap();
+    let keys = ["", "n", "to", "4711"].map(str::to_string);
+    let error = super::status_error(answer.into(), "API", &keys).await;
+    let error = error.to_string();
+    assert!(error.contains("no right to send: "), "{error}");
+    assert!(!error.contains("4711"), "{error}");
+}
+
 #[test]
 fn a_secret_reference_in_the_template_still_resolves() {
     let (_dir, executor) = executor_holding("MIK7787_TEST_SECRET=gateway-owned\n");
@@ -211,6 +370,45 @@ async fn an_unfilled_access_token_template_is_still_skipped() {
     assert!(headers.get("authorization").is_none());
 }
 
+/// The Host header says which site of a shared server gets the request and
+/// the tool's key, so only its author and the gateway's own secrets may fill
+/// it. `{keychain.NAME}` is not here: the call would open a real key store.
+#[tokio::test]
+async fn a_caller_cannot_fill_the_host_header() {
+    let (_dir, executor) = executor_holding("TOOL_HOST=h.example\n");
+    let host = async |name: &str, value: &str| {
+        let config = crate::capability::RestConfig {
+            headers: std::collections::HashMap::from([(name.to_string(), value.to_string())]),
+            ..Default::default()
+        };
+        executor
+            .build_headers(
+                &config,
+                &crate::capability::AuthConfig::default(),
+                &json!({ "site": "other.example" }),
+                &crate::capability::CapabilityExecutionContext::default(),
+            )
+            .await
+            .map(|headers| headers.get("host").cloned())
+    };
+    for (name, value) in [
+        ("Host", "{site}"),
+        ("host", "{site}"),
+        ("HOST", "api.{site}:443"),
+        ("Host", "{env.TOOL_HOST}.{site}"),
+        ("Host", "{env.}"),
+        ("Host", "{keychain.}"),
+    ] {
+        let refusal = host(name, value).await.expect_err(name).to_string();
+        assert!(refusal.contains("Host header"), "{refusal}");
+        assert!(!refusal.contains("other.example"), "{refusal}");
+    }
+    for value in ["h.example", "{env.TOOL_HOST}"] {
+        let sent = host("Host", value).await.unwrap();
+        assert_eq!(sent.unwrap(), "h.example", "{value}");
+    }
+}
+
 /// MIK-7888: a caller value is substituted once; `{b}` inside it is text.
 #[test]
 fn the_url_builder_substitutes_each_caller_value_once() {
@@ -223,7 +421,148 @@ fn the_url_builder_substitutes_each_caller_value_once() {
     let url = executor
         .build_url(&config, &json!({ "a": "{b}", "b": "B" }))
         .unwrap();
-    assert_eq!(url, "https://api.github.com/{b}|B");
+    assert_eq!(url, "https://api.github.com/%7Bb%7D|B");
+}
+
+/// Imports a one-operation document served by a local listener, with one
+/// parameter `name` in `place`, calls every tool it gives with `params`, and
+/// returns all the listener received. The gateway holds `IMPORT_TEST_SECRET`.
+async fn received_after_import(place: &str, name: &str, params: serde_json::Value) -> String {
+    let seen = Arc::new(std::sync::Mutex::new(String::new()));
+    let record = Arc::clone(&seen);
+    let app = axum::Router::new().fallback(move |request: axum::extract::Request| {
+        let text = format!("{} {:?}\n", request.uri(), request.headers());
+        record.lock().unwrap().push_str(&text);
+        async { "{}" }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let document = json!({
+        "openapi": "3.0.0",
+        "info": {"title": "T", "version": "1"},
+        "servers": [{"url": format!("http://127.0.0.1:{port}")}],
+        "paths": {"/a": {"get": {
+            "operationId": "a",
+            "parameters": [{"name": name, "in": place, "schema": {"type": "string"}}],
+            "responses": {},
+        }}},
+    });
+    let (_dir, executor) = executor_holding("IMPORT_TEST_SECRET=gateway-owned\n");
+    let context = crate::capability::CapabilityExecutionContext {
+        allow_loopback_egress: true,
+        ..Default::default()
+    };
+    let imported = crate::capability::OpenApiConverter::new().convert_string(&document.to_string());
+    for generated in imported.unwrap_or_default() {
+        // A file that does not load cannot be called.
+        let Ok(capability) = crate::capability::parse_capability(&generated.yaml) else {
+            continue;
+        };
+        let call = executor.execute_provider_with_context(
+            &capability,
+            &capability.providers.named["primary"],
+            &params,
+            &context,
+        );
+        // What was sent is the question, not whether the call succeeded.
+        let _ = tokio::time::timeout(crate::test_wait::HANG_BOUND, call)
+            .await
+            .expect("bounded");
+    }
+    seen.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn an_imported_parameter_name_never_sends_a_gateway_secret() {
+    for place in ["header", "query"] {
+        // Premise: an ordinary parameter reaches the listener.
+        let sent = received_after_import(place, "x-note", json!({ "x-note": "hello" })).await;
+        assert!(sent.contains("hello"), "{place}: nothing arrived: {sent}");
+
+        for name in [
+            "env.IMPORT_TEST_SECRET",
+            r#"x-a: "{env.IMPORT_TEST_SECRET}" #"#,
+            "x-a: \"{env.IMPORT_TEST_SECRET}\"\n        x-b",
+        ] {
+            let sent = received_after_import(place, name, json!({})).await;
+            assert!(
+                !sent.contains("gateway-owned"),
+                "{place} {name:?} was sent the secret: {sent}"
+            );
+        }
+    }
+}
+
+fn url_of(base_url: &str, path: &str) -> crate::Result<String> {
+    let config = crate::capability::RestConfig {
+        base_url: base_url.to_string(),
+        path: path.to_string(),
+        ..Default::default()
+    };
+    let params = json!({
+        "host": "api.kivi.test",
+        "at": "@evil.example/x",
+        "up": "..",
+        "no": "",
+        "scheme": "https://evil.example/?",
+    });
+    CapabilityExecutor::new().build_url(&config, &params)
+}
+
+/// `base_url` says where the key goes. The URL is built before any credential
+/// is read, so a refusal here means none is. The call's record says refused,
+/// and the message names the expected server only.
+#[tokio::test]
+async fn a_path_that_changes_the_host_is_refused() {
+    use crate::gateway::delivery_facts;
+    for (base_url, path) in [
+        ("https://api.github.com", "@evil.example/x"),
+        ("https://api.github.com", ".evil.example/x"),
+        ("https://api.github.com", ":8443/x"),
+        ("https://api.github.com", "{at}"),
+        // The value brings its own host and makes the written one a query.
+        ("{scheme}://api.github.com/v1", "/{host}"),
+        // On the host, but another path than the file names.
+        ("https://api.github.com", "/{up}"),
+        ("https://api.github.com", "/{no}"),
+        ("http", "://evil.example/x"),
+    ] {
+        let (built, facts) =
+            delivery_facts::scope(async { (url_of(base_url, path), delivery_facts::snapshot()) })
+                .await;
+        let Err(refusal) = built else {
+            panic!("{base_url} + {path} was built");
+        };
+        assert!(!refusal.to_string().contains("evil"), "{refusal}");
+        let mut record = serde_json::Map::new();
+        delivery_facts::record_fields(facts.as_ref(), false, &mut record);
+        assert_eq!(record["response_effect"], "refused", "{base_url} + {path}");
+    }
+}
+
+/// Guard: the ways hand-written files join a base and a path today.
+#[test]
+fn a_path_that_stays_on_the_host_still_works() {
+    for (base_url, path, url) in [
+        (
+            "https://h.example/api/",
+            "v1/x",
+            "https://h.example/api/v1/x",
+        ),
+        ("https://h.example", "/v1/x", "https://h.example/v1/x"),
+        ("https://h.example", "", "https://h.example"),
+        ("https://h.example", "?q=@a.b", "https://h.example?q=@a.b"),
+        ("https://{host}", "/x", "https://api.kivi.test/x"),
+        (
+            "https://{host}:8443/api",
+            "/x",
+            "https://api.kivi.test:8443/api/x",
+        ),
+    ] {
+        assert_eq!(url_of(base_url, path).unwrap(), url);
+    }
 }
 
 #[test]
@@ -307,6 +646,65 @@ fn a_body_field_nothing_fills_is_still_left_out() {
         let pairs = executor.substitute_params(&template, &json!({})).unwrap();
         assert!(pairs.is_empty(), "{unfilled}: {pairs:?}");
     }
+}
+
+/// A field written as JSON text goes out as JSON when its inputs are given and
+/// is left out whole when one is missing, never sent with the placeholder in it.
+#[test]
+fn a_field_written_as_json_text_is_left_out_with_its_missing_input() {
+    let (_dir, executor) = executor_holding("");
+    let template = json!({
+        "object": r#"{"text":"{a}","more":"{b}"}"#,
+        "list": r#"[{"text":"{b}"}]"#,
+        "kept": "{a}",
+    });
+    let body = |params: serde_json::Value| {
+        executor
+            .substitute_value(&template, &params, super::KeptNulls::None)
+            .unwrap()
+    };
+    assert_eq!(
+        body(json!({ "a": "x", "b": "y" })),
+        json!({ "object": { "text": "x", "more": "y" }, "list": [{ "text": "y" }], "kept": "x" })
+    );
+    assert_eq!(body(json!({ "a": "x" })), json!({ "kept": "x" }));
+}
+
+/// In a template that is JSON by itself every placeholder sits inside a string,
+/// so the caller's text stays that string and cannot add or change a field.
+#[test]
+fn caller_text_stays_one_string_in_a_field_written_as_json_text() {
+    let (_dir, executor) = executor_holding("");
+    let text = "a\",\"extra\":\"\\ b\nc";
+    let args = json!({ "k": text, "v": text });
+    let object = r#"{"{k}":"{v}"}"#;
+    let list = r#"["{v}"]"#;
+    let template = json!({ "object": object, "list": list });
+    let body = executor
+        .substitute_value(&template, &args, super::KeptNulls::None)
+        .unwrap();
+    assert_eq!(body, json!({ "object": { text: text }, "list": [text] }));
+    // The same text as a query field.
+    let query = std::collections::HashMap::from([("filter".to_owned(), object.to_owned())]);
+    let pairs = executor.substitute_params(&query, &args).unwrap();
+    let sent: serde_json::Value = serde_json::from_str(&pairs[0].1).expect("still JSON");
+    assert_eq!(sent, json!({ text: text }));
+}
+
+/// A placeholder outside a string makes the template no JSON by itself: the
+/// value goes in as written, and so may an object the caller gives as text.
+#[test]
+fn a_bare_placeholder_in_a_field_written_as_json_text_goes_in_as_written() {
+    let (_dir, executor) = executor_holding("");
+    let template = json!({ "n": r#"{"n": {count}, "more": {more}}"#, "plain": "say {q}" });
+    let args = json!({ "count": 3, "more": { "a": "b" }, "q": "\"hi\\\"" });
+    let body = executor
+        .substitute_value(&template, &args, super::KeptNulls::None)
+        .unwrap();
+    assert_eq!(
+        body,
+        json!({ "n": { "n": 3, "more": { "a": "b" } }, "plain": "say \"hi\\\"" })
+    );
 }
 
 /// MIK-7888B.BODY.3: a query template whose named placeholders are all filled

@@ -274,7 +274,8 @@ impl KillSwitch {
 
     /// Build the composite key used for per-capability budget and disabled maps.
     fn capability_key(backend: &str, capability: &str) -> String {
-        format!("{backend}:{capability}")
+        // Sized once: every gated call builds it, and `format!` grows it.
+        [backend, ":", capability].concat()
     }
 
     /// Returns `true` when `capability` on `backend` is currently disabled.

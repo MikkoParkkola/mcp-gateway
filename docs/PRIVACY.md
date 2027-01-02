@@ -29,13 +29,22 @@ Through a proxy you set (`capabilities.egress_proxy` for capabilities,
 `HTTPS_PROXY` where the environment proxy is used), the proxy resolves them
 (`src/capability/executor/client.rs`).
 
+When a service redirects a tool's read to another address, the gateway asks
+there without the tool's headers. It cannot recognise a key that is typed under
+a harmless name or into the path of an address. If the service copies such a key
+into the address it redirects to, the key goes along. A read stays refused
+through `capabilities.egress_proxy`, from `https` to `http`, and for a tool
+whose file says `destructive` or `registers_external_callback`; a refusal does
+not show the new address when that repeats a header value the tool sends.
+
 ## How this list is kept honest
 
 `scripts/dev/check-outbound-clients.py` runs in CI. It looks for a fixed set of
 client-constructor names (HTTP, WebSocket, TCP, UDP) in product code, counts
 them per source file and per kind, once per line, and fails when a count
 changes until `scripts/dev/outbound-sites.tsv` is updated. It also fails when a
-listed file is not named on this page.
+listed file is not named on this page, or when product code starts an HTTP
+client anywhere but in `src/outgoing_tls.rs`.
 
 It is a tripwire, not a proof. It does not see a constructor spelled another
 way, one site replaced by another of the same kind in the same file, a new
@@ -146,8 +155,8 @@ too.
 |---|---|---|
 | `src/heartbeat.rs` | a release-build server starts, then hourly; at most one send a UTC day, off with `DO_NOT_TRACK=1` (see [Daily heartbeat](#daily-heartbeat)) | `telemetry.revaluator.ai` |
 | `src/transport/http/client.rs` | the gateway talks to an HTTP backend | the backends you configured (A2A included) |
-| `src/transport/websocket_pinned.rs` | the gateway talks to a WebSocket backend | the backends you configured |
-| `src/oauth/client/destination.rs` | a backend needs OAuth | the discovery and token endpoints of the servers you configured, and the client-registration endpoint their metadata advertises (`src/oauth/client/registration.rs`) |
+| `src/strict_first.rs` | the gateway talks to a WebSocket backend | the backends you configured |
+| `src/oauth/client/destination.rs`, `src/oauth/client/judged.rs` | a backend needs OAuth, or you remove one that is signed in | the discovery and token endpoints of the servers you configured, and the client-registration and revocation endpoints their metadata advertises (`src/oauth/client/registration.rs`, `src/oauth/client/grants/removal.rs`) |
 | `src/identity_propagation/token_exchange.rs` | identity propagation is configured | the identity provider you configured |
 | `src/key_server/oidc_jwks_cache.rs` | the key server verifies a token | the signing keys (JWKS) of the issuers you configured |
 | `src/capability/executor/client.rs` | a capability runs | the URL in that capability file, with any `{argument}` filled from the calling client's values, checked against the address policy; through `capabilities.egress_proxy` if you set one |
@@ -159,7 +168,10 @@ too.
 | `src/commands/skills.rs` | you run `skills` with an `http(s)` source | that URL |
 | `src/commands/doctor/npm_pin.rs` | you run `doctor`; on by default, off with `--no-registry-check` or `security.posture: hardened` (`src/commands/doctor/npm_pin.rs`) | `registry.npmjs.org`, one request per npx package an enabled stdio backend pins. The request path is the package name; the pinned version is compared locally, not sent. The User-Agent is `mcp-gateway-doctor`. An `HTTPS_PROXY` you set is used |
 | `src/commands/doctor.rs`, `src/commands/doctor/ws_reach.rs` | you run `doctor` | your configured HTTP and WebSocket backends |
-| `src/commands/doctor/health.rs`, `src/commands/stats.rs`, `src/commands/dashboard_link_admin.rs`, `src/commands/api.rs`, `src/commands/config_export/mod.rs` | you run `doctor`, `stats`, `dashboard-link`, `api`, `events dead-letters` or `config export` | the gateway your config names, normally this machine's; `stats`, `api` and `events dead-letters` take `--url` to point at another |
+| `src/commands/doctor/health.rs`, `src/commands/stats.rs`, `src/commands/dashboard_link_admin.rs`, `src/commands/api.rs`, `src/commands/config_export/mod.rs` | you run `doctor`, `stats`, `dashboard-link`, `api`, `events dead-letters` or `config export` | the gateway your config names, normally this machine's; `stats`, `api` and `events dead-letters` take `--gateway` to point at another |
+
+`src/outgoing_tls.rs` starts each HTTP client above and sets how it checks a
+server's certificate; it sends nothing itself.
 
 `cap install --from-github` fetches from `raw.githubusercontent.com/<repo>`
 only when you run it (`src/registry/mod.rs`, `src/commands/cap.rs`).
@@ -169,7 +181,7 @@ only when you run it (`src/registry/mod.rs`, `src/commands/cap.rs`).
 - **Backends you configure as stdio commands** are separate programs the
   gateway starts; their network traffic is theirs, not the gateway's. A
   backend run as `npx <package>` downloads that package from npm, and
-  `mcp-gateway init` can write such starter backends (`src/commands/mod.rs`).
+  `mcp-gateway init` can write such starter backends (`src/commands/init.rs`).
 - **OAuth sign-in** opens your default browser at the provider's page
   (`src/oauth/client/browser.rs`). What that page loads is between
   your browser and the provider.
@@ -191,7 +203,11 @@ only when you run it (`src/registry/mod.rs`, `src/commands/cap.rs`).
   `bearer_token: "env:MCP_GATEWAY_TOKEN"` with the token in that variable.
 - **OAuth tokens** for backends are kept as JSON files written owner-only
   (0600 from creation) through a scratch file (`src/oauth/storage.rs`),
-  not through `secrets.store`.
+  not through `secrets.store`. They are encrypted, with the key in
+  `secrets.sign_in_key` or else with one the gateway makes and keeps in the
+  system's password store. Where there is neither, a new sign-in is refused,
+  and one saved earlier without encryption stays readable in its file; see
+  [OAUTH_CONFIG.md](OAUTH_CONFIG.md#how-saved-sign-ins-are-encrypted).
 - **On Windows**, files holding a secret are created owner-only with a protected
   access list, and a volume that keeps no access lists is refused. See
   SECURITY.md, "Known limitations".

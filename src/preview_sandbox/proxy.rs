@@ -4,13 +4,6 @@
 //! allowlist proxy"): an HTTP CONNECT proxy that serves one Unix socket in a
 //! fresh owner-only directory, one proxy per preview, and admits only the
 //! package registries, behind a fresh credential per fetch.
-#![cfg_attr(
-    all(not(test), not(target_os = "linux")),
-    expect(
-        dead_code,
-        reason = "only the Linux launcher calls the proxy; see staged_dark.tsv"
-    )
-)]
 
 use std::collections::HashMap;
 use std::io;
@@ -89,13 +82,8 @@ impl Credential {
     /// The `Proxy-Authorization` header value for this credential: `Basic `
     /// plus standard base64 of `x:<secret>` (user `x`, the secret as the
     /// password).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "only tests build the header; the caller is staged, see staged_dark.tsv"
-        )
-    )]
+    /// Only the rows build it: npm and uv take the credential in a URL.
+    #[cfg(test)]
     pub(crate) fn basic(&self) -> String {
         use base64::Engine as _;
         let raw = format!("x:{}", self.secret);
@@ -268,15 +256,15 @@ impl AllowlistProxy {
         })
     }
 
+    /// The proxy's socket, beside which the Linux launcher puts its own.
+    /// A macOS fetch comes through the front instead.
+    #[cfg(any(test, target_os = "linux"))]
     pub(crate) fn unix_path(&self) -> &Path {
         &self.unix_path
     }
 
     /// How many fetches have begun: past zero, a credential has been issued.
-    #[cfg_attr(
-        not(target_os = "linux"),
-        expect(dead_code, reason = "only the Linux fetch step reads it")
-    )]
+    #[cfg(target_os = "linux")]
     pub(crate) fn fetches_begun(&self) -> u64 {
         self.shared
             .fetches
@@ -382,6 +370,8 @@ impl AllowlistProxy {
     }
 
     /// Revoke a fetch's credential: it stops working and its tunnels close.
+    /// The Linux control session's; a macOS fetch ends with its proxy.
+    #[cfg(any(test, target_os = "linux"))]
     pub(crate) fn revoke(&self, credential: &Credential) {
         self.shared.revoke(credential);
     }
@@ -673,7 +663,7 @@ where
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) struct System;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[async_trait]
 impl Resolve for System {
     async fn resolve(&self, host: &str) -> io::Result<Vec<IpAddr>> {
@@ -685,7 +675,7 @@ impl Resolve for System {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[async_trait]
 impl Connect for System {
     async fn connect(&self, addr: SocketAddr) -> io::Result<TcpStream> {
@@ -699,10 +689,12 @@ mod host_addresses;
 use host_addresses::within;
 #[cfg(any(target_os = "macos", test))]
 mod front;
+#[cfg(target_os = "macos")]
+pub(crate) use front::{Attached, FRONT, Front, Holder};
 #[cfg(any(target_os = "macos", test))]
 mod host_addresses_macos;
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[path = "proxy_tests/mod.rs"]
 mod tests;

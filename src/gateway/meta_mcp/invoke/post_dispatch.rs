@@ -26,6 +26,7 @@ use crate::gateway::meta_mcp::support::{
 use crate::gateway::recovery::{MetaSurface, RecoveryContext, recovery_for_surface};
 use crate::idempotency::IdempotencyReservation;
 use crate::security::http_diagnostics::is_upstream_unauthorized;
+use crate::transport::form_approval::{FormApproval, with_form_approval};
 use crate::{Error, Result};
 
 pub(super) fn attach_tool_error_recovery(
@@ -247,7 +248,12 @@ impl MetaMcp {
         (want_full, stopped_to_ask, chained): (bool, bool, bool),
         protocol_revision: Option<&'static str>,
         arguments: &Value,
-        (projection_key_suffix, caller_principal, writes): (&str, &CachePrincipal, u64),
+        (projection_key_suffix, caller_principal, writes, form): (
+            &str,
+            &CachePrincipal,
+            u64,
+            FormApproval,
+        ),
         (routing_profile, policy_epoch): (&str, u64),
         (result, written): (&Value, &super::gateway_writes::WriteRecord),
     ) {
@@ -272,7 +278,7 @@ impl MetaMcp {
                 tool,
                 arguments,
                 projection_key_suffix,
-                (caller_principal, writes),
+                (caller_principal, writes, form),
                 caller.retry,
                 crate::cache::KeyContext {
                     routing_profile,
@@ -400,31 +406,30 @@ impl MetaMcp {
         undeclared_gate::refuse_undeclared(result, caller, server, tool, trace_id)
             .inspect_err(|_| crate::gateway::delivery_facts::refused_while_vouched())?;
 
-        if let Some(answer) = self
-            .bridge_legacy_ask(
-                caller,
-                args,
-                session_id,
-                (server, tool),
-                trace_id,
-                arguments,
-                prompt_cache_key.as_deref(),
-                want_full,
-                (arm_key, api_key_name),
-                (caller_identity, caller_proof, credential_owner.as_deref()),
-                verified_identity,
-                caller_credential,
-                dispatch_binding.as_deref(),
-                bridge_account_credential,
-                (policy_epoch, protocol_revision),
-                &profile.name,
-                backend.as_ref(),
-                idem_reservation,
-                result,
-                &mut interim,
-            )
-            .await?
-        {
+        let bridged = self.bridge_legacy_ask(
+            caller,
+            args,
+            session_id,
+            (server, tool),
+            trace_id,
+            arguments,
+            prompt_cache_key.as_deref(),
+            want_full,
+            (arm_key, api_key_name),
+            (caller_identity, caller_proof, credential_owner.as_deref()),
+            verified_identity,
+            caller_credential,
+            dispatch_binding.as_deref(),
+            bridge_account_credential,
+            (policy_epoch, protocol_revision),
+            &profile.name,
+            backend.as_ref(),
+            idem_reservation,
+            result,
+            &mut interim,
+        );
+        // The rounds the bridge sends declare what the first call declared.
+        if let Some(answer) = with_form_approval(call.form, bridged).await? {
             return Ok(ControlFlow::Break(answer));
         }
 
@@ -523,6 +528,7 @@ impl MetaMcp {
             chained,
             read_only,
             writes,
+            form,
             ..
         } = call;
         let Dispatched {
@@ -592,7 +598,7 @@ impl MetaMcp {
                 (want_full, stopped_to_ask, chained),
                 protocol_revision,
                 arguments,
-                (projection_key_suffix, caller_principal, writes),
+                (projection_key_suffix, caller_principal, writes, form),
                 (&profile.name, policy_epoch),
                 (&result, &written),
             );

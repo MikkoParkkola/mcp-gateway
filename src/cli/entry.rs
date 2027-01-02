@@ -39,7 +39,7 @@ pub fn run(args: Cli) -> ExitCode {
     );
     // Bound outside the runtime, so the log flush runs after the runtime's
     // own shutdown and keeps what that shutdown logs.
-    let flush_logs = match setup_tracing_flush(&args.log_level, args.log_format.as_deref()) {
+    let flush_logs = match setup_tracing_flush(args.log_filter(), args.log_format.as_deref()) {
         Ok(flush) => flush,
         Err(e) => {
             return fail(
@@ -377,6 +377,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
                     commands::confirm::Consent::from_flag(yes || force),
                     commands::config_write::RewriteMode::from_dry_run(dry_run),
                 )
+                .await
             }
             #[cfg(not(feature = "webui"))]
             {
@@ -468,6 +469,7 @@ async fn dispatch(cli: Cli, plan: crate::retire::RetireCell) -> ExitCode {
         }
         #[cfg(feature = "runtime-substrate")]
         Some(Command::Runtime(rt_cmd)) => run_runtime_command(rt_cmd),
+        Some(Command::Demo) => Box::pin(run_demo()).await,
         Some(Command::Serve { stdio: true }) => Box::pin(run_stdio_server(cli)).await,
         Some(Command::Serve { stdio: false }) | None => Box::pin(run_server(cli, plan)).await,
     }
@@ -647,6 +649,14 @@ fn fatal(message: &str) {
     }
 }
 
+async fn run_demo() -> ExitCode {
+    // An option shared by all commands parses here too, and would be ignored.
+    if std::env::args_os().len() != 2 {
+        return commands::usage("demo", "the demo takes no options");
+    }
+    crate::demo::run::command().await
+}
+
 async fn run_stdio_server(cli: Cli) -> ExitCode {
     if let Err(e) = commands::check_upgrade(&commands::upgrade_data_dir()) {
         warn!(target: "mcp_gateway", "upgrade check failed: {e}");
@@ -772,11 +782,11 @@ pub(crate) use discovered_write::{
 
 #[path = "main_discovered_config.rs"]
 pub(crate) mod discovered_config;
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(all(test, feature = "webui"))]
 #[path = "entry_remote_tests.rs"]
 mod remote_tests;
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 #[path = "main_tests.rs"]
 mod tests;

@@ -16,6 +16,10 @@ use super::{
     OidcDiscoveryDocument, OidcError, built, default_discovery_url, default_jwks_uri,
     is_loopback_http_url, remote_redirect_policy, validate_discovery_document,
 };
+use crate::outgoing_tls::{OutgoingTls, Roots, client_builder};
+use crate::security::diagnostic_url;
+use crate::security::http_diagnostics::answering_host;
+use crate::transport::{ReadFailure, read_within};
 
 /// Cached JWKS entry.
 struct CachedJwks {
@@ -56,6 +60,17 @@ impl DiscoveryError {
     }
 }
 
+/// `answer` read whole, at most 1 MiB of it; a longer one names its host.
+async fn read_answer(answer: reqwest::Response) -> Result<reqwest::Response, OidcError> {
+    let host = answering_host(&answer);
+    read_within(answer, crate::oauth::answer::LIMIT)
+        .await
+        .map_err(|failure| match failure {
+            ReadFailure::TooLarge(_) => OidcError::AnswerTooLarge(host),
+            ReadFailure::Broken(error) => error.into(),
+        })
+}
+
 /// Cached `jwks_uri` resolved from an issuer's discovery document.
 pub(super) struct CachedDiscovery {
     jwks_uri: String,
@@ -93,6 +108,38 @@ pub struct JwksCache {
     force_locks: DashMap<String, Arc<tokio::sync::Mutex<()>>>,
 }
 
+/// The system's roots, plus a debug build's test roots.
+fn trust() -> OutgoingTls {
+    OutgoingTls {
+        roots: Roots::SystemPlus(crate::debug_trust_roots::extra_roots()),
+        client_identity: None,
+    }
+}
+
+/// The client for `https://` fetches.
+fn remote_client(proxy: Option<reqwest::Proxy>) -> anyhow::Result<reqwest::Client> {
+    let mut builder = client_builder(trust())?
+        .redirect(remote_redirect_policy())
+        .timeout(Duration::from_secs(10));
+    if let Some(proxy) = proxy {
+        builder = builder.proxy(proxy);
+    }
+    Ok(builder.build()?)
+}
+
+/// The client for `http://` on this machine. It follows no redirect: a hop off
+/// the machine would leave unproxied, and nothing legitimate needs one.
+fn loopback_client() -> anyhow::Result<reqwest::Client> {
+    let client = client_builder(trust())?
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            attempt.error("OIDC refuses a redirect from a loopback fetch")
+        }))
+        .no_proxy()
+        .timeout(Duration::from_secs(10))
+        .build()?;
+    Ok(client)
+}
+
 impl JwksCache {
     /// Create with default 1-hour TTL.
     #[must_use]
@@ -106,28 +153,11 @@ impl JwksCache {
     pub(super) fn with_remote_proxy(proxy: Option<reqwest::Proxy>) -> Self {
         // Not `https_only`: that would refuse the loopback carve-out too.
         // Every fetch picks its client by URL (`client_for`).
-        let remote = reqwest::Client::builder()
-            .redirect(remote_redirect_policy())
-            .timeout(Duration::from_secs(10));
-        let remote = match proxy {
-            Some(proxy) => remote.proxy(proxy),
-            None => remote,
-        };
-        let remote = crate::debug_trust_roots::extra_roots(remote);
-        // A loopback fetch follows no redirect: a hop off the machine would
-        // leave unproxied, and nothing legitimate needs one.
-        let loopback = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                attempt.error("OIDC refuses a redirect from a loopback fetch")
-            }))
-            .no_proxy()
-            .timeout(Duration::from_secs(10));
-        let loopback = crate::debug_trust_roots::extra_roots(loopback);
         Self {
             inner: DashMap::new(),
             discovery: DashMap::new(),
-            http: built(remote.build()),
-            loopback: built(loopback.build()),
+            http: built(remote_client(proxy)),
+            loopback: built(loopback_client()),
             ttl: Duration::from_secs(3600),
             fallback_ttl: FALLBACK_TTL,
             forced_cooldown: FORCED_COOLDOWN,
@@ -234,7 +264,8 @@ impl JwksCache {
         let client = self
             .client_for(discovery_url)
             .map_err(DiscoveryError::Refused)?;
-        debug!(issuer = %issuer, "Fetching OIDC discovery from {discovery_url}");
+        let (from, address) = (diagnostic_url(issuer), diagnostic_url(discovery_url));
+        debug!(issuer = %from, "Fetching OIDC discovery from {address}");
         let unreachable = |e: reqwest::Error| DiscoveryError::Unreachable(e.into());
         let resp = client
             .get(discovery_url)
@@ -247,6 +278,9 @@ impl JwksCache {
                 resp.status().as_u16(),
             )));
         }
+        let resp = read_answer(resp)
+            .await
+            .map_err(DiscoveryError::Unreachable)?;
         let doc: OidcDiscoveryDocument = resp.json().await.map_err(unreachable)?;
         validate_discovery_document(issuer, doc).map_err(DiscoveryError::Refused)
     }
@@ -289,11 +323,13 @@ impl JwksCache {
                 }
             }
         }
-        // Logged once the map entry, and its shard lock, is released.
+        // Logged once the map entry, and its shard lock, is released. By origin
+        // only: an issuer may carry a login, a path or a query.
+        let issuer = diagnostic_url(issuer);
         warn!(
             issuer = %issuer,
             error = %why,
-            "OIDC discovery for {issuer} failed; using {fallback}"
+            "OIDC discovery for {issuer} failed; using the issuer's /.well-known/jwks.json"
         );
         fallback
     }
@@ -321,8 +357,14 @@ impl JwksCache {
 
     async fn fetch_store(&self, issuer: &str, jwks_uri: &str) -> Result<JwkSet, OidcError> {
         let client = self.client_for(jwks_uri)?;
-        debug!(issuer = %issuer, "Fetching JWKS from {jwks_uri}");
-        let jwks: JwkSet = client.get(jwks_uri).send().await?.json().await?;
+        debug!(
+            issuer = %diagnostic_url(issuer),
+            "Fetching JWKS from {}",
+            diagnostic_url(jwks_uri)
+        );
+        let answer = client.get(jwks_uri).send().await?;
+        let answer = read_answer(answer).await?;
+        let jwks: JwkSet = answer.json().await?;
         self.inner.insert(
             issuer.to_string(),
             CachedJwks {

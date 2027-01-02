@@ -23,8 +23,9 @@ type Int1Source = (&'static str, String, fn(&str) -> String);
 /// per source, each with a unique name and command, so de-duplication cannot
 /// merge them. Parsers in `src/discovery/config_scanner.rs`: `parse_claude_config`
 /// :275, `parse_vscode_config` :303, `parse_zed_config` :454,
-/// `parse_continue_config` :504, `scan_mcp_config_dir` :191; Codex's TOML in
-/// `src/discovery/config_scanner_codex.rs`: `parse_codex_config`.
+/// `scan_mcp_config_dir` :191; Codex's TOML in
+/// `src/discovery/config_scanner_codex.rs`: `parse_codex_config`; Continue's
+/// `config.yaml` in `src/discovery/config_scanner_continue.rs`: `parse_yaml`.
 fn int1_sources() -> Vec<Int1Source> {
     let mcp_servers: fn(&str) -> String =
         |n| format!(r#"{{"mcpServers":{{"{n}":{{"command":"{n}"}}}}}}"#);
@@ -32,7 +33,7 @@ fn int1_sources() -> Vec<Int1Source> {
     let vscode: fn(&str) -> String =
         |n| format!(r#"{{"mcp":{{"servers":{{"{n}":{{"command":"{n}"}}}}}}}}"#);
     let continue_: fn(&str) -> String =
-        |n| format!(r#"{{"mcpServers":[{{"name":"{n}","command":"{n}"}}]}}"#);
+        |n| format!("mcpServers:\n  - name: {n}\n    command: {n}\n");
     let zed: fn(&str) -> String =
         |n| format!(r#"{{"context_servers":{{"{n}":{{"command":"{n}"}}}}}}"#);
     let app = if cfg!(target_os = "macos") {
@@ -50,7 +51,7 @@ fn int1_sources() -> Vec<Int1Source> {
     vec![
         ("claude-code", ".claude.json".into(), mcp_servers),
         ("cursor-mcp", ".cursor/mcp.json".into(), mcp_servers),
-        ("continue", ".continue/config.json".into(), continue_),
+        ("continue", ".continue/config.yaml".into(), continue_),
         ("codex", ".codex/config.toml".into(), codex),
         (
             "claude-desktop",

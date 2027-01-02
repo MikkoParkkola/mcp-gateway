@@ -13,6 +13,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -321,9 +322,13 @@ def o9_eligibility():
 
 def o10_real_registry_eligible():
     crp = load_checker()
-    entries = crp.parse_entries(REGISTRY.read_text())
+    entries = crp.parse_entries(crp.read_source(REGISTRY))
     eligible = {e["name"] for e in entries if "command" in e and crp.eligibility(e) is None}
-    expect(eligible == {"memory", "sequential-thinking", "fetch", "time"}, sorted(eligible))
+    expect(eligible == {"memory", "sequential-thinking", "fetch", "time", "azure", "firebase",
+                        "kubernetes", "microsoft-365", "sqlite"}, sorted(eligible))
+    expect(set(crp.START_ENV) <= eligible, "a start variable for an entry that is not started")
+    argv = crp.docker_run("npm", "v", ["x"], name="n", env=crp.START_ENV["sqlite"])
+    expect("SQLITE_DATABASE=/work/start-check.db" in argv, argv)
     by_name = {e["name"]: e for e in entries}
     expect("needs a browser" in (crp.eligibility(by_name["playwright"]) or ""), "playwright")
     expect("the directories it may access" in (crp.eligibility(by_name["filesystem"]) or ""), "filesystem hint")
@@ -670,6 +675,53 @@ def o24_cleanup_and_pull_survive_timeouts():
     expect(rc == 1 and "FAIL image" in out and "timed out" in out, out)
 
 
+def o25_settings_file_entry():
+    """Started with its file; a bare command that starts, or fails otherwise, is a FAIL."""
+    refused = "exited 1 before answering initialize; stderr tail: Error: flag needs an argument: --config"
+    for bare, ok in ((refused, True), (None, False), ("did not answer initialize within 60 s", False)):
+        crp = load_checker()
+        rec = Recorder(npm_served=NPM_A)
+        rec.handshake = lambda argv, timeout=None: (
+            rec.calls.append(("start", list(argv), None, timeout)), bare if argv[-1] == "--config" else None)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, out = live_case(crp, tmp, [entry_block("kubernetes", "npx -y p@1.0.0 --config")],
+                                {"npm": {"p@1.0.0": NPM_A}, "pypi": {}}, {NPM_URL: npm_doc(NPM_A)}, rec)
+        starts = [c[1] for c in rec.calls if c[0] == "start"]
+        expect(starts[0][-1] == "--config", f"the bare command was not tried first: {starts}")
+        expect(ok == (rc == 0 and "PASS kubernetes" in out), f"bare={bare}: {out}")
+        if ok:
+            path = starts[1][-1]
+            written = {c[1][-1]: c[2] for c in rec.calls if c[1][-2:-1] == ["sh"]}
+            expect(b"read_only = true" in written.get(path, b""), f"{path} not written: {written}")
+            expect(starts[1][-2] == "--config", starts[1])
+
+
+def o26_start_variables_are_the_ones_add_writes():
+    crp = load_checker()
+    source = crp.read_source(REGISTRY)
+    fixed = {}
+    for name, var, value in re.findall(r'\("([a-z0-9-]+)", "([A-Z0-9_]+)", "([^"]*)"\)', source):
+        fixed.setdefault(name, {})[var] = value
+    expect(fixed, "no FIXED_ENV row found")
+    for name, env in fixed.items():
+        if name not in crp.START_SKIP:
+            expect(crp.START_ENV.get(name) == env, f"{name}: add writes {env}, the start check uses {crp.START_ENV.get(name)}")
+
+
+def o27_only_the_named_entry_may_need_the_network():
+    crp = load_checker()
+    rec = Recorder(npm_served=NPM_A)
+    rec.handshake = lambda argv, timeout=None: "exited 1 before answering: ConnectionError host='semgrep.dev'"
+    blocks = [entry_block("semgrep", "uvx q@1.0"), entry_block("other", "npx -y p@1.0.0")]
+    with tempfile.TemporaryDirectory() as tmp:
+        rc, out = live_case(crp, tmp, blocks, {"npm": {"p@1.0.0": NPM_A}, "pypi": {"q==1.0": PYPI_FILES}},
+                            {NPM_URL: npm_doc(NPM_A), PYPI_URL: pypi_doc(PYPI_FILES)}, rec)
+    lines = out.splitlines()
+    expect("SKIP semgrep: contacts semgrep.dev while starting" in lines, out)
+    expect(rc == 1 and any(line.startswith("FAIL other: exited 1") for line in lines), f"{rc}: {out}")
+    expect("0/1 eligible entries start" in lines, out)
+
+
 ROWS = [
     o1_sidecar_required, o2_sidecar_orphan, o3_sidecar_format, o4_offline_is_offline,
     o5_npm_metadata, o6_pypi_fileset, o7_npm_served_bytes, o8_pypi_served_bytes,
@@ -677,6 +729,8 @@ ROWS = [
     o18_caps, o12_cleanup, o13_handshake_pass, o14_handshake_fails, o19_stderr_tail,
     o15_summary, o16_frame, o20_run_container_bounds, o21_offline_start_exclusive,
     o22_sidecar_types, o23_images_pulled_first, o24_cleanup_and_pull_survive_timeouts,
+    o25_settings_file_entry, o26_start_variables_are_the_ones_add_writes,
+    o27_only_the_named_entry_may_need_the_network,
 ]
 
 

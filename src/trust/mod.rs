@@ -50,8 +50,8 @@ pub use kinds::{CbomComponentKind, CbomSubjectKind, TrustEvidenceKind};
 pub(crate) use provenance_public::run_provenance_command;
 pub use result_extractor::extract_row_count;
 pub use result_provenance::{CacheOutcome, RuntimeProvenanceReceipt, SignedResultProvenance};
-pub(crate) use schema_bounds::closed_keys;
 pub use schema_bounds::{SchemaBounds, unresolved_refs};
+pub(crate) use schema_bounds::{closed_keys, resolve as resolve_ref};
 
 use inference::{
     infer_data_classes, infer_permissions, infer_risk_class, source_uri_from_capability,

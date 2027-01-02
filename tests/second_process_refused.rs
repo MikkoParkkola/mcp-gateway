@@ -20,7 +20,6 @@ use std::time::{Duration, Instant};
 
 /// Above the lease's 10 s wait, so a refusal always lands inside it.
 const EXIT_BOUND: Duration = Duration::from_secs(60);
-const READY_BOUND: Duration = Duration::from_secs(60);
 /// The invocation log, relative: opened against each process's working
 /// directory, as written.
 const INVOCATION_LOG: &str = "audit/transparency.jsonl";
@@ -64,24 +63,7 @@ fn read(log: &Path) -> String {
 
 /// Waits until the process logging to `log` answers `/livez`.
 async fn serving(gateway: &mut gateway_bin::Reaped, log: &Path) {
-    let ready_by = Instant::now() + READY_BOUND;
-    loop {
-        if let Some(status) = gateway.child_mut().try_wait().expect("wait on the gateway") {
-            panic!(
-                "the gateway exited {status} instead of serving:\n{}",
-                read(log)
-            );
-        }
-        if gateway_bin::logged_port(log).is_some_and(gateway_bin::answers_livez) {
-            return;
-        }
-        assert!(
-            Instant::now() < ready_by,
-            "the gateway never served:\n{}",
-            read(log)
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    gateway_bin::served_port(gateway, log, gateway_bin::SERVE_BOUND).await;
 }
 
 /// The process logging to `log` exits non-zero inside the bound, saying that

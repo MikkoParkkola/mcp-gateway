@@ -62,6 +62,9 @@ CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
     ("scripts/ci/os_sensitive_diff.py", ("--base", "HEAD^1", "--head", "HEAD", "--pr", "$PR_NUMBER", "--labels", "$LABELS",
                                          "--expect-second-parent", "$PR_HEAD_SHA")):
         "ci-env: reads the pull request number, labels and head sha from the event payload",
+    ("scripts/ci/os_sensitive_diff.py", ("--windows-shards", "--base", "HEAD^1", "--head", "HEAD", "--labels", "$LABELS",
+                                         "--expect-second-parent", "$PR_HEAD_SHA")):
+        "ci-env: reads the pull request's labels and head sha from the event payload",
     ("scripts/ci/shard_tests.py", ("run-prebuilt-parts", "linux", "${{matrix.shard}}", "<TMP>/lib-bin")):
         "artifact: runs the lib test part binaries linux-lib-build built",
     # The shadow selection needs CI's own inputs: the event payload, the merge commit and the restored map.
@@ -82,14 +85,18 @@ CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
     ("scripts/ci/shard_tests.py", ("which", "config::keychain_linux::writer_tests::b18_the_real_secret_service_round_trips_then_refuses_locked",
                                    "<TMP>/lib-bin", "--", "--ignored")):
         "artifact: finds a test's part binary among the ones linux-lib-build built",
+    ("scripts/ci/sign_in_keyring_row.sh", ("<TMP>/gateway-bin/mcp-gateway",)):
+        "artifact: runs the binary linux-gateway-bin built, against a real keyring; refuses outside its CI job",
     ("scripts/dev/runtime-provider-docker-smoke.sh", ("--prebuilt", "<TMP>/lib-bin")):
         "artifact: runs two lib rows from the part binaries linux-lib-build built, against a live Docker daemon",
     ("scripts/dev/check-registry-packages.py", ()): "network: live npm/PyPI/HTTP lookups",
     ("scripts/dev/check-registry-packages.py", ("scripts/dev/testdata/registry-dead.rs", "--integrity", "scripts/dev/testdata/registry-dead.integrity.json")): "network: live lookups, CI expects exit 1 (registry-packages.yml, known-dead step)",
     ("scripts/dev/check-registry-packages.py", ("scripts/dev/testdata/registry-integrity.rs", "--integrity", "scripts/dev/testdata/registry-integrity.integrity.json")): "network: live digest lookup, CI expects exit 1 (wrong-digest step)",
-    ("scripts/dev/check-registry-packages.py", ("--start",)): "network: fetches and starts packages in Docker (starts job)",
+    ("scripts/dev/check-registry-packages.py", ("--behind",)): "network: asks npm, PyPI, OSV.dev and GitHub about every pin (behind job)",
+    ("scripts/dev/check-registry-packages.py", ("--start",)):"network: fetches and starts packages in Docker (starts job)",
     ("scripts/dev/check-registry-packages.py", ("--start", "scripts/dev/testdata/registry-integrity.rs", "--integrity", "scripts/dev/testdata/registry-integrity.integrity.json")): "network: real npm pack in Docker, CI expects exit 1 (served-bytes step)",
     ("scripts/dev/check-registry-packages.py", ("--start", "scripts/dev/testdata/registry-wont-start.rs", "--integrity", "scripts/dev/testdata/registry-wont-start.integrity.json")): "network: starts packages in Docker, CI expects exit 1 (won't-start step)",
+    ("scripts/dev/check-tool-services.py", ()): "network: one live call to each keyless service (registry-packages.yml, tool-services job)",
     ("scripts/release/check_known_issues.py", ("--release",)): "release: tag-time form",
     ("scripts/release/check_man_page.py", ("release/mcp-gateway.1", "release/$NAME")): "binary: needs a built release binary (the signing rehearsal)",
     ("scripts/release/check_release_assets.py", ("sbom", "--version", "$version", "--sbom-only", "${{matrix.artifact}}${{matrix.suffix}}")): "binary: needs a built release binary and syft",
@@ -141,7 +148,7 @@ CI_ONLY: dict[tuple[str, tuple[str, ...]], str] = {
     ('scripts/ci/mingw-debs.sh', ('download', '$HOME/mingw-debs')): 'network: fetches or installs MinGW packages with apt-get',
     ('scripts/ci/mingw-debs.sh', ('install', '$HOME/mingw-debs')): 'network: fetches or installs MinGW packages with apt-get',
     ('scripts/ci/mingw-debs.sh', ('install-local', '$HOME/mingw-debs')): 'network: fetches or installs MinGW packages with apt-get',
-    ('scripts/ci/packaged-tests.sh', ('build',)): 'cargo: builds and runs the packaged test suite',
+    ('scripts/ci/packaged-tests.sh', ('build',)): 'cargo: builds the packaged crate and starts it',
     ('scripts/ci/packaged-tests.sh', ('run',)): 'cargo: builds and runs the packaged test suite',
     ('scripts/ci/smoke-full-image.sh', ('${REGISTRY}/mikkoparkkola/mcp-gateway:scan-full',)): 'artifact: runs the built container image (docker, cosign)',
     ('scripts/ci/smoke-full-image.sh', ('ghcr.io/mikkoparkkola/mcp-gateway@${DIGEST}',)): 'artifact: runs the built container image (docker, cosign)',
@@ -174,12 +181,12 @@ NON_POSIX_SHELLS = ("pwsh", "powershell", "cmd")
 # The doc/CLI-reading Rust targets (§7). Derived on every push and checked
 # against this set (R3): a new reader is pinned here, a lost one is a regression.
 RUST_TARGETS = frozenset({
-    "capability_pin_policy", "cli_debug_assert", "cli_local_errors", "cli_surface_inventory", "client_matrix_claims", "completion_shells",
+    "capability_pin_policy", "cli_confirm", "cli_debug_assert", "cli_local_errors", "cli_surface_inventory", "client_matrix_claims", "completion_shells",
     "docs_yaml_examples_load", "e2e_quickstart_minimal_config", "init_admin_token_docs", "kubernetes_manifest_tests", "mik_5226_acs", "mik_6550_roadmap",
     "mik_6556_trust_cbom", "mik_6977_acs", "mik_7272_conformance", "mik_8783_cli_help",
     "mik_8783_docs", "mik_8783_upgrade_retired_settings", "preview_sandbox_docs", "public_claims_validation",
     "registry_doc_counts", "shadow_scan_docs", "team_deployment_guide_claims",
-    "upgrading_summary_rows", "webui_management_tests",
+    "upgrading_entry", "upgrading_summary_rows", "webui_management_tests",
 })
 UNTRANSLATED = re.compile(r"\$\{\{|\$\{?RUNNER_")
 RUST_READS = re.compile(r'"[^"\n]*\bdocs/|include_str!\("\.\./docs|Cli::command\(\)|Cli::(?:try_)?parse_from\(')
@@ -232,7 +239,7 @@ def _steps(root, path, seen):
 # Lines that name a .sh in a non-canonical form and stay so, each CI-only with a reason
 # (workflow file, the line with its whitespace collapsed). Every other such line fails closed.
 CI_ONLY_LINES: dict[tuple[str, str], str] = {
-    ("ci.yml", 'if scripts/release/verify-release-assets.sh tampered "$VERSION" --doc mcp-gateway.1 "$NAME"; then'):
+    ("ci.yml", 'if scripts/release/verify-release-assets.sh tampered "$VERSION" --doc mcp-gateway.1 "$NAME" 2> "$RUNNER_TEMP/tampered.err"; then'):
         "release: the tag release job's tampered-copy check, against a draft release",
     ("ci.yml", 'TAG_COMMIT="$GITHUB_SHA" SIGNER_IDENTITY="$IDENTITY" SIGNER_ISSUER="$SIGNER_ISSUER" '
                'CHART_NOTES="$RUNNER_TEMP/chart-notes.md" scripts/release/publish_pinned_chart.sh "$image" "$repo" '

@@ -1,0 +1,3 @@
+# file	fn	needle	count (generated; see delivery_framing.rs)
+src/gateway/server/demo_call.rs	judge	JsonRpcResponse::error	1
+src/gateway/server/demo_call.rs	judge	to_value_lossy	1

@@ -57,7 +57,6 @@ src/commands/doctor/start_stdio.rs:tests
 src/commands/doctor/ws_reach.rs:tests
 src/commands/init_backends.rs:tests
 src/commands/kubernetes.rs:tests
-src/commands/mod.rs:admin_credential_tests
 src/commands/mod.rs:serve_fixture
 src/commands/mod.rs:winacl_test_support
 src/commands/paths.rs:tests
@@ -287,7 +286,6 @@ src/mutant.rs:normal_build
 src/oauth/client/discovery.rs:tests
 src/oauth/client/mod.rs:cwe532_debug_redaction
 src/oauth/client/mod.rs:token_server_fixture
-src/oauth/client/refresh_flight.rs:tests
 src/oauth/login_gate.rs:tests
 src/oauth/metadata.rs:tests
 src/personal_accounts/commit.rs:next_scratch
@@ -307,8 +305,6 @@ src/personal_accounts/mod.rs:store_probe
 src/personal_accounts/provider/http.rs:embedded_userinfo_guard_tests
 src/preview_sandbox/linux/mod.rs:elf_fixture
 src/preview_sandbox/linux/mod.rs:fd_scan
-src/preview_sandbox/linux/mod.rs:fetch_pypi
-src/preview_sandbox/linux/mod.rs:fetch_registry
 src/preview_sandbox/linux/mod.rs:fetch_rows
 src/preview_sandbox/linux/mod.rs:fetch_shim_rows
 src/preview_sandbox/linux/mod.rs:fetch_uv_real_fixture

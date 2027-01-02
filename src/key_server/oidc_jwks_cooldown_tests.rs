@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::net::TcpListener;
 
-use super::JwksCache;
+use super::{JwksCache, OidcError};
 
 async fn counting_jwks_server() -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -40,6 +40,32 @@ async fn counting_jwks_server() -> (String, Arc<AtomicUsize>) {
         }
     });
     (format!("http://{addr}/.well-known/jwks.json"), hits)
+}
+
+/// Valid documents, one byte over 1 MiB with the spaces after them.
+#[tokio::test]
+async fn an_oversized_key_or_discovery_document_is_refused() {
+    let over = 1024 * 1024 + 1;
+    let base = crate::test_big_answer::serve(200, over, |base| {
+        format!(r#"{{"issuer":"{base}","jwks_uri":"{base}/jwks","keys":[]}}"#)
+    })
+    .await;
+    let cache = JwksCache::with_http_client(reqwest::Client::new());
+    let keys = cache
+        .get_or_fetch(&base, &format!("{base}/jwks"), false)
+        .await
+        .expect_err("the keys are over the limit");
+    let found = cache
+        .resolve_jwks_uri(&base, &format!("{base}/discovery"))
+        .await
+        .expect_err("the discovery document is over the limit");
+    for refused in [keys, found] {
+        assert!(
+            matches!(refused, OidcError::AnswerTooLarge(_)),
+            "{refused:?}"
+        );
+        crate::test_big_answer::assert_refusal(&refused.to_string(), "1 MiB");
+    }
 }
 
 #[tokio::test]

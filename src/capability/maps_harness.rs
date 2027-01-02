@@ -27,6 +27,8 @@ pub(crate) struct Seen {
     pub(crate) method: String,
     pub(crate) path: String,
     pub(crate) query: Vec<(String, String)>,
+    /// The query as it arrived, still encoded.
+    pub(crate) raw_query: String,
     pub(crate) headers: HeaderMap,
     pub(crate) body: Vec<u8>,
 }
@@ -42,6 +44,8 @@ pub(crate) enum Reply {
     },
     /// 302 to `location`.
     Redirect(String),
+    /// 302 to `/t` on the stub itself, under this host name.
+    RedirectSelf(String),
     /// Never sends headers.
     Stall,
 }
@@ -72,21 +76,38 @@ pub(crate) struct Stub {
 
 impl Stub {
     pub(crate) async fn start(reply: Reply) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let reply = match reply {
+            Reply::RedirectSelf(host) => Reply::Redirect(format!("http://{host}:{port}/t")),
+            other => other,
+        };
         let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
-        let record = Arc::clone(&seen);
-        let app = axum::Router::new().fallback(move |request: Request<Body>| {
+        let app = Self::app(reply, Arc::clone(&seen));
+        tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+        Self { port, seen }
+    }
+
+    /// [`Self::start`] over https under `names`, with its CA's PEM.
+    pub(crate) async fn start_tls(reply: Reply, names: &[&str]) -> (Self, String) {
+        let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
+        let app = Self::app(reply, Arc::clone(&seen));
+        let (port, ca) = crate::test_tls::https_server_for(app, names).await;
+        (Self { port, seen }, ca)
+    }
+
+    /// Records each request in `record` and answers `reply`.
+    fn app(reply: Reply, record: Arc<Mutex<Vec<Seen>>>) -> axum::Router {
+        axum::Router::new().fallback(move |request: Request<Body>| {
             let record = Arc::clone(&record);
             let reply = reply.clone();
             async move {
-                let query = request
-                    .uri()
-                    .query()
-                    .map(|q| {
-                        url::form_urlencoded::parse(q.as_bytes())
-                            .map(|(k, v)| (k.into_owned(), v.into_owned()))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let raw_query = request.uri().query().unwrap_or_default().to_owned();
+                let query = url::form_urlencoded::parse(raw_query.as_bytes())
+                    .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                    .collect();
                 let method = request.method().to_string();
                 let path = request.uri().path().to_owned();
                 let headers = request.headers().clone();
@@ -99,6 +120,7 @@ impl Stub {
                     method,
                     path,
                     query,
+                    raw_query,
                     headers,
                     body,
                 });
@@ -112,6 +134,7 @@ impl Stub {
                         .header(header::CONTENT_TYPE, content_type)
                         .body(Body::from(body))
                         .expect("response"),
+                    Reply::RedirectSelf(_) => unreachable!("only `start` takes it"),
                     Reply::Redirect(location) => Response::builder()
                         .status(StatusCode::FOUND)
                         .header(header::LOCATION, location)
@@ -120,13 +143,7 @@ impl Stub {
                     Reply::Stall => std::future::pending::<Response>().await,
                 }
             }
-        });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind");
-        let port = listener.local_addr().expect("addr").port();
-        tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
-        Self { port, seen }
+        })
     }
 
     /// `http://<host>:<port><path>` for this stub.

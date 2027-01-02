@@ -17,7 +17,9 @@ use super::AppState;
 use super::authorization::{
     CallerStanding, RouterAuthorizer, refusal_principal, require_admin_log_level,
 };
-use super::helpers::{build_error_response, parse_elicitation_params, parse_sampling_params};
+use super::helpers::{
+    answer_from_client, build_error_response, parse_elicitation_params, parse_sampling_params,
+};
 use crate::gateway::auth::AuthenticatedClient;
 use crate::gateway::meta_mcp::InvokeScope;
 use crate::gateway::meta_mcp::invoke::relay::{self, CatalogueCaller};
@@ -284,8 +286,8 @@ async fn meta_mcp_dispatch(
                 .meta_mcp
                 .revalidate_caller_slots(invoke_scope.caller)
                 .await;
-            state.meta_mcp.handle_initialize(
-                id,
+            state.meta_mcp.handle_initialize_on(
+                (id, surface_request),
                 params,
                 Some(session_id.as_str()),
                 header_profile.as_deref(),
@@ -465,12 +467,12 @@ async fn meta_mcp_dispatch(
                 client.as_ref(),
                 (session_id, &intake.generation),
             );
-            // Boxed like `handle_tools_call` above: an inline future would
-            // enlarge `meta_mcp_dispatch`'s own state, which every request
-            // through it holds on the stack (a 2 MiB test thread overflowed).
+            let id = (id, surface_request);
+            // Boxed like `handle_tools_call` above: inline, it would sit on the
+            // stack of every request (a 2 MiB test thread overflowed).
             Box::pin(relay::as_caller(
                 caller,
-                meta.handle_resources_read(id, params, standing, scope, identity),
+                meta.handle_resources_read_on(id, params, standing, scope, identity),
             ))
             .await
         }
@@ -502,7 +504,7 @@ async fn meta_mcp_dispatch(
             );
             Box::pin(relay::as_caller(
                 caller,
-                meta.handle_prompts_get(id, params, scope, identity),
+                meta.handle_prompts_get_on((id, surface_request), params, scope, identity),
             ))
             .await
         }
@@ -522,14 +524,11 @@ async fn meta_mcp_dispatch(
 
             // To the session that asked, and only that one.
             let timeout = std::time::Duration::from_secs(120);
-            match state
+            let reply = state
                 .proxy_manager
                 .forward_sampling_with_response(session_id, &sampling_params, timeout)
-                .await
-            {
-                Ok(result) => JsonRpcResponse::success(id, result),
-                Err(e) => JsonRpcResponse::error(Some(id), -32002, e.to_string()),
-            }
+                .await;
+            answer_from_client(id, reply)
         }
 
         "elicitation/create" => {
@@ -541,14 +540,11 @@ async fn meta_mcp_dispatch(
 
             // To the session that asked, and only that one.
             let timeout = std::time::Duration::from_secs(120);
-            match state
+            let reply = state
                 .proxy_manager
                 .forward_elicitation_with_response(session_id, &elicitation_params, timeout)
-                .await
-            {
-                Ok(result) => JsonRpcResponse::success(id, result),
-                Err(e) => JsonRpcResponse::error(Some(id), -32002, e.to_string()),
-            }
+                .await;
+            answer_from_client(id, reply)
         }
 
         // SEP-1862: resolve a single tool schema by name (spec-preview feature).

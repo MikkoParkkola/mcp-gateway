@@ -130,6 +130,7 @@ impl Backend {
             login_gate: Arc::default(),
             sign_in,
             destination: std::sync::OnceLock::new(),
+            listed_private: std::sync::atomic::AtomicBool::new(false),
             secret_resolver: std::sync::OnceLock::new(),
             needles: std::sync::OnceLock::new(),
             configured: std::sync::OnceLock::new(),
@@ -266,7 +267,15 @@ impl Backend {
             // The login this caller queued behind ended without a token: it
             // shares that end rather than opening a login of its own.
             if let Some(outcome) = cohort.outcome() {
-                return Err(outcome.to_error(&self.name));
+                let error = outcome.to_error(&self.name);
+                // This caller starts nothing, so its refusal is recorded here;
+                // the one that led the login records its own as it connects.
+                if crate::oauth::login_gate::interactive()
+                    && crate::oauth::client::destination::is_sign_in_refusal(&error)
+                {
+                    crate::gateway::delivery_facts::refused_while_vouched();
+                }
+                return Err(error);
             }
 
             // Start transport for this slot, erased (see `StartFuture`).

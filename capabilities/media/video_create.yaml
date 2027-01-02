@@ -1,4 +1,4 @@
-sha256: 3ac25a794187c0ad6d5b4c5c26aa59c80161992c299f486f4dd06993e6cf354a
+sha256: c44163edfe727bce3e2ae71ff1e4df650421fc670cb03c53902077458f65693b
 fulcrum: "1.0"
 name: video_create
 description: >
@@ -9,24 +9,18 @@ schema:
   input:
     type: object
     properties:
-      type:
-        type: string
-        description: HeyGen video type
-        enum: [avatar]
-        default: avatar
       avatar_id:
         type: string
-        description: Avatar ID to render
+        description: Avatar ID to render (an id from avatar_list)
       script:
         type: string
         description: Script for the avatar to speak
       voice_id:
         type: string
-        description: Voice ID to use for narration
+        description: Voice ID to use for narration. Left out, the avatar's own voice speaks.
     required:
       - avatar_id
       - script
-      - voice_id
   output:
     type: object
     properties:
@@ -37,8 +31,6 @@ schema:
             type: string
           status:
             type: string
-          created_at:
-            type: integer
 
 providers:
   primary:
@@ -47,18 +39,19 @@ providers:
     timeout: 60
     config:
       base_url: https://api.heygen.com
-      path: /v1/video/create
+      path: /v3/videos
       method: POST
       body:
-        type: "{type}"
+        type: avatar
         avatar_id: "{avatar_id}"
         script: "{script}"
         voice_id: "{voice_id}"
 
 auth:
   required: true
-  type: bearer
+  type: api_key
   key: "env:HEYGEN_API_KEY"
+  header: x-api-key
   description: >
     Requires a HeyGen API key. Create one in the HeyGen API dashboard and set
     HEYGEN_API_KEY before invoking this tool.
@@ -78,4 +71,4 @@ metadata:
   cost_category: paid
   execution_time: medium
   read_only: false
-  docs: https://developers.heygen.com/cli
+  docs: https://developers.heygen.com/docs/reference/create-video

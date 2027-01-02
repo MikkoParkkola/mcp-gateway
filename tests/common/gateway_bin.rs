@@ -505,3 +505,42 @@ pub fn run_cli(args: &[&str], env: &[(&str, &str)], stdin: Option<&[u8]>) -> std
     }
     child.wait_with_output().expect("wait for mcp-gateway")
 }
+
+/// How long [`serve`] gives a fresh gateway to answer `/livez`.
+pub const SERVE_BOUND: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The port `gateway`, which logs to `log`, serves on, once `/livez` answers it. Panics, quoting the log, when the
+/// gateway exits first or `within` runs out.
+pub async fn served_port(gateway: &mut Reaped, log: &Path, within: std::time::Duration) -> u16 {
+    let give_up = std::time::Instant::now() + within;
+    let log_text = || std::fs::read_to_string(log).unwrap_or_default();
+    while std::time::Instant::now() < give_up {
+        if let Some(exit) = gateway.child_mut().try_wait().expect("poll the gateway") {
+            panic!(
+                "the gateway ended ({exit}) before it served; its log:\n{}",
+                log_text()
+            );
+        }
+        if let Some(port) = logged_port(log).filter(|p| answers_livez(*p)) {
+            return port;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!(
+        "no /livez answer within {within:?}; the gateway's log:\n{}",
+        log_text()
+    );
+}
+
+/// A gateway started on `config` (YAML text, written owner-only as `gateway.yaml` in `folder`), its home, state and
+/// log in `folder`, and the port it serves on. The returned owner holds `folder`, so it outlives the gateway.
+pub async fn serve(folder: tempfile::TempDir, config: &str) -> (Reaped, u16) {
+    let root = folder.path().to_path_buf();
+    let file = root.join("gateway.yaml");
+    mcp_gateway::gateway::test_helpers::write_owner_only(&file, config).expect("write the config");
+    let log = root.join("gateway.log");
+    let mut gateway = spawn_logged(&root.join("home"), &root.join("state"), &file, &root, &log);
+    gateway.owning(folder);
+    let port = served_port(&mut gateway, &log, SERVE_BOUND).await;
+    (gateway, port)
+}

@@ -229,7 +229,7 @@ fn g3_the_key_cache_decides_as_every_pair_did() {
                 .into_iter()
                 .map(|(lit, family)| (lit.start(), family))
                 .collect();
-            assert_eq!(cached, every_pair(&r, doc, exempt), "{doc}");
+            assert_eq!(cached, every_pair(r, doc, exempt), "{doc}");
             generic_seen |= cached.iter().any(|&(_, family)| family == Family::Generic);
         }
     }

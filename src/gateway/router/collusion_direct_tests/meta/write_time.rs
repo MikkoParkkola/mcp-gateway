@@ -170,6 +170,62 @@ async fn h7c_a_direct_block_to_off_flip_before_the_read_records_nothing() {
     assert_sent(&fx, &fx.send(Some("b"), PROSE).await, 1);
 }
 
+/// h8: on both HTTP routes an answer's text is reduced to fingerprints only
+/// by a delivery that records it: never under `off`, never for a body nobody
+/// reads, and once when `block` is published before the read.
+/// Mutant killed: the action read when the answer is staged.
+#[tokio::test(flavor = "current_thread")]
+async fn h8_only_a_recorded_delivery_computes_fingerprints() {
+    use CollusionAction::{Block, Off};
+    for direct in [false, true] {
+        for (built, at_read, digests) in [
+            (Off, Some(Off), 0),
+            (Block, None, 0),
+            (Off, Some(Block), 1),
+            (Block, Some(Block), 1),
+        ] {
+            let fx = live_fixture(built).await;
+            let before = Firewall::delivery_digests_for_test();
+            let response = if direct {
+                direct_read_unread(&fx, "a").await
+            } else {
+                meta_read_unread(&fx, "a").await
+            };
+            match at_read {
+                Some(action) => {
+                    publish(&fx, action);
+                    take_body(response).await;
+                }
+                None => drop(response),
+            }
+            assert_eq!(
+                Firewall::delivery_digests_for_test() - before,
+                digests,
+                "direct: {direct}, built under {built:?}, read under {at_read:?}"
+            );
+        }
+    }
+}
+
+/// h9: the record is complete before the body's first piece is handed over:
+/// with that piece taken and nothing after it, another caller's relay of the
+/// text is refused already.
+/// Mutant killed: the commit run after the piece is handed over.
+#[tokio::test(flavor = "current_thread")]
+async fn h9_the_record_is_complete_before_the_first_piece_leaves() {
+    use futures::StreamExt as _;
+    let fx = live_fixture(CollusionAction::Block).await;
+    let response = meta_read_accepting(&fx, "a", "application/json").await;
+    let mut body = response.into_body().into_data_stream();
+    let first = body.next().await.expect("a body").expect("a piece");
+    assert!(
+        String::from_utf8_lossy(&first).contains("orchard ledger"),
+        "base: the first piece carries the text"
+    );
+    assert_meta_refused(&fx, &meta_send(&fx, Some("b"), PROSE).await, 0);
+    drop(body);
+}
+
 /// r12h: r12 over HTTP. When settlement makes a keyed chain's answer
 /// replayable (`complete_delivery`), its replay snapshot already exists:
 /// the handler takes the pending capture first, so a retry arriving at

@@ -1,5 +1,5 @@
 # file	calls	class	reason
-src/gateway/meta_mcp/accessors.rs	2	by-design	get_capabilities() defined, and caller_capabilities() reading it: the one filter every call path reads through
+src/gateway/meta_mcp/accessors.rs	3	by-design	get_capabilities() defined, and caller_capabilities() reading it: the one filter every call path reads through; drop_expired_answers() reads it on the 60 s sweep to free expired answers for everyone, and returns nothing to a caller
 src/gateway/meta_mcp/hiding.rs	1	by-design	the hiding judgment's own catalogue read: it judges the provider, so it cannot read the view it feeds
 src/gateway/router/caller_hiding.rs	1	by-design	the hiding judgment's registration check: a hidden provider is still registered
 src/gateway/meta_mcp/scoped_backends.rs	1	by-design	the scoped view's registration name: absence() and scoped_get() judge hiding after it
@@ -12,13 +12,14 @@ src/gateway/meta_mcp/handlers.rs	1	listing	the initialize guide, gated by admits
 src/gateway/meta_mcp/invoke/admin.rs	1	not-a-call-path	admin statistics: total tool count
 src/gateway/meta_mcp/invoke/egress.rs	1	not-a-call-path	the whole gateway's target name set for egress rules, not a judgment of the called name
 src/gateway/meta_mcp/search.rs	4	listing	search results, filtered per tool; search under a hidden provider is pinned by search_lists_no_tool_of_a_hidden_provider
+src/gateway/meta_mcp/search/list_gaps.rs	1	listing	whether the first capability scan is complete, for the incomplete note; gated by admits_backend
 src/gateway/meta_mcp/session_tools.rs	1	listing	visible tool count after a state change, filtered per tool by shows_tool
 src/gateway/meta_mcp/spec_preview.rs	3	listing	spec preview listing and lookup, gated by the routing profile and per tool
 src/gateway/meta_mcp/surfaced.rs	3	listing	surfaced-name listing and target hold check, gated by admits_backend
 src/gateway/meta_mcp/visibility.rs	2	listing	server and tool listings, gated by admits_backend and shows_name
 src/gateway/router/authorization.rs	1	listing	backend_tool_names: the provider's tool names for listing admission
 src/gateway/router/handlers/health.rs	1	not-a-call-path	health: the provider's status
-src/gateway/router/mod.rs	1	not-a-call-path	readiness: the provider's initial scan
+src/gateway/router/assemble.rs	1	not-a-call-path	readiness: the provider's initial scan
 src/gateway/router/view_judge.rs	1	not-a-call-path	the served-list digest names
 src/gateway/router/watch_poll.rs	1	not-a-call-path	watch catalogue generation
 src/gateway/server/mod.rs	1	not-a-call-path	attaching the live config to the catalogue at startup (attach_capability_revision)

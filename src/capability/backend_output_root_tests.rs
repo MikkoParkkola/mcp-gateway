@@ -83,6 +83,45 @@ fn a_scalar_output_root_is_published_under_items() {
     );
 }
 
+/// An API's document may describe its answer where the importer does not look.
+/// A promise of an object would then be broken by a list, and a client may
+/// refuse the whole answer.
+#[test]
+fn an_imported_tool_promises_no_answer_it_does_not_know() {
+    let pets = json!({ "type": "array", "items": { "$ref": "#/definitions/Pet" } });
+    let swagger = json!({
+        "swagger": "2.0", "host": "api.example.com", "schemes": ["https"],
+        "definitions": { "Pet": { "type": "object" } },
+        "paths": { "/pets": { "get": { "operationId": "pets", "responses": {
+            "200": { "description": "All", "schema": pets },
+        } } } },
+    });
+    let by_reference = json!({
+        "openapi": "3.0.0", "servers": [{ "url": "https://api.example.com" }],
+        "components": { "schemas": { "Pets": { "type": "array" } } },
+        "paths": { "/pets": { "get": { "operationId": "pets", "responses": {
+            "200": { "description": "All", "content": { "application/json": {
+                "schema": { "$ref": "#/components/schemas/Pets" },
+            } } },
+        } } } },
+    });
+    let answer = json!([{ "id": "a" }]);
+    for document in [swagger, by_reference] {
+        let importer = crate::capability::OpenApiConverter::new();
+        let made = importer.convert_string(&document.to_string()).unwrap();
+        let tool = crate::capability::parse_capability(&made[0].yaml).unwrap();
+        assert_eq!(tool.to_mcp_tool().output_schema, None, "{document}");
+
+        let result = build_success_tool_result(&tool, answer.clone());
+        assert_eq!(result.structured_content, None, "{document}");
+        assert!(!result.is_error, "{document}");
+        let Content::Text { text, .. } = &result.content[0] else {
+            panic!("expected text content, got {:?}", result.content[0]);
+        };
+        assert_eq!(text, &serde_json::to_string_pretty(&answer).unwrap());
+    }
+}
+
 #[test]
 fn an_object_output_root_is_advertised_and_published_as_declared() {
     let cap = capability_with_output(

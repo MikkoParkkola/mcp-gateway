@@ -75,7 +75,7 @@
 //! - `::ffff:0:0/96` — IPv4-mapped (RFC 4291)
 //! - `2001:db8::/32` — documentation (RFC 3849)
 //! - `3fff::/20` — documentation
-//! - `64:ff9b::/96`, `64:ff9b:1::/48` — IPv4/IPv6 translation
+//! - `64:ff9b::/96`, `64:ff9b:1::/48`, `::ffff:0:0:0/96` — IPv4/IPv6 translation
 //! - `100::/64`, `100:0:0:1::/64` — discard-only / dummy
 //! - `2001::/23` — IETF protocol assignments
 //! - `2620:4f:8000::/48` — AS112
@@ -99,6 +99,7 @@
 //! - [`redirect`] — redirect-chain SSRF re-validation policy
 
 mod destination;
+pub(crate) mod env_proxy;
 mod ranges;
 mod redirect;
 mod resolver;
@@ -159,15 +160,30 @@ pub(crate) fn denied_address(addr: IpAddr) -> String {
 /// A client builder for untrusted destinations: every name is resolved once
 /// and pinned by [`PinningResolver`], and `HTTP(S)_PROXY` from the environment
 /// is ignored, since a proxy would resolve the name instead of the pin.
-pub(crate) fn pinned_client_builder() -> reqwest::ClientBuilder {
+///
+/// # Errors
+/// TLS cannot be set up.
+pub(crate) fn pinned_client_builder() -> std::result::Result<reqwest::ClientBuilder, rustls::Error>
+{
     pinned_client_builder_for(DestinationPolicy::Public)
 }
 
 /// [`pinned_client_builder`], checking resolved addresses against `policy`.
-pub(crate) fn pinned_client_builder_for(policy: DestinationPolicy) -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
+pub(crate) fn pinned_client_builder_for(
+    policy: DestinationPolicy,
+) -> std::result::Result<reqwest::ClientBuilder, rustls::Error> {
+    pinned_client_builder_with(crate::outgoing_tls::OutgoingTls::system(), policy)
+}
+
+/// A pinned builder with the caller's own TLS choices.
+pub(crate) fn pinned_client_builder_with(
+    tls: crate::outgoing_tls::OutgoingTls,
+    policy: DestinationPolicy,
+) -> std::result::Result<reqwest::ClientBuilder, rustls::Error> {
+    let builder = crate::outgoing_tls::client_builder(tls)?
         .no_proxy()
-        .dns_resolver(PinningResolver::new(SystemResolver).with_policy(policy))
+        .dns_resolver(PinningResolver::new(SystemResolver).with_policy(policy));
+    Ok(builder)
 }
 
 // ============================================================================

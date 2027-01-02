@@ -2,8 +2,12 @@
 # of the file its tag sits in, else the nearest ancestor's row. N is `const N` in scripts/dev/test-parts-build.rs; the checker is
 # scripts/dev/test_parts.py. Rebalance by editing a row and running `scripts/gate-env/.venv/bin/python scripts/dev/test_parts.py apply`.
 # Peak memory of the lib test build per part (the mcp_gateway rustc's resident set, MiB), built as CI builds it:
-# incremental off (CARGO_INCREMENTAL=0), rustc 1.99.1, Linux aarch64 on Spark, commit 1f4ee2dc53, these rows.
+# incremental off (CARGO_INCREMENTAL=0), rustc 1.99.1, Linux aarch64 on Spark, commit 1f4ee2dc53. Four rows moved from
+# part 1 to part 2 since then, because part 1 came close to the coverage build's limit (scripts/ci/compile-cgroup.sh).
 # Floor (part 0) 5868; part 1 10561; part 2 10386; part 3 10177; part 4 10826; part 5 10851. 20998 tests, none twice.
+# The coverage build on GitHub's runners (limit 14000), commit 012755b026, after that move, one run; runs differ by up to 400:
+# part 1 13098; part 2 12640; part 3 12410; part 4 12499; part 5 12893.
+# Before the move, part 1 peaked at one of two levels, 13427 to 13469 or 13712 to 13827; the cause is unknown.
 src	3
 src/a2a	2
 src/attestation	3
@@ -17,7 +21,7 @@ src/capability/executor	4
 src/capability/openapi	5
 src/capability/schema_validator	4
 src/capability/validator	1
-src/cli	1
+src/cli	3
 src/commands	2
 src/commands/cap	1
 src/commands/config_export	1
@@ -33,7 +37,7 @@ src/cost_accounting	2
 src/cost_accounting/enforcer	3
 src/counters	4
 src/decisions	1
-src/discovery	1
+src/discovery	2
 src/events	5
 src/failsafe	3
 src/gateway	4
@@ -50,7 +54,7 @@ src/gateway/outbound	5
 src/gateway/router	1
 src/gateway/router/accounts	5
 src/gateway/router/backend_handlers	2
-src/gateway/router/direct_audit_tests	1
+src/gateway/router/direct_audit_tests	2
 src/gateway/router/handlers	5
 src/gateway/router/handlers/tasks	4
 src/gateway/router/tests	5
@@ -63,6 +67,7 @@ src/gateway/task_service/execution	3
 src/gateway/ui	3
 src/gateway/ui/activity	5
 src/gateway/ui/backends	2
+src/gateway/ui/preview_cold_npx	5
 src/gateway/ui/stream	3
 src/gateway/webhooks	5
 src/health_history	1
@@ -81,10 +86,11 @@ src/oauth/login_gate	5
 src/personal_accounts	5
 src/personal_accounts/config	4
 src/personal_accounts/journey	1
-src/personal_accounts/provider	1
+src/personal_accounts/provider	2
 src/playbook/engine	3
-src/preview_sandbox	1
+src/preview_sandbox	2
 src/preview_sandbox/linux	4
+src/preview_sandbox/macos/fetch_tests	5
 src/projection	3
 src/protocol	4
 src/protocol/continuation	1

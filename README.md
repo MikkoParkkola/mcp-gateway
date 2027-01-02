@@ -7,7 +7,7 @@
 [![License](https://img.shields.io/badge/license-PolyForm--NC-blue.svg)](https://github.com/MikkoParkkola/mcp-gateway/blob/main/LICENSES.md)
 [![unsafe denied](https://img.shields.io/badge/unsafe-denied-success.svg)](https://github.com/rust-secure-code/safety-dance/)
 [![dependency status](https://deps.rs/repo/github/MikkoParkkola/mcp-gateway/status.svg)](https://deps.rs/repo/github/MikkoParkkola/mcp-gateway)
-[![Capabilities](https://img.shields.io/badge/REST%20capabilities-140%2B-purple.svg)](https://github.com/MikkoParkkola/mcp-gateway/tree/main/capabilities)
+[![Capabilities](https://img.shields.io/badge/REST%20capabilities-120%2B-purple.svg)](https://github.com/MikkoParkkola/mcp-gateway/tree/main/capabilities)
 [![MCP Protocol](https://img.shields.io/badge/MCP-2025--11--25%20%7C%202026--07--28-green.svg)](https://modelcontextprotocol.io)
 [![OWASP Agentic AI](https://img.shields.io/badge/OWASP_Agentic_AI-10%2F10_self--assessed-blue.svg)](docs/OWASP_AGENTIC_AI_COMPLIANCE.md)
 [![Glama](https://glama.ai/mcp/servers/MikkoParkkola/mcp-gateway/badge)](https://glama.ai/mcp/servers/MikkoParkkola/mcp-gateway)
@@ -17,15 +17,17 @@
 
 **Unlimited MCP servers, tools and APIs. One fixed context cost.**
 
-Plug every tool you own into Claude, Cursor, Codex or any MCP client. MCP Gateway is a single Rust binary that sits between an AI client and all of its tools. Connect any number of MCP servers and REST APIs behind it, and the agent sees only a compact meta-surface of 11 tools by default instead of hundreds of tool definitions. It discovers and calls the right backend tool on demand, and never drowns in tool definitions. 140+ REST API capabilities ship built in, and one command imports the servers you already have. On a 100-tool stack that is about 1,100 tokens of tool definitions per request instead of about 15,000, as modeled in the README [benchmark](docs/BENCHMARKS.md), and the answer to "how many tools can I connect" becomes "unlimited."
+Plug every tool you own into Claude, Cursor, Codex or any MCP client. MCP Gateway is a single Rust binary that sits between an AI client and all of its tools. Connect any number of MCP servers and REST APIs behind it, and the agent sees only a compact meta-surface of 11 tools by default instead of hundreds of tool definitions. It discovers and calls the right backend tool on demand, and never drowns in tool definitions. 120+ REST API capabilities ship built in, and one command imports the servers you already have. On a 100-tool stack that is ~3,000 tokens of tool definitions per request (measured size) instead of ~15,000 for a client that loads every definition (modelled), as the [benchmarks](docs/BENCHMARKS.md) show, and the answer to "how many tools can I connect" becomes "unlimited."
 
-![demo](demo.gif)
+![A terminal: 1,003 tools are connected and the AI's own list has 2. A search finds a weather report tool and the call returns the report for KJFK. A second search and call return the carriages of a train.](docs/site/demo.gif)
+
+*A real run of `mcp-gateway demo` at real speed. A script asks here, not an AI, and pauses between the steps so you can read along.*
 
 Permitted noncommercial and nonprofit use is free, including running the full gateway. Commercial use outside these free permissions needs a [commercial license](#license). From 4.0 the whole gateway is PolyForm Noncommercial; MIT grants on earlier 3.x releases are unchanged.
 
 ## The problem this removes
 
-Every MCP tool an AI client connects costs roughly 150 tokens of context overhead<sup>[1](#fn-per-tool)</sup>, loaded into every request whether the tool gets used or not. Connect 20 servers with 100 tools between them and you spend about 15,000 tokens before the conversation starts. Context limits then force a second cost: you have to decide up front which tools to connect and leave the rest out, so the agent makes worse decisions because it cannot reach data you chose not to load.
+An AI client that loads every tool definition spends roughly 150 tokens (modelled)<sup>[1](#fn-per-tool)</sup> on each one, in every request, whether the tool gets used or not. Connect 20 servers with 100 tools between them and about 15,000 tokens (modelled) are gone before the conversation starts. Context limits then force a second cost: you have to decide up front which tools to connect and leave the rest out, so the agent makes worse decisions because it cannot reach data you chose not to load.
 
 MCP Gateway removes both costs. The agent loads a small fixed set of meta-tools, searches the full catalog with `gateway_search_tools`, and invokes any backend tool with `gateway_invoke` only when it needs it.
 
@@ -40,7 +42,7 @@ flowchart LR
     T2["MCP backend<br/>Context7 (http)"]
     C1["REST capability<br/>GitHub"]
     C2["REST capability<br/>Stripe"]
-    Cn["140+ capabilities"]
+    Cn["120+ capabilities"]
 
     AI -->|"11 tool defs"| META
     META --> DISC
@@ -51,7 +53,7 @@ flowchart LR
     DISC --> Cn
 ```
 
-<a id="fn-per-tool"></a><sub>1. Per-tool and per-meta-tool token figures are modeled from [`benchmarks/public_claims.json`](benchmarks/public_claims.json) (~150 and ~100), not measured; a client that loads definitions only when needed pays less. 11 is the default HTTP setup as an administrator sees it; an ordinary client sees fewer. What a whole task costs is in the [FAQ](#faq).</sub>
+<a id="fn-per-tool"></a><sub>1. The source is [`benchmarks/public_claims.json`](benchmarks/public_claims.json); a client that loads definitions only when needed pays less. The measured size is counted at four bytes per token. 11 is the default HTTP setup as an administrator sees it; an ordinary client sees fewer. The method is in [Benchmarks](docs/BENCHMARKS.md).</sub>
 
 ## Quick Start
 
@@ -69,6 +71,8 @@ mcp-gateway doctor                           # 4. verify everything is healthy
 
 That is it. Your AI clients now talk to the gateway, and the gateway routes to every backend you already had configured, at a flat `11 tools` instead of `~150` (4.0; 3.x shows about 15). Start with `gateway_search_tools` from your AI client to find any backend tool, then invoke it with `gateway_invoke`.
 
+> **Just want to try it?** Run `claude mcp add gateway-demo -- mcp-gateway demo` (any other AI client: command `mcp-gateway`, argument `demo`). Your AI can then find and use 1,003 read-only tools of public services, while only two take up room in its context. No configuration file, key or account; `claude mcp remove gateway-demo` removes it again. Requests go straight from your computer to those services, and nothing about you is added. [Credits and licences](NOTICE.md#services-in-the-demo).
+
 > **Nothing to import yet?** `mcp-gateway init` writes a working `gateway.yaml` with public capabilities so you can confirm the gateway is alive before adding your own servers.
 
 **Or tell your AI assistant** (recommended):
@@ -79,7 +83,7 @@ Your agent will install the binary, run the setup wizard, import your existing M
 
 ## What's new in 4.0
 
-4.0 adds a trust layer on top of the same fixed-context gateway. It is in beta (`4.0.0-beta.4`): pin it with `cargo install --locked mcp-gateway --version 4.0.0-beta.4`, and read [docs/UPGRADING-4.0.md](docs/UPGRADING-4.0.md) first, because a 3.x config that 4.0 no longer trusts refuses to start.
+4.0 adds a trust layer on top of the same fixed-context gateway. It is in beta (`4.0.0-beta.6`): pin it with `cargo install --locked mcp-gateway --version 4.0.0-beta.6`, and read [docs/UPGRADING-4.0.md](docs/UPGRADING-4.0.md) first, because a 3.x config that 4.0 no longer trusts refuses to start.
 
 - **The newest MCP revision, with a built-in version bridge.** MCP 2026-07-28 is on by default beside 2025-11-25 and earlier, on the same endpoint, and clients and backends on different revisions make ordinary tool calls to each other. Move your clients to 2026-07-28 before every server does.
 - **Each caller sees and reaches only what it was granted.** Tool lists, search, server lists and the direct per-backend route show a caller only the backends and tools its key or identity may invoke.
@@ -166,11 +170,11 @@ Invoke-WebRequest -Uri https://github.com/MikkoParkkola/mcp-gateway/releases/lat
 mcp-gateway setup wizard --configure-client
 ```
 
-Scans Claude Desktop, Claude Code, Cursor, Zed, Continue.dev, Codex (its `config.toml` in `$CODEX_HOME` or `~/.codex`; project-level `.codex/` files are not read), and running MCP processes; lets you pick which servers to import into `gateway.yaml`; previews the gateway entry; writes it into each detected client config; verifies the write; and prints backup and rollback paths when an existing client config changes. Add `--yes` to skip the prompts and import everything.
+Scans Claude Desktop, Claude Code, Cursor, Zed, Continue.dev (servers in `mcpServers` of its `config.yaml` and in JSON files directly in its `mcpServers/` folder, in `$CONTINUE_GLOBAL_DIR` or else `~/.continue`; anything else there is named, not imported), Codex (its `config.toml` in `$CODEX_HOME` or `~/.codex`; project-level `.codex/` files are not read), and running MCP processes; lets you pick which servers to import into `gateway.yaml`; previews the gateway entry; writes it into each detected client config; verifies the write; and prints backup and rollback paths when an existing client config changes. Add `--yes` to skip the prompts and import everything.
 
 #### Option B: add servers from the built-in registry
 
-34 popular MCP servers are pre-registered with the right command, args, and env-var template. `mcp-gateway add` is compatible with `claude mcp add` and `codex mcp add`:
+56 popular MCP servers are pre-registered with the right command, args, and env-var template. `mcp-gateway add` is compatible with `claude mcp add` and `codex mcp add`:
 
 ```bash
 mcp-gateway list --available                                 # browse the library: login, on/off
@@ -192,6 +196,9 @@ sequential-thinking, like filesystem, recommend Node.js 24 or later:
 - A vendor-hosted server that logs in with OAuth (Notion, Atlassian, Linear, Sentry, ...) opens the
   login in your browser the first time it is used. A server that takes a token in a header (GitHub,
   Stripe) gets the header with a `${VAR}` reference.
+- Google's own servers for Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Chat and contacts
+  (`mcp-gateway add google-calendar`, ...) sign in with an OAuth client you make once at Google:
+  [Google's own servers](docs/REMOTE_BACKENDS.md#googles-own-servers).
 - Playwright, Chrome DevTools and fetch are added **disabled**. They can open any address they are
   given, so a prompt injection in a page or a tool result can steer them to your local network or a
   cloud metadata address, and the gateway's private-network guard covers REST capabilities only, not
@@ -288,22 +295,22 @@ Each client entry connects over HTTP when the gateway's health endpoint answers,
 
 ## Why use MCP Gateway?
 
-- **A fixed, small context cost.** In the README benchmark, 100 backend tools cost about 1,100 tokens of tool definitions instead of 15,000, because the agent sees 11 meta-tools instead of every definition. Numbers are reproducible; see [Benchmarks](docs/BENCHMARKS.md).
+- **More room for the work.** With 1,000 tools connected, the agent carries ~3,000 tokens of tool definitions (measured size) instead of ~150,000 for a client that loads every definition (modelled). With 10,000 it is still ~3,000. See [Benchmarks](docs/BENCHMARKS.md).
 - **Unlimited tools, discovered on demand.** No more choosing which servers fit the budget. The gateway sets no limit on backends or tools; the agent searches (`gateway_search_tools`) and invokes (`gateway_invoke`) tools as it needs them.
-- **Add any REST API in minutes.** Drop in a YAML file or import an OpenAPI spec with `mcp-gateway cap import`. 140+ capabilities ship built in.
+- **Add any REST API in minutes.** Drop in a YAML file or import an OpenAPI spec with `mcp-gateway cap import`. 120+ capabilities ship built in.
 - **Per-user identity to backends.** Multitenant backends can receive the verified end-user identity with no gateway-stored long-lived credential. See [Multitenant identity](#end-user-identity-v31).
 - **Secure by construction.** A tool-poisoning validator scans every backend tool description before it reaches the agent, optional SHA-256 pinning with rug-pull detection protects each pinned capability, and controls are mapped to all ten OWASP Agentic AI Top 10 risks in a self-assessment that also lists the remaining gaps. The crate sets `#![deny(unsafe_code)]`, so any unsafe block needs an explicit `#[allow]` opt-in, with optional mTLS, message signing, and agent identity.
 - **Swap your MCP stack without losing your session.** Backends and capability YAMLs hot-reload while the AI stays connected. No restart, no lost context.
 - **Production resilience.** Circuit breakers, retries with backoff, rate limiting, and health checks keep one flaky server from taking down the whole toolchain.
-- **Dual protocol.** MCP plus outbound A2A (agent-to-agent): an MCP client can delegate work to an agent that speaks only A2A 1.0, and the delegation passes the same policy, budget, audit and firewall checks as a tool call. The gateway does not serve A2A itself.
+- **Dual protocol.** MCP plus outbound A2A (agent-to-agent): an MCP client can delegate work to an agent that speaks only A2A 1.0, and the delegation passes the same policy, budget, audit and firewall checks as a tool call.
 
 ### What MCP Gateway is, and what it is not
 
 MCP Gateway is a tool and capability **router**. It routes MCP tool, resource, and prompt traffic to backend MCP servers and to capability-backed REST APIs, and it can proxy MCP server-to-client requests like `sampling/createMessage`, `elicitation/create`, and `roots/list` back to the connected client over the existing session.
 
-It is not a chat-completions or embeddings proxy. When a backend asks for `sampling/createMessage`, the connected client performs the model call, not the gateway. The OpenAI-compatible prompt-cache helpers exist for one narrow reason: so `gateway_invoke` can preserve `prompt_cache_key` behavior for backends that call LLM APIs internally. That boundary is deliberate. The value here is routing hundreds of tools through a small surface, not sitting in the model path.
+It is not a chat-completions or embeddings proxy. When a backend asks for `sampling/createMessage`, the connected client performs the model call, not the gateway. The OpenAI-compatible prompt-cache helpers exist for one narrow reason: so `gateway_invoke` can preserve `prompt_cache_key` behavior for backends that call LLM APIs internally. That boundary is deliberate. The value here is routing hundreds of tools through a small surface, not sitting in the model path. It is not an A2A server either: it calls A2A agents and does not serve A2A itself.
 
-Compared with a client that loads every tool definition into every request, the gateway trades a one-time discovery hop for a flat, small context cost. It aggregates many backends behind one namespaced surface with integrity checks, ranking, and per-user identity.
+Compared with a client that loads every tool definition into every request, the gateway keeps the context cost small and flat as the catalog grows. It aggregates many backends behind one namespaced surface with integrity checks, ranking, and per-user identity.
 
 This project is not related to `openziti/mcp-gateway`, a separate project with the same name.
 
@@ -326,15 +333,16 @@ A multitenant backend (email, memory, calendar) that runs its own OIDC normally 
 
 Quantitative claims in this README are sourced from [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and the machine-readable [benchmarks/public_claims.json](benchmarks/public_claims.json), with a CI check that fails on drift. The public Trust Fabric plan is tracked in [docs/roadmap/trust-fabric.md](docs/roadmap/trust-fabric.md).
 
-## Why the token math matters
+## What you gain
 
-In a client that loads every definition up front, every MCP tool you connect costs context in every request; this README models it at about 150 tokens per tool, an assumed figure rather than a measurement. Connect 20 servers with 100 tools and you have burned roughly 15,000 tokens before the first message, on definitions the AI probably will not use this turn. A client that loads only tool names until one is needed pays far less, so the comparison below is for eager clients. Worse, in an eager client context limits force you to choose which tools to connect at all, so the agent makes weaker decisions because the right data is out of reach.
+The context window goes to your files, your conversation and your results instead of to tool definitions. You stop choosing which servers fit, because the size of the catalog no longer decides how much room is left.
 
-| | Without gateway | With gateway |
+| | Client loads every definition | With gateway |
 |---|----------------|--------------|
-| **Tools in context** | Every definition, every request (eager client) | 11 meta-tools in the README benchmark (~1,100 tokens) |
-| **Schema footprint** | ~15,000 modeled tokens (100 tools) | ~1,100 modeled tokens before discovery; not completed-task cost |
-| **Measured task cost** | Direct path was lower at every tested size | Meta path used 1.2–16.1% more input tokens and one extra turn |
+| **Tools in context** | Every definition, every request | 11 meta-tools by default, however many tools are connected |
+| **Context used, 100 tools connected** | ~15,000 tokens (modelled) | ~3,000 tokens (measured size) |
+| **Context used, 1,000 tools connected** | ~150,000 tokens (modelled) | ~3,000 tokens (measured size) |
+| **Context used, 10,000 tools connected** | ~1,500,000 tokens (modelled) | ~3,000 tokens (measured size) |
 | **Practical tool limit** | 20 to 50 tools under context pressure | None set by the gateway; tools are discovered on demand |
 | **Connect a new REST API** | Build an MCP server (days) | Drop a YAML file or import an OpenAPI spec (minutes) |
 | **Changing MCP config** | Restart the AI session, lose context | Capability YAMLs and backends reload live; most other config fields need a gateway restart, which drops open sessions |
@@ -398,11 +406,10 @@ Full walkthrough, PoC snippets, and roadmap: [docs/blog/security-aware-mcp-gatew
 
 ### Recent additions
 
-- **OpenAPI importer.** `mcp-gateway cap import <spec-url-or-file>` turns an OpenAPI 3 spec into one validated capability YAML per operation. The full Swagger Petstore spec becomes 19 validated capability YAMLs end to end:
+- **OpenAPI importer.** `mcp-gateway cap import <spec-url-or-file>` turns an OpenAPI 3 or Swagger 2 spec into validated capability YAMLs, one per operation it can call. Tools that can change data start switched off ([how to allow them](docs/CLI.md#what-an-imported-api-may-do-cap-access)):
   ```bash
   mcp-gateway cap import https://petstore3.swagger.io/api/v3/openapi.json --output capabilities/ --prefix petstore
   ```
-  22 tests across [`src/capability/openapi.rs`](src/capability/openapi.rs) and [`tests/openapi_import_tests.rs`](tests/openapi_import_tests.rs).
 
 ## Architecture
 
@@ -416,7 +423,7 @@ flowchart TB
     FS --> B1["Tavily<br/>(stdio)"]
     FS --> B2["Context7<br/>(http)"]
     FS --> B3["Pieces<br/>(sse)"]
-    FS --> B4["REST capabilities<br/>(140+)"]
+    FS --> B4["REST capabilities<br/>(120+)"]
 ```
 
 Single-binary gateway. An AI client talks to the compact meta-surface, and the gateway dynamically discovers and routes to backend tools. Key modules: `gateway/` (core router, OAuth, streaming, UI), `provider/` (MCP/composite/capability), `capability/` (discovery, validation), `transport/` (HTTP, stdio), `security/` (firewall, mTLS, message signing, agent identity, memory scanner), `identity_propagation/`, `key_server/`, `cost_accounting/`, `scheduler/`, `skills/`, `config_reload/`, and `a2a/` (outbound A2A bridge).
@@ -426,6 +433,8 @@ Single-binary gateway. An AI client talks to the compact meta-surface, and the g
 ### Web dashboard
 
 Embedded web UI at `/ui`: live status, searchable tools, server health, a read-only control-plane view, and a config viewer. Operator dashboard at `/dashboard`, which needs the admin credential — on a loopback bind `serve` prints a single-use link to open it with, since a browser cannot attach an `Authorization` header to a navigation. Cost tracking at `/ui#costs`. All served from the same binary and port, with no frontend build step.
+
+A new web UI is in preview at `/ui/overview`, with a link back to the classic page (`/ui/classic`, the same page `/ui` serves).
 
 ### Security and governance
 
@@ -444,11 +453,11 @@ Embedded web UI at `/ui`: live status, searchable tools, server health, a read-o
 
 ### Integration and discovery
 
-The gateway ships with **140+ built-in capabilities**: weather, Wikipedia, GitHub, stock quotes, package tracking, and more. Capability YAMLs hot-reload automatically after file changes, no restart needed.
+The gateway ships with **120+ built-in capabilities**: weather, Wikipedia, GitHub, stock quotes, package tracking, and more. Capability YAMLs hot-reload automatically after file changes, no restart needed.
 
 | Feature | Description |
 |---------|-------------|
-| **Capability system** | REST API to MCP tool via YAML. Hot-reloaded. [140+ built-in](capabilities/). OpenAPI import supported. |
+| **Capability system** | REST API to MCP tool via YAML. Hot-reloaded. [120+ built-in](capabilities/). OpenAPI import supported. |
 | **Transform chains** | Namespace, filter, rename, and response transforms. [Example](examples/transform-example.yaml). |
 | **Webhooks** | GitHub/Linear/Stripe push events as MCP notifications. [Docs](docs/WEBHOOKS.md). |
 | **Auto-discovery** | Discover MCP servers from existing client configs and running processes. |
@@ -505,7 +514,7 @@ Remote MCP servers plug in by URL, with no extra code. See [examples/gateway-ful
 
 ## SKILL.md / agentskills.io compatibility
 
-MCP Gateway can ingest [Agent Skills](https://agentskills.io) and Claude Code `SKILL.md` files and expose them as discoverable skills alongside capability YAML. This lets the gateway consume any SKILL.md, whether authored locally, shipped from `agentskills.io`, or pulled from a GitHub release, and surface it through the same meta-tool surface used for capabilities.
+The `skills` commands import [Agent Skills](https://agentskills.io) and Claude Code `SKILL.md` files, from a local path or a URL, into a registry on this machine. You list, search and show them there with the same commands.
 
 ```bash
 # Import a local skill directory (auto-discovers SKILL.md + resources/)
@@ -538,9 +547,9 @@ mcp-gateway skills remove gws-gmail-send
 
 **Security model (read-only)**
 
-Imported skills are stored as data, not executed. Embedded `bash` or `python` blocks are parsed and surfaced to users and agents via `skills show`, but MCP Gateway will never run them automatically. A future release may add opt-in execution gated on per-skill user consent. To run a skill's commands today, copy them from `skills show` and run them in your own shell.
+Imported skills are stored as data, not executed. `skills show` prints embedded `bash` or `python` blocks, but MCP Gateway never runs them. To run a skill's commands, copy them from `skills show` and run them in your own shell.
 
-Registry location: `~/.mcp-gateway/skills.json` (override with `MCP_GATEWAY_SKILLS_REGISTRY` or `--registry`).
+Imported skills stay in this registry; the gateway does not serve them to connected clients. Registry location: `~/.mcp-gateway/skills.json` (override with `MCP_GATEWAY_SKILLS_REGISTRY` or `--registry`).
 
 Reference: [Anthropic SKILL.md spec](https://docs.claude.com/en/docs/claude-code/skills) and [agentskills.io](https://agentskills.io).
 
@@ -555,8 +564,8 @@ Both. It proxies MCP traffic to backend servers and aggregates their tools behin
 **Which MCP protocol versions does it support?**
 2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. A client and a backend on different revisions can make ordinary tool calls through it; the limits of the bridge are in [MCP compatibility](#mcp-compatibility).
 
-**Does it save tokens?**
-It keeps backend tool definitions out of the client's tool list, so the context they take stays fixed. A small live-agent benchmark found no completed-task token saving, because of the extra search hop; see [Why the token math matters](#why-the-token-math-matters) and [Benchmarks](docs/BENCHMARKS.md).
+**What do I gain?**
+Every tool of every server you own stays available, and the window keeps its room for your task. See [What you gain](#what-you-gain).
 
 **Which clients work with it?**
 Claude Code has a recorded run against 4.0. The gateway speaks MCP over stdio and streamable HTTP, and `mcp-gateway setup export` writes config for seven named clients; which client versions have a recorded run is in [Supported clients](docs/CLIENTS.md).

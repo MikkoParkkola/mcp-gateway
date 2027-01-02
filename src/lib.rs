@@ -75,6 +75,7 @@ pub(crate) mod ui_api_version;
 // The decision set serves only the web UI's routes and stream.
 #[cfg(feature = "webui")]
 mod decisions;
+pub(crate) mod demo;
 #[doc(hidden)]
 pub mod discovery;
 mod duration_bound;
@@ -113,6 +114,7 @@ pub mod key_server;
 pub(crate) mod kill_switch;
 #[doc(hidden)]
 pub mod kubernetes;
+mod leaked_authorities;
 pub(crate) mod local_day;
 mod log_escape;
 mod log_writer;
@@ -127,12 +129,16 @@ mod mutant_scan;
 #[doc(hidden)]
 pub mod oauth;
 mod observer;
+mod outgoing_tls;
 mod retire;
+mod strict_first;
 // Unix readers and the install's metadata reader use it; elsewhere it opens plainly.
 pub(crate) mod open_nonblocking;
 pub(crate) mod personal_accounts;
 #[doc(hidden)]
 pub mod playbook;
+// Built with the web UI, whose preview route is its one caller.
+#[cfg(feature = "webui")]
 #[doc(hidden)]
 pub mod preview_sandbox;
 #[cfg(tp3)]
@@ -165,6 +171,7 @@ pub mod routing_profile;
 #[doc(hidden)]
 pub mod runtime;
 pub(crate) mod scheduler;
+mod sealed;
 #[doc(hidden)]
 pub mod secret_injection;
 // The UI save core is its first caller (ADR-024); until then only tests use it.
@@ -194,10 +201,13 @@ pub mod skills;
 pub(crate) mod spawn_keep;
 #[doc(hidden)]
 pub mod stats;
-// Every caller judges a daily budget, which only a cost-governance build has.
+
 #[cfg(tp3)]
 #[cfg(test)]
 mod home_contention_tests;
+#[cfg(test)]
+pub(crate) mod test_big_answer;
+// Every caller judges a daily budget, which only a cost-governance build has.
 #[cfg(all(test, feature = "cost-governance"))]
 pub(crate) mod test_day;
 #[cfg(test)]
@@ -238,6 +248,9 @@ pub(crate) mod test_stub;
 mod test_stub_tests;
 #[cfg(test)]
 mod test_tls;
+#[cfg(test)]
+#[path = "../tests/common/upgrading_entry.rs"]
+pub(crate) mod test_upgrading_entry;
 #[cfg(test)]
 mod test_wait;
 #[cfg(feature = "tool-profiles")]
@@ -341,16 +354,20 @@ fn cap_handshake_logging(filter: EnvFilter) -> EnvFilter {
 #[doc(hidden)]
 #[must_use = "hold the returned guard for the life of the process: dropping it flushes the log queue"]
 pub fn setup_tracing(level: &str, format: Option<&str>) -> Result<impl Sized + use<>> {
-    setup_tracing_flush(level, format)
+    setup_tracing_flush(log_filter(level), format)
+}
+
+/// `RUST_LOG`, or `level` when that is unset or invalid.
+pub(crate) fn log_filter(level: &str) -> EnvFilter {
+    EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(level))
 }
 
 /// [`setup_tracing`], returning the concrete flush guard, so `cli::run` can end
 /// the log writer with its terminal stop inside an HTTP stop's total.
 pub(crate) fn setup_tracing_flush(
-    level: &str,
+    filter: EnvFilter,
     format: Option<&str>,
 ) -> Result<log_writer::LogFlush> {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(level));
     let filter = cap_handshake_logging(filter);
     let notice = match format {
         Some("json") => log_writer::NoticeFormat::Json,

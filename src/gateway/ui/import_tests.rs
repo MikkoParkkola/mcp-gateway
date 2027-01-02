@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 use super::*;
 
+/// Pasted text: nobody knows where it came from.
+fn parse_spec(content: &str) -> Result<Converted, String> {
+    super::parse_spec(content, &Source::default())
+}
+
 // Minimal valid OpenAPI 3.0 spec with two operations.
 const PETSTORE_SPEC: &str = r#"
 openapi: "3.0.0"
@@ -72,7 +77,7 @@ paths:
 
 #[test]
 fn parse_spec_returns_caps_for_petstore() {
-    let caps = parse_spec(PETSTORE_SPEC).expect("should parse");
+    let caps = parse_spec(PETSTORE_SPEC).expect("should parse").tools;
     assert_eq!(caps.len(), 2);
     let names: Vec<_> = caps.iter().map(|c| c.name.as_str()).collect();
     assert!(
@@ -92,7 +97,7 @@ fn parse_spec_rejects_invalid_content() {
 
 #[test]
 fn tool_preview_extracts_method_and_path() {
-    let caps = parse_spec(PETSTORE_SPEC).expect("should parse");
+    let caps = parse_spec(PETSTORE_SPEC).expect("should parse").tools;
     let getpet = caps
         .iter()
         .find(|c| c.name == "getpet")
@@ -110,7 +115,7 @@ fn tool_preview_extracts_method_and_path() {
 
 #[test]
 fn tool_preview_post_has_correct_method() {
-    let caps = parse_spec(SINGLE_POST_SPEC).expect("should parse");
+    let caps = parse_spec(SINGLE_POST_SPEC).expect("should parse").tools;
     let cap = caps.first().expect("at least one cap");
     let preview = tool_preview_from_cap(cap);
 
@@ -137,6 +142,7 @@ async fn resolve_spec_empty_inline_is_error() {
         spec: Some("   ".to_string()),
         selected_tools: None,
         digest: None,
+        access: None,
     };
     // We cannot easily construct AppState in unit tests, so we test the
     // validation branch via the public helper directly.
@@ -152,7 +158,7 @@ fn resolve_spec_inline(content: &str) -> &str {
 
 #[test]
 fn selected_tools_filters_skipped() {
-    let caps = parse_spec(PETSTORE_SPEC).expect("should parse");
+    let caps = parse_spec(PETSTORE_SPEC).expect("should parse").tools;
     let selected = ["listpets".to_string()];
 
     let mut imported = Vec::new();
@@ -259,7 +265,7 @@ fn an_imported_path_with_a_stray_brace_previews_without_panicking() {
     }
   }
 }"#;
-    let caps = parse_spec(SPEC).expect("valid spec");
+    let caps = parse_spec(SPEC).expect("valid spec").tools;
     assert_eq!(caps.len(), 1, "expected one capability");
     assert!(
         caps[0].yaml.lines().any(|l| l.trim() == "path: /a}b/{id}"),

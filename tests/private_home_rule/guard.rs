@@ -159,7 +159,19 @@ const WRAPPED: &[(&str, &str)] = &[
     ),
     (
         "preview_sandbox_inherited_fd",
-        "an_inherited_descriptor_makes_the_preview_refuse",
+        "inherited_descriptors_are_closed_and_the_preview_runs",
+    ),
+    (
+        "preview_sandbox_linux",
+        "a_canary_in_the_config_folder_is_unreadable",
+    ),
+    (
+        "preview_sandbox_linux",
+        "a_canary_in_the_state_folder_is_unreadable",
+    ),
+    (
+        "preview_sandbox_linux",
+        "a_canary_in_the_users_home_is_unreadable",
     ),
     (
         "preview_sandbox_linux",
@@ -235,6 +247,62 @@ const WRAPPED: &[(&str, &str)] = &[
         "the_run_phase_starts_in_its_own_home",
     ),
     ("preview_sandbox_linux", "tmp_is_bounded"),
+    (
+        "preview_sandbox_macos",
+        "a_descendant_that_left_the_session_is_ended_with_the_preview",
+    ),
+    (
+        "preview_sandbox_macos",
+        "a_dropped_preview_is_torn_down_off_the_runtime",
+    ),
+    (
+        "preview_sandbox_macos",
+        "a_fake_nvm_node_answers_an_mcp_request_on_the_launchs_stdin",
+    ),
+    (
+        "preview_sandbox_macos",
+        "a_home_inside_a_denied_path_is_refused_by_name",
+    ),
+    (
+        "preview_sandbox_macos",
+        "a_preview_reads_no_canary_in_the_gateways_folders_or_the_home",
+    ),
+    (
+        "preview_sandbox_macos",
+        "a_program_outside_the_table_is_refused_before_anything_runs",
+    ),
+    (
+        "preview_sandbox_macos",
+        "a_system_tool_runs_in_its_home_and_its_end_leaves_nothing",
+    ),
+    (
+        "preview_sandbox_macos",
+        "an_exited_leader_stays_unreaped_so_its_end_still_ends_its_group",
+    ),
+    (
+        "preview_sandbox_macos",
+        "an_exited_preview_is_seen_exited_before_its_end_reaps_it",
+    ),
+    (
+        "preview_sandbox_macos_probe",
+        "s1_the_real_probe_answers_available",
+    ),
+    (
+        "preview_sandbox_macos_probe",
+        "s2_a_missing_sandbox_exec_is_named",
+    ),
+    (
+        "preview_sandbox_macos_probe",
+        "s3_a_read_that_works_refuses_every_preview",
+    ),
+    (
+        "preview_sandbox_macos_probe",
+        "s4_stray_descriptors_never_reach_the_helper",
+    ),
+    (
+        "preview_sandbox_macos_probe",
+        "s5_the_products_own_question_is_answered_yes",
+    ),
     (
         "webui_management_tests",
         "api4_5_and_api4_1_status_rows_keep_every_old_key_and_add_the_state",

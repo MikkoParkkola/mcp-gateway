@@ -10,7 +10,8 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
-/// The marker prefix a test plants; the marker runs to the next whitespace.
+/// The marker prefix a test plants; the marker runs to the next whitespace, quote or backslash,
+/// so a marker noted from a value's JSON text ends where its string does.
 pub(crate) const MARKER: &str = "classification-marker-";
 
 static RUNS: Mutex<Option<HashMap<(&'static str, String), usize>>> = Mutex::new(None);
@@ -19,7 +20,7 @@ static RUNS: Mutex<Option<HashMap<(&'static str, String), usize>>> = Mutex::new(
 pub(crate) fn note(site: &'static str, text: &str) {
     let Some(at) = text.find(MARKER) else { return };
     let marker: String = text[at..]
-        .split_whitespace()
+        .split(|c: char| c.is_whitespace() || c == '"' || c == '\\')
         .next()
         .unwrap_or_default()
         .to_owned();

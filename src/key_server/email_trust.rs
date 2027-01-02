@@ -4,9 +4,11 @@
 //! (`allowed_domains`, policy `email`/`domain`, control-plane role mapping)
 //! only when this rule trusts it, and every decision compares through the
 //! same normalisers. The verifier applies the rule once, after a passed
-//! audience check; nothing else may make an address trusted.
+//! audience check; nothing else may make an address trusted. A Google account
+//! connect judges its verified claims here too ([`GoogleDomains`]).
 
-use crate::config::KeyServerProviderConfig;
+use super::oidc::ConsentClaims;
+use crate::config::{KeyServerConfig, KeyServerProviderConfig};
 
 /// Google's ID-token issuer, in both spellings its documentation allows.
 const GOOGLE_ISSUERS: [&str; 2] = ["https://accounts.google.com", "accounts.google.com"];
@@ -16,7 +18,53 @@ const GOOGLE_ISSUERS: [&str; 2] = ["https://accounts.google.com", "accounts.goog
 const GOOGLE_CONSUMER_DOMAINS: [&str; 2] = ["gmail.com", "googlemail.com"];
 
 /// The issuer of the gateway's own signed identity assertion.
-const ASSERTION_ISSUER: &str = "mcp-gateway";
+pub(crate) const ASSERTION_ISSUER: &str = "mcp-gateway";
+
+/// The issuer a received gateway assertion's identity carries: the assertion
+/// issuer plus the signed `tenant` (the sender's login provider),
+/// length-prefixed, so equal subjects at two providers stay two people and a
+/// chain of gateways nests rather than loses the origin.
+pub(crate) fn assertion_authority(tenant: &str) -> String {
+    format!("{ASSERTION_ISSUER}:{}:{tenant}", tenant.len())
+}
+
+/// The tenant inside an [`assertion_authority`] string, or `None` for any
+/// other string. Strict: the length must be written exactly as the
+/// constructor writes it and name a non-blank tenant.
+pub(crate) fn assertion_tenant(authority: &str) -> Option<&str> {
+    let rest = authority
+        .strip_prefix(ASSERTION_ISSUER)?
+        .strip_prefix(':')?;
+    let (len, tenant) = rest.split_once(':')?;
+    (len == tenant.len().to_string() && !tenant.trim().is_empty()).then_some(tenant)
+}
+
+/// The configured provider issuer an identity's issuer came through: the
+/// `mcp-gateway` entry for a received assertion, else the issuer itself.
+pub(crate) fn provider_issuer(issuer: &str) -> &str {
+    if assertion_tenant(issuer).is_some() {
+        ASSERTION_ISSUER
+    } else {
+        issuer
+    }
+}
+
+/// The login provider at the start of a chain of gateways: the innermost
+/// tenant of nested [`assertion_authority`] strings, or `issuer` itself.
+pub(crate) fn assertion_origin(issuer: &str) -> &str {
+    let mut origin = issuer;
+    while let Some(inner) = assertion_tenant(origin) {
+        origin = inner;
+    }
+    origin
+}
+
+/// Whether a rule naming `rule_issuer` covers an identity with
+/// `identity_issuer`: the exact issuer, or the `mcp-gateway` entry for every
+/// received assertion. Policy and role mapping both judge through this.
+pub(crate) fn issuer_matches(rule_issuer: &str, identity_issuer: &str) -> bool {
+    identity_issuer == rule_issuer || provider_issuer(identity_issuer) == rule_issuer
+}
 
 /// Whether `issuer` is Google, whose email trust is built in (the `hd` rule)
 /// rather than opted in.
@@ -63,6 +111,63 @@ impl EmailClaims<'_> {
         };
         ok.then_some(email)
     }
+}
+
+/// The domains an account connect at Google is held to: every Google entry of
+/// an enabled key server that lists `allowed_domains`. Google's issuer has two
+/// spellings, so there can be two entries; a domain either one lists will do.
+/// No such entry means no restriction.
+#[derive(Clone, Default)]
+pub(crate) struct GoogleDomains(Vec<KeyServerProviderConfig>);
+
+impl GoogleDomains {
+    pub(crate) fn of(config: &KeyServerConfig) -> Self {
+        let listed = config
+            .oidc
+            .iter()
+            .filter(|_| config.enabled)
+            .filter(|entry| is_google_issuer(&entry.issuer) && !entry.allowed_domains.is_empty());
+        Self(listed.cloned().collect())
+    }
+
+    pub(crate) fn restricted(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    /// Whether the account that consented is in a listed domain. `hd` decides
+    /// when Google sends it. Without it only a verified address in Google's
+    /// own consumer domains counts: anyone can open a personal Google account
+    /// under an outside address.
+    pub(crate) fn admit(&self, claims: &ConsentClaims) -> bool {
+        let in_listed = |entry: &KeyServerProviderConfig| {
+            let domain = if let Some(hd) = &claims.hd {
+                hd.as_str().and_then(normalize_domain)
+            } else {
+                let address = EmailClaims {
+                    email: claims.email.as_deref(),
+                    verified: claims.email_verified,
+                    hosted_domain: None,
+                    marked: false,
+                };
+                let trusted = address.trusted(entry);
+                trusted.as_deref().and_then(domain_of).map(str::to_owned)
+            };
+            domain.is_some_and(|got| lists_domain(entry, &got))
+        };
+        !self.restricted() || self.0.iter().any(in_listed)
+    }
+}
+
+/// Whether `provider` lists the normalised `domain` in `allowed_domains`.
+pub(super) fn lists_domain(provider: &KeyServerProviderConfig, domain: &str) -> bool {
+    let mut listed = provider.allowed_domains.iter();
+    listed.any(|want| normalize_domain(want).as_deref() == Some(domain))
+}
+
+/// Whether an ID token's `iss` names the pinned `issuer`: exactly, or for
+/// Google in either spelling its documentation allows.
+pub(super) fn names_issuer(iss: &str, issuer: &str) -> bool {
+    iss == issuer || (is_google_issuer(issuer) && is_google_issuer(iss))
 }
 
 /// The one domain normaliser, for addresses, `hd`, rule criteria and

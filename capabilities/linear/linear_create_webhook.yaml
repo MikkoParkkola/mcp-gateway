@@ -1,4 +1,4 @@
-sha256: 469f025370d1631af4762286ed0d4b3ecfb007c876e464313477287b900de458
+sha256: 58f36e2e0ce39d674175f456632507713133135bfae6876c525320c128f4fa7f
 fulcrum: "1.0"
 name: linear_create_webhook
 description: "Create a Linear webhook to receive real-time events (issue created/updated, comment added, etc.)"
@@ -47,6 +47,11 @@ providers:
       method: POST
       headers:
         Content-Type: "application/json"
+      # Linear requires the types, and all teams when no team is named.
+      static_params:
+        label: "mcp-gateway"
+        resourceTypes: ["Issue", "Comment", "Project"]
+        allPublicTeams: true
       body:
         query: >
           mutation CreateWebhook($url: String!, $label: String, $resourceTypes: [String!]!, $allPublicTeams: Boolean) {

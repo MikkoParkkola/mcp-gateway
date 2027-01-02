@@ -36,6 +36,7 @@ mod cost_restore_attribution_tests;
 #[cfg(all(test, feature = "cost-governance"))]
 mod cost_save_stamp_tests;
 mod counter_wiring;
+mod demo_call;
 mod events_wiring;
 mod health_floor;
 mod health_wiring;
@@ -90,6 +91,7 @@ mod serving_audit;
 #[cfg(tp4)]
 #[cfg(test)]
 mod serving_log_tests;
+mod sign_in_sweep;
 #[cfg(test)]
 #[path = "tests/mod.rs"]
 pub(crate) mod signing_allocation_tests;
@@ -280,6 +282,11 @@ pub struct Gateway {
     /// The record key and the serving log, opened once at construction and shared by every
     /// metadata build (WIRE.4).
     serving_audit: serving_audit::ServingAudit,
+    /// The demo's tools and reviewed list; `None` for every other gateway.
+    /// Boxed: every start holds a `Gateway` across an await.
+    demo: Option<Box<crate::demo::run::Loaded>>,
+    /// A stop signal caught before the stdio session, which takes it over.
+    caught_stop: parking_lot::Mutex<Option<futures::future::BoxFuture<'static, ()>>>,
     /// In-process test settings: data directory and bound-port channel.
     #[cfg(test)]
     test_seams: test_seams::TestSeams,

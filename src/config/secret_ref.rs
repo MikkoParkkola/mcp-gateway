@@ -21,6 +21,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::EnvOverlay;
+use super::configured_secrets::Slot;
 use crate::{Error, Result};
 
 /// A whole-value secret as written in operator config.
@@ -120,6 +121,11 @@ pub(crate) fn read_keychain_ref(field: &str, name: &str, overlay: &EnvOverlay) -
     };
     let bytes = match overlay.keychain().read(name) {
         Ok(bytes) => bytes,
+        Err(KeychainError::Missing) if cfg!(target_os = "macos") => {
+            return Err(refused(
+                "which does not exist in the default keychain, the only one the gateway uses.",
+            ));
+        }
         Err(KeychainError::Missing) => return Err(refused("which does not exist.")),
         Err(other) => {
             return Err(refused(&format!(
@@ -353,9 +359,43 @@ pub(crate) fn evaluate_backend_value(
     }
 }
 
-/// [`evaluate_backend_value`] over every enabled backend's `headers` and
-/// `env`, in place, collecting each unresolved one's message: backend env
-/// and headers are secret slots too (ADR-028). Records each backend's
+/// Every setting of `backend` that may be written as a reference, as (secret
+/// slot, section, key, value). The load and both checks before a write walk
+/// this one list. `client_id` has no slot: it is no secret, so it is never
+/// recorded. An `oauth` block that is switched off is left out.
+pub(super) fn reference_slots_mut(
+    backend: &mut super::BackendConfig,
+) -> impl Iterator<Item = (Option<Slot>, &'static str, &str, &mut String)> {
+    let headers = backend
+        .headers
+        .iter_mut()
+        .map(|(key, value)| (Some(Slot::Header), "headers", key.as_str(), value));
+    let env = backend
+        .env
+        .iter_mut()
+        .map(|(key, value)| (Some(Slot::Env), "env", key.as_str(), value));
+    let oauth = backend
+        .oauth
+        .as_mut()
+        .filter(|oauth| oauth.enabled)
+        .into_iter()
+        .flat_map(|oauth| {
+            [
+                (None, "client_id", oauth.client_id.as_mut()),
+                (
+                    Some(Slot::OAuth),
+                    "client_secret",
+                    oauth.client_secret.as_mut(),
+                ),
+            ]
+        })
+        .filter_map(|(slot, key, value)| value.map(|value| (slot, "oauth", key, value)));
+    headers.chain(env).chain(oauth)
+}
+
+/// [`evaluate_backend_value`] over each of an enabled backend's
+/// [`reference_slots_mut`], in place, collecting each unresolved one's
+/// message: these are secret slots too (ADR-028). Records each backend's
 /// credentials into `configured`, from the text as written, before the
 /// overwrite loses which values came from a secret source.
 pub(crate) fn evaluate_backends(
@@ -364,24 +404,18 @@ pub(crate) fn evaluate_backends(
     unresolved: &mut Vec<String>,
     configured: &mut super::configured_secrets::ConfiguredByBackend,
 ) {
-    use super::configured_secrets::{ConfiguredSecrets, Slot, record};
+    use super::configured_secrets::{ConfiguredSecrets, record};
     for (name, backend) in backends.iter_mut().filter(|(_, b)| b.enabled) {
         let mut secrets = ConfiguredSecrets::default();
-        let headers = backend
-            .headers
-            .iter_mut()
-            .map(|(key, value)| (Slot::Header, "headers", key, value));
-        let env = backend
-            .env
-            .iter_mut()
-            .map(|(key, value)| (Slot::Env, "env", key, value));
-        for (slot, kind, key, value) in headers.chain(env) {
+        for (slot, kind, key, value) in reference_slots_mut(backend) {
             let field = format!("backends.{name}.{kind}.{key}");
             match evaluate_backend_value(&field, value, overlay) {
                 Ok(evaluated) => {
                     // Read from the written text: after the overwrite a
                     // reference and a literal look the same.
-                    record(&mut secrets, slot, key, value.as_str(), &evaluated, overlay);
+                    if let Some(slot) = slot {
+                        record(&mut secrets, slot, key, value.as_str(), &evaluated, overlay);
+                    }
                     *value = evaluated;
                 }
                 Err(message) => unresolved.push(message),
@@ -422,7 +456,7 @@ fn configured_refusals(
         .len();
     if count > MAX_CONFIGURED {
         refusals.push(format!(
-            "backends.{name}: {count} secret values in headers: and env:, more than the \
+            "backends.{name}: {count} secret values in headers:, env: and oauth:, more than the \
              {MAX_CONFIGURED} a backend may configure"
         ));
     }

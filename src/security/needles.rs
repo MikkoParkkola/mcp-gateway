@@ -478,6 +478,8 @@ pub(crate) fn scrub_error(needles: &NeedleSet, error: &mut crate::Error) -> Scru
         | E::BackendTimeout(m)
         | E::Internal(m)
         | E::OAuth(m)
+        | E::SignInMoved(m)
+        | E::SignInKeyNeeded(m)
         | E::Tls(m) => scrub_string(&secrets, m),
         E::Config(_)
         | E::ConfigValidation(_)

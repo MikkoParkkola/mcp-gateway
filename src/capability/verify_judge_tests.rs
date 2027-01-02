@@ -78,14 +78,20 @@ fn a_stale_embedded_pin_does_not_veto_approved_bytes() {
     assert!(definition.providers.pinned.is_some());
 }
 
-/// J5: an unlisted, unparseable file is no finding and no definition (a
-/// plain load failure), and does not disturb a valid approval beside it.
+/// J5: an unlisted, unparseable file is a rejected finding with no name and no
+/// definition, and does not disturb a valid approval beside it.
 #[test]
-fn an_unlisted_malformed_file_is_a_plain_failure() {
+fn an_unlisted_malformed_file_is_a_finding_with_no_name() {
     let approved = cap_yaml("foo", "approved");
     let lock = lock_of("a.yaml", approved.as_bytes(), "foo");
     let bad = judge(&lock, "/r", "b.yaml", "/r/b.yaml", b"name: [unclosed");
-    assert!(bad.finding.is_none() && bad.definition.is_none());
+    assert!(bad.definition.is_none());
+    let finding = bad.finding.expect("a finding");
+    assert_eq!(
+        (finding.verdict, finding.name.as_str()),
+        (Verdict::Unapproved, "")
+    );
+    assert!(matches!(finding.admission, Admission::Rejected(why) if !why.is_empty()));
     let good = judge(&lock, "/r", "a.yaml", "/r/a.yaml", approved.as_bytes());
     assert!(good.definition.is_some());
 }

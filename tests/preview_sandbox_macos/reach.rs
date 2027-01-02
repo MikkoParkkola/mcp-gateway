@@ -43,6 +43,15 @@ fn m9_the_run_phase_cannot_reach_a_loopback_listener() {
     assert!(outside.status.success(), "control: {}", err(&outside));
 }
 
+/// Kills "a package reads a cloud machine's credentials": the run phase's
+/// connect to the metadata address is refused by the profile itself, in words
+/// no missing or silent server gives, so the row means the same on any host.
+#[test]
+fn the_run_phase_cannot_reach_the_cloud_metadata_address() {
+    let said = nc_denied(&rig(), "169.254.169.254", "80");
+    assert!(said.contains("Operation not permitted"), "{said}");
+}
+
 /// This machine's own non-loopback address, found without sending anything:
 /// a UDP socket "connected" to a documentation address only asks the route
 /// table which local address it would use. `None` when there is no route.

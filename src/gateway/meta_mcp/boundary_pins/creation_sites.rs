@@ -212,9 +212,7 @@ type Listed = BTreeMap<(String, String, String), (usize, String)>;
 /// and prints the rows to add, fix or remove.
 #[test]
 fn every_file_creation_site_is_classified() {
-    let mut sites = Sites::default();
-    walk(crate_root(), &ROOTS, &mut sites).expect("the walk reads every module");
-    let wrong = differences(&sites.counts, &pin_table("creation_sites"));
+    let wrong = differences(&counted(), &pin_table("creation_sites"));
     assert!(
         wrong.is_empty(),
         "file creation sites differ from creation_sites.tsv ({}):\n{}",
@@ -307,11 +305,15 @@ fn a_raw_nt_create_disposition_is_a_creation_site() {
     assert_eq!(sites.counts.get(&key), Some(&1));
 }
 
-/// Every creating call the walk counts, by (file, function, kind).
+/// Every creating call the walk counts, by (file, function, kind). The crate is
+/// walked once; each caller gets its own copy.
 fn counted() -> Counts {
-    let mut sites = Sites::default();
-    walk(crate_root(), &ROOTS, &mut sites).expect("the walk reads every module");
-    sites.counts
+    static SCAN: std::sync::LazyLock<Counts> = std::sync::LazyLock::new(|| {
+        let mut sites = Sites::default();
+        walk(crate_root(), &ROOTS, &mut sites).expect("the walk reads every module");
+        sites.counts
+    });
+    SCAN.clone()
 }
 
 /// FRAG.2 through the real comparison: a real row held only by a fragment

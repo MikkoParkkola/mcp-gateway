@@ -14,7 +14,6 @@
 //! exit-code mapping.
 
 use std::io::{self, IsTerminal, Read};
-use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -149,18 +148,20 @@ pub fn resolve_args(
     Ok(merged)
 }
 
-/// Execute a tool by name with the given arguments.
+/// Execute a tool by name with the given arguments, through `executor`.
 ///
 /// # Errors
 ///
 /// - `Error::Config` if the tool name is not found in the catalogue.
 /// - Propagates execution errors from the capability executor.
 pub async fn execute_tool(
+    executor: &CapabilityExecutor,
     catalogue: &ToolCatalogue,
     tool_name: &str,
     args: Value,
 ) -> Result<Value> {
     execute_tool_with_context(
+        executor,
         catalogue,
         tool_name,
         args,
@@ -176,6 +177,7 @@ pub async fn execute_tool(
 /// - `Error::Config` if the tool name is not found in the catalogue.
 /// - Propagates execution errors from the capability executor.
 pub async fn execute_tool_with_context(
+    executor: &CapabilityExecutor,
     catalogue: &ToolCatalogue,
     tool_name: &str,
     args: Value,
@@ -193,7 +195,6 @@ pub async fn execute_tool_with_context(
     if !verdict.is_valid() {
         return Err(Error::Config(verdict.format_error(&cap.schema.input)));
     }
-    let executor = Arc::new(CapabilityExecutor::new());
     executor.execute_with_context(cap, args, context).await
 }
 
@@ -292,7 +293,7 @@ fn try_parse_scalar(raw: &str) -> Value {
 
 // ── tests ─────────────────────────────────────────────────────────────────────
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,6 +478,7 @@ providers:
             capabilities: vec![cap],
         };
         let error = execute_tool_with_context(
+            &CapabilityExecutor::new(),
             &cat,
             "schema_probe",
             json!({}),
@@ -521,6 +523,7 @@ providers:
             capabilities: vec![cap],
         };
         let error = execute_tool_with_context(
+            &CapabilityExecutor::new(),
             &cat,
             "selector_probe",
             json!({ "kind": 1 }),

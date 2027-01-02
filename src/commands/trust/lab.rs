@@ -9,7 +9,7 @@ use std::{
 };
 
 use mcp_gateway::{
-    capability::CapabilityExecutionContext,
+    capability::{CapabilityExecutionContext, CapabilityExecutor},
     cli::{
         RuntimeProviderArg,
         invoke::{ToolCatalogue, execute_tool_with_context},
@@ -289,6 +289,7 @@ pub(super) async fn run_local_active_fixture_calls(
     let mut executions = VecDeque::new();
     for fixture in fixtures.iter().filter(|fixture| fixture.declared_safe) {
         let execution = match execute_tool_with_context(
+            &CapabilityExecutor::new(),
             &catalogue,
             &fixture.tool_name,
             fixture.arguments.clone(),

@@ -12,6 +12,7 @@ use crate::idempotency::IdempotencyCache;
 
 use super::MetaMcp;
 use crate::gateway::meta_mcp::MetaMcpCallerContext;
+use crate::transport::form_approval::FormApproval;
 
 // ============================================================================
 // Idempotency
@@ -354,12 +355,15 @@ fn proven_subject_owner<'a>(
 /// `writes` is the backend's write count taken once, before the cache is read:
 /// the store reuses it, so a read that raced a write stores where no later
 /// read looks.
+///
+/// `form` is decided once, before the cache is read: a server may answer a
+/// call that offered approval forms differently, so the two never share one.
 pub(super) fn response_cache_key_for(
     server: &str,
     tool: &str,
     arguments: &Value,
     projection_key_suffix: &str,
-    (principal, writes): (&CachePrincipal, u64),
+    (principal, writes, form): (&CachePrincipal, u64, FormApproval),
     retry: &crate::protocol::mrtr::RetryFields,
     context: crate::cache::KeyContext<'_>,
 ) -> Option<String> {
@@ -376,7 +380,14 @@ pub(super) fn response_cache_key_for(
         principal,
         context,
     );
-    Some(format!("{base}{}|w:{writes}", retry.key_discriminator()))
+    let form = match form {
+        FormApproval::Declared => "|form",
+        FormApproval::Undeclared => "",
+    };
+    Some(format!(
+        "{base}{}|w:{writes}{form}",
+        retry.key_discriminator()
+    ))
 }
 
 // ============================================================================

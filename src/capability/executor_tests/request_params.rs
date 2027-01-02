@@ -152,6 +152,50 @@ fn test_extract_path() {
     assert_eq!(result, "Alice");
 }
 
+/// `name[0]` is how most people write the first of a list.
+#[test]
+fn a_response_path_takes_an_index_in_brackets() {
+    let executor = CapabilityExecutor::new();
+    let value = serde_json::json!({ "a": [{ "b": [[1, 2]] }], "c": { "b": 3 } });
+    let list = serde_json::json!([{ "b": 4 }]);
+    let named = serde_json::json!({ "result[0]": { "meta": 7 }, "result": [{ "meta": 8 }] });
+    for (value, path, wanted) in [
+        (&value, "a[0].b", serde_json::json!([[1, 2]])),
+        (&value, "a.0.b", serde_json::json!([[1, 2]])),
+        (&value, "a[0].b[0][1]", serde_json::json!(2)),
+        (&list, "[0].b", serde_json::json!(4)),
+        (&value, "c.b", serde_json::json!(3)),
+        (&value, "a[1].b", serde_json::Value::Null),
+        // A name that holds brackets itself comes first.
+        (&named, "result[0].meta", serde_json::json!(7)),
+    ] {
+        let found = executor.extract_path(value, path).unwrap();
+        assert_eq!(found, wanted, "{path}");
+    }
+}
+
+/// The shipped tool, over the shape in which the service answers.
+#[test]
+fn the_stock_quote_tool_finds_the_quote() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/capabilities/finance/yahoo_stock_quote.yaml"
+    );
+    let tool = std::fs::read_to_string(file).expect(file);
+    let tool = crate::capability::parse_capability(&tool).expect(file);
+    let config = &tool.primary_provider().expect("a provider").config;
+    let path = config.response_path.as_deref().expect("a response path");
+    let quote = serde_json::json!({ "symbol": "AAPL", "regularMarketPrice": 1.5 });
+    let answer = serde_json::json!({
+        "chart": {
+            "result": [{ "meta": quote, "timestamp": [1], "indicators": { "quote": [{}] } }],
+            "error": null
+        }
+    });
+    let found = CapabilityExecutor::new().extract_path(&answer, path);
+    assert_eq!(found.unwrap(), quote);
+}
+
 #[test]
 fn test_cache() {
     let cache = ResponseCache::new();
@@ -278,6 +322,93 @@ fn test_substitute_params_skips_unresolved_placeholders() {
     assert!(keys.contains(&"resolved"));
     assert!(keys.contains(&"static_val"));
     assert!(!keys.contains(&"unresolved"));
+}
+
+/// A list in the address repeats the field once per item, whichever way the
+/// tool file names it; an empty list sends nothing.
+#[test]
+fn a_list_in_the_query_repeats_the_field() {
+    let executor = CapabilityExecutor::new();
+    let template = std::collections::HashMap::from([("id".to_string(), "{ids}".to_string())]);
+    let map = std::collections::HashMap::from([("ids".to_string(), "id".to_string())]);
+    for (ids, expected) in [
+        (serde_json::json!(["a", 2, true]), vec!["a", "2", "true"]),
+        (serde_json::json!([]), vec![]),
+    ] {
+        let args = serde_json::json!({ "ids": ids });
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|item| ("id".to_string(), item.to_string()))
+            .collect();
+        assert_eq!(
+            executor.substitute_params(&template, &args).unwrap(),
+            expected
+        );
+        assert_eq!(executor.map_params(&map, &args).unwrap(), expected);
+        let fixed = RestConfig {
+            static_params: std::collections::HashMap::from([("id".to_string(), ids)]),
+            ..Default::default()
+        };
+        assert_eq!(executor.build_extra_static_params(&fixed, &args), expected);
+    }
+}
+
+/// The query a call with `args` sends when `size` declares the default 10.
+fn query_with_a_default(method: &str, args: &serde_json::Value) -> Vec<(String, String)> {
+    let config = RestConfig {
+        method: method.to_string(),
+        params: std::collections::HashMap::from([("n".to_string(), "{size}".to_string())]),
+        ..Default::default()
+    };
+    let schema = serde_json::json!({ "properties": { "size": { "default": 10 } } });
+    let params = params::with_url_defaults(&config, &schema, args);
+    CapabilityExecutor::new()
+        .substitute_params(&config.params, &params)
+        .unwrap()
+}
+
+#[test]
+fn a_get_query_sends_its_declared_default_unless_the_caller_said_otherwise() {
+    let sent = |args| query_with_a_default("GET", &args);
+    let n = |value: &str| vec![("n".to_string(), value.to_string())];
+    assert_eq!(sent(serde_json::json!({})), n("10"));
+    assert_eq!(sent(serde_json::json!({ "size": 3 })), n("3"));
+    assert_eq!(sent(serde_json::json!({ "size": null })), []);
+}
+
+/// The same default reaches a query field that `param_map` names.
+#[test]
+fn a_get_query_sends_the_default_of_a_mapped_field() {
+    let config = RestConfig {
+        method: "get".to_string(),
+        param_map: std::collections::HashMap::from([("size".to_string(), "n".to_string())]),
+        ..Default::default()
+    };
+    let schema = serde_json::json!({ "properties": { "size": { "default": 10 } } });
+    let args = serde_json::json!({});
+    let params = params::with_url_defaults(&config, &schema, &args);
+    let sent = CapabilityExecutor::new()
+        .map_params(&config.param_map, &params)
+        .unwrap();
+    assert_eq!(sent, [("n".to_string(), "10".to_string())]);
+}
+
+/// In a call that writes, a default for a field the caller left out would
+/// overwrite what the service holds, in the body or in the query.
+#[test]
+fn a_call_that_writes_never_sends_a_declared_default() {
+    let args = serde_json::json!({ "id": 1 });
+    let schema = serde_json::json!({ "properties": { "ttl": { "default": 300 } } });
+    for method in ["POST", "PUT", "PATCH", "DELETE"] {
+        assert_eq!(query_with_a_default(method, &args), [], "{method}");
+        let config = RestConfig {
+            method: method.to_string(),
+            body: Some(serde_json::json!({ "ttl": "{ttl}" })),
+            ..Default::default()
+        };
+        let params = params::with_url_defaults(&config, &schema, &args);
+        assert!(params.get("ttl").is_none(), "{method}: {params}");
+    }
 }
 
 fn personal_auth_capability() -> CapabilityDefinition {

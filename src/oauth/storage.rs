@@ -5,15 +5,14 @@
 //! Persists OAuth tokens to disk for reuse across gateway restarts.
 
 use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 #[cfg(test)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
 use crate::{Error, Result};
 
@@ -85,6 +84,9 @@ pub(crate) struct RefreshState {
     /// set by a process that died mid-exchange.
     #[serde(default)]
     pub(crate) in_flight: Option<String>,
+    /// The last removal's random id: a sign-in begun under another is not saved.
+    #[serde(default)]
+    pub(crate) removed: Option<String>,
     /// The sidecar exists but could not be read: whatever marker it held is
     /// lost, so the stored token may be in flight (MIK-8091). Never written.
     #[serde(skip)]
@@ -233,15 +235,35 @@ pub struct TokenStorage {
     /// Test-only: token loads and legacy-file checks served, as `(loads, exists)`.
     #[cfg(test)]
     pub(crate) io_counts: [std::sync::atomic::AtomicUsize; 2],
+    /// Where the keys that seal sign-ins come from.
+    keys: std::sync::Arc<dyn SignInKeys>,
+    /// Test-only: made by [`Self::new`], so nothing is sealed, as before 4.0.
+    #[cfg(test)]
+    unencrypted: bool,
+    /// Test-only: what runs at each [`Step`].
+    #[cfg(test)]
+    hook: parking_lot::Mutex<Option<sealed_file::Hook>>,
 }
 
 impl TokenStorage {
-    /// Create a new token storage with the given base directory
+    /// A storage without a key, which saves unencrypted as earlier versions
+    /// did. Test builds only: a gateway always says where its keys are.
+    #[cfg(test)]
+    pub fn new(base_dir: PathBuf) -> Result<Self> {
+        let mut storage = Self::with_keys(base_dir, no_config_read())?;
+        storage.unencrypted = true;
+        Ok(storage)
+    }
+
+    /// The storage in `base_dir`, its sign-ins sealed with the keys of `keys`.
     ///
     /// # Errors
     ///
     /// Returns an error if the storage directory cannot be created.
-    pub fn new(base_dir: PathBuf) -> Result<Self> {
+    pub(crate) fn with_keys(
+        base_dir: PathBuf,
+        keys: std::sync::Arc<dyn SignInKeys>,
+    ) -> Result<Self> {
         // Create directory if it doesn't exist
         if !base_dir.exists() {
             fs::create_dir_all(&base_dir)
@@ -252,7 +274,21 @@ impl TokenStorage {
             base_dir,
             #[cfg(test)]
             io_counts: Default::default(),
+            keys,
+            #[cfg(test)]
+            unencrypted: false,
+            #[cfg(test)]
+            hook: parking_lot::Mutex::default(),
         })
+    }
+
+    /// The same folder with another key source.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the folder is gone and cannot be created.
+    pub(crate) fn sealed_by(&self, keys: std::sync::Arc<dyn SignInKeys>) -> Result<Self> {
+        Self::with_keys(self.base_dir.clone(), keys)
     }
 
     /// Whether a 3.x token file sits under the legacy key of this backend and
@@ -269,11 +305,20 @@ impl TokenStorage {
     ///
     /// Returns an error if the home directory cannot be determined or the
     /// storage directory cannot be created.
-    pub fn default_location() -> Result<Self> {
-        let home = crate::home_dir::home_dir()
+    pub(crate) fn default_location(keys: std::sync::Arc<dyn SignInKeys>) -> Result<Self> {
+        let folder = Self::default_folder()
             .ok_or_else(|| Error::OAuth("Cannot determine home directory".to_string()))?;
 
-        Self::new(home.join(".mcp-gateway").join("oauth"))
+        Self::with_keys(folder, keys)
+    }
+
+    /// Where the sign-ins are kept; `None` without a home directory.
+    pub(crate) fn default_folder() -> Option<PathBuf> {
+        Some(
+            crate::home_dir::home_dir()?
+                .join(".mcp-gateway")
+                .join("oauth"),
+        )
     }
 
     /// Generate a storage key for a backend
@@ -292,83 +337,11 @@ impl TokenStorage {
         self.base_dir.join(format!("{key}_tokens.json"))
     }
 
-    /// Load tokens for a backend
+    /// The stored sign-in, for tests that need not tell why there is none.
+    /// Product code asks [`Self::stored`].
+    #[cfg(test)]
     pub fn load(&self, backend_name: &str, resource_url: &str) -> Option<TokenInfo> {
-        #[cfg(test)]
-        self.io_counts[0].fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let path = self.token_path(backend_name, resource_url);
-
-        if !path.exists() {
-            debug!(backend = %backend_name, "No stored tokens found");
-            return None;
-        }
-
-        let content = super::token_file::read(&path, backend_name)?;
-        match serde_json::from_str::<TokenInfo>(&content) {
-            Ok(token) => {
-                if token.is_expired() {
-                    debug!(backend = %backend_name, "Stored token is expired");
-                    // Keep the token info in case we can refresh it
-                    Some(token)
-                } else {
-                    info!(backend = %backend_name, expires_in = ?token.time_until_expiry(), "Loaded valid token");
-                    Some(token)
-                }
-            }
-            Err(e) => {
-                warn!(backend = %backend_name, error = %e, "Failed to parse stored token");
-                None
-            }
-        }
-    }
-
-    /// Save tokens for a backend
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the token cannot be serialized or written to disk.
-    pub fn save(&self, backend_name: &str, resource_url: &str, token: &TokenInfo) -> Result<()> {
-        let path = self.token_path(backend_name, resource_url);
-
-        let content = serde_json::to_string_pretty(token)
-            .map_err(|e| Error::OAuth(format!("Failed to serialize token: {e}")))?;
-
-        // Through a scratch file, not `fs::write` followed by
-        // `set_permissions`. Writing in place puts the access token into a file
-        // created at the umask, or into whatever file already holds that path,
-        // and tightens it only afterwards; the secret is readable for the whole
-        // write. The scratch file carries 0600 from creation and `rename` hands
-        // the destination that mode, so no moment exists at which the token is
-        // world-readable. A refresh has to overwrite, so this replaces rather
-        // than linking first-writer-wins the way `save_client_id` does.
-        crate::config_persistence::write_atomic(
-            &path,
-            content.as_bytes(),
-            crate::config_persistence::FileMode::Private,
-            crate::config_persistence::Symlink::Replace,
-        )
-        .map_err(|e| Error::OAuth(format!("Failed to write token file: {e}")))?;
-
-        super::token_file::forget(&path);
-        info!(backend = %backend_name, "Saved OAuth token");
-        Ok(())
-    }
-
-    /// Delete tokens for a backend
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the token file exists but cannot be deleted.
-    pub fn delete(&self, backend_name: &str, resource_url: &str) -> Result<()> {
-        let path = self.token_path(backend_name, resource_url);
-
-        if path.exists() {
-            fs::remove_file(&path)
-                .map_err(|e| Error::OAuth(format!("Failed to delete token file: {e}")))?;
-            info!(backend = %backend_name, "Deleted OAuth token");
-        }
-
-        Ok(())
+        self.stored(backend_name, resource_url).token()
     }
 
     /// Path to the refresh-state sidecar beside a credential's token file
@@ -398,10 +371,7 @@ impl TokenStorage {
             Ok(content) => content,
             // Absent only when no entry is there: a dangling link reads as
             // NotFound too, and is damage (MIK-8091).
-            Err(e)
-                if e.kind() == std::io::ErrorKind::NotFound
-                    && matches!(fs::symlink_metadata(&path), Err(m) if m.kind() == std::io::ErrorKind::NotFound) =>
-            {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !there(&path) => {
                 return RefreshState::default();
             }
             Err(e) => {
@@ -445,10 +415,8 @@ impl TokenStorage {
         self.base_dir.join(format!("{key}_client.json"))
     }
 
-    /// Path to the advisory-lock sidecar guarding a backend's `client_id`
-    /// corrupt-final repair (see [`repair_corrupt_final`](Self::repair_corrupt_final)).
-    /// Never renamed or linked itself, so the held fd's lock survives the
-    /// final file's remove/relink underneath it.
+    /// Path to the lock file guarding a save of a backend's `client_id`. Never
+    /// renamed itself, so the lock survives the replacing of the file.
     fn client_lock_path(&self, backend_name: &str, resource_url: &str) -> PathBuf {
         let key = Self::storage_key(backend_name, resource_url);
         self.base_dir.join(format!(".{key}_client.lock"))
@@ -486,61 +454,39 @@ impl TokenStorage {
     /// this call won the first-registration race, and a pre-existing one when
     /// another gateway instance sharing this directory registered first.
     ///
-    /// The write is atomic and never exposes a world-readable window: content
-    /// goes to a per-process temp file created with `O_EXCL` and mode `0600`
-    /// (on unix) before it is linked into place. Creating with `O_EXCL` also
-    /// guarantees a leftover temp from a crashed run is never truncated/reused.
-    /// `hard_link` fails with `AlreadyExists` when the final path is already
-    /// present, so a concurrent second instance adopts the existing id instead
-    /// of clobbering it (last-write-wins would churn the id across instances,
-    /// the very bug this persistence exists to prevent). A corrupt/unreadable
-    /// final file is repaired under an exclusive advisory lock (see
-    /// [`repair_corrupt_final`](Self::repair_corrupt_final)) so two processes
-    /// that both observe the corruption can never race to remove each other's
-    /// freshly-written valid file.
+    /// The whole save runs under an exclusive lock on a sidecar file: look, then
+    /// write only when no readable id is there. So a second instance adopts the
+    /// first one's id instead of clobbering it (last-write-wins would churn the
+    /// id across instances, the very bug this persistence exists to prevent),
+    /// and of two that meet a damaged file only one replaces it. No hard link
+    /// is involved: some disks have none. A gateway older than this lock does
+    /// not take it, so one running beside this one can still replace the id.
     ///
     /// # Errors
     ///
-    /// Returns an error when the id cannot be serialized, when a unique temp
-    /// file cannot be created, when the temp file cannot be written (in which
-    /// case the temp file is removed before the error is returned -- see
-    /// [`write_secret_tmp`](Self::write_secret_tmp)), when the existing final
-    /// file is unreadable and cannot be self-healed, or when the atomic link
-    /// fails for a reason other than the final path already existing.
+    /// Returns an error when the lock cannot be taken or the file cannot be
+    /// written.
     pub fn save_client_id(
         &self,
         backend_name: &str,
         resource_url: &str,
         client_id: &str,
     ) -> Result<String> {
-        match self.link_client_id(backend_name, resource_url, client_id)? {
-            Linked::Saved(id) => Ok(id),
-            Linked::Corrupt { path, tmp } => {
-                let lock_path = self.client_lock_path(backend_name, resource_url);
-                let lock = crate::fs_lock::ExclusiveFileLock::acquire(&lock_path)
-                    .map_err(|e| repair_lock_error(&e))?;
-                self.repair_corrupt_final(
-                    backend_name,
-                    resource_url,
-                    &path,
-                    &tmp.0,
-                    client_id,
-                    &lock,
-                )
-            }
-        }
+        let lock_path = self.client_lock_path(backend_name, resource_url);
+        let held = crate::fs_lock::ExclusiveFileLock::acquire(&lock_path)
+            .map_err(|e| save_error("client_id", &e))?;
+        self.save_client_id_locked(backend_name, resource_url, client_id, &held)
     }
 
-    /// [`save_client_id`](Self::save_client_id) for the async login path
-    /// (MIK-8344). The repair lock is polled, never blocked on, so the login's
-    /// cancel (a restart, a stop) can end the wait, and `bound` ends a wait on
-    /// a holder that never lets go. Either way the final is left as it was and
-    /// the temp file is removed.
+    /// [`save_client_id`](Self::save_client_id) for the async login
+    /// path. The lock is polled, never blocked on, so the login's cancel
+    /// (a restart, a stop) can end the wait, and `bound` ends a wait on a
+    /// holder that never lets go. Either way the file is left as it was.
     ///
     /// # Errors
     ///
-    /// As [`save_client_id`](Self::save_client_id), and when the repair lock
-    /// is still held after `bound`.
+    /// As [`save_client_id`](Self::save_client_id), and when the lock is still
+    /// held after `bound`.
     pub(crate) async fn save_client_id_polled(
         &self,
         backend_name: &str,
@@ -548,196 +494,27 @@ impl TokenStorage {
         client_id: &str,
         bound: Duration,
     ) -> Result<String> {
-        match self.link_client_id(backend_name, resource_url, client_id)? {
-            Linked::Saved(id) => Ok(id),
-            Linked::Corrupt { path, tmp } => {
-                let lock_path = self.client_lock_path(backend_name, resource_url);
-                // The bound lives in the primitive now: same behaviour, one place.
-                let deadline = tokio::time::Instant::now() + bound;
-                let lock = crate::fs_lock::ExclusiveFileLock::lease(
-                    &lock_path,
-                    REPAIR_LOCK_POLL,
-                    deadline,
-                )
-                .await
-                .map_err(|error| {
-                    if error.kind() == std::io::ErrorKind::TimedOut {
-                        Error::OAuth(format!(
-                            "client_id repair lock still held by another process after {bound:?}"
-                        ))
-                    } else {
-                        repair_lock_error(&error)
-                    }
-                })?;
-                self.repair_corrupt_final(
-                    backend_name,
-                    resource_url,
-                    &path,
-                    &tmp.0,
-                    client_id,
-                    &lock,
-                )
-            }
-        }
+        let lock_path = self.client_lock_path(backend_name, resource_url);
+        let held = lease(&lock_path, "client_id", bound).await?;
+        self.save_client_id_locked(backend_name, resource_url, client_id, &held)
     }
 
-    /// Persist `client_id` first-writer-wins, up to the point that needs the
-    /// repair lock: a corrupt final is handed back with its validated temp.
-    // Not `config_persistence::write_atomic`: hard_link first-writer-wins.
-    fn link_client_id(
+    /// Adopt the readable id on disk, or write `client_id` there.
+    fn save_client_id_locked(
         &self,
         backend_name: &str,
         resource_url: &str,
         client_id: &str,
-    ) -> Result<Linked> {
-        let path = self.client_path(backend_name, resource_url);
-        let content = serde_json::to_string(client_id)
-            .map_err(|e| Error::OAuth(format!("Failed to serialize client_id: {e}")))?;
-
-        let file_name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("client");
-
-        // Create the temp file with O_EXCL so a leftover temp from a crashed
-        // prior run is never truncated/reused: `create_new` fails with
-        // `AlreadyExists` rather than opening (and emptying) an existing path.
-        // On unix the 0600 mode is applied atomically at creation, closing the
-        // world-readable window that a post-write chmod would otherwise leave.
-        let tmp = self.create_secret_tmp(file_name)?;
-        let tmp = TempFile(Self::write_secret_tmp(tmp, &content)?);
-
-        // First-writer-wins: `hard_link` fails with `AlreadyExists` when the
-        // final path already exists, so a concurrent instance adopts the
-        // existing id instead of clobbering it. A corrupt/unreadable existing
-        // file is unusable and gets repaired under a cross-process lock (see
-        // `repair_corrupt_final` for why the repair must be serialized).
-        match fs::hard_link(&tmp.0, &path) {
-            Ok(()) => {
-                info!(backend = %backend_name, "Saved registered OAuth client_id");
-                Ok(Linked::Saved(client_id.to_string()))
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                match self.load_client_id(backend_name, resource_url) {
-                    Some(existing) => {
-                        info!(backend = %backend_name, "client_id already persisted by another instance; adopting it");
-                        Ok(Linked::Saved(existing))
-                    }
-                    None => Ok(Linked::Corrupt { path, tmp }),
-                }
-            }
-            Err(e) => Err(Error::OAuth(format!("Failed to persist client_id: {e}"))),
-        }
-    }
-
-    /// Repair a corrupt/unreadable final `client_id` file under an exclusive
-    /// advisory lock (MIK-6750 r7).
-    ///
-    /// Without serialization, two processes that both observe
-    /// `load_client_id` return `None` for the same corrupt final can race:
-    /// process A reads `None`, process B repairs the file with a valid id and
-    /// returns, then process A — still acting on its stale `None` read —
-    /// removes B's freshly-written file and links its own, so the disk ends
-    /// up authoritative for A's id while B has already adopted its own. This
-    /// takes an exclusive `flock` on a `.lock` sidecar (never renamed, so the
-    /// held fd's lock survives the final file's remove/relink) across
-    /// re-read → remove → `hard_link`, so only one process repairs at a time
-    /// and a final that has become valid while we waited is never removed.
-    fn repair_corrupt_final(
-        &self,
-        backend_name: &str,
-        resource_url: &str,
-        path: &std::path::Path,
-        tmp: &std::path::Path,
-        client_id: &str,
-        _held: &crate::fs_lock::ExclusiveFileLock,
+        held: &crate::fs_lock::ExclusiveFileLock,
     ) -> Result<String> {
-        // Re-read under the lock: another process may have healed the file
-        // between our caller's unlocked read (which found it corrupt) and
-        // this call acquiring the lock. Never remove a final that now parses.
         if let Some(existing) = self.load_client_id(backend_name, resource_url) {
-            info!(backend = %backend_name, "client_id healed by another instance while waiting for the repair lock; adopting it");
+            info!(backend = %backend_name, "client_id already persisted by another instance; adopting it");
             return Ok(existing);
         }
-
-        warn!(backend = %backend_name, "Existing client_id file is unreadable; removing and re-persisting from validated temp");
-        let _ = fs::remove_file(path);
-
-        match fs::hard_link(tmp, path) {
-            Ok(()) => {
-                info!(backend = %backend_name, "Saved registered OAuth client_id (self-healed corrupt final)");
-                Ok(client_id.to_string())
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                // An unlocked fast-path writer (a fresh, non-repair save)
-                // won the link in the gap between our remove and this retry.
-                // Adopt whatever it left if valid; this is the same
-                // first-writer-wins contract as the normal case above.
-                self.load_client_id(backend_name, resource_url)
-                    .ok_or_else(|| {
-                        Error::OAuth(
-                            "client_id file exists but is unreadable and could not be self-healed"
-                                .to_string(),
-                        )
-                    })
-            }
-            Err(e) => Err(Error::OAuth(format!(
-                "Failed to persist client_id during self-heal: {e}"
-            ))),
-        }
-    }
-
-    /// Write `content` into the just-created temp file and return its path on
-    /// success.
-    ///
-    /// On any write or `fsync` failure (e.g. `ENOSPC`, `EIO`) the temp file is
-    /// removed (best-effort) before the error propagates, so a transient
-    /// write failure never leaks a private `0600` temp file under `base_dir`
-    /// (MIK-6750 r8, minor -- the previous code returned early via `?`
-    /// without cleanup, orphaning the temp on every such error).
-    fn write_secret_tmp(tmp: (fs::File, PathBuf), content: &str) -> Result<PathBuf> {
-        use std::io::Write as _;
-        let (mut file, tmp_path) = tmp;
-        let written = file
-            .write_all(content.as_bytes())
-            .and_then(|()| file.sync_all());
-        // Close before cleanup: Windows cannot delete a file held open
-        // without delete sharing.
-        drop(file);
-        match written {
-            Ok(()) => Ok(tmp_path),
-            Err(e) => {
-                let _ = fs::remove_file(&tmp_path);
-                Err(Error::OAuth(format!("Failed to write temp file: {e}")))
-            }
-        }
-    }
-
-    /// Atomically create a private temp file (`0600` on unix, an owner-only
-    /// DACL on Windows) for a write, retrying with a fresh nonce if a stale
-    /// temp path collides.
-    ///
-    /// Returns the open [`File`] handle plus its path, so the caller writes
-    /// through the handle the access limit was set on.
-    fn create_secret_tmp(&self, file_name: &str) -> Result<(fs::File, PathBuf)> {
-        static TMP_NONCE: AtomicU64 = AtomicU64::new(0);
-        for _ in 0..8 {
-            let nonce = TMP_NONCE.fetch_add(1, Ordering::Relaxed);
-            let tmp = self
-                .base_dir
-                .join(format!("{file_name}.tmp.{}.{nonce}", std::process::id()));
-            match crate::config_persistence::create_new_private(&tmp) {
-                Ok(file) => return Ok((file, tmp)),
-                // Stale temp collided; try the next nonce.
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(e) => {
-                    return Err(Error::OAuth(format!("Failed to create temp file: {e}")));
-                }
-            }
-        }
-        Err(Error::OAuth(
-            "Failed to create a unique temp file after 8 attempts".to_string(),
-        ))
+        let path = self.client_path(backend_name, resource_url);
+        write_locked(&path, client_id, held).map_err(|e| save_error("client_id", &e))?;
+        info!(backend = %backend_name, "Saved registered OAuth client_id");
+        Ok(client_id.to_string())
     }
 
     /// Delete a stored client id so the next connection re-registers.
@@ -761,35 +538,81 @@ impl TokenStorage {
     }
 }
 
-/// What the first-writer-wins link found.
-enum Linked {
-    /// Persisted, or adopted from another writer.
-    Saved(String),
-    /// The final is unreadable: it is repaired under the lock, from `tmp`.
-    Corrupt { path: PathBuf, tmp: TempFile },
+/// How often a save lock held by another process is tried again.
+const SAVE_LOCK_POLL: Duration = Duration::from_millis(50);
+
+/// The most a login waits for another process's save of the same file. A save
+/// is a read, a write and a rename: milliseconds. A holder past this is stuck.
+pub(crate) const SAVE_LOCK_BOUND: Duration = Duration::from_secs(30);
+
+/// Take the lock guarding a save of `what`, waiting at most `bound`.
+async fn lease(
+    lock_path: &Path,
+    what: &str,
+    bound: Duration,
+) -> Result<crate::fs_lock::ExclusiveFileLock> {
+    let deadline = tokio::time::Instant::now() + bound;
+    crate::fs_lock::ExclusiveFileLock::lease(lock_path, SAVE_LOCK_POLL, deadline)
+        .await
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::TimedOut {
+                Error::OAuth(format!(
+                    "Failed to save the {what}: its lock {} is still held by another process \
+                     after {bound:?}",
+                    lock_path.display()
+                ))
+            } else {
+                save_error(what, &e)
+            }
+        })
 }
 
-/// A temp file removed when dropped, so a save that errors or is cancelled
-/// mid-wait leaves none behind.
-struct TempFile(PathBuf);
-
-impl Drop for TempFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+/// Put `value` at `path` in one step, so a reader sees all of it or none.
+/// `_held` is the lock under which the caller saw that it may.
+fn write_locked(
+    path: &Path,
+    value: &str,
+    _held: &crate::fs_lock::ExclusiveFileLock,
+) -> std::io::Result<()> {
+    crate::config_persistence::write_atomic(
+        path,
+        &serde_json::to_vec(value)?,
+        crate::config_persistence::FileMode::Private,
+        crate::config_persistence::Symlink::Replace,
+    )?;
+    // The file is in place. Some disks cannot flush a directory, and failing
+    // here would refuse a sign-in over a file that is there.
+    if let Err(e) = crate::config_persistence::sync_dir_of(path) {
+        warn!(path = %path.display(), error = %e, "Could not flush the directory of a saved file");
     }
+    Ok(())
 }
 
-/// How often a repair lock held by another process is tried again.
-const REPAIR_LOCK_POLL: Duration = Duration::from_millis(50);
-
-/// The most a login waits for another process's `client_id` repair. A repair
-/// is a re-read, a remove and a link: milliseconds. A holder past this is
-/// stuck, and the login proceeds with the id it registered in memory.
-pub(crate) const REPAIR_LOCK_BOUND: Duration = Duration::from_secs(30);
-
-fn repair_lock_error(e: &std::io::Error) -> Error {
-    Error::OAuth(format!("Failed to acquire client_id repair lock: {e}"))
+fn save_error(what: &str, e: &std::io::Error) -> Error {
+    Error::OAuth(format!("Failed to save the {what}: {e}"))
 }
+
+mod configured_key;
+mod issuer_record;
+mod key_watch;
+#[cfg(test)]
+#[path = "storage/memory_keys_tests.rs"]
+mod memory_keys;
+mod sealed_file;
+mod sign_in_report;
+mod system_keys;
+pub(crate) use configured_key::ConfiguredKey;
+pub(crate) use key_watch::KeyWatch;
+#[cfg(test)]
+pub(crate) use memory_keys::MemoryKeys;
+#[cfg(test)]
+pub(crate) use sealed_file::Step;
+pub(crate) use sealed_file::{
+    KeyAnswer, SaveFor, Settled, SignInKey, SignInKeys, Stored, Took, Unreadable, WAYS_TO_A_KEY,
+    plain_of, there,
+};
+pub(crate) use sign_in_report::saved_sign_ins_row;
+pub(crate) use system_keys::{key_source_for, no_config_read};
 
 #[cfg(tp5)]
 #[cfg(test)]

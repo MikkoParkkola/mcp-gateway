@@ -1,0 +1,3 @@
+# file	fn	callee	count	class	note (classes: see delivery_framing.rs)
+src/gateway/server/stdio_loop.rs	run_stdio_on	refuse_busy	1	no-record	the read loop refuses a request over the in-flight cap before any dispatch: the callee queues the busy answer, no call delivery exists
+src/gateway/server/stdio_loop.rs	run_stdio_on	refuse_busy_batch	1	no-record	the read loop refuses a batch over the in-flight cap before any dispatch: the callee queues the answers owed, no call delivery exists

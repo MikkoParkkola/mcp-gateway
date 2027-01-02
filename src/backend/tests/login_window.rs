@@ -70,6 +70,7 @@ pub(super) async fn counted_authorization_server() -> (String, Arc<AtomicUsize>)
         "issuer": origin,
         "authorization_endpoint": format!("{origin}/authorize"),
         "token_endpoint": format!("{origin}/token"),
+        "code_challenge_methods_supported": ["S256"],
     });
     let app = Router::new()
         .route(
@@ -160,6 +161,7 @@ pub(crate) fn login_backend_with(
     let seen = Arc::clone(browser);
     *backend.oauth_test_seam.lock() = Some(OAuthTestSeam {
         storage_dir: dir.to_path_buf(),
+        keys: None,
         open_browser: Arc::new(move |url: &str| {
             seen.opened.lock().unwrap().push(url.to_string());
             seen.signal.notify_waiters();

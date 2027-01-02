@@ -206,8 +206,6 @@ impl MetaMcp {
         #[cfg(feature = "firewall")]
         if let Some(firewall) = at.firewall {
             use crate::security::response_policy::{ResponseArtifactKind, ResponseMutationPolicy};
-            // Kept only where the scan may rewrite: a finding let through
-            // untouched is not a rewrite.
             let published = self.current_generation();
             let policies = firewall.answer_policies(at.generation, published.as_deref());
             // A seal made before this scan covers the bytes before any
@@ -225,7 +223,6 @@ impl MetaMcp {
                     &crate::security::response_policy::INTERIM_MEMBERS,
                 )
             });
-            let before = policies.redacts().then(|| result.clone());
             let verdict = firewall.check_response_artifact(
                 policies,
                 result,
@@ -235,8 +232,16 @@ impl MetaMcp {
                 ResponseMutationPolicy::for_result(result),
             );
             note_verdict(firewall, &verdict, Part::Result);
+            // Rests on "a credential finding means a write, and a write means
+            // a finding", held by the rows in `redactor_write_finding_tests.rs`
+            // and by a check on every redaction in the test build. A credential
+            // rule that only reports would make this claim rewrites that never
+            // happened. An injection finding writes nothing.
+            let rewritten = verdict.as_ref().is_ok_and(|verdict| {
+                (verdict.findings.iter())
+                    .any(|f| f.scan_type == crate::security::firewall::ScanType::Credentials)
+            });
             let outcome = firewall_outcome(verdict);
-            let rewritten = before.is_some_and(|before| before != *result);
             if outcome == EgressOutcome::Rewritten && rewritten {
                 crate::gateway::delivery_facts::raise(ResponseEffect::Rewritten);
             }

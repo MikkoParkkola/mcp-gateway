@@ -130,19 +130,26 @@ const fn json_kind(value: &serde_json::Value) -> &'static str {
 
 // ── CAP-004 ───────────────────────────────────────────────────────────────────
 
-/// CAP-004: schema.output, if present, must be a valid JSON Schema object.
+/// The types JSON Schema has.
+const JSON_TYPES: [&str; 7] = [
+    "array", "boolean", "integer", "null", "number", "object", "string",
+];
+
+/// CAP-004: schema.output, if present, must be a valid JSON Schema. Its root
+/// may be any type: one that is not an object reaches the client under `items`
+/// (`schema_validator::output_root`).
 pub(super) fn check_schema_output(output: &serde_json::Value, issues: &mut Vec<Issue>) {
     if output.is_null() {
         return;
     }
 
     if let Some(t) = output.get("type").and_then(|v| v.as_str())
-        && t != "object"
+        && !JSON_TYPES.contains(&t)
     {
         issues.push(
             Issue::warning(
                 "CAP-004",
-                format!("schema.output.type should be 'object', got '{t}'"),
+                format!("schema.output.type '{t}' is not a JSON Schema type"),
             )
             .with_field("schema.output.type"),
         );
@@ -170,6 +177,7 @@ pub(super) fn check_schema_output(output: &serde_json::Value, issues: &mut Vec<I
 /// CAP-008: `base_url` must be a valid URL; `path` must start with `'/'`.
 /// CAP-011: a declared `providers.fallback` is never executed.
 /// CAP-012: a key under a provider that nothing reads.
+/// CAP-015: an imported file that reads a gateway secret.
 pub(super) fn check_providers(cap: &CapabilityDefinition, issues: &mut Vec<Issue>) {
     if cap.providers.is_empty() && cap.webhooks.is_empty() {
         issues.push(
@@ -219,6 +227,8 @@ pub(super) fn check_providers(cap: &CapabilityDefinition, issues: &mut Vec<Issue
         );
     }
 
+    check_imported_secrets(cap, issues);
+
     for (idx, provider) in cap.providers.fallback.iter().enumerate() {
         let ctx = format!("providers.fallback[{idx}]");
         check_rest_config(
@@ -230,6 +240,55 @@ pub(super) fn check_providers(cap: &CapabilityDefinition, issues: &mut Vec<Issue
             issues,
         );
     }
+}
+
+/// CAP-015: a file imported from an `OpenAPI` document fills a gateway secret
+/// into a request. Earlier importers let the document ask for one; the file
+/// looks the same as one whose owner added the reference, hence a warning.
+/// Today's importer writes one only for a key of the server the file calls,
+/// under that server's name.
+fn check_imported_secrets(cap: &CapabilityDefinition, issues: &mut Vec<Issue>) {
+    let tagged = |tag: &str| cap.metadata.tags.iter().any(|t| t == tag);
+    if !(tagged("openapi") && tagged("generated")) {
+        return;
+    }
+    for (name, provider) in &cap.providers.named {
+        let config = &provider.config;
+        let address = format!("{}{}", config.base_url, config.path);
+        for (field, template) in crate::capability::secret_templates(config) {
+            let own = field != "body"
+                && !config.uses_endpoint()
+                && reads_only_own_keys(template, &address);
+            if crate::secrets::names_secret(template) && !own {
+                issues.push(
+                    Issue::warning(
+                        "CAP-015",
+                        format!(
+                            "providers.{name}.config.{field}: imported parameter reads a gateway \
+                             secret; import the document again, and replace the secret if you \
+                             did not add this yourself"
+                        ),
+                    )
+                    .with_field("providers"),
+                );
+            }
+        }
+    }
+}
+
+/// Whether every secret in `template` has the name an import gives a key for
+/// `address`.
+fn reads_only_own_keys(template: &str, address: &str) -> bool {
+    let mut own = true;
+    let _ = crate::secrets::fill_placeholders(template, |name| {
+        if crate::secrets::names_secret(&format!("{{{name}}}")) {
+            own &= name
+                .strip_prefix("env.")
+                .is_some_and(|name| crate::capability::openapi::is_own_name(name, address));
+        }
+        Ok(None)
+    });
+    own
 }
 
 /// Service types that require a `base_url` or endpoint.
@@ -277,10 +336,9 @@ fn check_rest_config(
     {
         issues.push(Issue::error(
             "CAP-008",
-            format!(
-                "{context}: base_url '{}' is not a valid URL",
-                config.base_url
-            ),
+            // Never the value: it may hold a key, and text that does not parse
+            // cannot be redacted.
+            format!("{context}: base_url is not a valid URL"),
         ));
     }
 
@@ -290,10 +348,7 @@ fn check_rest_config(
     {
         issues.push(Issue::error(
             "CAP-008",
-            format!(
-                "{context}: endpoint '{}' is not a valid URL",
-                config.endpoint
-            ),
+            format!("{context}: endpoint is not a valid URL"),
         ));
     }
 
@@ -306,9 +361,30 @@ fn check_rest_config(
     }
 
     // CAP-006: dangling placeholders.
-    check_placeholders_in_text(&config.path, context, "path", schema_props, issues);
-    check_placeholders_in_text(&config.base_url, context, "base_url", schema_props, issues);
-    check_placeholders_in_text(&config.endpoint, context, "endpoint", schema_props, issues);
+    check_placeholders_in_text(
+        &config.path,
+        context,
+        "path",
+        schema_props,
+        &config.static_params,
+        issues,
+    );
+    check_placeholders_in_text(
+        &config.base_url,
+        context,
+        "base_url",
+        schema_props,
+        &config.static_params,
+        issues,
+    );
+    check_placeholders_in_text(
+        &config.endpoint,
+        context,
+        "endpoint",
+        schema_props,
+        &config.static_params,
+        issues,
+    );
 
     if let Some(selector) = &config.path_selector {
         check_path_selector(
@@ -328,6 +404,7 @@ fn check_rest_config(
             context,
             &format!("params.{key}"),
             schema_props,
+            &config.static_params,
             issues,
         );
     }
@@ -338,6 +415,7 @@ fn check_rest_config(
             context,
             &format!("headers.{key}"),
             schema_props,
+            &config.static_params,
             issues,
         );
     }
@@ -436,6 +514,7 @@ fn check_path_selector(
             &selector_context,
             &format!("paths.{value}"),
             schema_props,
+            &config.static_params,
             issues,
         );
     }
@@ -540,7 +619,19 @@ pub(crate) fn is_known_placeholder(placeholder: &str, schema_props: &HashSet<Str
     !placeholder.is_empty() && schema_props.contains(root)
 }
 
-/// Scan `text` for `{placeholder}` patterns and report any not in `schema_props`.
+/// Whether a call has a value for `{placeholder}`: it is exactly an input or a
+/// fixed value, whatever its name looks like, or known in another way.
+pub(super) fn is_filled(
+    placeholder: &str,
+    schema_props: &HashSet<String>,
+    fixed: &HashMap<String, serde_json::Value>,
+) -> bool {
+    schema_props.contains(placeholder)
+        || fixed.contains_key(placeholder)
+        || is_known_placeholder(placeholder, schema_props)
+}
+
+/// Scan `text` for `{placeholder}` patterns and report any that no call fills.
 ///
 /// Skips `{env.VAR}` style references — those are not schema parameters.
 fn check_placeholders_in_text(
@@ -548,6 +639,7 @@ fn check_placeholders_in_text(
     context: &str,
     field: &str,
     schema_props: &HashSet<String>,
+    fixed: &HashMap<String, serde_json::Value>,
     issues: &mut Vec<Issue>,
 ) {
     for placeholder in extract_placeholders(text) {
@@ -558,7 +650,7 @@ fn check_placeholders_in_text(
             continue;
         }
 
-        if !is_known_placeholder(&placeholder, schema_props) {
+        if !is_filled(&placeholder, schema_props, fixed) {
             issues.push(Issue::error(
                 "CAP-006",
                 format!(

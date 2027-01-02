@@ -73,6 +73,8 @@ pub(crate) fn step_failure_text(error: &Error, text: String) -> String {
 ///         | Error::Protocol(..)
 ///         | Error::ProtocolVersionRejected { .. }
 ///         | Error::OAuth(..)
+///         | Error::SignInMoved(..)
+///         | Error::SignInKeyNeeded(..)
 ///         | Error::AuthorizationIncomplete { .. }
 ///         | Error::AuthorizationCancelled { .. }
 ///         | Error::AuthorizationRequired { .. }
@@ -121,6 +123,8 @@ pub(crate) fn step_failure_text(error: &Error, text: String) -> String {
 ///         | Error::Protocol(..)
 ///         | Error::ProtocolVersionRejected { .. }
 ///         | Error::OAuth(..)
+///         | Error::SignInMoved(..)
+///         | Error::SignInKeyNeeded(..)
 ///         | Error::AuthorizationIncomplete { .. }
 ///         | Error::AuthorizationCancelled { .. }
 ///         | Error::AuthorizationRequired { .. }
@@ -181,7 +185,9 @@ pub enum Error {
     /// ran the call; asking again gets the same answer, so it is not retried.
     #[error("The backend's response is over the gateway's limit of {limit} bytes")]
     ResponseTooLarge {
-        /// The limit in bytes (`backends.<name>.max_frame_bytes`, else 16 MiB).
+        /// The limit in bytes. A backend's is `backends.<name>.max_frame_bytes`,
+        /// else 16 MiB. A capability's is fixed: 16 MiB, plus the size of the
+        /// file a `save_file` call may save, as base64 text.
         limit: usize,
     },
 
@@ -400,6 +406,18 @@ pub enum Error {
     /// modules.
     #[error("OAuth error: {0}")]
     OAuth(String),
+
+    /// The gateway refused a sign-in server or token host other than the
+    /// recorded one, or cannot use that record; the variant lets the call's
+    /// record say it was refused.
+    /// Holds the repair, for the log and administrators; it reads without it.
+    #[error("OAuth error: {}", may_have_run::moved_for_callers(.0))]
+    SignInMoved(String),
+
+    /// A new sign-in was refused, because there is no key to encrypt it with
+    /// when it is saved. Holds the reason and how to get a key.
+    #[error("OAuth error: {0}")]
+    SignInKeyNeeded(String),
 
     /// An interactive login nobody completed within the authorization window
     /// (MIK-7982). Every start that waited on that login ends with it.
@@ -680,6 +698,8 @@ impl Error {
             | Self::Protocol(_)
             | Self::ProtocolVersionRejected { .. }
             | Self::OAuth(_)
+            | Self::SignInMoved(_)
+            | Self::SignInKeyNeeded(_)
             | Self::Tls(_)
             | Self::CliCredentialRefused { .. }
             | Self::JsonRpcRetryable { .. }

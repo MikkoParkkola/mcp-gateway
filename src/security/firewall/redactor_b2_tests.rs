@@ -13,16 +13,13 @@
 //! redacted key taking the first free `#n` in its object; other keys,
 //! quotes, punctuation, numbers and keywords are kept.
 
+use super::awssk_fixtures::redactor;
 use super::*;
 use serde_json::json;
 
 const MARK: &str = "[REDACTED:credential]";
 /// The design's `B2_MAX_LEAF_BYTES`.
 const CAP: usize = 1 << 20;
-
-fn redactor() -> Redactor {
-    Redactor::new()
-}
 
 /// A connection string built from parts, so no literal one sits in source.
 fn db_url(scheme: &str, userinfo: &str, rest: &str) -> String {
@@ -40,8 +37,12 @@ fn pg_url() -> String {
 /// Deliver `text` as a tool answer's text block; return the delivered text
 /// and the finding descriptions, sorted.
 fn deliver(text: &str) -> (String, Vec<String>) {
+    deliver_by(redactor(), text)
+}
+
+fn deliver_by(redactor: &Redactor, text: &str) -> (String, Vec<String>) {
     let mut value = json!({ "content": [{ "type": "text", "text": text }] });
-    let findings = redactor().scan_and_redact(&mut value);
+    let findings = redactor.scan_and_redact(&mut value);
     let out = value["content"][0]["text"]
         .as_str()
         .expect("text")
@@ -53,7 +54,11 @@ fn deliver(text: &str) -> (String, Vec<String>) {
 
 /// The base behaviour: every merged span over the whole leaf replaced.
 fn today(text: &str) -> String {
-    splice(text, &redactor().credential_spans(text))
+    today_by(redactor(), text)
+}
+
+fn today_by(redactor: &Redactor, text: &str) -> String {
+    splice(text, &redactor.credential_spans(text))
 }
 
 /// The product's splice, so the oracle writes the barrier where the code
@@ -234,17 +239,23 @@ fn expected(text: &str) -> String {
     out.out
 }
 
+#[path = "redactor_b2_text_tests.rs"]
+mod text_rows;
+use text_rows::{assert_same_text, brief};
+
 /// Every row: delivered as the oracle says, findings as base records, and a
 /// second pass changes nothing.
 fn assert_projected(text: &str) -> String {
     let (out, findings) = deliver(text);
-    assert_eq!(out, expected(text), "delivered text for {text:?}");
-    assert_eq!(findings, base_findings(text), "findings for {text:?}");
+    assert_same_text(&out, &expected(text), "delivered text for", text);
+    let shown = brief(text, 0);
+    assert_eq!(findings, base_findings(text), "findings for {shown}");
     let (again, refound) = deliver(&out);
-    assert_eq!(again, out, "second pass changed {out:?}");
+    assert_same_text(&again, &out, "second pass changed", &out);
+    let shown = brief(&out, 0);
     assert!(
         refound.is_empty(),
-        "second pass found {refound:?} in {out:?}"
+        "second pass found {refound:?} in {shown}"
     );
     out
 }
@@ -587,6 +598,9 @@ mod large_rows;
 
 #[path = "redactor_gate_tests.rs"]
 mod gate_rows;
+
+#[path = "redactor_write_finding_tests.rs"]
+mod write_finding_rows;
 
 // ── D: properties ─────────────────────────────────────────────────────────
 

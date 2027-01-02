@@ -193,9 +193,8 @@ async fn a_redirect_to_cleartext_off_machine_records_refused() {
     assert_eq!(effect, Some("refused".into()), "{error}");
 }
 
-/// Recording the refusal does not change what the caller receives: a hop the
-/// destination policy refuses answers the SSRF refusal, and a cleartext
-/// downgrade answers the same transport error as before, word for word.
+/// What the caller receives: a hop the destination policy refuses answers the
+/// SSRF refusal, and a hop to another origin a refusal that names it.
 #[tokio::test]
 async fn a_refused_redirect_answers_as_its_kind_does() {
     let (refused, _) = Box::pin(redirected("http://10.255.255.1/")).await;
@@ -203,15 +202,38 @@ async fn a_refused_redirect_answers_as_its_kind_does() {
         crate::security::ssrf::is_ssrf_refusal(&refused),
         "{refused:?}"
     );
-    let (downgrade, _) = Box::pin(redirected("http://93.184.215.14/")).await;
-    assert!(
-        matches!(downgrade, crate::Error::Transport(_)),
-        "{downgrade:?}"
-    );
+    let (other, effect) = Box::pin(redirected("http://93.184.215.14/")).await;
+    assert_refused_as_another_origin(&other, "http://93.184.215.14");
+    assert_eq!(effect, Some("refused".into()), "{other}");
+}
+
+/// `error` is the refusal of a hop to `origin`, which is not the first one.
+fn assert_refused_as_another_origin(error: &crate::Error, origin: &str) {
+    assert!(matches!(error, crate::Error::Protocol(_)), "{error:?}");
+    let refusal = format!("refusing a redirect to another origin, {origin}:");
+    assert!(error.to_string().contains(&refusal), "{error}");
+}
+
+/// A hop into a paced host has a refusal of its own, a transport error, and
+/// records `refused` too.
+#[tokio::test]
+async fn a_redirect_into_a_paced_host_records_refused() {
+    use crate::capability::maps_harness::{Names, executor};
+    let yaml = "fulcrum: \"1.0\"\nname: paced_hop\ndescription: d\nschema:\n  input:\n    \
+                type: object\nproviders:\n  primary:\n    service: rest\n    rate_limit:\n      \
+                interval_ms: 30000\n    config:\n      endpoint: http://paced-hop.test/\n      \
+                method: GET\n";
+    // Its registration paces the host for as long as the backend lives.
+    let paced =
+        crate::capability::CapabilityBackend::new("paced", Arc::new(executor(Names::default())));
+    let capability = crate::capability::parse_capability(yaml).expect("capability");
+    paced.register_capability(capability).expect("registered");
+    let (error, effect) = Box::pin(redirected("http://paced-hop.test/")).await;
     assert_eq!(
-        downgrade.to_string(),
+        error.to_string(),
         "Transport error: test failed: error following redirect"
     );
+    assert_eq!(effect, Some("refused".into()));
 }
 
 /// A composite's step runs in an unvouched cell: a refused redirect there
@@ -236,7 +258,7 @@ async fn a_single_attempt_rejected_redirect_records_refused() {
     let error = Box::pin(single_attempt_refused("http://10.255.255.1/")).await;
     assert!(crate::security::ssrf::is_ssrf_refusal(&error), "{error:?}");
     let error = Box::pin(single_attempt_refused("http://93.184.215.14/")).await;
-    assert!(matches!(error, crate::Error::Transport(_)), "{error:?}");
+    assert_refused_as_another_origin(&error, "http://93.184.215.14");
 }
 
 /// One single-attempt send (a streaming body) redirected to `location`: it
@@ -255,6 +277,7 @@ async fn single_attempt_refused(location: &'static str) -> crate::Error {
     let port = serve(app).await;
     let client = super::client::build(None);
     let health = crate::failsafe::HealthTracker::new("test");
+    #[allow(clippy::disallowed_methods, reason = "this row needs such a body")]
     let body = reqwest::Body::wrap_stream(futures::stream::once(async {
         Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"streamed"))
     }));
@@ -301,6 +324,7 @@ async fn a_single_attempt_rejected_redirect_leaves_health_alone() {
     let client = super::client::build(None);
     let health = crate::failsafe::HealthTracker::new("test");
     for _ in 0..3 {
+        #[allow(clippy::disallowed_methods, reason = "this row needs such a body")]
         let body = reqwest::Body::wrap_stream(futures::stream::once(async {
             Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"streamed"))
         }));
@@ -320,26 +344,26 @@ async fn a_single_attempt_rejected_redirect_leaves_health_alone() {
 }
 
 /// The `response_effect` a delivery cell holds after one send of `request`
-/// through `client`, and whether the send succeeded.
+/// through `client`, and how the send ended.
 async fn effect_of_send(
     request: reqwest::RequestBuilder,
     redirects: &std::sync::atomic::AtomicU64,
-) -> (bool, Option<serde_json::Value>) {
+) -> (crate::Result<()>, Option<serde_json::Value>) {
     use crate::gateway::delivery_facts;
     let health = crate::failsafe::HealthTracker::new("test");
-    let (ok, facts) = delivery_facts::scope(async {
+    let (outcome, facts) = delivery_facts::scope(async {
         let outcome = tokio::time::timeout(
             crate::test_wait::HANG_BOUND,
             super::send_with_retry(request, redirects, "test", true, &health),
         )
         .await
         .expect("bounded");
-        (outcome.is_ok(), delivery_facts::snapshot())
+        (outcome.map(drop), delivery_facts::snapshot())
     })
     .await;
     let mut fields = serde_json::Map::new();
     delivery_facts::record_fields(facts.as_ref(), false, &mut fields);
-    (ok, fields.get("response_effect").cloned())
+    (outcome, fields.get("response_effect").cloned())
 }
 
 /// Negative control: a redirect the policy allows is followed, and nothing
@@ -374,12 +398,12 @@ async fn an_allowed_redirect_is_followed_and_records_no_refusal() {
     tokio::spawn(async move { axum::serve(proxy_listener, target).await });
     let proxy = url::Url::parse(&format!("http://127.0.0.1:{proxy_port}/")).expect("proxy url");
     let client = super::client::build(Some(&proxy));
-    let (ok, effect) = Box::pin(effect_of_send(
+    let (sent, effect) = Box::pin(effect_of_send(
         client.get("http://capability-fixture.test/"),
         &client.redirects,
     ))
     .await;
-    assert!(ok, "premise: the send succeeds");
+    assert!(sent.is_ok(), "premise: the send succeeds");
     assert_ne!(effect, Some("refused".into()));
     // Success alone would also accept an unfollowed 302: the body is /ok's.
     let body = client
@@ -410,12 +434,12 @@ async fn an_ordinary_transport_failure_records_no_refusal() {
         }
     });
     let client = super::client::build(None);
-    let (ok, effect) = Box::pin(effect_of_send(
+    let (sent, effect) = Box::pin(effect_of_send(
         client.get(format!("http://127.0.0.1:{port}/")),
         &client.redirects,
     ))
     .await;
-    assert!(!ok, "premise: the send fails");
+    assert!(sent.is_err(), "premise: the send fails");
     assert_ne!(effect, Some("refused".into()));
 }
 
@@ -506,12 +530,11 @@ impl crate::security::ssrf::HostResolver for PrivateAnswer {
     }
 }
 
-/// A hop to a NAME that passes the hop check but that the pin resolves to a
-/// private address: the pin refuses the connection, which arrives as a
-/// connect error rather than a redirect error. It is still the gateway's
-/// refusal of the redirect's destination, and the call records `refused`.
+/// A hop to another NAME is refused before that name is looked up, and the
+/// call records `refused`. A name the address pin itself refuses:
+/// `ssrf_denial_tests`.
 #[tokio::test]
-async fn a_redirect_to_a_name_the_pin_refuses_records_refused() {
+async fn a_redirect_to_another_name_is_refused_before_a_lookup() {
     let app = axum::Router::new().route(
         "/",
         axum::routing::get(|| async {
@@ -533,24 +556,25 @@ async fn a_redirect_to_a_name_the_pin_refuses_records_refused() {
     });
     // A server answered the first hop, so the refused hop is one Failed
     // send: only the client's own redirect count tells it from an unsent one.
-    let send = std::time::Duration::from_millis(7);
-    crate::gateway::send_timer_seam::inject(send);
-    let ((ok, effect), notes) = crate::gateway::with_dispatch_scope(Box::pin(effect_of_send(
+    let took = std::time::Duration::from_millis(7);
+    crate::gateway::send_timer_seam::inject(took);
+    let ((sent, effect), notes) = crate::gateway::with_dispatch_scope(Box::pin(effect_of_send(
         client.get(format!("http://127.0.0.1:{port}/")),
         &client.redirects,
     )))
     .await;
     crate::gateway::send_timer_seam::clear();
-    assert!(!ok, "premise: the pin refused the hop");
-    // The pin resolved the hop's name: no earlier check refused it first.
-    assert!(
-        lookups.load(std::sync::atomic::Ordering::SeqCst) >= 1,
-        "the hop was refused before the pin resolved its name"
+    let error = sent.expect_err("the hop is refused");
+    assert_refused_as_another_origin(&error, "https://private-host.test");
+    assert_eq!(
+        lookups.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "the hop's name was looked up"
     );
     assert_eq!(effect, Some("refused".into()));
     assert_eq!(
         notes.backend_sample(),
-        Some((send, crate::counters::End::Failed))
+        Some((took, crate::counters::End::Failed))
     );
 }
 

@@ -81,7 +81,7 @@ backend" and "fails a capability file" first.**
 | 53 | A backend's own rate-limit refusal reads `Rate limit exceeded for backend 'x'` (hint `RATE_LIMITED`, code still -32000) and no longer counts against the error budgets or `mcp_backend_circuit_state` | Match the new text in clients and alerts that looked for "Circuit breaker open"; watch `mcp_backend_rate_limited_total` for throttling |
 | 54 | An mTLS key, OAuth token file, capability `file:` credential or `--ca-key` other users can read is refused; an mTLS cert, CRL, grants or control-plane file they can change is refused (Unix) | `chmod 600` a secret file, `chmod go-w` a trust file; on Kubernetes mount a key Secret with `defaultMode: 288` and `fsGroup` |
 | 55 | A `tools/call` carrying `inputResponses` without the `requestState` the gateway issued is refused with `-32602` instead of being forwarded | Echo the `requestState` from the `input_required` result on every retry; send `inputResponses` only as an answer to it |
-| 56 | Reserved: lands with a pending change | None yet |
+| 56 | Never assigned | None |
 | 57 | Never assigned | None |
 | 58 | The gateway mints every legacy session id: a client-supplied `Mcp-Session-Id` that names no live session is replaced, an empty one counts as absent, and logs, audit and the dashboard carry an 8-hex fingerprint instead of the id | Use the `Mcp-Session-Id` the response returns; to separate users, turn auth on and keep `/mcp` off the public paths; match new audit and log entries by fingerprint (entries from before the upgrade by raw id); library users: `first_session_id` is removed |
 | 59 | A call to a tool not yet listed for that caller lists the backend first, as the caller; under `closed`, an unreadable list or a tool the complete list lacks is refused | To forward such calls, set the backend's `input_schema_enforcement: standard`; a rate limit of 1 can refuse a cold call, since its list spends a token |
@@ -106,7 +106,7 @@ backend" and "fails a capability file" first.**
 | 78 | A stdio gateway serves a `personal_managed` account to its local operator whatever `auth` says | None; to keep an account off a stdio gateway, do not declare it in that gateway's config |
 | 79 | Identity grant changes (CLI, direct edits, the grants each start serves) are governance audit records with actor `unknown`; with auth on and grants on, a governance store that cannot open refuses the start | Set `control_plane.store_dir` to a writable directory; keep `<grant file>.journal.jsonl` beside the grant file |
 | 80 | Discovery keeps a server's `env`, `headers` and argument boundaries and reads commented Zed settings; `DiscoveredServer` is `#[non_exhaustive]` | Library users build it with `DiscoveredServer::new`; check that `cap discover --write-config` output holds only credentials you mean to keep |
-| 81 | Reserved: lands with a pending change | None yet |
+| 81 | Never assigned | None |
 | 82 | A signature chain a backend puts in a result's `_meta` is stripped; the new `security.signature_chain` lets the gateway sign an origin link | Nothing unless you consumed a backend-sent chain; to emit links, configure `security.signature_chain` |
 | 83 | `MigratedCredential` gains a public `reachability` field and is `#[non_exhaustive]` | Library users: stop building `MigratedCredential` with a struct literal; read `reachability` for where a migrated grant can be used |
 | 84 | A capability's OAuth `token_endpoint` gets the same destination check as its request URL; an IP-literal private, loopback or metadata endpoint is refused, so its token refresh fails | Name a private identity provider by hostname and reach it through `capabilities.egress_proxy`, or re-authenticate |
@@ -145,13 +145,13 @@ backend" and "fails a capability file" first.**
 | 117 | A read of a finished task that meets the same grant decision as the last record written for that task, caller and target, in every field but the timestamp and trace id, writes no new `identity_grant_decision` record for 10 minutes (held in memory: not across a restart, nor for new keys once 4,096 are tracked); a changed decision (such as a revoked grant) is written at once, and dispatch decisions are never suppressed | A SIEM rule that counted one decision record per poll of a finished task should count per decision change instead |
 | 118 | Audit log: a restart that finds the active segment ending below the signed `.hwm` writes `audit_segment_hwm_missing`, whether the tail was torn or cut at a line; a torn-tail repair record whose dropped line `.hwm` already counted carries `committed: true` and is a finding in its own right; Live verify also fails when the record at `.hwm`'s counter is not the one `.hwm` recorded | None; a log that verified before still verifies. Investigate a new finding as tail loss or an edit |
 | 119 | A stdio or WebSocket backend whose `initialize` answer selects a protocol revision the gateway does not speak fails its start; a WebSocket backend that rejects the proposed revision is retried once at the highest revision both sides speak | A backend that fails to start with "Backend selected protocol version" needs a revision from the supported list, or a `protocol_version` pin it accepts |
-| 120 | A task stored by a 4.0.0 beta (record version below 5) that holds backend output is delivered only when its upstream descriptor names the call, checked against current policy; otherwise `tasks/get` and a repeat of its task-augmented call answer -32003 | Re-run the call under a new idempotency key to get a fresh result. Nothing for an upgrade from 3.5.x, which has no task store |
+| 120 | A task stored by a 4.0.0 beta (record version below 5) that holds backend output is delivered only when its upstream descriptor names the call, checked against current policy; otherwise `tasks/get` and a repeat of its task-augmented call answer -32003 | Check what the call did when it first ran; re-run it under a new idempotency key only if a second run is safe. Nothing for an upgrade from 3.5.x, which has no task store |
 | 121 | A task still running when the shutdown drain runs out is cancelled before the task store closes, and the next start settles it as interrupted (a task with a configured upstream recovery adapter stays managed, as after any restart) | None. Over HTTP a running task gets at most 8 s to finish at shutdown; see below for when a larger `server.shutdown_timeout` still lengthens it |
 | 122 | A capability that declares `providers.fallback` logs a CAP-011 warning at load; the fallback was never executed and still is not. A malformed fallback entry now fails that capability's load instead of being dropped | Remove the `fallback` block; fix or remove a malformed entry |
 | 123 | A capability provider key the gateway does not read logs a CAP-012 warning naming its path; `cap validate` runs the structural checks and fails on a structural error | Fix or delete the keys CAP-012 names; expect `cap validate` to fail where the loader would skip the file |
-| 124 | `mcp-gateway add <name>` uses a pinned, existing package or the vendor-hosted endpoint for every built-in server; 19 built-in entries that `add` could not set up are removed and `jira` is now `atlassian` | Re-add a removed server with `--command`/`--url`; existing `gateway.yaml` entries are not changed, but an `asana` backend still on `https://mcp.asana.com/sse` must be replaced (see the item) |
+| 124 | `mcp-gateway add <name>` uses a pinned, existing package or the vendor-hosted endpoint for every built-in server; 19 built-in entries that `add` could not set up are removed and `jira` is now `atlassian` | Re-add a removed server with `--command`/`--url`; existing `gateway.yaml` entries are not changed, but an `asana` backend still on `https://mcp.asana.com/sse` must be replaced, and a `stripe` backend that uses a key needs an agent API key before 11 January 2027 (see the item) |
 | 125 | A 2026-07-28 `subscriptions/listen` stream opens with a `notifications/subscriptions/acknowledged` notification instead of a JSON-RPC response | A client that read the subscription id from the response `result` reads it from the notification `params._meta` |
-| 126 | `mcp-gateway add <registry name>` writes the server's `${VAR}` env or header references, its OAuth stanza and its transport dialect; it writes the server disabled when a reference does not resolve or the server can reach any address (Playwright, Chrome DevTools, fetch, git without a pinned repository). `init` (local profile) enables memory, sequential-thinking, context7 and time. Enabling a backend with an unresolved reference is refused | Set the named variable, then `enabled: true`; nothing changes for backends already in `gateway.yaml` |
+| 126 | `mcp-gateway add <registry name>` writes the server's `${VAR}` env or header references, its OAuth stanza and its transport dialect; it writes the server disabled when a reference does not resolve or the server can reach any address, file or folder (Playwright, Chrome DevTools, fetch, git without a pinned repository, SQLite, Firebase, Microsoft 365). `init` (local profile) enables memory, sequential-thinking, context7 and time. Enabling a backend with an unresolved reference is refused | Set the named variable, then `enabled: true`; nothing changes for backends already in `gateway.yaml` |
 | 127 | `service: cli` capabilities now run: a pinned capability whose command is on the `capabilities.process_commands` list starts a local process (no shell, private directories, cleared environment). Unpinned ones and unlisted commands are refused | Set `capabilities.process_execution: disabled` to keep the 3.x behaviour; list your own CLI capabilities in `capabilities.process_commands`; set `capabilities.files.*` roots for path parameters |
 | 128 | MCP Events: `backend.<name>.resource_updated`, `resources_changed` and `prompts_changed` are offered for every HTTP transport, stdio and WebSocket; an identity-propagating or managed/external-account backend is listened to once per subscriber, as that subscriber; A2A resource and prompt kinds, and a personal OAuth login on a multi-user gateway, still answer `-32026` naming the reason | Subscribe to an identity-bound backend as a caller with a verified identity; on a `passthrough` backend, lease the token with `events/lease`; for a personal OAuth backend on a multi-user gateway, poll `resources/list` or `prompts/list` |
 | 129 | A capability that declares `auth.required: true` is left out of `tools/list` and search until its credential exists (an environment or `env_files` variable that is set and non-empty, or a stored login for its `oauth:` provider); 79 bundled capabilities declare it. A `keychain:` or `file:` key and a per-caller account credential cannot be checked here and stay listed | Set the key the capability names; a call to a hidden capability by name is unchanged |
@@ -160,13 +160,13 @@ backend" and "fails a capability file" first.**
 | 132 | The shipped `gws_*` Google Workspace capabilities (18) now run through the `gws` command-line tool; their input schemas follow the tool's own parameters | Install `gws` (`npm i -g @googleworkspace/cli`) and sign in; a caller that sent the old parameter names sends the new ones (see each capability's schema) |
 | 133 | `cloudflare_manage` is removed and replaced by 11 REST capabilities (`cloudflare_*`) against the Cloudflare API v4; the npm package it declared never existed | Call the specific `cloudflare_*` capability; set the account or zone as an input. `deploy_worker` is not included yet |
 | 134 | `metacognition_verify` is removed from the public catalogue: it needs a private tool nobody else can install | None for other users; keep a private copy of the file if you run that tool |
-| 135 | `cisco_scanner` scans skills locally through `skill-scanner`; its `scan_mcp_server` operation and `trawl_extract` are held and refuse to run, because the gateway cannot confine where those tools connect | Use the skill-scanning operation; no action for the held ones, `trawl_extract` refuses with a message naming MIK-7788, and a `scan_mcp_server` call fails input validation with a message naming `scan_skill_file` and MIK-7788. `trawl_extract` lost its `js`, `plan_only` and `no_cache` flags, which the old template never passed |
+| 135 | `cisco_scanner` scans skills locally through `skill-scanner`; its `scan_mcp_server` operation is held and `trawl_extract` is removed, because the gateway cannot confine where those tools connect | Use the skill-scanning operation; a `scan_mcp_server` call fails input validation with a message naming `scan_skill_file` and MIK-7788. `trawl_extract` never ran in 4.0 and has no replacement; a copy of its file does not run either |
 | 136 | `gmail_save_attachment` writes only into `capabilities.files.downloads` and no longer takes `output_dir`; `calendar_get_attachment` returns Google's field names (`fileUrl`, `fileId`, `mimeType`, `iconLink`) | Set `capabilities.files.downloads` (and optionally `downloads_quota_bytes`); read `fileUrl`/`fileId` instead of `file_url`/`file_id` |
 | 137 | A stdio backend may send one JSON-RPC message of at most 16 MiB (one newline-terminated line); a longer one fails the call and stops that backend's process. An HTTP backend's response body has the same limit; a longer one fails that call only, with `RESPONSE_TOO_LARGE` and `retry: false`. Before 4.0 there was no limit | Set `backends.<name>.max_frame_bytes` (64 KiB to 1 GiB) on a backend whose responses are legitimately larger |
-| 138 | `mcp_gateway::key_server::oidc::OidcError` gained three variants (`InsecureIssuer`, `InsecureFetch`, `ClientUnavailable`) and is not `#[non_exhaustive]`, so an exhaustive `match` on it no longer compiles | Add the three arms, or end the `match` with a wildcard arm |
+| 138 | `mcp_gateway::key_server::oidc::OidcError` gained six variants (`InsecureIssuer`, `InsecureFetch`, `DiscoveryStatus`, `ClientUnavailable`, `NonceMismatch`, `MergedAssertionSource`) and is not `#[non_exhaustive]`, so an exhaustive `match` on it no longer compiles. The payload of `HttpError` is no longer a `reqwest::Error` | Add the six arms, or end the `match` with a wildcard arm. Read the `reqwest::Error` through `source()` on the `HttpError` payload |
 | 139 | A relay refusal of a catalogue read (`prompts/get`, `resources/read`) on the meta route now answers HTTP 403, as a `tools/call` relay refusal does; before it was HTTP 200 with the error in the body | A client that branches on the HTTP status of a refused catalogue read should treat 403 as a refusal; the JSON-RPC error (`-32002`) is unchanged |
 | 140 | `RuntimeProvenanceReceipt::backend_ok` is now `Option<bool>`, and an event receipt carries none (the JSON has no `backend_ok` field). Before, an event receipt claimed `true`, which nothing had observed | An embedder that reads or builds the field uses `Some(..)`; a verifier reads `subject_kind` first and treats a missing `backend_ok` as not observed. Receipts already stored still read |
-| 141 | A successful `cli` or `mcp` capability result no longer carries a credential the gateway injected into the child (an env value, or the resolved `token_env`): every string value and key is rewritten to `[redacted]` and the document is otherwise intact; with the `firewall` feature the credential scanner runs on it too. Values the caller sent are left in the result, since a tool legitimately returns them (with the `firewall` feature the scanner can still replace one that looks like a credential). Without the `firewall` feature only the literal removal of injected values applies: a credential the child invents or reads from elsewhere is not recognised, in results or in error text. The removal is literal: a credential the child encodes (base64, URL escapes) or splits across separate values is not matched. Numbers are redacted only for an injected value of 4 or more digits: a number that contains it, or that equals it once its leading zeros are dropped (an injected `0042` redacts the number 42 wherever it appears); the sign is ignored, so -42, 42.0 and -42.0 are redacted too, and a redacted key that collides with another is renamed `[redacted]#2`, `#3`, ... | A capability whose tool must return an injected value cannot: read it from the child's own source instead |
+| 141 | A successful `cli` or `mcp` capability result no longer carries a credential the gateway injected into the child (an env value, or the resolved `token_env`): wherever a string value or key contains it, that part is replaced with a marker, usually `[redacted]`, and a number, `true`, `false` or `null` equal to it becomes the marker as a string; with the `firewall` feature the credential scanner runs on it too. Values the caller sent are left in the result, since a tool legitimately returns them (with the `firewall` feature the scanner can still replace one that looks like a credential). Without the `firewall` feature only the literal removal of injected values applies: a credential the child invents or reads from elsewhere is not recognised, in results or in error text. The removal is literal: a credential the child encodes (base64, URL escapes) or splits across separate values is not matched. A JSON number is redacted only when its value equals an injected one, whatever its length: an injected `0042` redacts the number 42 wherever it appears, and an injected `1234` leaves the number 912345 whole; the sign is ignored, so -42, 42.0 and -42.0 are redacted too. A number read as floating point is compared after rounding (item 141 below). A redacted key that collides with another is renamed `[redacted]#2`, `#3`, ..., and its entry is dropped if no safe name is found | A capability whose tool must return an injected value cannot: read it from the child's own source instead |
 | 142 | `mcp_gateway::gateway::destructive_confirmation::ConfirmationOutcome` gained the variant `Undelivered` and is not `#[non_exhaustive]`, so an exhaustive `match` on it no longer compiles. `require_destructive_confirmation` now returns `Undelivered` when no session could carry the question; a timed-out or cancelled question stays `Unsupported` | Add an `Undelivered` arm handled like `Unsupported`, or end the `match` with a wildcard arm |
 | 143 | The `gateway_search_tools` output schema describes each `matches` row as `anyOf` a tool row (`server`, `tool`, `description`, `score`) or an event row (`kind: event`, `name`, `description`, `inputSchema`); it described tool rows only, so a strict client rejected an answer holding an event. `limit` now caps tool and event rows together: an answer could hold `limit` tools plus `limit` events | A client that reads the row schema at `items.properties` reads `items.anyOf[0].properties` for tool rows and `items.anyOf[1]` for event rows; one that sizes for `2 × limit` rows gets at most `limit` |
 | 144 | `ProvidersConfig::process` and `ProvidersConfig::integrity` are no longer public fields: a program built on the crate reads them through `process()` and `integrity()` and cannot set them, so only the loader marks a definition `Integrity::Verified`; `register_capability` replacing a definition drops its cached answers | An embedder that read the fields calls the getters; one that set `integrity` loads the definition through the capability loader instead |
@@ -212,7 +212,9 @@ Changes not yet numbered wait in `upgrading.d/` at the repository root, one file
 Tokens stored by 3.x are **not migrated**. Nothing is lost and nothing is silently reused
 under a new key: every OAuth backend re-authenticates once, on its next use.
 
-Expect one authorization prompt per OAuth backend, once. No config change is needed. If your
+Expect one authorization prompt per OAuth backend, once. On a desktop no config change is needed. A
+gateway without a system password store, as on most servers and in containers, needs
+`secrets.sign_in_key` before the first sign-in; `docs/OAUTH_CONFIG.md` shows how to set it. If your
 deployment is unattended, trigger each backend deliberately rather than discovering the prompt
 on a user's first call.
 
@@ -224,6 +226,34 @@ ordinary backend. To keep one, bind that backend to a personal account (an `acco
 descriptor in place of its `oauth` block) and run the command.
 
 Your 3.x token files are left untouched in `~/.mcp-gateway/oauth/` at mode 0600.
+
+A `client_id` or `client_secret` in a backend's `oauth` block now stays with one sign-in server: the
+first one the gateway finds for it, after an upgrade the first one found then. If the backend later
+names another, sign-in is refused and the message says what to do: set the client id and secret of
+the new provider. If the provider only changed its name, or the new provider gave you the same client
+id, check that the new address is right, then delete the file the message names and sign in again.
+Removing and adding the backend does not lift this.
+
+Every OAuth sign-in also stays with the first host its provider names for token requests. If that
+host changes later, sign-in and token refresh are refused, and the message names the old host, the
+new host and the files to delete. If the provider really moved, stop the gateway, delete those files
+and sign in again. The first host is trusted as it is found. A move to another path on the same host
+is not noticed. Both rules also hold if the server named a wrong address before anyone signed in: the
+gateway's log names the file to delete.
+
+The gateway writes both records so that only its own user can change them. If other users of the
+machine can change one, sign-in is refused, and the message names the file and the repair.
+
+When you remove a server, the gateway asks its provider to end the access only if the provider's
+address for that has the same scheme, host and port as its address for token requests. Otherwise the
+saved sign-in is deleted here, the message says
+the provider was not asked, and the access may still be active there: end it on the provider's own
+page. After a removal, no gateway on the same folder asks for a new token until someone signs in
+again. A client secret in the config keeps working until you remove it or revoke it at the provider.
+
+If you set no client id or secret and the server names another provider than when you signed in, the
+gateway cannot find the old sign-in and says that none was found: end that access at the earlier
+provider.
 
 ## 2. A malformed line in an `env_files` file now fails startup
 
@@ -510,12 +540,13 @@ What changes for callers:
   Probes should read `/livez` and `/readyz` (§10) or `status`.
 - **A refused playbook step reads `step not permitted for this caller`** in `step_errors`, instead
   of a refusal naming the target.
-- **The direct route `POST /mcp/{name}` `tools/list`** now follows the upstream `nextCursor` for up
-  to 32 pages, drops entries it cannot parse, keeps only tools that route's `tools/call` admits,
+- **The direct route `POST /mcp/{name}` `tools/list`** now follows the upstream `nextCursor` to the
+  end of the list, drops entries it cannot parse, keeps only tools that route's `tools/call` admits,
   and answers `{ "tools": [...] }` with no `nextCursor` and no other upstream key. An inbound
-  `cursor` is ignored. A catalogue longer than 32 pages is refused with JSON-RPC `-32005`
-  (`data.reason = "direct_list_page_cap"`) and counted in
-  `mcp_direct_tools_list_page_cap_exceeded_total{backend}`, never truncated.
+  `cursor` is ignored. A catalogue over 64 MiB, one that takes longer than 120 s, or one that
+  repeats a `nextCursor` is refused with JSON-RPC `-32005` (`data.reason` is `size_cap`,
+  `fill_budget` or `cursor_repeat`) and counted in
+  `mcp_direct_tools_list_refused_total{backend,reason}`, never truncated.
 - **The quickstart guide's "Cost tracking" section is split** into "Cost report" and
   "Statistics", so a non-admin keeps the `gateway_cost_report` docs.
 
@@ -542,7 +573,8 @@ a caller that sent `X-Gateway-Identity-Authority: https://accounts.google.com` w
   client-supplied `X-Gateway-Identity-*` header. The IP allowlist proves the request came
   through the proxy, not that the proxy wrote the header. Startup logs this at `warn`.
 - **Headers from any other peer are refused with 403.** The peer is the direct TCP peer;
-  `X-Forwarded-For` is never read, so a proxy chain lists its last hop.
+  `X-Forwarded-For` is never read for identity, so a proxy chain lists its last hop. It is
+  read only for the limit on failed logins, and only from a listed proxy.
 - **`X-Gateway-Identity` and `X-Gateway-Identity-Authority` are gone.** Proxies send
   `X-Gateway-Identity-Subject` (and optionally `-Label`); either removed header gets 400. The
   authority is always the configured one, and it may not be `mtls`, `agent_oauth`, `api_key`,
@@ -649,6 +681,7 @@ the governance audit log and any 3.x grant and policy rows (item 25).
 
 Both still serve the bearer token over plain HTTP inside the cluster. Item 38 makes that a
 declared choice, `cleartext_http: cluster_internal`, rather than a silent one.
+
 ## 22. The governance store location is configurable
 
 **Startup:** no notice
@@ -1236,6 +1269,13 @@ An `env:` reference to a variable that was set but empty passed validation, and 
   lowercase) is refused too, instead of being sent verbatim. As in a POSIX shell, `${VAR:-text}` falls back to
   `text` when `VAR` is unset **or empty** (3.x used the default only when unset), and `${VAR:-}`
   is the way to say empty is intended.
+- **An unset OAuth secret variable now stops the load.** The `oauth.client_id` and
+  `oauth.client_secret` of an enabled backend take the same reference forms as `headers` and
+  `env` (`${VAR}`, `env:`, `file:`, `keychain:`), and so does `client_id` under
+  `accounts.descriptors` while accounts are enabled. Set the variable, disable the backend or its
+  `oauth` block, or write `${VAR:-}` if empty is intended. A `client_secret`, typed or referenced,
+  also stops the load if it contains a redaction marker (`[redacted]`, `<removed>` or `{hidden}`)
+  or takes the backend past 64 secret values.
 - **A disabled backend is not expanded.** Its `${VAR}` text stays as written, so a variable only
   a disabled backend needs does not stop startup. Enabling it from the admin panel writes the
   file and reloads; while the variable is unset that reload fails, names the variable, and the
@@ -1270,9 +1310,15 @@ ever needs the key's hash, so 4.0 stores the digest instead.
 
 - **A plaintext `key` fails the load.** The error names the key and says to run
   `mcp-gateway hash-key`. It says the same for `key: env:VAR`, and the variable is not read.
-  Setting both `key` and `key_sha256`, or neither, also fails the load. The file is not
-  rewritten for you: a rewrite would drop comments, and an `env:` key lives outside the file.
-- **Migrate each key.** Run `printf %s "$KEY" | mcp-gateway hash-key` and put the output in
+  Setting both `key` and `key_sha256`, or neither, also fails the load. Starting the gateway
+  does not change the file.
+- **Let `upgrade` migrate the keys.** `mcp-gateway --config /path/to/gateway.yaml upgrade`
+  replaces each plaintext `key` with its `key_sha256` digest. It keeps your comments, except one at
+  the end of a replaced line, which may quote the key. Without `--config` or `MCP_GATEWAY_CONFIG`,
+  it changes only a `gateway.yaml` or `config.yaml` in the folder you run it from.
+  It names each key it leaves for you: one given as `env:`, `file:`, `keychain:` or `${...}`, one
+  beside a `key_sha256` that does not match it, and one whose line it cannot change safely.
+- **Or migrate a key by hand.** Run `printf %s "$KEY" | mcp-gateway hash-key` and put the output in
   `key_sha256`:
 
   ```yaml
@@ -1293,7 +1339,7 @@ ever needs the key's hash, so 4.0 stores the digest instead.
 - **Clients keep the same key.** Only the config changes. Session owners and the other
   stored owner keys are unchanged: the stored principal is the first 12 hex characters of
   the digest, which is what 3.x derived from the key. Records and logs no longer show it:
-  they carry a keyed form (see `upgrading.d/8697.md`, MIK-8697).
+  they carry a keyed form (see "Records name a credential by a keyed digest").
 - **Optional `expires_at`** (RFC 3339, for example `"2027-01-01T00:00:00Z"`). After it, a
   matching key is refused with 401 and a `warn` naming the key. An expired key does not stop
   the gateway from starting; it logs a `warn` at startup instead. Omitting `expires_at` keeps
@@ -1303,7 +1349,7 @@ ever needs the key's hash, so 4.0 stores the digest instead.
   configs contain a reference to an entry in the store selected by `secrets.store`,
   never the literal admin token. To move an existing literal, supply its value in
   the gateway process's environment and replace the field with `env:MCP_GATEWAY_TOKEN`,
-  then restart. See [init admin-token storage](../upgrading.d/9430.md).
+  then restart. See "Init stores the admin token and writes a reference".
 - **Library API:** `ApiKeyConfig::key` is now `Option<String>` and is refused at load;
   `ApiKeyConfig::resolve_key()` is replaced by `resolve_digest()`, which returns the 32 digest
   bytes. `ResolvedApiKey::key` is replaced by `digest` and `expires_at`. The new
@@ -1707,6 +1753,7 @@ account cannot delete or alter records already landed.
 
 A log written before this release is read as segment 0 and verifies unchanged. If it is over
 256 MiB, verify still refuses it; archive it before upgrading.
+
 ## 50. A stalled audit disk answers 503 within seconds instead of hanging
 
 **Startup:** no notice
@@ -1968,8 +2015,8 @@ same way; if that refresh fails, the call is judged against the last list.
   `closed`**, where it used to be forwarded. A backend that serves tools it does not list can no
   longer have those tools called under `closed`; set that backend's `input_schema_enforcement:
   standard` to keep serving them (counted as `input_schema_absent_forward`).
-- **When the gateway cannot read a backend's whole tool list** (the list is longer than the
-  32-page cap, repeats a page cursor, or takes longer than the list time budget), a tool outside
+- **When the gateway cannot read a backend's whole tool list** (the list is larger than the
+  64 MiB cap, repeats a page cursor, or takes longer than the list time budget), a tool outside
   the part read cannot be checked: `closed` refuses it; set that backend's
   `input_schema_enforcement: standard` to forward such calls (counted as
   `input_schema_truncated_forward`). `mcp_backend_list_truncated_total`'s `reason` label says
@@ -2007,7 +2054,7 @@ same way; if that refresh fails, the call is judged against the last list.
   [DEPLOYMENT.md](DEPLOYMENT.md#prometheus-metrics).
 - No new config key.
 
-The 32 pages and the 10 s above are the values of `LIST_MAX_PAGES` and `LIST_FILL_COOLDOWN` at
+The 64 MiB and the 10 s above are the values of `MAX_LIST_MIB` and `LIST_FILL_COOLDOWN` at
 release; a test fails the build if either constant changes without this text.
 
 ## 60. Capability pins read CRLF line endings as LF
@@ -2557,9 +2604,9 @@ capabilities:
 - The value must be an `http://` or `https://` URL with a host; anything else fails the
   config load. It applies at restart. Startup logs a warning naming the proxy (without
   credentials).
-- Imports and discovery have no proxy setting and always connect directly. So do one-shot
-  capability calls from the CLI (`mcp-gateway cap test`, `mcp-gateway tool invoke`); the key
-  applies to the gateway's own capability calls.
+- Importing an API and searching for APIs to import have no proxy setting and always
+  connect directly. Capability calls from the CLI (`mcp-gateway cap test`,
+  `mcp-gateway tool invoke`) follow the key as the gateway's own do.
 - Unchanged: backend connections still follow the environment proxy.
 
 **Action:** if capability calls must leave through a proxy, set `capabilities.egress_proxy`.
@@ -3295,6 +3342,7 @@ chain nonce. Tasks, Code Mode, playbooks and capability backends are not chained
 **Action:** none unless you chain gateways. The three backend settings are refused at startup,
 naming the field, when `chain_origins` or `chain_signer` is missing or names a key absent from
 `trusted_keys`, or when this gateway has no `security.signature_chain`.
+
 ## 108. A delivered `cacheScope` is never `public`
 
 **Startup:** no notice
@@ -3420,18 +3468,25 @@ Everything here applies only under `security.posture: hardened`; `standard` is u
   both HTTP routes, session admission on `/mcp`, and backend routing and the task-method and
   retry-field checks on `/mcp/{backend}`. It runs before tool policy and dispatch, so a call
   the policy would refuse gets `-32602` for a malformed nonce instead of the policy refusal, and
-  is counted as an invalid-nonce rejection. Under `standard` with `message_signing` enabled,
-  where only a `gateway_invoke` is signed, its nonce is judged after the invocation policy
-  instead, on `/mcp` and over `serve --stdio` alike: a denied call gets the policy refusal and
-  counts no nonce rejection. Answers
+  is counted as an invalid-nonce rejection. Answers
   given before the nonce is
   admitted are delivered unsigned and leave the nonce unspent: a task-augmented destructive
   call's confirmation challenge or refusal, and on `/mcp/{backend}` a tool-policy or
   undeclared-key refusal. A result that cannot be signed is refused `-32603`.
+
+  Under `standard` with `message_signing` enabled, only a `gateway_invoke` is signed. A call to
+  a tool or backend the caller may not use is refused either way. If its nonce is also
+  malformed, the error depends on the route: `/mcp` answers HTTP 200 with `-32603` "Response
+  signing failed" and counts no nonce rejection, but one in
+  `mcp_message_signing_failures_total`; `serve --stdio` answers `-32602` "Invalid signing
+  nonce" and counts one invalid-nonce rejection. On both routes a malformed tool name or a
+  missing attestation is refused before the nonce is judged, and counts no nonce rejection.
 - **Elicitation.** A legacy (2025-era) client must declare `elicitation` in `initialize`.
   Without it, `initialize` is refused with 403 and `-32600 "client must declare elicitation
   (security.posture=hardened)"` and no session is created. Every other legacy request, and
-  `GET /mcp`, is served only inside a session such an `initialize` opened. The direct route
+  `GET /mcp`, is served only inside a session such an `initialize` opened. One that names a
+  session the gateway does not hold for that caller gets 404, so the client starts a new
+  session; one that names no session gets the 403. The direct route
   keeps no session, so it refuses every legacy request except a declaring `initialize`, and
   classifies a request the way `/mcp` does: a modern header over a legacy body is refused.
 - **Destructive calls.** A legacy destructive call that nobody can confirm is refused
@@ -3481,8 +3536,8 @@ if that delivery then fails.
 
 **Startup:** refuses to start, only under `security.posture: hardened` and only when `security.hardened.private_backends` names a backend that is not configured
 
-New key `security.hardened.private_backends: [backend names]`, default empty, read only under
-`security.posture: hardened` (under `standard` it is accepted and has no effect).
+New key `security.hardened.private_backends: [backend names]`, default empty. Under
+`security.posture: standard` it changes only where a backend's sign-in may lead (last points).
 
 - A listed backend may reach loopback (127.0.0.0/8, ::1), RFC 1918 (10/8, 172.16/12,
   192.168/16) and unique-local (fc00::/7) addresses, by literal or by name: names are still
@@ -3494,9 +3549,29 @@ New key `security.hardened.private_backends: [backend names]`, default empty, re
 - A listed name that is not under `backends` refuses start, naming it.
 - `security.hardened` is restart-only: a reload that changes it is refused with
   `config reload refused: security.hardened requires restart`.
+- Under `standard`, the sign-in information a server publishes may point to an internal address
+  only if it was itself served from that kind of internal network. A local server may point to
+  this machine and the private network, a server on the private network to that network, and a
+  public server to public addresses only. Link-local addresses are always refused. A backend
+  listed here may point to this machine and the private network from anywhere.
+- An internal relay you configured counts as internal, whatever server it forwards to. For a
+  request that goes through `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`, the proxy resolves the
+  name, so only addresses written as numbers are checked, and the answer counts as public.
+- Known limit: a sign-in address with the same host name as that proxy is refused, also for a
+  listed backend. Write the proxy by its IP address or by another host name.
+- Known limit: if that proxy is given by name, an internal `https` server on the same port number
+  counts as reached through it, also with `NO_PROXY`, and so as public. If its sign-in is refused
+  for that reason, write the proxy by its IP address, or list the backend here.
+- The sign-in page opens in your browser. If its address is a name, the gateway does not look up
+  where that name leads.
+- On an IPv6-only network that reaches IPv4 servers through NAT64, `standard` checks a sign-in
+  address in `64:ff9b::/96` by the IPv4 address in it and refuses one that is not public.
+  `hardened` refuses every address in that range, so backends with only an IPv4 address do not work
+  there.
 
 **Action:** to adopt `hardened` with a local or in-cluster HTTP backend, add its name to
-`security.hardened.private_backends`. List only the backends that need it.
+`security.hardened.private_backends`. List only the backends that need it. Under `standard`, do
+the same for a public server whose sign-in server is on your own network.
 
 ## 115. Sessions expire when idle, and their state goes with them
 
@@ -3615,8 +3690,8 @@ A beta row that went to an upstream task keeps a descriptor naming its one call,
 is checked. Any other beta row has nothing to check, since the backend's current tool list is
 no record of what ran, so it is refused, plan or single call, unless it holds no backend output.
 
-**Action:** re-run a refused call under a new idempotency key (the old key finds the refused
-row). Nothing for an upgrade from 3.5.x.
+**Action:** check what the refused call did when it first ran. If a second run is safe, send it
+under a new idempotency key (the old key finds the refused row). Nothing for an upgrade from 3.5.x.
 
 ## 121. A task still running when the shutdown drain runs out is cancelled
 
@@ -3672,6 +3747,7 @@ the same file the loader would skip.
 
 **Action:** fix or delete the keys CAP-012 names. A script that runs `cap validate` should expect a
 failure for a file the loader would refuse.
+
 ## 124. The built-in server registry points at servers that exist
 
 **Startup:** no notice
@@ -3692,9 +3768,8 @@ that works with it:
 | Name | Reason |
 |---|---|
 | everything-search | pointed at the MCP protocol test server, not a search tool |
-| sqlite | reference server archived upstream, no release since 2025-04 |
 | surrealdb, discord, wikipedia, 1password, snowflake | no published MCP server package |
-| gcp, bigquery, gmail, google-calendar, google-drive, google-sheets | packages never existed or are deprecated; Google services are covered by the bundled Google capabilities |
+| gcp, gmail, google-calendar, google-drive, google-sheets | packages never existed or are deprecated; Google services are covered by the bundled Google capabilities |
 | puppeteer | deprecated upstream; use `playwright` |
 | pieces | package does not exist |
 | openai | package does not exist; the gateway is not a chat-completion gateway |
@@ -3702,9 +3777,34 @@ that works with it:
 | pagerduty | the vendor's server repository is archived |
 | asana | Asana shut down the `https://mcp.asana.com/sse` endpoint on 5 August 2026 (it answers HTTP 410). Its V2 server, `https://mcp.asana.com/v2/mcp`, has no dynamic client registration, so it needs an OAuth client you register with Asana, and `add` writes no client ID. To use it: `mcp-gateway add --url https://mcp.asana.com/v2/mcp asana`, then set `oauth.client_id`, `oauth.client_secret` and an `oauth.callback_port` matching the app's Redirect URL on the backend ([OAUTH_CONFIG.md](OAUTH_CONFIG.md), [Asana's guide](https://developers.asana.com/docs/integrating-with-asanas-mcp-server)). A backend already pointing at `/sse` is not migrated, and `add` refuses a name that already exists: run `mcp-gateway remove asana` first, then add it as above |
 
-**Action:** none for existing configs, except an `asana` backend, whose `/sse` URL no longer answers:
-replace it as its row says. To keep using a removed server, add it with an explicit
-command or URL: `mcp-gateway add <name> -- <command>` or `mcp-gateway add --url <url> <name>`.
+`sqlite` and `bigquery` keep their names on new servers: Google's MCP Toolbox, which reads
+`SQLITE_DATABASE`, and Google's hosted BigQuery server, which signs in through your browser. The
+packages 3.5 wrote for them are archived or never existed.
+
+**Action:** none for existing configs, except four backends: `asana`, `stripe` with a key, and `sqlite`
+or `bigquery` as 3.5 wrote them.
+
+Replace an `asana` backend as its row says; its `/sse` URL no longer answers.
+
+For `stripe`, create an agent API key in the Stripe Dashboard and put it in `STRIPE_SECRET_KEY`. On
+11 January 2027 [Stripe](https://docs.stripe.com/mcp) stops taking full-access secret keys, and
+restricted keys that are not agent keys. Browser sign-in keeps working.
+
+If 3.5 wrote your `sqlite` or `bigquery` backend, its old command stays in `gateway.yaml` and does not
+work, and `add` refuses a name that is already there. Run `mcp-gateway remove <name>`, then
+`mcp-gateway add <name>`:
+
+- `sqlite` needs `SQLITE_DATABASE`, the path of your database file. It is added switched off; set
+  `enabled: true` when you accept what `add` says about it.
+- `bigquery` needs `GOOGLE_MCP_CLIENT_ID` and `GOOGLE_MCP_CLIENT_SECRET`, the Google sign-in client you
+  create yourself, and then a sign-in in your browser. The account you sign in with needs the
+  [roles Google lists](https://docs.cloud.google.com/bigquery/docs/use-bigquery-mcp#required_roles).
+  It no longer uses `GOOGLE_APPLICATION_CREDENTIALS` or `BIGQUERY_PROJECT`.
+
+A backend with one of these names and a command you wrote yourself keeps working.
+
+To keep using a removed server, add it with an explicit command or URL:
+`mcp-gateway add <name> -- <command>` or `mcp-gateway add --url <url> <name>`.
 
 ## 125. A listen stream opens with the acknowledgement notification
 
@@ -3724,6 +3824,7 @@ updates, so its stream just closes, with no response.
 
 **Action:** a client written against the beta that read the subscription id from the response
 `result` reads it from the notification instead.
+
 ## 126. `add` writes the whole server, and leaves it off when it cannot start
 
 **Startup:** no notice
@@ -3734,8 +3835,9 @@ without it, while `add` printed the key as set. Now `add` writes:
 
 - for a stdio server, `env: { NAME: "${NAME}" }` for each variable it needs (or the value you gave
   with `-e NAME=...`);
-- for a hosted server that logs in with OAuth, `oauth: {}`, so the first use opens the login in a
-  browser; for one that takes a token in a header, the header with a `${VAR}` reference (or the
+- for a hosted server that logs in with OAuth and lets the gateway register itself, `oauth: {}`, so
+  the first use opens the login in a browser; Google's servers need an OAuth client that you create
+  first ([setup](REMOTE_BACKENDS.md#googles-own-servers)); for one that takes a token in a header, the header with a `${VAR}` reference (or the
   value from `-e`);
 - `streamable_http` as the endpoint speaks it, for a registry server; for `--url`, nothing, and the
   gateway detects the transport at connect (item 148).
@@ -3885,7 +3987,9 @@ which still default to `GET`.
 
 These capabilities loaded in 3.x but never ran. Each is now pinned and runs one `gws` subcommand with structured arguments. Their input schemas were rewritten to the parameters the tool accepts, and defaults declared in a schema now fill missing parameters.
 
-**Action:** install `gws`, sign in, and update callers to the new parameter names.
+These capabilities, and the shipped Gmail, Calendar, Drive, Tasks and contacts ones, call Google's REST APIs. From 1 February 2027, outside AI agents must use Google's own MCP servers or `gwscli` to reach Workspace data; an organisation's own internal agents are exempt.
+
+**Action:** install `gws`, sign in, and update callers to the new parameter names. Before 1 February 2027, set up [Google's own servers](REMOTE_BACKENDS.md#googles-own-servers).
 
 ## 133. cloudflare_manage is replaced by Cloudflare REST capabilities
 
@@ -3903,11 +4007,15 @@ It depended on a tool that is not published, so it could not run on any other ma
 
 **Action:** none, unless you use that tool privately; keep your own pinned copy of the capability file.
 
-## 135. Two network-reaching CLI capabilities are held
+## 135. trawl_extract is removed and one cisco_scanner operation is held
 
-**Startup:** no notice, the capabilities load and refuse at call time
+**Startup:** no notice, `trawl_extract` no longer appears in the catalogue and `scan_mcp_server` refuses at call time
 
-A child process can follow a redirect or a DNS rebind to a private address, and the gateway cannot stop it from outside. Until the tool refuses private addresses at connect time (MIK-7788), `trawl_extract` returns `not executable`, and `cisco_scanner` does not offer `scan_mcp_server`: a call is refused with a message naming `scan_skill_file` and MIK-7788. The default `capabilities.process_commands` list does not admit `trawl` or `mcp-scanner remote` either, so a capability you pinned yourself that runs one of them is refused until you list it (an entry is a `command` plus `args_prefix`, for example `mcp-scanner` with `--analyzers yara remote`; setting the key replaces the shipped list, so keep the shipped entries you still need). No 3.x release ran `service: cli` capabilities, so nothing that worked before stops working.
+A child process can follow a redirect or a DNS rebind to a private address, and the gateway cannot stop it from outside.
+
+`trawl_extract` is removed for that reason. It never ran in 4.0. Keeping your own copy of its file does not help: the 3.x file no longer loads, and the file from the 4.0 previews is refused at every call, also when `capabilities.process_commands` lists `trawl`, because the gateway cannot confine where the program connects.
+
+Until its tool refuses private addresses at connect time (MIK-7788), `cisco_scanner` does not offer `scan_mcp_server`: a call is refused with a message naming `scan_skill_file` and MIK-7788. The default `capabilities.process_commands` list does not admit `mcp-scanner remote` either, so a capability you pinned yourself that runs it is refused until you list it (an entry is a `command` plus `args_prefix`, for example `mcp-scanner` with `--analyzers yara remote`; setting the key replaces the shipped list, so keep the shipped entries you still need). No 3.x release ran `service: cli` capabilities, so nothing that worked before stops working.
 
 **Action:** none.
 
@@ -3929,13 +4037,30 @@ An HTTP backend's response body is held to the same limit (for a streamed answer
 
 **Action:** a backend whose single responses can exceed 16 MiB (a large base64 payload or export) sets `max_frame_bytes` under `backends.<name>`, for example `max_frame_bytes: 67108864`. The range is 64 KiB to 1 GiB, and it is valid on a backend declared with a `command` or a `url`.
 
-## 138. `OidcError` gained three variants
+## 138. `OidcError` gained six variants
 
-**Startup:** no notice, a library API change rather than a change to running behaviour
+**Startup:** no notice, a library API change
 
-`mcp_gateway::key_server::oidc::OidcError` is a public enum, and it is not `#[non_exhaustive]`. Since 3.5.x it has three new variants, all unit variants with no payload because the refused URL is never echoed (it can carry userinfo, a path or a query): `InsecureIssuer` (a provider issuer that is cleartext and off this machine), `InsecureFetch` (a discovery or JWKS fetch that names such a URL) and `ClientUnavailable` (the HTTP client could not be built at startup). A `match` on `OidcError` that lists every variant and has no wildcard arm no longer compiles. The gateway binary and its configuration are not affected.
+`mcp_gateway::key_server::oidc::OidcError` is a public enum, and it is not `#[non_exhaustive]`. Since 3.5.x it has six new variants:
 
-**Action:** an embedder that matches on `OidcError` adds the three arms, or ends the `match` with `_ =>`. Treat all three as a refusal of the token or the provider, the same as `InsecureJwksUri`.
+- `InsecureIssuer`: a provider issuer that is cleartext and off this machine. The URL is not echoed, since it can carry userinfo, a path or a query.
+- `InsecureFetch`: a discovery or JWKS fetch that names such a URL, not echoed either.
+- `DiscoveryStatus(u16)`: the discovery request was answered with this HTTP status instead of a document.
+- `ClientUnavailable`: the HTTP client could not be built at startup.
+- `NonceMismatch`: the token's `nonce` is absent or is not the one this sign-in sent.
+- `MergedAssertionSource`: the assertion comes through an older gateway that does not keep the people of different login providers apart.
+
+A `match` on `OidcError` that lists every variant and has no wildcard arm no longer compiles. The payload of `HttpError` changed too: it was a `reqwest::Error`, and is now a type that code outside the crate cannot name, with the address taken off the error. These compile-time changes do not affect the gateway binary or its configuration. `MergedAssertionSource` does show at run time: token verification refuses such an assertion.
+
+**Action:** an embedder that matches on `OidcError` adds the six arms, or ends the `match` with `_ =>`. Treat all six as a refusal of the token or the provider, the same as `InsecureJwksUri`. If an older gateway in front of this one passes on its users' identities, upgrade that gateway first. Code that used the `reqwest::Error` in `HttpError` first matches the variant, then calls `source()` on the payload it holds. Called on the `OidcError` itself, `source()` gives the type that cannot be named, so a downcast there compiles and is always `None`. The downcast needs the same resolved `reqwest` crate as the gateway; with any other copy it compiles and returns `None`:
+
+```rust
+OidcError::HttpError(e) => {
+    let cause = std::error::Error::source(&e)
+        .and_then(|s| s.downcast_ref::<reqwest::Error>());
+    // `cause` is an `Option<&reqwest::Error>`
+}
+```
 
 ## 139. A catalogue relay refusal answers HTTP 403 on the meta route
 
@@ -3957,9 +4082,9 @@ With relay detection set to `block`, a `prompts/get` whose arguments, or a `reso
 
 **Startup:** no notice, the first successful `cli` or `mcp` capability call returns the redacted result
 
-A `cli` or `mcp` capability is started with credentials the gateway injects (an `env` value, or the resolved `token_env`). Before 4.0 a tool that echoed one of them in a successful result handed it to the caller. Now every string value and key of the result that contains an injected value has it replaced with `[redacted]`, and the rest of the document is unchanged; numbers are redacted only for an injected value of 4 or more digits, either a number that contains it or one equal to it by value, since a child that prints `012345` as a JSON number writes `12345` (an injected `0042` therefore redacts every number 42 in the result). The sign is ignored on that comparison, since an injected value has none: -42, 42.0 and -42.0 are redacted as well. A redacted key that collides with another is renamed `[redacted]#2`, `#3`, and so on. A credential-shaped value the gateway did not inject (one the child read from elsewhere) is not removed here: it reaches the response firewall whole, as on every other route, so the firewall's rules, its Block and its audit finding apply to it; the same holds for the error excerpt of a failed `cli` or `mcp` call, except that a credential the 2 KiB excerpt cut would split is dropped whole. With the firewall off, or `credential_redaction` off, such a value reaches the caller unchanged, as a REST capability result does. Values the caller sent are left in place, since a tool legitimately returns them. The match is literal: a credential the child encodes (base64, URL escapes) or splits across values is not found.
+A `cli` or `mcp` capability is started with credentials the gateway injects (an `env` value, or the resolved `token_env`). Before 4.0 a tool that echoed one of them in a successful result handed it to the caller. Now every string value and key of the result that contains an injected value has it replaced with a marker. The marker is `[redacted]`. If that text itself contains an injected value (`red`, say), the marker is `<removed>`, then `{hidden}`; if all three contain one, the value is removed and nothing takes its place. An injected `true`, `false` or `null` also redacts that JSON literal wherever it appears, and a redacted literal or number becomes the marker as a string. A JSON number is redacted only when its value equals an injected one, whatever its length. The comparison is by value since a child that prints `012345` as a JSON number writes `12345`, so an injected `0042` redacts every number 42 in the result. A number that merely has the injected digits inside it is left whole: an injected `1234` does not touch 912345. Integers are compared exactly. A number read as floating point (one with a fraction or an exponent, or an integer too large for 64 bits) is compared after rounding, so a different number that rounds to the same value is redacted too. The sign is ignored: -42, 42.0 and -42.0 are redacted as well. A redacted key that collides with another is renamed `[redacted]#2`, `#3`, and so on; if 1,024 tries find no free name without an injected value in it, the entry is dropped. A credential-shaped value the gateway did not inject (one the child read from elsewhere) is not removed here: it reaches the response firewall whole, as on every other route, so the firewall's rules, its Block and its audit finding apply to it; the same holds for the error excerpt of a failed `cli` or `mcp` call, except that a credential the 2 KiB excerpt cut would split is dropped whole. With the firewall off, or `credential_redaction` off, such a value reaches the caller unchanged, as a REST capability result does. Values the caller sent are left in place, since a tool legitimately returns them. The match is literal: a credential the child encodes (base64, URL escapes) or splits across values is not found.
 
-**Action:** a capability whose tool must return an injected value can no longer do so through the result; read the value from its own source instead. A client that compares results byte for byte should expect `[redacted]` where an injected value used to appear.
+**Action:** a capability whose tool must return an injected value can no longer do so through the result; read the value from its own source instead. A client that compares results byte for byte, or expects a number, `true`, `false` or `null` in a field, should allow for a marker string, usually `[redacted]`, where an injected value used to appear.
 
 ## 142. `ConfirmationOutcome` gained `Undelivered`
 
@@ -4098,11 +4223,10 @@ and its result is published as `{"items": <result>}` in `structuredContent`. The
 text content still carries the result in its declared shape, and output
 validation still checks it against the declared schema.
 
-The shipped capabilities this changes: `country_info`, `hackernews_ask`,
-`hackernews_show`, `hackernews_top`, `number_facts` (a string root),
-`public_holidays`, `sentry_list_issues`, `uuid_generate` and `wayback_cdx`. A
-capability file of your own changes the same way when its root is not
-object-shaped: an array or scalar `type`, a type list such as
+The shipped capabilities this changes: `hackernews_ask`, `hackernews_show`,
+`hackernews_top`, `public_holidays`, `sentry_list_issues`, `uuid_generate`,
+`wayback_cdx` and the example `jsonrpc_eth_block_number`. A capability file of your own changes the same way when
+its root is not object-shaped: an array or scalar `type`, a type list such as
 `["object", "null"]`, or no `type` and no `properties` (a root `anyOf`, say).
 The nested schema is given an `$id` of the form
 `urn:mcp-gateway:declared-output:<content hash>` when it has none (or has
@@ -4110,6 +4234,10 @@ The nested schema is given an `$id` of the form
 `$schema` is repeated on the wrapper. A schema in the draft-04 dialect, which
 scopes references with `id` rather than `$id`, is not covered. A root with `properties` and no `type` is
 advertised with `type: "object"` added and is otherwise unchanged.
+
+A tool file imported from an OpenAPI document with beta 6 or older may declare an
+answer it does not know, and some AI apps can refuse the real one. Remove the file and
+import the document again: an import now writes `output:` only where it knows it.
 
 ## 148. An `http_url` backend detects its transport when `streamable_http` is unset
 
@@ -4616,6 +4744,7 @@ authentication on. Now:
 Library users: `AuthState` has a new public field, `agent_auth`. Code that
 builds `AuthState` with a struct literal sets it to the same `AgentAuthState`
 the router's agent middleware uses, so delivery checks the same registry.
+
 ## 172. No protected-resource metadata without an authorization server
 
 **Startup:** no notice
@@ -4708,26 +4837,29 @@ declaring elicitation, as before.
 
 ## Upgrading from 3.5.x: a walkthrough
 
-This is the path CI rehearses on every change: `scripts/release/nfr_upgrade_1_rehearsal.sh`
+An automated rehearsal covers this path: `scripts/release/nfr_upgrade_1_rehearsal.sh`
 upgrades a 3.5.1 gateway with an API key and a mounted backend to this build, checks it, and
-rolls it back. Steps that the rehearsal checks name the check in brackets; the others are
-precautions it does not exercise.
+rolls it back. What the rehearsal checks is named in brackets; it does not exercise the rest. It
+runs `upgrade` without `--config` and replaces the API key as in step 3.
 
 1. Stop the 3.5.x gateway and copy `gateway.yaml` and the data directory
    (`~/.mcp-gateway` by default) somewhere safe. The config copy is what a rollback restores.
 2. Install 4.0 and run the upgrade step against the same data directory. It prints the
-   breaking-change notice once, advances `version.stamp`, and leaves `gateway.yaml` and the
-   OAuth token files byte-identical [PHASE2.STAMP_ADVANCED, PHASE2.CONFIG_PRESERVED,
-   PHASE2.CREDENTIALS_PRESERVED]. `--dry-run` shows what it would do without writing.
+   breaking-change notice once, advances `version.stamp`, and leaves the OAuth token files
+   byte-identical [PHASE2.STAMP_ADVANCED, PHASE2.CREDENTIALS_PRESERVED]. `gateway.yaml` stays
+   byte-identical too when `upgrade` finds no config to rewrite, or nothing in it to change
+   [PHASE2.CONFIG_PRESERVED]. To have it rewritten, name it with `--config` (item 41), as below.
+   Put in your own two paths: without `--data-dir`, `upgrade` marks the default data directory as
+   upgraded, not yours. `--dry-run` shows what it would do without writing.
 
    ```bash
-   mcp-gateway upgrade --dry-run --data-dir ~/.mcp-gateway
-   mcp-gateway upgrade --data-dir ~/.mcp-gateway
+   mcp-gateway --config /path/to/gateway.yaml upgrade --dry-run --data-dir ~/.mcp-gateway
+   mcp-gateway --config /path/to/gateway.yaml upgrade --data-dir ~/.mcp-gateway
    ```
 
 3. Give every API key an explicit `backends` list, or `["*"]` for all: a 3.x key without one
-   reached every backend and now reaches none (item 32). Then replace every plaintext
-   `auth.api_keys[].key` with its digest (item 41). The same key keeps working
+   reached every backend and now reaches none (item 32). Then replace every
+   `auth.api_keys[].key` that `upgrade` left with its digest (item 41). The same key keeps working
    [PHASE2.API_KEY_MIGRATED_TO_DIGEST]:
 
    ```bash
@@ -4777,10 +4909,13 @@ These need no action and have no startup notice.
   add the directory to `capabilities.directories`.
 - **Paginated backends show their whole tool catalogue.** The metadata cache now follows
   `nextCursor`, so tools past a backend's first `tools/list` page appear in search, listing
-  and counts. One refresh of a paginated backend costs up to 32 list requests or 120 s. A
+  and counts. One refresh stops asking for pages past 64 MiB of JSON, with 16 KiB added for each
+  page (about 6,500 bytes a tool for 10,000 tools in 100 pages), and after 120 s, so 100 pages
+  must answer in about 1.2 s each on average. A tool call that has to read the list first waits
+  only for the backend's `timeout` (30 s by default), about 0.3 s a page for 100 pages. A
   drain that stops early keeps what was read, reports its tool count as "at least", and
   increments `mcp_backend_list_truncated_total{backend,reason}`, where `reason` is
-  `page_cap` (32 pages), `cursor_repeat` (the backend repeated a `nextCursor`),
+  `size_cap` (64 MiB read), `cursor_repeat` (the backend repeated a `nextCursor`),
   `fill_budget` (120 s spent) or `unreadable_page` (a page had no `tools` array; the
   drain reads on, but the catalogue is never treated as complete).
 - **Capability hot-reload heals a silent file watcher.** Every 60 s (the gateway's own interval, not a setting; MIK-8782) the gateway re-checks the watched trees and reloads on drift; a slow reload and a lost event source now warn instead of hanging silently.
@@ -4799,8 +4934,8 @@ per-tool and per-key rows only, so spend 4.0 kept in its overflow totals is not 
 if 3.x will not reach the same `costs.json` 4.0 saved (a different state directory, not a symlink to the same one), it does not see this file.
 
 Keep the 3.x `gateway.yaml` you had before making the 4.0 edits, and put it back to roll back.
-4.0.0 itself never edits the file, but several items ask you to, and 3.x cannot read the
-result: 3.x reads `key` and not `key_sha256` (item 41), and reads a `file:` secret as the
+Starting 4.0.0 does not edit the file, but `mcp-gateway upgrade` can, and several items ask you
+to, and 3.x cannot read the result: 3.x reads `key` and not `key_sha256` (item 41), and reads a `file:` secret as the
 literal text `file:...` (item 44). The upgrade leaves the 3.x token files in place — its
 migration prints the notice and stamps the version, and touches no credential
 (`migrate_4_0_0_release_notice` in `src/commands/upgrade.rs`). A rollback therefore picks those
@@ -4812,6 +4947,8 @@ wrote under the per-issuer key is simply not read by 3.x.
 
 Within 4.0, a rollback to an earlier beta is unsupported once a managed account has had a
 forced refresh (item 61): that beta cannot open the account store and refuses to start.
+A beta before beta 6 cannot read encrypted sign-ins: after a rollback to one, sign in to each OAuth
+backend again.
 
 <!-- surface-appendix:start -->
 ## Appendix: hidden, derived and removed surface (generated)
@@ -4826,20 +4963,20 @@ mounted. Derived items work out their value when unset. Removed items are refuse
 | Item | Class | What 4.0 does | Why |
 |---|---|---|---|
 | `auth.api_keys[].key` | removed | refused at load naming `key_sha256`; `upgrade` replaces a literal key with its digest and names an `env:`/`file:`/`${}` value to fix by hand (tests/surf2_upgrade_removed_keys.rs); see upgrading.d/8044-2.md | legacy plaintext key, parsed only to be refused |
-| `auth.client_circuit_breaker.enabled` | removed | retired: loads and warns once with the reason; `upgrade` deletes it, but keeps it when it is the section's only key and says to write `client_circuit_breaker: {}`; see upgrading.d/8783.md (tests: src/config/retired_settings_tests.rs, tests/mik_8783_*.rs) | the section's presence is the switch (MIK-8783) |
+| `auth.client_circuit_breaker.enabled` | removed | retired: loads and warns once with the reason; `upgrade` deletes it, but keeps it when it is the section's only key and says to write `client_circuit_breaker: {}`; see upgrading.d/8783.md (tests: src/config/retired_settings_tests.rs, tests/mik_8783_*.rs) | the section's presence is the switch |
 | `backends.<name>.circuit_breaker` | removed | a load error naming the key and `mcp-gateway upgrade`, which deletes it (tests/c1_unrecognised_config_keys.rs, tests/surf2_upgrade_removed_keys.rs); see upgrading.d/8044-2.md | retired in 4.0; never had an effect |
 | `backends.<name>.idle_timeout` | removed | a load error naming the key and `mcp-gateway upgrade`, which deletes it (tests/c1_unrecognised_config_keys.rs, tests/surf2_upgrade_removed_keys.rs); see upgrading.d/8044-2.md | retired in 4.0; never had an effect |
 | `backends.<name>.transport` | removed | refused at load with its reason; `mcp-gateway upgrade` deletes it (tests/c1_unrecognised_config_keys.rs, tests/surf2_upgrade_removed_keys.rs); see UPGRADING 162 | never read: `a2a_url`, `url`, `http_url`, `ws_url` or `command` picks the transport; earlier docs showed `transport: a2a` |
-| `cache.enabled` | removed | retired: loads and warns once with the reason; `upgrade` deletes it; see upgrading.d/8783.md (tests: src/config/retired_settings_tests.rs, tests/mik_8783_*.rs) | the response cache is always on and stores only read-only annotated tools (MIK-8783) |
-| `capabilities.stale_check_secs` | removed | retired: loads and warns once with the reason; `upgrade` deletes it; see upgrading.d/8783.md (tests: src/config/retired_settings_tests.rs, tests/mik_8783_*.rs) | the gateway re-checks the watched capability directories every 60 s by itself (MIK-8782) |
+| `cache.enabled` | removed | retired: loads and warns once with the reason; `upgrade` deletes it; see upgrading.d/8783.md (tests: src/config/retired_settings_tests.rs, tests/mik_8783_*.rs) | the response cache is always on and stores only read-only annotated tools |
+| `capabilities.stale_check_secs` | removed | retired: loads and warns once with the reason; `upgrade` deletes it; see upgrading.d/8783.md (tests: src/config/retired_settings_tests.rs, tests/mik_8783_*.rs) | the gateway re-checks the watched capability directories every 60 s by itself |
 | `cost_governance.currency` | removed | refused at load (`cost_governance.currency` was removed in 4.0); `upgrade` deletes it (tests/c1_unrecognised_config_keys.rs, tests/surf2_upgrade_removed_keys.rs); see upgrading.d/8044-2.md | informational only; every value is stored as USD |
-| `failsafe.circuit_breaker.enabled` | removed | retired: loads and warns once with the reason; `upgrade` deletes it; see upgrading.d/8783.md (tests: src/config/retired_settings_tests.rs, tests/mik_8783_*.rs) | the backend breaker is always on; `gateway_revive_server` and the health probe close it (MIK-8783) |
+| `failsafe.circuit_breaker.enabled` | removed | retired: loads and warns once with the reason; `upgrade` deletes it; see upgrading.d/8783.md (tests: src/config/retired_settings_tests.rs, tests/mik_8783_*.rs) | the backend breaker is always on; `gateway_revive_server` and the health probe close it |
 | `failsafe.rate_limit.enabled` | removed | retired: loads and warns once with the reason; `upgrade` deletes it; see upgrading.d/8784.md (tests: src/config/retired_settings_tests.rs, tests/mik_8783_*.rs) | a limit applies exactly when `requests_per_second` is above 0; `0` or unset means no limit |
-| `failsafe.retry.enabled` | removed | retired: loads and warns once with the reason; `upgrade` deletes it; see upgrading.d/8783.md (tests: src/config/retired_settings_tests.rs, tests/mik_8783_*.rs) | retry follows the resend annotations, ADR-012; `max_attempts: 1` is the hatch (MIK-8783) |
+| `failsafe.retry.enabled` | removed | retired: loads and warns once with the reason; `upgrade` deletes it; see upgrading.d/8783.md (tests: src/config/retired_settings_tests.rs, tests/mik_8783_*.rs) | retry follows the resend annotations, ADR-012; `max_attempts: 1` is the hatch |
 | `marketplace` | removed | a load error naming the key and `mcp-gateway upgrade`, which deletes it (tests/c1_unrecognised_config_keys.rs, tests/surf2_upgrade_removed_keys.rs); see UPGRADING 145 | retired in 4.0; never had an effect |
 | `meta_mcp.cache_tools` | removed | retired: loads and warns once with the reason (as `server.ws_port`); `init` and the examples drop it; `upgrade` deletes the line in its single rewrite pass, or names the key to delete by hand when that would change anything else; see UPGRADING 173 (tests: `retired_cache_tools_loads_and_warns_once` src/config/strict_keys_tests.rs; `upgrade_removes_the_retired_cache_tools_key`, `upgrade_names_a_cache_tools_key_it_cannot_remove`, `upgrade_removes_a_meta_mcp_block_that_held_only_cache_tools` src/commands/upgrade_url_keys_tests.rs) | read by nothing (MIK-8064); setting it has no effect |
-| `security.signature_chain.max_links` | removed | retired: loads and warns once with the reason; `upgrade` deletes it; see upgrading.d/8783.md (tests: src/config/retired_settings_tests.rs, tests/mik_8783_*.rs) | a constant 8 every hop agrees on (MIK-8783) |
-| `server.protocol_revision_window` | removed | retired: loads and warns once with the reason; `upgrade` deletes it; see upgrading.d/8783.md (tests: src/config/retired_settings_tests.rs, tests/mik_8783_*.rs) | an operator instrument, switched by the hidden `--protocol-revision-window` flag or its env var (MIK-8783) |
+| `security.signature_chain.max_links` | removed | retired: loads and warns once with the reason; `upgrade` deletes it; see upgrading.d/8783.md (tests: src/config/retired_settings_tests.rs, tests/mik_8783_*.rs) | a constant 8 every hop agrees on |
+| `server.protocol_revision_window` | removed | retired: loads and warns once with the reason; `upgrade` deletes it; see upgrading.d/8783.md (tests: src/config/retired_settings_tests.rs, tests/mik_8783_*.rs) | an operator instrument, switched by the hidden `--protocol-revision-window` flag or its env var |
 | `server.request_timeout` | removed | a load error naming the key and `mcp-gateway upgrade`, which deletes it (tests/c1_unrecognised_config_keys.rs, tests/surf2_upgrade_removed_keys.rs); see UPGRADING 39 | retired in 4.0; never had an effect |
 | `server.ws_port` | removed | a load error naming the key and `mcp-gateway upgrade`, which deletes it (tests/c1_unrecognised_config_keys.rs, tests/surf2_upgrade_removed_keys.rs); see UPGRADING 34 | retired in 4.0; never had an effect |
 | `accounts.schema_version` | derived | shipped: unset defaults to `accounts.v1`; a set value is still read and refused unless it is `accounts.v1`, so `upgrade` leaves it (src/personal_accounts/config_tests.rs::an_omitted_schema_version_defaults_to_accounts_v1); see upgrading.d/3730.md | `accounts.v1` is the only accepted value; default it |
@@ -4908,7 +5045,7 @@ mounted. Derived items work out their value when unset. Removed items are refuse
 | `/ui/api/activity/counts` | hidden | the Activity Outcome group's counts (all, ok, failed, blocked, cleaned; blocked is a call a rule refused, an invalid call is failed, upgrading.d/5476.md, "Activity: invalid calls move from blocked to failed") over the list's own filters and a required `from`/`to` window, numbers only, same access as the list; a query that does not parse is refused with 400 before access is decided; for an admitted caller, `outcome`, `cursor`, `limit` and any other parameter are refused with 400 before a permit or a read |  |
 | `/ui/api/activity/export` | hidden | the Activity export: signed NDJSON (409 without a provenance key) or CSV, same access as the list; checked offline by `audit verify --export` |  |
 | `/ui/api/activity/{id}` | hidden | one Activity row's receipt, same access as the list; 404 for a row the caller may not read |  |
-| `/ui/api/backends`, `/ui/api/backends/{name}`, `/ui/api/backends/{name}/revive`, `/ui/api/capabilities`, `/ui/api/capabilities/{name}`, `/ui/api/capabilities/{name}/validate`, `/ui/api/control-plane`, `/ui/api/control-plane/decisions`, `/ui/api/control-plane/export-status`, `/ui/api/control-plane/grants`, `/ui/api/control-plane/policies`, `/ui/api/costs`, `/ui/api/dashboard-link`, `/ui/api/events/dead-letters/replay`, `/ui/api/events/dead-letters/{id}/replay`, `/ui/api/import/openapi`, `/ui/api/import/openapi/preview`, `/ui/api/overview`, `/ui/api/registry`, `/ui/api/registry/search`, `/ui/api/reload`, `/ui/api/tools` | hidden | stays mounted with today's admin/redacted split; documented as the bundled UI's private API, not an integration surface |  |
+| `/ui/api/backends`, `/ui/api/backends/{name}`, `/ui/api/backends/{name}/revive`, `/ui/api/capabilities`, `/ui/api/capabilities/{name}`, `/ui/api/capabilities/{name}/validate`, `/ui/api/control-plane`, `/ui/api/control-plane/decisions`, `/ui/api/control-plane/export-status`, `/ui/api/control-plane/grants`, `/ui/api/control-plane/policies`, `/ui/api/costs`, `/ui/api/dashboard-link`, `/ui/api/events/dead-letters/replay`, `/ui/api/events/dead-letters/{id}/replay`, `/ui/api/import/openapi`, `/ui/api/import/openapi/preview`, `/ui/api/imports`, `/ui/api/imports/{name}/access`, `/ui/api/overview`, `/ui/api/registry`, `/ui/api/registry/search`, `/ui/api/reload`, `/ui/api/tools` | hidden | stays mounted with today's admin/redacted split; documented as the bundled UI's private API, not an integration surface |  |
 | `/ui/api/backends/{name}/signin` | hidden | an admin with a valid dashboard session starts an OAuth backend's sign-in (POST, JSON only; the state is read on GET `/ui/api/status`, in each `servers[]` row, as `sign_in.status`: `not_oauth`, `not_yet_checked`, `signed_in`, `expired`, `never_signed_in`, `re_sign_in_after_upgrade`, `waiting_elsewhere` or `provider_changed`); 403 `dashboard_session_required`, 409 `not_oauth`, 409 `gateway_host_required` off the gateway host, 409 `sign_in_in_progress` while another login holds the backend; the link and the flow are the starter's only; documented as the bundled UI's private API, not an integration surface |  |
 | `/ui/api/backends/{name}/signin/confirm` | hidden | the starter confirms (saves the held token) or cancels the sign-in by its attempt id; cancel works in any phase; 404 `no_sign_in` for another session or attempt, 409 `sign_in_not_ready` before the callback; documented as the bundled UI's private API, not an integration surface |  |
 | `/ui/api/config` | hidden | stays mounted with today's admin/redacted split; documented as the bundled UI's private API, not an integration surface; each `servers[]` entry carries `owner` (`backends.<name>.owner`, trimmed, or `null`), read from the published config; `owner` is never on `/ui/api/status` |  |
@@ -4935,8 +5072,8 @@ mounted. Derived items work out their value when unset. Removed items are refuse
 | `/ui/api/policies` | hidden | admin only; the Policies screen's read model: the tool policy (switches, the built-in denies and each entry, with each deny's coverage by the allow entries) and the finding rules (each as written, its editability, whether the firewall-on load refuses it, the earlier rules that shadow it per scan type, and where a scoped rule applies differently), the six scan types the screen offers (each with its side and preconditions, and whether it is produced), the guards (each with its running state, its rule-proof cases and its rule-decidable findings, and the cross-tenant read verdict), the credentials pair (the redaction switch and the pinned `warn` rule with the earlier rules that shadow it fully or partly), the relay settings (with what the action does and the gate's inferred classes) and the four tool limits with where each is edited; every setting carries the file's value and the enforced value, which differ until a restart for a restart-only field; `finding_rules`, `scan_types`, `guards`, `credentials` and `relay` are `null` in a build without the firewall and `finding_rules` is `[]` when it has no rule; `request_checks` serves the two request checks (input sanitizing and SSRF protection) as in force, in every build; each setting also carries `read_only`, true unless the settings save lists its path, and under the hardened posture SSRF protection carries `forced_by: security.posture` and reads as read-only, since the posture holds it on; the tool policy's `enabled`, `default_action` and `use_default_deny` are setting objects with their paths, and the relay section has no section-wide `read_only`; read-only; admin only means gateway admin credentials (an admin API key, an admin bearer or a dashboard session), not an OIDC control-plane Admin role |  |
 | `/ui/api/previews` | hidden | admin only; describe-then-confirm start-once preview of a server before it is added, nothing persisted; command servers preview inside the sandbox; the describe answer's `preview` carries `sandbox_plan` (`{"status":"planned","network":{"run":"none"}}` for a command whose host check passed, null for a url), a plan and not an applied claim: only the confirmed 200's `preview.isolation` is applied (upgrading.d/5804.md) |  |
 | `/ui/api/refusals` | hidden | admin-only read of what the gateway refused to apply and how to fix it; documented as the bundled UI's private API, not an integration surface |  |
-| `/ui/api/settings` | hidden | admin only; writes gateway.yaml through the audited writer and reloads; a secret goes to the secret store; on write routes, 4xx means nothing was attempted and 5xx means the outcome is not confirmed |  |
-| `/ui/api/settings/diff` | hidden | admin only; reads gateway.yaml and returns the masked change, writes nothing |  |
+| `/ui/api/settings` | hidden | admin only; writes gateway.yaml through the audited writer and reloads; a secret goes to the secret store; turning SSRF protection off under the hardened posture answers 409 `posture_refused`; on write routes, 4xx means nothing was attempted and 5xx means the outcome is not confirmed |  |
+| `/ui/api/settings/diff` | hidden | admin only; reads gateway.yaml and returns the masked change, writes nothing; refuses SSRF protection off under the hardened posture as the save does |  |
 | `/ui/api/settings/secrets/unused` | hidden | admin only; lists the secret entries the index records that no config, env file or capability file names, by name, store and write time, and each entry whose delete may still be running as pending, with its age and a fixed error word; never returns a value, but may write the vault index to finish an interrupted delete |  |
 | `/ui/api/settings/secrets/unused/{name}` | hidden | admin only; deletes one such entry from its store under the reload, config and vault locks after re-checking every naming source; refused while a config write is unsettled; off Unix a files-store entry is refused because its links cannot be checked; on write routes, 4xx means nothing was attempted and 5xx means the outcome is not confirmed |  |
 | `/ui/api/status` | hidden | stays mounted with today's admin/redacted split; documented as the bundled UI's private API, not an integration surface. Its `access` member reports, per caller, which UI pages and tabs it may open, decided from `src/gateway/ui/access_table.rs`, the table every `/ui/api` route admits its caller through; an auth-on caller with no credential gets none |  |

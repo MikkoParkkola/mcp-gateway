@@ -220,9 +220,13 @@ fn import_petstore_find_pets_by_status_preserves_enum_default() {
         "expected params section, got:\n{}",
         cap.yaml
     );
-    assert!(
-        cap.yaml.contains("status:"),
-        "expected status parameter, got:\n{}",
+    // Read back, because schema.input names `status` too.
+    let parsed = parse_capability(&cap.yaml).expect("parses");
+    let wired = &parsed.providers.named["primary"].config.params;
+    assert_eq!(
+        wired.get("status").map(String::as_str),
+        Some("{status}"),
+        "{}",
         cap.yaml
     );
 }

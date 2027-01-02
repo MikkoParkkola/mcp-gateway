@@ -15,6 +15,7 @@ use axum::response::{Html, IntoResponse, Response};
 use super::super::AppState;
 use super::bridge::{OwuiSessionBridge, Session};
 use crate::config::Config;
+use crate::key_server::email_trust::GoogleDomains;
 use crate::personal_accounts::{
     JourneyError, JourneyLimits, JourneyRefusal, JourneyService, JourneyStarted,
 };
@@ -28,6 +29,9 @@ enum Page {
     Expired,
     Retry(u64),
     Unavailable,
+    /// The sign-in server lacks a protection the gateway requires. Not a 503:
+    /// waiting does not help.
+    ServerUnsupported,
 }
 
 impl IntoResponse for Page {
@@ -48,6 +52,12 @@ impl IntoResponse for Page {
             Self::Unavailable => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "The account service is unavailable. Try again later.",
+            ),
+            Self::ServerUnsupported => (
+                StatusCode::BAD_GATEWAY,
+                "This account cannot be connected. Its sign-in server does not support a \
+                 protection this gateway requires, and trying again will not help. That \
+                 server's administrator must fix this.",
             ),
         };
         let body = format!(
@@ -70,6 +80,7 @@ fn page_for(error: JourneyError) -> Page {
         JourneyError::Refused(JourneyRefusal::RateLimited { retry_after }) => {
             Page::Retry(retry_after)
         }
+        JourneyError::Refused(JourneyRefusal::SignInServerUnsupported) => Page::ServerUnsupported,
         JourneyError::Refused(_) => Page::Expired,
         JourneyError::Storage(_) => Page::Unavailable,
     }
@@ -104,7 +115,8 @@ pub(super) async fn start(
     let Ok((owner, _)) = super::own_key(&config, &identity, &account) else {
         return Page::Expired.into_response();
     };
-    match journeys.start(limits, id.clone(), owner).await {
+    let domains = GoogleDomains::of(&config.key_server);
+    match journeys.start(limits, id.clone(), owner, domains).await {
         Ok(Ok(started)) => redirect(&id, &started),
         Ok(Err(error)) => page_for(error).into_response(),
         Err(_) => Page::Unavailable.into_response(),

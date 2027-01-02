@@ -23,10 +23,11 @@ pub(super) enum Renewal {
     /// Every headless grant failed: the person must authorize again.
     Exhausted,
     /// Nothing was renewed and nothing new is due from the person: the
-    /// credential lock was busy (nothing ran), or a sign-in under another
-    /// issuer was confirmed before the grant or while it was in flight (its
-    /// answer is not this backend's credential). The loop retries next period
-    /// without trying another grant on the same lease.
+    /// credential lock was busy (nothing ran), a sign-in under another issuer
+    /// was confirmed before the grant or while it was in flight (its answer is
+    /// not this backend's credential), or the sign-in was removed meanwhile.
+    /// The loop retries next period without trying another grant on the same
+    /// lease.
     Deferred,
 }
 
@@ -86,6 +87,11 @@ impl OAuthClient {
             // flight: as at the entry check above, nothing is renewed and the
             // token step re-discovers. Not exhausted: no new sign-in is due.
             Err(_) if self.issuer_differs() => Renewal::Deferred,
+            // Either the sign-in is gone since the grant was sent, or nothing can be
+            // saved in its folder, which the log names. No new sign-in is due.
+            Err(crate::Error::AuthorizationCancelled { .. } | crate::Error::SignInMoved(_)) => {
+                Renewal::Deferred
+            }
             Err(e) if is_ssrf_refusal(&e) => self.refused(&e),
             // Its save met the busy lease: deferred, not exhausted, so no
             // misleading re-authorization warning follows.
@@ -181,3 +187,8 @@ impl OAuthClient {
         }
     }
 }
+
+#[cfg(tp3)]
+#[cfg(test)]
+#[path = "no_key_tests.rs"]
+mod no_key_tests;

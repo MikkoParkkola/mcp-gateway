@@ -25,7 +25,7 @@ use signing_gateway::HttpGateway;
 const TOKEN: &str = "import-off-test-token-0123456789";
 
 /// A valid document with one read operation.
-const DOC: &str = "openapi: 3.0.0\ninfo:\n  title: a\n  version: \"1\"\npaths:\n  /users:\n    get:\n      operationId: listUsers\n      responses:\n        \"200\":\n          description: ok\n";
+const DOC: &str = "openapi: 3.0.0\nservers:\n  - url: https://api.example.com\ninfo:\n  title: a\n  version: \"1\"\npaths:\n  /users:\n    get:\n      operationId: listUsers\n      responses:\n        \"200\":\n          description: ok\n";
 
 /// A capability the create route would accept and write.
 const CAPABILITY: &str = "fulcrum: \"1.0\"\nname: made\ndescription: made here\n\nschema:\n  input:\n    type: object\n  output:\n    type: object\n\nproviders:\n  primary:\n    service: rest\n    config:\n      base_url: https://api.example\n      path: /api\n      method: GET\n";

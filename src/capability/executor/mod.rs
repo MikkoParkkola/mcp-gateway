@@ -17,6 +17,8 @@
 //! - `file:/path/to/file.json:field` - JSON file with dot-path field extraction
 //! - `{env.VAR}` - Template format for environment variables
 
+mod address;
+mod body;
 mod cli;
 mod cli_argv;
 mod cli_run;
@@ -24,9 +26,11 @@ mod client;
 mod construct;
 mod credential_form;
 mod credentials;
+mod form;
 // The one credential-reference parser, for `cap import --auth-key`.
 pub(crate) use credential_form::credential_form;
 pub mod graphql;
+mod json_text;
 pub mod jsonrpc;
 mod mcp;
 mod params;
@@ -34,13 +38,17 @@ mod process;
 mod readiness;
 mod request;
 pub mod rest;
-mod save_file;
+pub(crate) mod save_file;
 pub(crate) use cli_argv::check_cli_templates;
 pub(crate) use cli_run::ProcessNote;
-// The Linux command preview resolves its program the way the executor does.
-#[cfg(target_os = "linux")]
+pub(crate) use readiness::SeenLogins;
+// The command preview resolves its program the way the executor does.
+#[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "webui"))]
 pub(crate) use cli_run::resolve_command;
 pub use save_file::SaveFileSpec;
+mod sent_keys;
+mod sigv4;
+mod upload;
 mod xml;
 
 use std::sync::Arc;
@@ -57,6 +65,7 @@ use super::{
 };
 use crate::cache::ResponseCache;
 use crate::capability::execution_context::{RefusalTest, record_refusal};
+use crate::demo::check::{Demo, Stage, Subject};
 use crate::gateway::gateway_writes::WriteRecord;
 use crate::oauth::{TokenInfo, TokenStorage};
 use crate::secrets::SecretResolver;
@@ -118,6 +127,8 @@ pub struct CapabilityExecutor {
     pub(super) mcp_children: Arc<mcp::McpChildren>,
     /// Mirrors the capability backend's multi-user flag.
     pub(super) multi_user: std::sync::atomic::AtomicBool,
+    /// The demo's reviewed list; every call is held to it. `None` outside the demo.
+    pub(crate) demo: Option<Arc<Demo>>,
 }
 
 impl CapabilityExecutor {
@@ -179,9 +190,16 @@ impl CapabilityExecutor {
     }
 
     /// Resolve credential names against `env` instead of the process
-    /// environment.
+    /// environment, and encrypt sign-ins with the keys of its config, if one
+    /// was read.
     #[must_use]
     pub fn with_env(mut self, env: Arc<crate::config::LiveEnv>) -> Self {
+        if let Some(keys) = env.chosen_sign_in_keys() {
+            let open = self.token_storage.take();
+            self.token_storage = open
+                .and_then(|open| open.sealed_by(keys).ok())
+                .map(Arc::new);
+        }
         self.secret_resolver = Arc::new(SecretResolver::new().with_env(Arc::clone(&env)));
         self.env = env;
         self
@@ -298,6 +316,11 @@ impl CapabilityExecutor {
         params: Value,
         context: CapabilityExecutionContext,
     ) -> Result<Value> {
+        // Every protocol passes here, and nothing stored was looked at yet.
+        if let Some(demo) = &self.demo {
+            let tool = Subject::Definition(capability);
+            demo.admits(Stage::BeforeSend, &capability.name, &tool)?;
+        }
         validate_personal_capability_identity(capability, &context)?;
 
         let start_time = std::time::Instant::now();
@@ -487,16 +510,17 @@ impl CapabilityExecutor {
         let body_nulls = params::admitted_nulls(&capability.schema.input, params);
         let merged = config.merge_with_static_params(params);
         let effective_params =
-            params::with_path_defaults(config, &capability.schema.input, merged.as_ref());
+            params::with_url_defaults(config, &capability.schema.input, merged.as_ref());
         let params = effective_params.as_ref();
 
-        let url = self.build_url(config, params)?;
+        let url = self.build_url_for(config, &capability.schema.input, params)?;
         // Each refusal here is the call's answer: its record says so.
         super::require_tls_for_rest(&url, &capability.auth, config)
             .inspect_err(|e| record_refusal(e, RefusalTest::Cleartext(&url)))?;
+        sigv4::require_amazon(&url, &capability.auth)?;
         validate_capability_url_for_context(&url, context)
             .inspect_err(|e| record_refusal(e, RefusalTest::Destination))?;
-        tracing::debug!(url = %url, method = %config.method, "Executing REST request");
+        tracing::debug!(method = %config.method, "Executing REST request");
 
         let method = config.method.parse::<Method>().map_err(|e| {
             Error::Config(format!("Invalid HTTP method '{}': {}", config.method, e))
@@ -507,6 +531,7 @@ impl CapabilityExecutor {
         let headers = self
             .build_headers(config, &capability.auth, params, context)
             .await?;
+        let signer = self.signer(&capability.auth, context).await?;
         // Inject auth credential as a query parameter when auth.param is specified
         // (e.g., Spoonacular uses ?apiKey=..., Google Maps uses ?key=...)
         let query_credential = match capability.auth.param {
@@ -517,6 +542,10 @@ impl CapabilityExecutor {
             _ => None,
         };
 
+        let mut keys = sent_keys::keys_in(&headers);
+        keys.extend(query_credential.iter().map(|(_, key)| key.clone()));
+        keys.extend(signer.iter().flat_map(|signer| signer.keys.all()));
+
         // The whole request is assembled, and every fallible step taken, on
         // the normal client first, so a call that fails here spends no permit.
         let mut request = self.client.http.request(method, &url).headers(headers);
@@ -524,18 +553,9 @@ impl CapabilityExecutor {
             request = request.query(&[(*param_name, credential.as_str())]);
         }
 
-        // Add query parameters (from config.params with substitution)
-        if !config.params.is_empty() {
-            let query_params = self.substitute_params(&config.params, params)?;
-            request = request.query(&query_params);
-        }
-
-        // Add query parameters from param_map
-        if !config.param_map.is_empty() {
-            let mapped_params = self.map_params(&config.param_map, params)?;
-            if !mapped_params.is_empty() {
-                request = request.query(&mapped_params);
-            }
+        let query = self.query_fields(config, params)?;
+        if !query.is_empty() {
+            request = request.query(&query);
         }
 
         // For GET requests, append static_params not already covered by
@@ -547,9 +567,8 @@ impl CapabilityExecutor {
             }
         }
 
-        // Add body for POST/PUT/PATCH
         let method_upper = config.method.to_uppercase();
-        if matches!(method_upper.as_str(), "POST" | "PUT" | "PATCH") {
+        if body::has_body(config) {
             request = self.attach_request_body(request, config, params, &body_nulls)?;
         }
 
@@ -564,22 +583,21 @@ impl CapabilityExecutor {
         // Per-host pacing: one lookup decides admission, the client (no
         // redirects, no protocol retries) and the attempts together, taken
         // immediately before the send: nothing between can fail or wait.
-        let paced = crate::capability::pacing::admit(&url)?;
-        let client = if paced {
-            &self.client.paced
-        } else {
-            &self.client.http
-        };
+        let (paced, max_answer) = self.permit(capability, params, &request, &url, config)?;
+        let here = decides_here(capability, config, &url, &request);
+        let (client, hops) = self.client.way(paced, here);
         // Retry timeouts only for idempotent HTTP methods; a timeout on a
         // mutating method may have already been processed upstream.
         let idempotent = matches!(method_upper.as_str(), "GET" | "HEAD" | "OPTIONS" | "TRACE");
         let response = send_attempts(
-            reqwest::RequestBuilder::from_parts(client.clone(), request),
-            &self.client.redirects,
+            request::with_plain_commas(client, request, &config.styles),
+            hops,
             "Request",
             idempotent,
             &self.health,
             if paced { 1 } else { MAX_SEND_ATTEMPTS },
+            max_answer,
+            signer.as_ref(),
         )
         .await?;
         // The paced client follows no redirect: its 3xx is the call's answer.
@@ -587,7 +605,10 @@ impl CapabilityExecutor {
             return Err(paced_redirect_error(&url, &response));
         }
 
-        let body = self.handle_response(response, config).await?;
+        let status = response.status();
+        let body = self.handle_response(response, config, keys).await;
+        let body =
+            body.map_err(|e| readiness::explain_refusal(e, status, &capability.auth, config))?;
         match &config.save_file {
             Some(spec) => {
                 Box::pin(save_file::save(
@@ -607,6 +628,69 @@ impl Default for CapabilityExecutor {
     fn default() -> Self {
         Self::new()
     }
+}
+
+impl CapabilityExecutor {
+    /// The last step before sending: says if the call is paced, and how large
+    /// a reply to accept.
+    ///
+    /// In the demo, `request` must first match its reviewed entry and, for a
+    /// list, the inputs `given`; only then
+    /// is a slot taken, on the host found in `request` and not in `url`.
+    /// Hosts with no limit are turned away there: only paced calls use the
+    /// client that ignores redirects.
+    fn permit(
+        &self,
+        capability: &CapabilityDefinition,
+        given: &Value,
+        request: &reqwest::Request,
+        url: &str,
+        config: &RestConfig,
+    ) -> Result<(bool, usize)> {
+        let Some(demo) = &self.demo else {
+            let max_answer = save_file::answer_limit(config.save_file.as_ref());
+            return Ok((super::pacing::admit(url)?, max_answer));
+        };
+        let tool = &capability.name;
+        let call = Subject::Request {
+            request,
+            tool: capability,
+            given,
+        };
+        demo.admits(Stage::BeforeSend, tool, &call)?;
+        let paced = super::pacing::admit(request.url().as_str())?;
+        demo.admits(Stage::BeforeSend, tool, &Subject::Paced(paced))?;
+        #[cfg(test)]
+        demo.note_handed(request);
+        Ok((paced, crate::demo::check::MAX_ANSWER_BYTES))
+    }
+}
+
+/// Whether the send itself decides on the redirects of this call, whose
+/// address the tool file gives as `url`. Only for a read that is safe to ask
+/// of another server once its headers are gone: no body, no key left in the
+/// address, and nothing that the tool file calls a change.
+fn decides_here(
+    capability: &CapabilityDefinition,
+    config: &RestConfig,
+    url: &str,
+    request: &reqwest::Request,
+) -> bool {
+    let reads = matches!(*request.method(), Method::GET | Method::HEAD);
+    // The client turns these into a header, so `request` no longer shows them.
+    let signs_in = url::Url::parse(url).map_or(true, |url| {
+        !url.username().is_empty() || url.password().is_some()
+    });
+    let keyed = capability.auth.param.is_some()
+        || (config.params.values()).any(|value| crate::secrets::names_secret(value))
+        || request.url().query_pairs().any(|(name, _)| {
+            crate::config::secret_values::names_a_credential(&name)
+                || ["key", "appid"].contains(&name.to_lowercase().as_str())
+        });
+    let metadata = &capability.metadata;
+    let changes =
+        metadata.destructive == Some(true) || metadata.registers_external_callback == Some(true);
+    reads && request.body().is_none() && !signs_in && !keyed && !changes
 }
 
 /// A paced call's 3xx answer as an error naming the host it pointed to. Only
@@ -630,11 +714,26 @@ fn paced_redirect_error(request_url: &str, response: &reqwest::Response) -> Erro
 
 #[cfg(tp4)]
 #[cfg(test)]
+mod answer_cap_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+mod bare_hop_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+mod demo_permit_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
 mod redirect_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]
 mod proxy_ssrf_tests;
+#[cfg(tp4)]
+#[cfg(test)]
+mod sealed_sign_in_tests;
 #[cfg(tp4)]
 #[cfg(test)]
 mod send_latency_tests;

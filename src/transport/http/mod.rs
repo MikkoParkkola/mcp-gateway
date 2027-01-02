@@ -59,8 +59,9 @@ const HTTP_TARGET: &str = module_path!();
 
 /// Origin equality per WHATWG (scheme + host + effective port). Used to enforce
 /// that an SSE-advertised message endpoint is same-origin as the SSE stream
-/// before any per-user credential is sent to it (SSRF + credential-exfil guard).
-fn same_origin(a: &Url, b: &Url) -> bool {
+/// before any per-user credential is sent to it (SSRF + credential-exfil guard),
+/// and that a redirect of this transport or of a capability call stays on it.
+pub(crate) fn same_origin(a: &Url, b: &Url) -> bool {
     a.scheme() == b.scheme()
         && a.host_str() == b.host_str()
         && a.port_or_known_default() == b.port_or_known_default()
@@ -703,6 +704,7 @@ mod cancel_guard;
 mod client;
 #[cfg(any(test, feature = "webui"))]
 pub(crate) use budget::is_budget_refusal;
+pub(crate) use budget::{ByteBudget, FILE_LIMIT, ReadFailure, read_within};
 /// The guarded client, for the A2A transport (MIK-8063): the same redirect
 /// policy and pinned resolution as every HTTP backend.
 #[cfg(feature = "a2a")]
@@ -743,6 +745,10 @@ mod sse_decoder_tests;
 
 #[cfg(test)]
 pub(crate) mod start_hook;
+
+#[cfg(tp2)]
+#[cfg(test)]
+mod key_exchange_tests;
 
 #[cfg(tp2)]
 #[cfg(test)]

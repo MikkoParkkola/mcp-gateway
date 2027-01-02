@@ -544,8 +544,8 @@ fn ld5_every_shipped_file_loads_the_six_new_by_name() {
     }
     assert_eq!(
         files.len(),
-        148,
-        "142 shipped capabilities (the six map tools among them) plus the 6 files under examples/"
+        135,
+        "129 shipped capabilities (the six map tools among them) plus the 6 files under examples/"
     );
     let mut paced_notes = Vec::new();
     for path in &files {
@@ -576,8 +576,8 @@ fn ld5_every_shipped_file_loads_the_six_new_by_name() {
         .map(str::to_owned)
         .collect()
     );
-    // metadata stays lenient: the 26 informational rate notes still load.
-    assert_eq!(paced_notes.len(), 26, "{paced_notes:?}");
+    // metadata stays lenient: the 24 informational rate notes still load.
+    assert_eq!(paced_notes.len(), 24, "{paced_notes:?}");
 }
 
 // ── W4, K4 ─────────────────────────────────────────────────────

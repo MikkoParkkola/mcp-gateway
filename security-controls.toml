@@ -144,6 +144,14 @@ reason = "the transparency log's resolved settings and a Debug that redacts the 
 module = "src/security/transparency_log_entry_hash.rs"
 reason = "an entry's hash chaining and HMAC signing, and the recompute and verify helpers the writer and verify share; the control rows name transparency_log.rs and transparency_log_verify.rs"
 
+[[coverage.not_a_control]]
+module = "src/security/transparency_log_event.rs"
+reason = "the record-append half of the transparency-log control: it keys the caller, refuses a record that names a field or event only the logger writes, and hands the rest to the chain; it refuses no request; the control row names transparency_log.rs"
+
+[[coverage.not_a_control]]
+module = "src/security/transparency_log_open.rs"
+reason = "opens the transparency-log control's file: path, writer lease and recovered chain state; it refuses no request; the control row names transparency_log.rs"
+
 # src/security/agent_identity/extract.rs (the declared x-agent-id / agent_id label reader) is not a control: a label never authorizes anything (agent-identity-proof-rank). It is part of the src/security/agent_identity module, which the controls below cover.
 
 [[coverage.not_a_control]]
@@ -390,6 +398,13 @@ probe = "none"
 reason = "the negative half is a call to a denied tool; which tools are denied is the operator's config, so a refusal is not attributable to the shipped defaults"
 
 [[control]]
+id = "denied-tool-spelling"
+description = "a deny holds for a tool's name in another spelling (letter case, separators): the tool policy, a key's denied tools, routing profiles, client certificate rules and firewall rules all ask this one matcher beside their own match; allow lists stay exact"
+source = "src/security/tool_spelling.rs"
+probe = "none"
+reason = "like tool-policy, the negative half is a call to a denied tool, and which tools are denied is the operator's config. Exercised by the matcher's own rows (tool_spelling_tests), one row per deny list (policy_rule_id_tests, auth_tests, the routing_profile, mtls access_control and firewall rule_scan_tests rows) and live_policy_tests over both routes"
+
+[[control]]
 id = "remote-provenance"
 description = "remote MCP backend signatures and provenance are verified"
 source = "src/security/remote_provenance.rs"
@@ -559,7 +574,7 @@ reason = "an offline check an operator runs against the files and a copied ancho
 
 [[control]]
 id = "audit-fail-closed"
-description = "with auth on, a failed audit append withholds the call's result (503/-32005), refuses later calls and the direct route, and unreadies /readyz until an append succeeds (D1-f); enforced at src/gateway/meta_mcp/invoke/audit.rs, src/gateway/meta_mcp/invoke/audit/settlement.rs, src/gateway/meta_mcp/response_security/error_answers.rs, src/gateway/router/backend_handlers.rs and the /readyz handler in src/gateway/router/mod.rs"
+description = "with auth on, a failed audit append withholds the call's result (503/-32005), refuses later calls and the direct route, and unreadies /readyz until an append succeeds (D1-f); enforced at src/gateway/meta_mcp/invoke/audit.rs, src/gateway/meta_mcp/invoke/audit/settlement.rs, src/gateway/meta_mcp/response_security/error_answers.rs, src/gateway/router/backend_handlers.rs and the /readyz handler in src/gateway/router/assemble.rs"
 source = "src/security/transparency_log_degraded.rs"
 probe = "none"
 reason = "fires only when the log's storage fails; a live probe cannot induce that without breaking the install it probes"

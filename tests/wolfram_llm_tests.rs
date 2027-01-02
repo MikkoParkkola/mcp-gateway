@@ -19,9 +19,9 @@ use serde_json::json;
 ///
 /// This validates that the YAML is well-formed and passes the SHA-256 pin check.
 fn load_wolfram_capability() -> mcp_gateway::capability::CapabilityDefinition {
-    let yaml = std::fs::read_to_string("capabilities/knowledge/wolfram_llm.yaml")
+    let yaml = std::fs::read_to_string("capabilities/knowledge/wolfram_llm_query.yaml")
         .expect("capability YAML must exist");
-    parse_capability(&yaml).expect("wolfram_llm.yaml must parse without error")
+    parse_capability(&yaml).expect("wolfram_llm_query.yaml must parse without error")
 }
 
 // ── (a) Input schema validation ──────────────────────────────────────────────
@@ -67,18 +67,20 @@ fn wolfram_input_schema_accepts_query_with_valid_units() {
     let cap = load_wolfram_capability();
     let schema = &cap.schema.input;
 
-    // WHEN: both fields present with a valid enum value for units
-    let result = validate_arguments(
-        &json!({ "query": "mass of Mars in kg", "units": "metric" }),
-        schema,
-    );
+    // WHEN: both fields present with a value the service documents for units
+    for units in ["metric", "nonmetric"] {
+        let result = validate_arguments(
+            &json!({ "query": "mass of Mars in kg", "units": units }),
+            schema,
+        );
 
-    // THEN: validation passes
-    assert!(
-        result.is_valid(),
-        "query + valid units must pass; violations: {:?}",
-        result.violations
-    );
+        // THEN: validation passes
+        assert!(
+            result.is_valid(),
+            "query + {units} must pass; violations: {:?}",
+            result.violations
+        );
+    }
 }
 
 #[test]
@@ -87,19 +89,21 @@ fn wolfram_input_schema_rejects_invalid_units_enum() {
     let cap = load_wolfram_capability();
     let schema = &cap.schema.input;
 
-    // WHEN: units field contains a value not in [metric, imperial]
-    let result = validate_arguments(
-        &json!({ "query": "speed of light", "units": "celsius" }),
-        schema,
-    );
+    // WHEN: units field contains a value not in [metric, nonmetric]
+    for units in ["celsius", "imperial"] {
+        let result = validate_arguments(
+            &json!({ "query": "speed of light", "units": units }),
+            schema,
+        );
 
-    // THEN: validation reports an enum violation for `units`
-    assert!(!result.is_valid(), "invalid units enum value must fail");
-    assert!(
-        result.violations.iter().any(|v| v.param == "units"),
-        "violation must name `units` param; got: {:?}",
-        result.violations
-    );
+        // THEN: validation reports an enum violation for `units`
+        assert!(!result.is_valid(), "{units} must fail");
+        assert!(
+            result.violations.iter().any(|v| v.param == "units"),
+            "violation must name `units` param; got: {:?}",
+            result.violations
+        );
+    }
 }
 
 // ── (b) Response parsing with fixture ────────────────────────────────────────
@@ -236,7 +240,7 @@ fn wolfram_capability_missing_appid_env_produces_no_request() {
 #[test]
 fn wolfram_yaml_sha256_pin_is_valid() {
     // GIVEN: the capability YAML file on disk
-    let content = std::fs::read_to_string("capabilities/knowledge/wolfram_llm.yaml")
+    let content = std::fs::read_to_string("capabilities/knowledge/wolfram_llm_query.yaml")
         .expect("file must exist");
 
     // WHEN: hash is computed over the content with the sha256: line stripped
@@ -248,7 +252,7 @@ fn wolfram_yaml_sha256_pin_is_valid() {
         .find(|l| l.starts_with("sha256:"))
         .and_then(|l| l.strip_prefix("sha256:"))
         .map(str::trim)
-        .expect("wolfram_llm.yaml must contain a sha256: pin");
+        .expect("wolfram_llm_query.yaml must contain a sha256: pin");
 
     // THEN: computed hash matches the embedded pin (rug-pull guard is valid)
     assert_eq!(

@@ -162,7 +162,9 @@ fn unavailable(error: &CredError) -> KeychainError {
 fn store_error(error: KeychainError) -> StoreError {
     match error {
         KeychainError::Timeout => StoreError::TimedOut,
-        KeychainError::Unavailable(why) => StoreError::Unavailable(why),
+        KeychainError::Unavailable(why) | KeychainError::Refused(why) => {
+            StoreError::Unavailable(why)
+        }
         KeychainError::Locked => StoreError::Unavailable("Credential Manager is locked".into()),
         KeychainError::Missing => StoreError::Failed("the entry vanished mid-call".into()),
     }

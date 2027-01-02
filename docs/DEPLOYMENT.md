@@ -146,8 +146,8 @@ docker run --user root --stop-timeout 31 -e EXTRA_APT_PACKAGES="iproute2 net-too
 ```
 
 Installing needs root, so the container runs as root and the entrypoint drops to
-the gateway user before exec'ing it; run as the image's own user the variable
-does nothing. The install is non-interactive and bounded at five minutes, and an
+the gateway user before exec'ing it. Run as the image's own user, it says on
+stderr that the packages were not installed and starts without them. The install is non-interactive and bounded at five minutes, and an
 update or install that fails, or that outlives the bound, stops the container
 instead of starting without the packages it was told to carry. The variable takes
 package names only, optionally pinned (`name=version`). A word that starts with `-`
@@ -337,6 +337,7 @@ never refused.
 | Admin email lookup page tokens | The same continuation keyring and ledger, one process | Needs no limit of its own: the lookup exists only with the key server, which already refuses more than one replica. A restart ends every outstanding token: the next page answers `the page token is not valid; run the lookup again`, so run the lookup again. A page response lost on the wire has already spent its token: run the lookup again. Spent tokens share the continuation ledger's 65,536-entry capacity, which refuses rather than evicts when full: a lookup holds at most about 50 entries (ten a minute, five minutes each), under 0.1% of it |
 | MCP sessions, elicitations | One process | Degrades: a follow-up routed elsewhere does not find them |
 | Rate-limit buckets, idempotency admission | One process | Degrades: limits and de-duplication apply per replica |
+| Admitted signing nonces | One process's memory | Degrades: a replayed nonce is refused only by the replica that admitted it. A restart forgets them all |
 | Record key (MIK-8697) | Each pod's `<data dir>/record-principal.key`, created on first start | Degrades: one credential's records carry a different `who.principal` and `credential:rp:` value on each pod. Set `security.record_principal_key` from one shared secret only if you need them to match. Event subscription handles derive from the key; the events store records it in `record-key.id` and, if it changes, adopts the new key at startup with one warning (every handle changes). Back the key up with the data directory |
 | Cost-governance spend | Each process's `costs.json` in its data directory, saved every 5 minutes and on graceful shutdown (for stdio, when the client closes stdin), reloaded at start | Degrades: each replica counts its own spend, so a daily budget applies per replica |
 | Spend history | Each process's `spend-history.json`, written in the same save as its `costs.json` and read back at start | Degrades: a replica's cost charts show only what that replica served |
@@ -447,6 +448,7 @@ Config merges from three sources (later overrides earlier):
 | `MCP_GATEWAY_PORT` | `39400` | Listen port |
 | `MCP_GATEWAY_LOG_LEVEL` | `info` | trace/debug/info/warn/error |
 | `MCP_GATEWAY_LOG_FORMAT` | `text` | `text` or `json` |
+| `SSL_CERT_FILE` | the system's bundle | Absolute path of the PEM file (at most 4 MiB) of certificates a command preview trusts while it downloads a package. It replaces the system's bundle, so behind a proxy that re-signs TLS, name a file that holds the proxy's root as well as the public ones |
 
 Nested values: `MCP_GATEWAY_<SECTION>__<KEY>` sets `<section>.<key>`; for example
 `MCP_GATEWAY_SERVER__CLEARTEXT_HTTP=host_local_publish` sets `server.cleartext_http`.
@@ -551,6 +553,11 @@ Identifier matching their issuer. These extensions support strict X.509 clients,
 including Python 3.13's default TLS context. Keep certificate and hostname
 verification enabled.
 
+An issued certificate also names the one side it is for: `serverAuth` from
+`tls issue-server`, `clientAuth` from `tls issue-client`. Use each for that side
+only. A certificate issued earlier names no side and keeps working; reissue it
+to add one.
+
 Check a new generation before deploying it:
 
 ```bash
@@ -573,9 +580,16 @@ chosen maintenance window:
    above in a **new directory**, such as `./tls-next`, rather than in the live
    certificate directory. Protect and store the new CA key offline after issuance.
 2. Distribute a trust bundle containing both old and new CA certificates to the
-   gateway and clients before switching leaf certificates. The gateway's
-   `mtls.ca_cert` accepts a PEM bundle. Restart it after changing its TLS paths or
-   trust bundle, and verify existing clients still authenticate.
+   gateway and clients before switching leaf certificates. Put the old CA first:
+   both CAs can have the same name, and with the new one first some clients
+   refuse the old server certificate.
+
+   ```bash
+   cat /etc/mcp-gateway/tls/ca.crt ./tls-next/ca.crt > bundle.crt
+   ```
+
+   The gateway's `mtls.ca_cert` accepts a PEM bundle. Restart it after changing
+   its TLS paths or trust bundle, and verify existing clients still authenticate.
 3. Switch server and client certificate/key paths to the new generation. Restart
    the gateway and reconnect clients. Verify an actual authenticated MCP
    initialize/tool-list exchange with the new client certificate, as well as
@@ -598,8 +612,15 @@ produce a valid MAC, so keep it to the gateway and the clients that verify.
 
 What is signed:
 
-- Successful `gateway_invoke` results on `POST /mcp` and on stdio. The block is
-  added at delivery, after the response firewall, so it covers the result the
+- Under `security.posture: standard`: successful `gateway_invoke` results on
+  `POST /mcp` and on stdio. The client puts its nonce in `arguments.nonce`.
+- Under `hardened`, which always turns signing on: every successful `tools/call`
+  result whose nonce was admitted, on `POST /mcp`, `POST /mcp/{name}` and stdio. The
+  client puts its nonce in `params._meta["io.mcp-gateway/nonce"]`; a `gateway_invoke`
+  may use `arguments.nonce` instead, but a call with both is refused `-32602`.
+- In both postures a call without a nonce is signed with `"nonce": null`, or refused
+  `-32001` when `require_nonce` is true.
+- The block is added at delivery, after the response firewall, so it covers the result the
   client receives. Every delivery is signed again, including cache hits and
   idempotent replays, with that request's own `nonce` and timestamp.
 - The MAC is HMAC-SHA256, keyed with `shared_secret`, over the RFC 8785 (JCS)
@@ -607,18 +628,24 @@ What is signed:
 
   ```json
   {"domain": "mcp-gateway-response-v2", "body": <result without _signature>,
-   "request_id": {"kind": "string"|"number", "value": "<id as a string>"} | null,
+   "request_id": {"kind": "string"|"number", "value": "<id as a string>"},
    "alg": "hmac-sha256", "version": 2, "nonce": "<nonce>" | null,
    "ts": <unix seconds>, "key_id": "<key_id>"}
   ```
 
-  `request_id` is `null` when the request id was `null`. Notifications get no
+  The request id must be a string or a signed 64-bit integer. Any other id, `null`
+  included, and a `tools/call` with no id are refused `-32600`. Notifications get no
   response, so nothing is signed for them. The `_signature` block carries `alg`,
   `sig` (lowercase hex), `nonce`, `ts`, `key_id` and `version`.
 - A result holding an integer beyond ±2^53-1 is refused rather than signed.
 
-What is not signed: named backend tools called through the meta surface, Code
-Mode, playbook steps, and every JSON-RPC error. `tools/call` on
+A client that verifies must also compare `nonce` and the request id with its own
+request. A valid MAC alone does not show that the result answers that request.
+
+What is not signed, in both postures: every JSON-RPC error, every method other than
+`tools/call`, and an answer given before the nonce is admitted. Under `standard`,
+also every `tools/call` other than `gateway_invoke`: named backend tools called
+through the meta surface, Code Mode and playbooks. There, `tools/call` on
 `POST /mcp/{name}` is refused with `-32001` ("message signing is enabled; use
 gateway_invoke") while signing is on.
 
@@ -698,6 +725,7 @@ Caddy auto-provisions TLS via Let's Encrypt. `flush_interval -1` disables buffer
 # /etc/systemd/system/mcp-gateway.service
 [Unit]
 Description=MCP Gateway
+Documentation=https://github.com/MikkoParkkola/mcp-gateway
 After=network-online.target
 Wants=network-online.target
 
@@ -705,14 +733,30 @@ Wants=network-online.target
 Type=simple
 User=mcp-gateway
 Group=mcp-gateway
-ExecStart=/usr/local/bin/mcp-gateway --config /etc/mcp-gateway/gateway.yaml
+WorkingDirectory=/etc/mcp-gateway
+# Loopback only, whatever gateway.yaml's server.host says; the env overlay
+# overrides the config file.
+Environment=MCP_GATEWAY_SERVER__HOST=127.0.0.1
+ExecStart=/usr/local/bin/mcp-gateway --config /etc/mcp-gateway/gateway.yaml --port 39400
 Restart=on-failure
 RestartSec=5s
+# The gateway's stop takes at most its stop timeout (30 s by default) from the
+# signal; keep this at least that + 1 s (docs/DEPLOYMENT.md, Stop grace).
 TimeoutStopSec=31s
+# SIGTERM to the gateway only: it closes its stdio backends' stdin and stops them
+# in order. The default (control-group) signals every backend at once. At the
+# timeout systemd still SIGKILLs every process left in the unit.
 KillMode=mixed
 Environment=MCP_GATEWAY_LOG_LEVEL=info
 Environment=MCP_GATEWAY_LOG_FORMAT=json
 EnvironmentFile=-/etc/mcp-gateway/env
+# The only folder the service keeps data in: /var/lib/mcp-gateway, also its user's
+# home (state in .mcp-gateway there). Its temporary folders are private, not kept.
+StateDirectory=mcp-gateway
+StateDirectoryMode=0700
+# The governance store defaults to a folder beside the config, which is read-only
+# here. This overrides control_plane.store_dir in gateway.yaml.
+Environment=MCP_GATEWAY_CONTROL_PLANE__STORE_DIR=/var/lib/mcp-gateway/control-plane
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
@@ -725,15 +769,104 @@ MemoryMax=1G
 WantedBy=multi-user.target
 ```
 
+The same unit is in
+[`deploy/single-node/mcp-gateway.service`](../deploy/single-node/mcp-gateway.service).
+Three of its settings override `gateway.yaml`, so check them before you install the unit:
+
+- **Address:** the gateway answers on this machine only. To listen on a network address, change
+  `MCP_GATEWAY_SERVER__HOST`. The same variable in `/etc/mcp-gateway/env` wins over the unit's
+  line, so check that file too.
+- **Port:** 39400. For another one, change `--port` in `ExecStart`.
+- **Governance store:** `/var/lib/mcp-gateway/control-plane`. If you already have a store, keep
+  this line and [copy the store there](#data-from-an-earlier-setup). Without the copy, the
+  gateway starts with a new, empty store.
+
+If the gateway has run on this machine before, stop it, leave out the last line
+(`enable --now`), do [Data from an earlier setup](#data-from-an-earlier-setup), then start it.
+
 ```bash
-sudo useradd -r -s /usr/sbin/nologin mcp-gateway
+sudo useradd -r -d /var/lib/mcp-gateway -s /usr/sbin/nologin mcp-gateway
 sudo cp target/release/mcp-gateway /usr/local/bin/
-sudo mkdir -p /etc/mcp-gateway
-# Owner-only: the gateway refuses a config other users can read.
-sudo install -m 600 gateway.yaml /etc/mcp-gateway/gateway.yaml
-sudo chown -R mcp-gateway:mcp-gateway /etc/mcp-gateway
+sudo install -d -m 700 -o mcp-gateway -g mcp-gateway /etc/mcp-gateway /var/lib/mcp-gateway
+# As the service user, so that it can read the config and the admin token file.
+sudo -H -u mcp-gateway /usr/local/bin/mcp-gateway init --profile local \
+  --output /etc/mcp-gateway/gateway.yaml
+sudo cp deploy/single-node/mcp-gateway.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now mcp-gateway
+```
+
+Run commands by hand as the service account, not as root.
+
+Commands that change the config, such as `init` and `add`, leave a lock file beside it,
+`.gateway.yaml.lock`. You can leave it there. The unit gives the service no write access to
+`/etc/mcp-gateway`, and the gateway starts, restarts and reloads with that file in place.
+
+To use a `gateway.yaml` you already have, skip `init` and copy the file with its token file and
+`capabilities/`. `init` writes the token's full path into the config, so the copy must name the
+new place: see
+[Single-Node Deployment Templates](../deploy/single-node/README.md).
+
+The gateway keeps its OAuth tokens, tasks and cost records under the service user's
+home folder. Everything else that lasts is read-only to the service, so that home must be
+the `StateDirectory`, `/var/lib/mcp-gateway`.
+
+The default `capabilities/` folder is relative to the working directory, so the unit sets
+`WorkingDirectory=/etc/mcp-gateway` and the folder goes there.
+
+### Data from an earlier setup
+
+Did you run the gateway with a changed unit, or by hand? Then copy its data before the first
+start with this unit, and before you move the user's home.
+
+Stop the old gateway the way you started it: `sudo systemctl stop mcp-gateway`, or end your own
+process. It has ended when `pgrep -x mcp-gateway` prints nothing.
+
+The old governance store is in the first of these places that applies:
+
+1. the folder set by `control_plane.store_dir`;
+2. beside the config, named after it: `gateway.yaml` gives `gateway-control-plane`;
+3. without a config file, `~/.mcp-gateway/control-plane` of the user who ran the gateway.
+
+The commands below use the second place, so put in yours if it differs. The rest is in
+`.mcp-gateway` in the home of the user who ran the gateway. A store folder set in
+`/etc/mcp-gateway/env` wins over the unit, so remove it there. Leave out the copy of a folder
+you don't have:
+
+```bash
+sudo install -d -m 700 -o mcp-gateway -g mcp-gateway /var/lib/mcp-gateway
+# The governance store, from beside the config.
+if sudo test -e /var/lib/mcp-gateway/control-plane; then
+  echo "Not copied: /var/lib/mcp-gateway/control-plane already exists"
+else
+  sudo cp -a /etc/mcp-gateway/gateway-control-plane /var/lib/mcp-gateway/control-plane
+fi
+# Sign-ins, tasks and cost records, from the service user's old home.
+if sudo test -e /var/lib/mcp-gateway/.mcp-gateway; then
+  echo "Not copied: /var/lib/mcp-gateway/.mcp-gateway already exists"
+else
+  sudo cp -a ~mcp-gateway/.mcp-gateway /var/lib/mcp-gateway/.mcp-gateway
+fi
+sudo chown -R mcp-gateway:mcp-gateway /var/lib/mcp-gateway
+```
+
+If a folder already exists on the first run, the new service has already saved data there. Keep
+both folders and do not merge them.
+
+If the `mcp-gateway` user existed before, move its home while the service is stopped:
+
+```bash
+sudo usermod -d /var/lib/mcp-gateway mcp-gateway
+sudo systemctl daemon-reload
+```
+
+Then start the service and compare the oldest audit entry in the old store and the new one. The
+two lines must be the same:
+
+```bash
+sudo systemctl enable --now mcp-gateway
+sudo head -q -n 1 /etc/mcp-gateway/gateway-control-plane/audit.jsonl \
+  /var/lib/mcp-gateway/control-plane/audit.jsonl
 ```
 
 ## macOS launchd
@@ -943,8 +1076,9 @@ of 8; turning auth on gives each user their own (`docs/UPGRADING-4.0.md`). With
 #### Signing nonce telemetry and capacity alerting
 
 Message signing rejects a replayed nonce by remembering every nonce it has
-admitted inside the replay window. That store is bounded, so it reports two
-things and deliberately nothing else.
+admitted inside the replay window, in the memory of one gateway process. A restart
+or a second replica does not know them, so there a nonce used before is admitted
+again. That store is bounded, so it reports two things and deliberately nothing else.
 
 `mcp_message_signing_nonce_entries` is the number of nonces currently held: one
 aggregate gauge with **no labels**, because occupancy is a property of the store
@@ -962,7 +1096,7 @@ carries exactly one label, `reason`, drawn from a closed set:
 | `reason` | meaning |
 |---|---|
 | `replay` | the nonce was already admitted inside the replay window |
-| `invalid` | a nonce was supplied but is unusable: `null`, not a string, empty, or longer than 256 UTF-8 bytes |
+| `invalid` | a nonce was supplied but is unusable: `null`, not a string, empty, or longer than 256 UTF-8 bytes; under `hardened`, also two nonces on one `gateway_invoke` |
 | `principal_capacity` | one quota bucket reached its own limit |
 | `global_capacity` | the store as a whole reached its limit |
 
@@ -1296,7 +1430,8 @@ The rule is derived from each capability's own definition: it is not read-only,
 and it takes a caller-supplied destination — a URL, but also a topic, queue or
 channel, since a delivery address need not be a URL. A capability can declare
 `metadata.registers_external_callback` explicitly where its shape is not
-obvious from the name. Posting a URL as data —
+obvious from the name. With `false`, a tool that only looks like one, such as a
+notification that carries a link, needs no admin credential. Posting a URL as data —
 archiving a page, attaching a link — is not covered, because nothing calls back
 and requiring a credential there would take an ordinary tool away for no gain.
 A capability added later inherits the rule rather than needing to be remembered
@@ -1488,7 +1623,7 @@ It calls `POST /ui/api/dashboard-link`, which replaces any unused link and
 returns a new one. The credential is read from the environment, never from an
 argument, so it does not appear in the command line other users can list; read
 it as above rather than typing it into the command, which would put it in shell
-history. Without `--url`, the gateway address comes from the config, and a config
+history. Without `--gateway`, the gateway address comes from the config, and a config
 that fails to load is an error rather than a guess.
 
 On an mTLS listener, pass a client certificate the listener trusts (from
@@ -1499,8 +1634,8 @@ and also read `MCP_GATEWAY_CLIENT_CERT` and `MCP_GATEWAY_CLIENT_KEY`:
 mcp-gateway dashboard-link --client-cert client.crt --client-key client.key
 ```
 
-Without `--url` or `--ca-cert`, the server certificate must chain to
-`mtls.ca_cert`, the only root trusted. With `--url`, no config is read: name the server's CA with
+Without `--gateway` or `--ca-cert`, the server certificate must chain to
+`mtls.ca_cert`, the only root trusted. With `--gateway`, no config is read: name the server's CA with
 `--ca-cert` (or `MCP_GATEWAY_CA_CERT`), which likewise replaces the built-in
 roots, or leave it out for a server certificate from a public CA. A config that
 requires a client certificate refuses to run without one.

@@ -40,7 +40,9 @@ pub(crate) enum ScopeComparison {
     Unmapped,
 }
 
-/// Whether the descriptor follows the Google scope rule.
+/// Whether the descriptor follows the Google scope rule: how scopes are named,
+/// and nothing else. Whose grant it is, and so who consented, is
+/// [`is_google_grant`](super::config::is_google_grant)'s question.
 pub(crate) fn is_google(descriptor: &AccountDescriptor) -> bool {
     descriptor.provider == "google"
 }

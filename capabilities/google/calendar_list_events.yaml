@@ -1,4 +1,4 @@
-sha256: 98ebd2346bb4ac2617135d44198416c6e512a8acfdb044506a62ae9c956f5498
+sha256: 230ceffdbd6f64d6836f0e079d54480017257637e1a1383cab1214d5d5703908
 fulcrum: "1.0"
 name: calendar_list_events
 description: List upcoming calendar events from Google Calendar
@@ -13,10 +13,10 @@ schema:
         default: primary
       time_min:
         type: string
-        description: Lower bound for event start time (RFC3339)
+        description: Only events that end after this time (RFC3339)
       time_max:
         type: string
-        description: Upper bound for event start time (RFC3339)
+        description: Only events that start before this time (RFC3339)
       max_results:
         type: integer
         description: Maximum number of events
@@ -28,12 +28,15 @@ schema:
       order_by:
         type: string
         enum: [startTime, updated]
-        default: startTime
+        description: Sort order; startTime works only while single_events is true. Left out, the events come in no particular order.
+      page_token:
+        type: string
+        description: nextPageToken of the previous answer, for the next page
     required: []
   output:
     type: object
     properties:
-      events:
+      items:
         type: array
         items:
           type: object
@@ -52,8 +55,8 @@ schema:
               type: string
             attendees:
               type: array
-      count:
-        type: integer
+      nextPageToken:
+        type: string
 
 providers:
   primary:
@@ -73,6 +76,7 @@ providers:
         timeMax: "{time_max}"
         singleEvents: "{single_events}"
         orderBy: "{order_by}"
+        pageToken: "{page_token}"
 
 cache:
   strategy: exact

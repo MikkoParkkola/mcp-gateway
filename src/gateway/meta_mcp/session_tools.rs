@@ -3,9 +3,44 @@
 //! The FSM workflow-state and routing-profile meta-tools.
 
 use super::{
-    Error, InvokeScope, MetaMcp, NO_SESSION_FOR_PROFILE, NO_SESSION_FOR_STATE, Result, Value,
-    debug, extract_required_str, json, session_fp, session_key,
+    Error, InvokeScope, MetaMcp, Result, Value, debug, extract_required_str, json, session_fp,
 };
+
+/// The session a request belongs to, if it has one.
+///
+/// MCP 2026-07-28 removed protocol-level sessions, and the router spells that
+/// absence as an empty id rather than `None` (`router::handlers`, the
+/// `declares_modern_by_header` branch). The rest of the router already reads
+/// it that way — `router::helpers::attach_session_header` omits the header
+/// rather than emitting an empty one — so an empty id is not a session with an
+/// unusual name, it is the absence of one.
+///
+/// Routing profiles must read it the same way or they break `ORDER.2`: the
+/// empty key is shared by *every* sessionless caller, so a profile stored
+/// under it does not merely vary the tool set per connection, it varies it
+/// across connections.
+pub(super) fn session_key(session_id: Option<&str>) -> Option<&str> {
+    session_id.filter(|sid| !sid.is_empty())
+}
+
+/// Refusal shared by the two routing-profile meta-tools.
+///
+/// Both are refused, not only the writer: answering `gateway_get_profile`
+/// would describe a selection the caller cannot make and cannot rely on.
+pub(super) const NO_SESSION_FOR_PROFILE: &str = "Routing profiles are per-session, and this connection has no session. \
+     MCP 2026-07-28 removed protocol-level sessions; the tool set is decided \
+     by the authorization presented on each request.";
+
+/// The same refusal for the FSM workflow state, and for the same reason: the
+/// state is stored per session, and a connection with no session would be
+/// storing it under a key every other sessionless connection also reads.
+///
+/// It also closes the recovery route: a sessionless caller cannot reach that
+/// shared state by supplying a header its protocol revision no longer uses,
+/// because `session_key` maps the empty header to the same `None`.
+pub(super) const NO_SESSION_FOR_STATE: &str = "The workflow state is per-session, and this connection has no session. \
+     MCP 2026-07-28 removed protocol-level sessions; capability visibility is \
+     decided by the authorization presented on each request.";
 
 // ============================================================================
 // FSM workflow state meta-tool

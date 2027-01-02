@@ -22,7 +22,7 @@ const URL: &str = "https://example.test/api.yaml";
 /// command that recomputed it would send something else.
 const D: &str = "d1ce57feed0000000000000000000000000000000000000000000000000000ff";
 const PREVIEW_PATH: &str = "/ui/api/import/openapi/preview";
-const IMPORT_PATH: &str = "/ui/api/import/openapi";
+const IMPORT_PATH: &str = "/ui/api/imports";
 
 /// What one send carried: method, path and JSON body.
 #[derive(Debug, PartialEq)]
@@ -147,7 +147,10 @@ async fn r21a_preview_prints_the_gateways_digest_and_import_sends_it_unchanged()
     .await;
     assert_eq!(
         sent_,
-        [sent(IMPORT_PATH, json!({"url": URL, "digest": D}))],
+        [sent(
+            IMPORT_PATH,
+            json!({"url": URL, "digest": D, "access": "read-only"})
+        )],
         "one request: the import, the digest as given, no preview inside it"
     );
     assert_eq!(outcome.exit(), CliExit::Ok);
@@ -192,7 +195,10 @@ async fn r21d_an_inline_spec_sends_the_spec_and_no_digest() {
     .await;
     assert_eq!(
         sent_,
-        [sent(IMPORT_PATH, json!({"spec": "openapi: 3.0.0\n"}))]
+        [sent(
+            IMPORT_PATH,
+            json!({"spec": "openapi: 3.0.0\n", "access": "read-only"})
+        )]
     );
     assert_eq!(outcome.exit(), CliExit::Ok);
     assert!(
@@ -224,7 +230,7 @@ async fn r21d_an_inline_spec_sends_the_spec_and_no_digest() {
         sent_,
         [sent(
             IMPORT_PATH,
-            json!({"spec": "openapi: 3.0.0\n", "selected_tools": ["a", "b"]})
+            json!({"spec": "openapi: 3.0.0\n", "selected_tools": ["a", "b"], "access": "read-only"})
         )]
     );
 }
@@ -258,7 +264,10 @@ async fn r21f_a_blank_digest_goes_as_given_and_the_gateways_422_is_shown() {
     .await;
     assert_eq!(
         sent_,
-        [sent(IMPORT_PATH, json!({"url": URL, "digest": " "}))]
+        [sent(
+            IMPORT_PATH,
+            json!({"url": URL, "digest": " ", "access": "read-only"})
+        )]
     );
     assert_eq!(outcome.exit(), CliExit::Gateway);
     assert!(outcome.stderr().contains(needed), "{}", outcome.stderr());
@@ -355,6 +364,23 @@ async fn a_lost_import_reply_is_uncertain_and_sent_once() {
 }
 
 // ── backends preview: describe, consent, then confirm ──────────────────────
+
+/// The same document fails on this machine, so it fails from afar.
+#[tokio::test]
+async fn an_import_that_gives_no_tool_is_no_success() {
+    let left_out = json!({"total": 1, "reasons": []});
+    for (skipped, exit) in [
+        (json!([]), CliExit::LocalFailure),
+        (json!(["other"]), CliExit::Ok),
+    ] {
+        let body = json!({
+            "imported": [], "skipped": skipped, "errors": [], "not_imported": left_out,
+        });
+        let argv = ["cap", "import", URL, "--digest", D, "--gateway", GW];
+        let (_, outcome) = drive(&argv, b"", || answer(StatusCode::OK, &body)).await;
+        assert_eq!(outcome.exit(), exit, "{body}");
+    }
+}
 
 use super::confirm::Answer;
 use super::remote_import::run_preview_with;
@@ -508,5 +534,26 @@ fn a_remote_import_refuses_what_it_would_silently_drop() {
         argv.extend(extra);
         let message = refused(&argv);
         assert!(message.contains(flag), "{argv:?}: {message}");
+    }
+}
+
+/// A gateway that does not know the setting would switch every tool on, so it is
+/// asked where it has no address, and never a second time.
+#[tokio::test]
+async fn an_import_never_reaches_a_gateway_that_would_ignore_its_access() {
+    for (more, value) in [
+        (&[][..], "read-only"),
+        (&["--access", "read-write"], "read-write"),
+    ] {
+        let mut argv = vec!["cap", "import", URL, "--digest", D, "--gateway", GW];
+        argv.extend(more);
+        let (sent_, outcome) =
+            drive(&argv, b"", || answer(StatusCode::NOT_FOUND, &json!({}))).await;
+        let body = json!({"url": URL, "digest": D, "access": value});
+        assert_eq!(sent_, [sent("/ui/api/imports", body)]);
+        assert_eq!(outcome.exit(), CliExit::NotFound);
+        let said = outcome.stderr();
+        assert!(said.contains("too old for --access"), "{said}");
+        assert!(said.contains("Nothing was imported"), "{said}");
     }
 }

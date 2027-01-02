@@ -554,7 +554,6 @@ async fn test_cap_registry_list() {
         "stripe_list_charges",
         "yahoo_stock_quote",
         "ecb_exchange_rates",
-        "gmail_send_email",
         "slack_post_message",
         "weather_current",
         "github_create_issue",

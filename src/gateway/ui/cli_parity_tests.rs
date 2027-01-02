@@ -122,6 +122,8 @@ pub(crate) const UI_CHANGES: &[UiChange] = &[
     change("POST", routes::UI_DISCOVERY_ADOPT, Config("discovery")),
     change("POST", routes::UI_IMPORT_PREVIEW, Config("import")),
     change("POST", routes::UI_IMPORT, Config("import")),
+    change("POST", routes::UI_IMPORTS, Config("import")),
+    change("POST", routes::UI_IMPORT_ACCESS, Config("import")),
     change("POST", routes::UI_PREVIEWS, Config("previews")),
     change(
         "POST",
@@ -232,7 +234,7 @@ const CLI_COMMANDS: &[CliCommand] = &[
         "cap import",
         Remote {
             method: "POST",
-            path: routes::UI_IMPORT,
+            path: routes::UI_IMPORTS,
             note: "remote form in slice 3; local generation options stay local (G3)",
         },
     ),
@@ -247,6 +249,7 @@ const CLI_COMMANDS: &[CliCommand] = &[
     ),
     cmd("cap list", NoLocalWrite(LOCAL_READ)),
     cmd("cap pin", PartB(6, "repins a capability file")),
+    cmd("cap access", PartB(6, "renames capability files")),
     cmd("cap registry-list", NoLocalWrite("lists the registry")),
     cmd("cap remote create", gw("POST", routes::UI_CAPABILITIES)),
     cmd("cap remote list", NoLocalWrite(GATEWAY_READ)),
@@ -270,6 +273,7 @@ const CLI_COMMANDS: &[CliCommand] = &[
             note: "already remote",
         },
     ),
+    cmd("demo", LocalOnly("runs its own gateway on this host")),
     cmd("discovery adopt", gw("POST", routes::UI_DISCOVERY_ADOPT)),
     cmd("discovery list", NoLocalWrite(GATEWAY_READ)),
     cmd("doctor", NoLocalWrite("checks; its --fix writes nothing")),

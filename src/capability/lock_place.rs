@@ -123,7 +123,7 @@ fn observe_through(config: &Path, roots: &[String], hook: &dyn Fn(usize)) -> Obs
                     Observed::Unreadable(Unreadable::TooLarge)
                 };
             }
-            Err(Why::Failed(ErrorKind::NotFound)) => {
+            Err(Why::Failed(ErrorKind::NotFound) | Why::Root(ErrorKind::NotFound)) => {
                 // Gone for good, or a projection moved under the walk? The
                 // lock's own name tells: absent means missing, present but
                 // dangling means look again.
@@ -132,7 +132,9 @@ fn observe_through(config: &Path, roots: &[String], hook: &dyn Fn(usize)) -> Obs
                     return Observed::Missing;
                 }
             }
-            Err(Why::Failed(kind)) => return Observed::Unreadable(Unreadable::Io(kind)),
+            Err(Why::Failed(kind) | Why::Root(kind)) => {
+                return Observed::Unreadable(Unreadable::Io(kind));
+            }
             Err(Why::Bounded(_)) => return Observed::Unreadable(Unreadable::Io(ErrorKind::Other)),
         }
     }

@@ -15,8 +15,10 @@
 
 use super::OAuthClient;
 use crate::oauth::metadata::{self, ProtectedResourceMetadata};
-use crate::security::sanitize::{redact_url_for_diagnostics, redact_url_keep_path};
-use crate::security::ssrf::is_ssrf_refusal;
+use crate::security::sanitize::{
+    redact_url_for_diagnostics, redact_url_keep_path, redact_url_or_hide,
+};
+use crate::security::ssrf::{DestinationPolicy, is_ssrf_refusal};
 use crate::{Error, Result};
 use tracing::debug;
 
@@ -128,7 +130,8 @@ fn quoted_string(s: &str) -> Option<(String, &str)> {
 /// a destination refusal is not an outcome here but an error that ends the
 /// walk.
 enum Fetched {
-    Found(ProtectedResourceMetadata),
+    /// The document, and what it may name.
+    Found(ProtectedResourceMetadata, DestinationPolicy),
     /// Not a document here: a non-success status, a body that is not one, or
     /// a transport failure. The next candidate is tried.
     Absent,
@@ -143,21 +146,24 @@ impl OAuthClient {
     /// A document naming another resource, or a destination-policy refusal.
     pub(super) async fn discover_resource_metadata(
         &self,
-    ) -> Result<Option<ProtectedResourceMetadata>> {
+    ) -> Result<Option<(ProtectedResourceMetadata, DestinationPolicy)>> {
+        // The server named the hint; the gateway derived the other two from
+        // the configured URL.
         let mut candidates = Vec::new();
         if let Some(hint) = self.probe_resource_metadata_hint().await {
             candidates.push(hint);
         }
-        candidates.push(resource_metadata_url(&self.resource_url)?);
+        let derived = self.destination;
+        candidates.push((resource_metadata_url(&self.resource_url)?, derived));
         let origin = metadata::well_known_url(
             &metadata::base_url(&self.resource_url)?,
             "oauth-protected-resource",
         )?;
-        if !candidates.contains(&origin) {
-            candidates.push(origin);
+        if !candidates.iter().any(|(url, _)| *url == origin) {
+            candidates.push((origin, derived));
         }
-        for url in candidates {
-            if let Fetched::Found(meta) = self.fetch_resource_metadata(&url).await? {
+        for (url, policy) in candidates {
+            if let Fetched::Found(meta, named) = self.fetch_resource_metadata(&url, policy).await? {
                 if !names(&meta.resource, &self.resource_url) {
                     return Err(Error::OAuth(format!(
                         "protected resource metadata at {} names {:?}, not this backend's {:?}; \
@@ -166,11 +172,11 @@ impl OAuthClient {
                          URL as the resource the server's metadata names, or ask the server \
                          to publish metadata for it.",
                         redact_url_keep_path(&url),
-                        redact_url_keep_path(&meta.resource),
+                        redact_url_or_hide(&meta.resource),
                         redact_url_keep_path(&self.resource_url),
                     )));
                 }
-                return Ok(Some(meta));
+                return Ok(Some((meta, named)));
             }
         }
         Ok(None)
@@ -185,11 +191,13 @@ impl OAuthClient {
     /// goes to the configured resource, which the transport holds to the
     /// destination policy anyway, and it only reads a header. The hinted URL
     /// itself is checked like every candidate before anything is fetched.
-    async fn probe_resource_metadata_hint(&self) -> Option<String> {
+    ///
+    /// The hint comes with what the server naming it may name.
+    async fn probe_resource_metadata_hint(&self) -> Option<(String, DestinationPolicy)> {
         let url = &self.resource_url;
         let client = match self
-            .check_destination(url, "MCP endpoint")
-            .and_then(|()| self.refresh_client_for(url))
+            .check_named(self.destination, url, "MCP endpoint")
+            .and_then(|()| self.probe_client(url))
         {
             Ok(client) => client,
             Err(e) => {
@@ -223,33 +231,42 @@ impl OAuthClient {
         }
         // A hint that is not an absolute URL (empty, relative) names nothing:
         // it must not end discovery before the well-known candidates.
-        resource_metadata_hint(response.headers()).filter(|hint| url::Url::parse(hint).is_ok())
+        resource_metadata_hint(response.headers())
+            .filter(|hint| url::Url::parse(hint).is_ok())
+            .map(|hint| {
+                (
+                    hint,
+                    self.named_from(response.remote_addr(), response.url().as_str()),
+                )
+            })
     }
 
-    async fn fetch_resource_metadata(&self, url: &str) -> Result<Fetched> {
-        self.check_destination(url, "protected resource metadata")?;
-        let client = self.client_for(url)?;
-        let response = match client.get(url).send().await {
-            Ok(response) if response.status().is_success() => response,
+    async fn fetch_resource_metadata(
+        &self,
+        url: &str,
+        policy: DestinationPolicy,
+    ) -> Result<Fetched> {
+        let labels = (
+            "protected resource metadata",
+            "Failed to fetch protected resource metadata",
+        );
+        let (response, named) = match self.fetch_document(policy, url, labels).await {
+            Ok((response, named)) if response.status().is_success() => (response, named),
             Ok(_) => return Ok(Fetched::Absent),
-            Err(e) => {
-                let error = crate::security::http_diagnostics::oauth_request_error(
-                    "Failed to fetch protected resource metadata",
-                    &e,
-                );
-                if is_ssrf_refusal(&error) {
-                    return Err(error);
-                }
+            Err(error) if is_ssrf_refusal(&error) => return Err(error),
+            Err(error) => {
                 // Computed before the macro so its count is graded (MIK-7725).
                 let redacted = redact_url_for_diagnostics(url);
                 debug!(url = %redacted, error = %error, "No metadata here");
                 return Ok(Fetched::Absent);
             }
         };
-        match response.json::<ProtectedResourceMetadata>().await {
-            Ok(meta) => Ok(Fetched::Found(meta)),
-            Err(_) => Ok(Fetched::Absent),
-        }
+        let text = crate::oauth::answer::error_text(
+            "Failed to read protected resource metadata",
+            response,
+        )
+        .await?;
+        Ok(serde_json::from_str(&text).map_or(Fetched::Absent, |meta| Fetched::Found(meta, named)))
     }
 }
 

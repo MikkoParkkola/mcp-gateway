@@ -84,8 +84,7 @@ use crate::protocol::tasks::{Task, TaskStatus};
 const LEASE: &str = "store.lease";
 const RECORD_MODE: u32 = 0o600;
 const STORE_MODE: u32 = 0o700;
-/// Attempts to find an unused temporary name before giving up, mirroring the
-/// reviewed `oauth::storage::create_secret_tmp` retry bound.
+/// Attempts to find an unused temporary name before giving up.
 const TEMP_ATTEMPTS: u64 = 8;
 
 /// Bounds on durable task count and encoded record bytes, enforced during

@@ -5,6 +5,22 @@
 
 use std::path::PathBuf;
 
+/// The demo's own state directory, set once by its start, before anything asks
+/// for a directory. One value for the process, so no reader can miss it.
+static DEMO_STATE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Keep all state of this process in `dir` from now on.
+pub(crate) fn keep_state_in(dir: PathBuf) -> crate::Result<()> {
+    DEMO_STATE
+        .set(dir)
+        .map_err(|_| crate::Error::Internal("the state folder was already chosen".to_owned()))
+}
+
+/// Whether this process is the demo, which opens nothing of the user's.
+pub(crate) fn keeps_demo_state() -> bool {
+    DEMO_STATE.get().is_some()
+}
+
 /// Gateway state directory, honoring the existing operator override.
 ///
 /// Always absolute when the working directory is readable: a relative override
@@ -12,6 +28,9 @@ use std::path::PathBuf;
 /// in another `cwd` is handed the same directory (MIK-7964).
 #[must_use]
 pub fn gateway_data_dir() -> PathBuf {
+    if let Some(dir) = DEMO_STATE.get() {
+        return dir.clone();
+    }
     absolutize(resolve_gateway_data_dir(
         configured_data_dir(),
         crate::home_dir::home_dir(),

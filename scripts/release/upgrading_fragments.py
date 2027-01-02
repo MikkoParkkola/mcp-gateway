@@ -17,8 +17,9 @@ which PR merged first.
     upgrading_fragments.py assemble [--dry-run]
         Number the fragments from .frozen-max + 1, add each row after the last
         summary row and each section before the walkthrough, raise
-        .frozen-max and delete the fragments. --dry-run prints the guide and
-        changes nothing.
+        .frozen-max and delete the fragments. A changelog entry that cites a
+        fragment then cites its number, folded or still pending. --dry-run
+        prints the guide and changes nothing.
 """
 
 from __future__ import annotations
@@ -29,6 +30,8 @@ import pathlib
 import re
 import subprocess
 import sys
+
+from changelog_fragments import find_ids
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DOC = "docs/UPGRADING-4.0.md"
@@ -223,6 +226,16 @@ def assemble(doc: str, frozen_max: int, fragments: dict[str, str]) -> tuple[str,
     return "\n".join(lines), numbers[-1]
 
 
+def cite_numbers(text: str, numbers: dict[str, int]) -> str:
+    """`upgrading.d/<pr>.md`, backticked or not, becomes the item it was given.
+    A name with no number (another release's fragment) stays as written."""
+    return re.sub(
+        r"`?\bupgrading\.d/([\w-]+\.md)\b`?",
+        lambda m: f"UPGRADING-4.0 item {numbers[m[1]]}" if m[1] in numbers else m[0],
+        text,
+    )
+
+
 def reference_errors(texts: dict[str, str], frozen_max: int) -> list[str]:
     """`UPGRADING <n>` above the ceiling names an entry that has no number yet:
     cite its title, or `upgrading.d/<pr>.md` in the surface inventory, which
@@ -376,6 +389,9 @@ def main(argv: list[str]) -> int:
 
     frag_dir, names, errors = _tree()
     texts = {n: (frag_dir / n).read_text(encoding="utf-8") for n in names}
+    # The fold copies a fragment into the guide as written, and a public file may
+    # not gain a tracker id: refused here, while its author can reword it.
+    errors += [f"{FRAGMENT_DIR}/{n}:{p}" for n in names for p in find_ids(texts[n])]
     parsed = []
     for n in names:
         fragment, problems = parse(n, texts[n])
@@ -440,6 +456,10 @@ def main(argv: list[str]) -> int:
         (ROOT / DOC).write_text(result, encoding="utf-8")
         if inventory is not None:
             inventory_path.write_text(inventory, encoding="utf-8")
+        numbers = fragment_numbers(frozen_max, texts)
+        for path in (ROOT / "CHANGELOG.md", *sorted((ROOT / "changelog.d").glob("*.md"))):
+            if path.is_file():
+                path.write_text(cite_numbers(path.read_text(encoding="utf-8"), numbers), encoding="utf-8")
         (frag_dir / FROZEN_MAX).write_text(f"{top}\n", encoding="utf-8")
         for n in texts:
             (frag_dir / n).unlink()

@@ -43,11 +43,12 @@ impl Gateway {
         // `EnvOverlay::none`, and `Config::validate` is `validate_with_env`
         // against exactly that. A caller building a `Config` in memory has no
         // env files, so nothing here changes for it.
-        Self::new_with_env(
+        // On the heap: each step down holds the whole config again.
+        Box::pin(Self::new_with_env(
             config,
             Arc::new(crate::config::LiveEnv::default()),
             config_path,
-        )
+        ))
         .await
     }
 
@@ -111,6 +112,7 @@ impl Gateway {
             let chain = &mut config.security.signature_chain; // key identity, as at load
             crate::config::SignatureChainConfig::resolve_section(chain, &overlay)?;
         }
+        env.use_sign_in_key(&config);
         posture::log_startup(&config);
 
         // The record key and the serving log, opened once for the life of this gateway (WIRE.4).
@@ -218,7 +220,28 @@ impl Gateway {
             custody: None,
             retire: None,
             serving_audit,
+            demo: None,
+            caught_stop: parking_lot::Mutex::new(None),
         })
+    }
+
+    /// Resolves when the process is told to stop. A signal counts from this
+    /// call on and is kept until someone waits for it.
+    pub(crate) fn stop_signal() -> futures::future::BoxFuture<'static, ()> {
+        let (told, _) = tokio::sync::broadcast::channel(1);
+        Box::pin(super::support::shutdown_signal(told))
+    }
+
+    /// Let `stop` end the stdio session, in place of a signal of its own.
+    pub(crate) fn stopped_by(self, stop: futures::future::BoxFuture<'static, ()>) -> Self {
+        *self.caught_stop.lock() = Some(stop);
+        self
+    }
+
+    /// Serve the demo's tools and nothing else.
+    pub(crate) fn with_demo(mut self, demo: crate::demo::run::Loaded) -> Self {
+        self.demo = Some(Box::new(demo));
+        self
     }
 
     /// Hand the HTTP stop the boot's retirement plan cell (see `crate::retire`).
@@ -286,14 +309,15 @@ impl Gateway {
         config_path: Option<std::path::PathBuf>,
         #[cfg(test)] http: Option<crate::personal_accounts::GatewayProviderHttp>,
     ) -> Result<Self> {
-        let mut gateway = Self::new_with_env(config, env, config_path).await?;
-        gateway
-            .start_account_custody_inner(
-                #[cfg(test)]
-                http,
-            )
-            .await
-            .map_err(|e| Error::Config(format!("personal account custody could not start: {e}")))?;
+        // On the heap, both: each step down holds the whole config again, and
+        // every caller's own state would carry that.
+        let mut gateway = Box::pin(Self::new_with_env(config, env, config_path)).await?;
+        Box::pin(gateway.start_account_custody_inner(
+            #[cfg(test)]
+            http,
+        ))
+        .await
+        .map_err(|e| Error::Config(format!("personal account custody could not start: {e}")))?;
         Ok(gateway)
     }
 

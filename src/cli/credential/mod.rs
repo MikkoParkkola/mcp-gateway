@@ -309,47 +309,47 @@ thread_local! {
 #[cfg(test)]
 mod test_vault;
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 mod store_tests;
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 mod crash_tests;
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 mod custody_tests;
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 mod select_tests;
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 mod login_tests;
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 mod login_proof_tests;
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 mod login_overlap_tests;
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 mod login_replace_fail_tests;
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 mod login_replace_tests;
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 mod login_sweep_tests;
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 mod logout_tests;
 
@@ -364,7 +364,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(all(test, windows))]
 mod windows_tests;
 

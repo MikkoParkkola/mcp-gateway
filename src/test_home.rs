@@ -36,6 +36,15 @@ pub(crate) fn test_binary() -> Command {
 /// The marker [`isolate`] sets in its child: the row's own path.
 pub(crate) const ISOLATED: &str = "MCP_GATEWAY_TEST_ISOLATED_ROW";
 
+/// Whether two names mean one environment variable: Windows ignores case.
+fn same_variable(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
 /// Run the test `name` (its full path) alone in a child test process
 /// without the variables in `remove` and with `set` added. In the parent:
 /// asserts the child passed exactly one test and returns its stdout. In that
@@ -50,7 +59,7 @@ pub(crate) fn isolate(name: &str, remove: &[&str], set: &[(&str, &str)]) -> Opti
         // A variable the row sets on purpose is scrubbed, then given back.
         let scrubbed = remove
             .iter()
-            .filter(|var| !set.iter().any(|(key, _)| key == *var));
+            .filter(|var| !set.iter().any(|(key, _)| same_variable(key, var)));
         for var in scrubbed {
             assert!(
                 std::env::var_os(var).is_none(),
@@ -192,7 +201,9 @@ fn cleared_without_home(rel: &str, text: &str) -> Vec<(String, String)> {
 #[test]
 fn every_test_binary_spawn_goes_through_test_binary() {
     const OWN: (&str, &str) = ("src/test_home.rs", "test_binary");
-    const SHELL_WRAPPED: [(&str, &str); 6] = [
+    const SHELL_WRAPPED: [(&str, &str); 7] = [
+        // An open umask, so an owner-only folder is the demo's own doing.
+        ("src/demo/child_tests.rs", "command"),
         ("src/file_mode_inherit_tests.rs", "in_child"),
         (
             "src/identity_propagation/audit_fail_closed_tests.rs",

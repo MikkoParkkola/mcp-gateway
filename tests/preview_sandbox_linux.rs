@@ -55,9 +55,14 @@ async fn sandboxed_raw(program: &str, args: &[&str], protected: &[PathBuf]) -> O
         program: PathBuf::from(program),
         args: args.iter().map(Into::into).collect(),
     };
-    let Started { mut child, .. } = start(&target, protected).await?;
-    drop(child.stdin.take());
-    let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let Started {
+        stdin,
+        stdout: mut out,
+        stderr: mut err,
+        mut preview,
+        ..
+    } = start(&target, protected).await?;
+    drop(stdin);
     let run = async {
         let (mut stdout, mut stderr) = (String::new(), String::new());
         let (a, b) = tokio::join!(
@@ -66,7 +71,7 @@ async fn sandboxed_raw(program: &str, args: &[&str], protected: &[PathBuf]) -> O
         );
         a.and(b).expect("read the preview's output");
         (
-            child.wait().await.expect("wait for unshare"),
+            preview.wait().await.expect("wait for unshare"),
             stdout,
             stderr,
         )
@@ -172,6 +177,55 @@ async fn canaries_outside_the_binds_are_unreadable() {
     std::fs::remove_dir_all(&dir).unwrap();
     let Some(out) = out else { return };
     assert_eq!(out.stdout, "done\n", "{}", out.stderr);
+}
+
+/// Plant a canary file directly in `dir`: `cat` reads it outside the sandbox
+/// (positive control), and the same `cat` runs and fails inside it.
+async fn assert_canary_unreadable_in(dir: &Path) {
+    use std::io::Write as _;
+    std::fs::create_dir_all(dir).unwrap();
+    let mut canary = tempfile::NamedTempFile::new_in(dir).unwrap();
+    canary.write_all(b"secret").unwrap();
+    // Exit 1 is `cat`'s own failure; a missing `cat` would exit 127.
+    let script = format!("cat '{}'; echo \" exit $?\"", canary.path().display());
+    let outside = std::process::Command::new("/bin/sh")
+        .args(["-c", &script])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&outside.stdout), "secret exit 0\n");
+    let Some(out) = sh(&script).await else { return };
+    assert_eq!(out.stdout, " exit 1\n", "{}", out.stderr);
+}
+
+/// SBX.2: a file in the gateway's state folder is unreadable inside.
+#[tokio::test]
+async fn a_canary_in_the_state_folder_is_unreadable() {
+    require_private_home!();
+    assert_canary_unreadable_in(&mcp_gateway::config_persistence::gateway_data_dir()).await;
+}
+
+/// SBX.2: a file in the gateway's config folder is unreadable inside. The
+/// folder is the one the gateway resolves under the private test home.
+#[tokio::test]
+async fn a_canary_in_the_config_folder_is_unreadable() {
+    require_private_home!();
+    let config = std::env::var_os("XDG_CONFIG_HOME").map_or_else(
+        || {
+            let home = std::env::var_os("MCP_GATEWAY_TEST_HOME_DIR").expect("the private home");
+            Path::new(&home).join(".config")
+        },
+        PathBuf::from,
+    );
+    assert_canary_unreadable_in(&config.join("mcp-gateway")).await;
+}
+
+/// SBX.2: a file in the user's home, beside the state folder, is unreadable
+/// inside. The home is the one the gateway resolves: the private test home.
+#[tokio::test]
+async fn a_canary_in_the_users_home_is_unreadable() {
+    require_private_home!();
+    let home = std::env::var_os("MCP_GATEWAY_TEST_HOME_DIR").expect("the private home");
+    assert_canary_unreadable_in(Path::new(&home)).await;
 }
 
 /// A runtime file is readable inside (positive control for the canaries).
@@ -527,14 +581,9 @@ async fn started_until(target: &Target, marker: &str) -> Option<Started> {
 }
 
 fn assert_gone_soon(marker: &str) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while host_has(marker) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the sandboxed sleep outlived its drop"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    // limit-under-test (absorbed-by: wait_gone): the 50 ms only paces scans within its 10 s bound
+    marker_scan::wait_gone(marker, Duration::from_secs(10), Duration::from_millis(50))
+        .unwrap_or_else(|why| panic!("the sandboxed sleep outlived its drop: {why}"));
 }
 
 /// Teardown, dropped future: dropping the preview kills `unshare`, so

@@ -164,7 +164,7 @@ async fn s3_failed_fill_closed_answers_both_alike() {
     assert_cells("S3", &cells);
 }
 
-/// S4, Closed, the list is truncated at the page cap: both get text P,
+/// S4, Closed, the list is truncated: both get text P,
 /// byte-identical.
 #[tokio::test]
 async fn s4_truncated_closed_answers_both_with_text_p() {

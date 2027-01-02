@@ -12,16 +12,21 @@ use tokio::sync::Semaphore;
 use crate::config::BackendConfig;
 use crate::runtime::RuntimePlan;
 
-/// Pages drained from one backend's paginated `*/list` fill before the drain
-/// stops and marks the slot truncated (MIK 7570 PAGING.1, design §2.C).
-/// The direct route's `DIRECT_LIST_MAX_PAGES` is defined from this constant
-/// so the two independent drains share one cap.
-pub(crate) const LIST_MAX_PAGES: usize = 32;
+/// How much JSON one paginated `*/list` may read before it stops asking for
+/// pages: 10,000 entries of about 6,500 bytes in 100 pages. Bytes, not pages or entries,
+/// because only bytes bound what the merged list holds in memory. Checked
+/// between pages, so one more page (itself capped by the transport) can land
+/// on top.
+const MAX_LIST_MIB: usize = 64;
 
-/// Wall-clock budget for one paginated `*/list` fill, across every page
+/// Counted for every page on top of its JSON, so endless empty pages reach
+/// [`MAX_LIST_MIB`] after about 4,000 requests.
+const LIST_PAGE_CHARGE: usize = 16 << 10;
+
+/// Wall-clock budget for one paginated `*/list`, across every page
 /// (design §2.G, revision 2). Checked between pages, never mid-request, so
 /// the in-flight permit is held for at most this plus one page's timeout.
-const CACHE_LIST_DRAIN_BUDGET: Duration = Duration::from_secs(120);
+const LIST_DRAIN_BUDGET: Duration = Duration::from_secs(120);
 
 mod annotations;
 mod cached_metadata;
@@ -37,7 +42,9 @@ pub(crate) use identity_slots::{MAX_IDENTITY_SLOTS, MAX_SLOTS_PER_PRINCIPAL};
 mod input_keys;
 mod lend;
 mod lifecycle;
+mod list_bounds;
 mod list_drain;
+pub(crate) use list_bounds::ListBounds;
 pub(crate) mod listen;
 mod metadata;
 mod oauth_client;
@@ -85,6 +92,9 @@ pub(crate) use era::start_detached_http;
 pub(crate) use input_keys::{KeyAnswer, KeyAnswerKind, Lens};
 #[cfg(feature = "webui")]
 pub(crate) use metadata::{PreviewListing, list_tools_for_preview};
+#[cfg(feature = "webui")]
+pub(crate) use oauth_client::google_account_configured;
+pub(crate) use oauth_client::google_server;
 pub(crate) use pool::PoolKey;
 use pool::PooledEntry;
 pub(crate) use probe::HealthTicker;
@@ -94,7 +104,7 @@ pub(crate) use annotations::prepare_tool_metadata;
 #[cfg(all(test, feature = "firewall"))]
 pub(crate) use descriptor_gate::descriptor_digest;
 pub(crate) use descriptor_gate::{Judging, Listing};
-pub(crate) use fill_check::{LIST_FILL_COOLDOWN, text_absent};
+pub(crate) use fill_check::{Completeness, LIST_FILL_COOLDOWN, text_absent};
 pub(crate) use identity_slots::passthrough_binding;
 pub use registry::{
     BackendLifecycle, BackendRegistry, BackendRuntimeState, BackendRuntimeStatus, BackendStatus,
@@ -300,6 +310,9 @@ pub struct Backend {
     /// Where this backend's transports may connect; stamped by its registry.
     /// Unstamped means `Configured`: a backend no config governs.
     destination: std::sync::OnceLock<crate::security::ssrf::DestinationPolicy>,
+    /// Whether `security.hardened.private_backends` lists this backend. Not
+    /// kept under `Public`, where `destination` says it.
+    listed_private: std::sync::atomic::AtomicBool,
     /// Resolves this backend's `secrets:` values; stamped by its registry.
     /// Unstamped, a call a rule applies to is refused: it never resolves
     /// against the process environment in place of the gateway's own.
@@ -399,6 +412,7 @@ pub struct Backend {
 #[derive(Clone)]
 pub(crate) struct OAuthTestSeam {
     pub(crate) storage_dir: std::path::PathBuf,
+    pub(crate) keys: Option<Arc<dyn crate::oauth::SignInKeys>>,
     pub(crate) open_browser: Arc<dyn Fn(&str) -> bool + Send + Sync>,
 }
 
@@ -428,6 +442,14 @@ impl Backend {
     /// Set by [`BackendRegistry`]; the first stamp wins.
     pub(crate) fn stamp_destination(&self, policy: crate::security::ssrf::DestinationPolicy) {
         let _ = self.destination.set(policy);
+    }
+
+    /// Set by [`BackendRegistry`] from `security.hardened.private_backends`.
+    fn note_listed_private(&self, listed: &std::collections::HashSet<String>) {
+        self.listed_private.store(
+            listed.contains(&self.name),
+            std::sync::atomic::Ordering::SeqCst,
+        );
     }
 
     /// How long this backend's catalogue lists stay fresh (`meta_mcp.cache_ttl`).

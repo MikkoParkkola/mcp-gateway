@@ -9,12 +9,16 @@ use std::sync::Arc;
 
 use super::{CliExit, check_config_command, fail, usage};
 
+use super::cap_access::folder_option;
+use crate::capability::{Access, Folder, Import};
 use mcp_gateway::{
     capability::{
-        AuthTemplate, CapabilityExecutor, CapabilityLoader, IssueSeverity, OpenApiConverter,
-        parse_capability_file, validate_capability, validate_capability_definition,
+        AuthTemplate, CapabilityDefinition, CapabilityExecutor, CapabilityLoader, Issue,
+        IssueSeverity, OpenApiConverter, parse_capability_file, validate_capability,
+        validate_capability_definition,
     },
     cli::CapCommand,
+    cli_support::shown,
     registry::Registry,
 };
 
@@ -98,12 +102,18 @@ pub(crate) async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::
             output,
             prefix,
             auth_key,
+            access,
             ..
-        } => cap_import(spec, output, prefix, auth_key).await,
+        } => cap_import(spec, output, prefix, auth_key, access).await,
+        CapCommand::Access {
+            name,
+            access,
+            directory,
+        } => super::cap_access::cap_access(name.zip(access), &directory),
         // `--file` only routes to a gateway, and routing refuses it locally.
         CapCommand::Import { spec: None, .. } => unreachable!("routing refuses --file locally"),
         CapCommand::Test { file, args, json } => {
-            cap_test(file, args, Render::from_json_flag(json)).await
+            cap_test(file, args, config, Render::from_json_flag(json)).await
         }
         CapCommand::Discover {
             format,
@@ -150,6 +160,7 @@ pub(crate) async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::
             max_endpoints,
             dry_run,
             cost_per_call,
+            access,
         } => {
             super::discover::cap_import_url(
                 url,
@@ -159,29 +170,48 @@ pub(crate) async fn run_cap_command(cmd: CapCommand, config: Option<&std::path::
                 max_endpoints,
                 dry_run,
                 cost_per_call,
+                access,
             )
             .await
         }
     }
 }
 
+/// The loader's two checks on the parsed `file`: the basic one's error, or
+/// every issue of the structural one.
+pub(super) fn loader_checks(
+    cap: &CapabilityDefinition,
+    file: &std::path::Path,
+) -> mcp_gateway::Result<Vec<Issue>> {
+    validate_capability(cap)?;
+    let path = file.to_string_lossy();
+    Ok(validate_capability_definition(cap, Some(&path)))
+}
+
+/// Whether the gateway skips a file with these `issues`.
+pub(super) fn refuses(issues: &[Issue]) -> bool {
+    issues.iter().any(|i| i.severity == IssueSeverity::Error)
+}
+
 async fn cap_validate(file: std::path::PathBuf, render: Render) -> ExitCode {
     match parse_capability_file(&file).await {
         Ok(cap) => {
-            if let Err(e) = validate_capability(&cap) {
-                return fail(
-                    CliExit::LocalFailure,
-                    &format!("Validation failed: {e}"),
-                    &fix_and_rerun(&file),
-                );
-            }
-            // The structural checks the loader runs: an error here means the
-            // gateway would skip the file, a warning that it loads with a smell.
-            let issues = validate_capability_definition(&cap, Some(&file.to_string_lossy()));
+            // An error here means the gateway would skip the file, a warning
+            // that it loads with a smell.
+            let issues = match loader_checks(&cap, &file) {
+                Ok(issues) => issues,
+                Err(e) => {
+                    return fail(
+                        CliExit::LocalFailure,
+                        &format!("Validation failed: {e}"),
+                        &fix_and_rerun(&file),
+                    );
+                }
+            };
             for issue in &issues {
-                eprintln!("{issue}");
+                eprintln!("{}", shown(&issue.to_string()));
             }
-            if issues.iter().any(|i| i.severity == IssueSeverity::Error) {
+            if refuses(&issues) {
                 return fail(
                     CliExit::LocalFailure,
                     "Validation failed: structural errors above",
@@ -254,16 +284,18 @@ async fn cap_pin(file: std::path::PathBuf) -> ExitCode {
     }
 }
 
-/// The executor `cap list` asks "is this one served?" with: the environment
+/// The executor `cap list`, `cap test` and `tool invoke` use: the environment
 /// the gateway would start with (its config's `env_files` over the process
-/// environment), so the answer is the one `tools/list` gives.
+/// environment) and the config's key for saved sign-ins, so the answer is the
+/// one the gateway gives.
 ///
-/// A config that cannot be loaded is an error, not a reason to answer from the
-/// process environment: the gateway would refuse to start on it, so a listing
-/// computed without it would show readiness the gateway never has.
-fn list_executor(
+/// A config that cannot be loaded is an error, already printed here, not a
+/// reason to answer from the process environment: the gateway would refuse to
+/// start on it, so a listing computed without it would show readiness the
+/// gateway never has.
+pub(super) fn config_executor(
     config: Option<&std::path::Path>,
-) -> Result<CapabilityExecutor, (std::path::PathBuf, mcp_gateway::Error)> {
+) -> Result<CapabilityExecutor, ExitCode> {
     let (_, load_path) = crate::cli::entry::discovered_config::resolve(config);
     match mcp_gateway::config::Config::load_evaluated(load_path.as_deref()) {
         Ok(evaluated) => {
@@ -271,9 +303,16 @@ fn list_executor(
                 evaluated.overlay,
                 evaluated.env_paths,
             ));
-            Ok(CapabilityExecutor::for_listing(&evaluated.config, env))
+            Ok(CapabilityExecutor::for_command_line(&evaluated.config, env))
         }
-        Err(e) => Err((load_path.unwrap_or_default(), e)),
+        Err(e) => {
+            let path = load_path.unwrap_or_default();
+            Err(fail(
+                CliExit::LocalFailure,
+                &format!("Failed to load config {}: {e}", path.display()),
+                &format!("Run '{}' to see why.", check_config_command(&path)),
+            ))
+        }
     }
 }
 
@@ -282,15 +321,9 @@ async fn cap_list(
     config: Option<&std::path::Path>,
     render: Render,
 ) -> ExitCode {
-    let executor = match list_executor(config) {
+    let executor = match config_executor(config) {
         Ok(executor) => executor,
-        Err((path, e)) => {
-            return fail(
-                CliExit::LocalFailure,
-                &format!("Failed to load config {}: {e}", path.display()),
-                &format!("Run '{}' to see why.", check_config_command(&path)),
-            );
-        }
+        Err(code) => return code,
     };
     let path = directory.to_string_lossy();
     match CapabilityLoader::load_directory(&path).await {
@@ -302,7 +335,7 @@ async fn cap_list(
                     description: &cap.description,
                     auth_type: cap.auth.required.then_some(cap.auth.auth_type.as_str()),
                     missing_credential: executor
-                        .missing_credential(&cap.auth, &mut std::collections::HashMap::new()),
+                        .missing_key(cap, &mut std::collections::HashMap::new()),
                 })
                 .collect();
             crate::cli::output::print_document(json::list(&path, items))
@@ -336,6 +369,7 @@ async fn cap_import(
     output: std::path::PathBuf,
     prefix: Option<String>,
     auth_key: Option<String>,
+    access: Access,
 ) -> ExitCode {
     // Read through the resolver's own parser, so this accepts exactly the
     // forms a capability's auth key can use, and never echoes a value.
@@ -357,51 +391,99 @@ async fn cap_import(
         });
     }
     let spec_ref = spec.to_string_lossy().to_string();
-    let is_url = spec_ref.starts_with("http://") || spec_ref.starts_with("https://");
-    let result = if is_url {
-        converter.convert_url(&spec_ref).await
+    let result = if crate::capability::is_absolute(&spec_ref) {
+        converter.report_url(&spec_ref).await
     } else {
-        converter.convert_file(&spec_ref)
+        converter.report_file(&spec_ref)
     };
 
+    // An address can carry a password or a token; a file name is shown whole.
+    let shown = if spec_ref.contains("://") {
+        crate::security::sanitize::redact_url_keep_path(&spec_ref)
+    } else {
+        spec_ref
+    };
     match result {
-        Ok(caps) => {
+        Ok(report) => {
+            let caps = report.tools;
             let out_path = output.to_string_lossy();
+            let mut import = Import::new(Folder::held_to_write(&[&output], &output), None, access);
             let mut failed = 0_usize;
             for cap in &caps {
-                if let Err(e) = cap.write_to_file(&out_path) {
-                    failed += 1;
-                    eprintln!("❌ Failed to write {}: {e}", cap.name);
-                } else {
-                    println!("  ✅ {}.yaml", cap.name);
+                match import.write(cap, &out_path) {
+                    Ok(file) => println!("  ✅ {file}"),
+                    Err(e) => {
+                        failed += 1;
+                        eprintln!("❌ Failed to write {}: {e}", cap.name);
+                    }
                 }
             }
             // Counted after the writes, so the summary says what happened.
             let written = caps.len() - failed;
             println!(
-                "\nImported {written} tools from {spec_ref} into {out_path}/. Review them before loading."
+                "\nImported {} from {shown} into {out_path}/. Review before loading.",
+                crate::capability::counted(written, "tool")
             );
+            print!("{}", import.text(&folder_option(&output)));
+            print!("{}{}", report.servers, report.not_imported);
+            for line in report.sign_in.lines(&out_path) {
+                println!("{line}");
+            }
             if failed > 0 {
                 // A tool not written, an existing name included, is a failed
                 // import: a script must not read it as done.
                 return fail(
                     CliExit::LocalFailure,
-                    &format!("{failed} tools could not be written"),
-                    "Each failed tool is named above: move or rename the files in the way, or pick another --output.",
+                    &format!(
+                        "{} could not be written",
+                        crate::capability::counted(failed, "tool")
+                    ),
+                    "Each failed tool is named above with its reason. For a file in the way, move or rename it, or pick another --output.",
+                );
+            }
+            if written == 0 && !report.not_imported.is_empty() {
+                return fail(
+                    CliExit::LocalFailure,
+                    "no operation of this document gave a tool",
+                    "The reasons are listed above: correct the document and import it again.",
                 );
             }
             ExitCode::SUCCESS
         }
-        Err(e) => fail(
-            CliExit::LocalFailure,
-            &format!("Failed to convert: {e}"),
-            &format!("Check that {spec_ref} exists and is an OpenAPI document."),
-        ),
+        Err(e) => {
+            let said = e.to_string();
+            // Only then is it open whether the file is the right one.
+            let unread = [
+                "Failed to read OpenAPI spec",
+                "Failed to parse OpenAPI spec",
+            ]
+            .iter()
+            .any(|start| said.contains(start))
+                && !said.contains("split it into smaller files");
+            let next = if unread {
+                format!("Check that {shown} exists and is an OpenAPI document.")
+            } else {
+                "Correct the document as the line above says, then import it again.".to_string()
+            };
+            fail(
+                CliExit::LocalFailure,
+                &format!("Failed to convert: {said}"),
+                &next,
+            )
+        }
     }
 }
 
-async fn cap_test(file: std::path::PathBuf, args: String, render: Render) -> ExitCode {
-    let executor = CapabilityExecutor::new();
+async fn cap_test(
+    file: std::path::PathBuf,
+    args: String,
+    config: Option<&std::path::Path>,
+    render: Render,
+) -> ExitCode {
+    let executor = match config_executor(config) {
+        Ok(executor) => executor,
+        Err(code) => return code,
+    };
     let mut print_banner = |banner: &str| print!("{banner}");
     cap_test_with(&executor, &file, &args, render, &mut print_banner)
         .await
@@ -430,6 +512,26 @@ async fn cap_test_with(
             );
         }
     };
+    // A file the gateway refuses is not run here either.
+    let refused = match loader_checks(&cap, file) {
+        Ok(issues) if refuses(&issues) => {
+            let errors = issues
+                .iter()
+                .filter(|i| i.severity == IssueSeverity::Error)
+                .map(|i| shown(&i.to_string()).to_string())
+                .collect::<Vec<_>>();
+            Some(errors.join("; "))
+        }
+        Ok(_) => None,
+        Err(e) => Some(e.to_string()),
+    };
+    if let Some(why) = refused {
+        return Printed::error(
+            CliExit::LocalFailure,
+            &format!("Not run, the gateway refuses this file: {why}"),
+            &fix_and_rerun(file),
+        );
+    }
     let params: serde_json::Value = match serde_json::from_str(args) {
         Ok(v) => v,
         Err(e) => {
@@ -589,7 +691,7 @@ async fn cap_registry_list(capabilities: std::path::PathBuf, render: Render) -> 
 fn check_capability_file(file: &std::path::Path) -> String {
     format!(
         "Check that {} exists and is a capability YAML file.",
-        file.display()
+        shown(&file.to_string_lossy())
     )
 }
 
@@ -597,7 +699,7 @@ fn check_capability_file(file: &std::path::Path) -> String {
 fn fix_and_rerun(file: &std::path::Path) -> String {
     format!(
         "Fix {} as the message says, then rerun 'mcp-gateway cap validate'.",
-        file.display()
+        shown(&file.to_string_lossy())
     )
 }
 

@@ -213,8 +213,9 @@ fn stand_in(lines: &[&str], hold: bool) -> impl FnOnce(&Plan) -> Result<Child, R
             .arg(&script)
             .arg(&plan.control)
             .kill_on_drop(true)
-            // Piped, as the real launch's is, so a row can see the launch keep it.
+            // Piped, as the real launch's are: a `Started` takes all three.
             .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| Refusal::Step(format!("the stand-in ({e})")))
@@ -323,13 +324,40 @@ async fn r41_each_status_ending_at_the_launch() {
 async fn a_started_preview_keeps_its_stdin_open() {
     let done = r#"{"setup_done":true}"#;
     let (launched, _) = launch_against(&[done], false, Duration::from_secs(20)).await;
-    let Ok(started) = launched else {
+    // A launch that closed the preview's stdin cannot make a `Started` (its
+    // stdin is not optional), so it refuses and the `let` above fails.
+    let Ok(_started) = launched else {
         panic!("one setup_done then the close should start");
     };
-    assert!(
-        started.child.stdin.is_some(),
-        "the launch closed the preview's stdin"
+}
+
+/// A process that lost a pipe before its setup was done is no preview: the
+/// launch refuses it as unpiped, then kills and reaps it before returning.
+#[tokio::test]
+async fn a_process_without_its_stdout_is_refused_and_reaped() {
+    let runtime = tempfile::tempdir().expect("runtime");
+    let mut prepared = prepare(&sh(), &[], ambient(runtime.path()), Phase::Run).expect("prepared");
+    let pid = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let seen = pid.clone();
+    let spawn = stand_in(&[r#"{"setup_done":true}"#], false);
+    let spawn = move |plan: &Plan| {
+        let mut child = spawn(plan)?;
+        drop(child.stdout.take());
+        seen.store(child.id().unwrap_or(0), Ordering::SeqCst);
+        Ok(child)
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let (launched, _) = launch_with(&mut prepared, spawn, deadline, SHORT, reap_exit).await;
+    let Err(failed) = launched else {
+        panic!("a process without its stdout started");
+    };
+    assert_eq!(
+        failed.refusal,
+        Refusal::Step("launching the preview (its stdio was not piped)".into())
     );
+    assert!(failed.unreaped.is_none(), "the process was reaped");
+    let gone = !Path::new(&format!("/proc/{}", pid.load(Ordering::SeqCst))).exists();
+    assert!(gone, "the process is gone when the launch returns");
 }
 
 /// D3, pins where the fetch step's clock starts: at the launch, so a fetch

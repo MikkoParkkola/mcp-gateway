@@ -355,7 +355,7 @@ async fn a_legacy_peer_falls_back_to_the_handshake_and_is_refused_the_tasks_opti
     assert_eq!(header(call, "mcp-protocol-version"), PROTOCOL_VERSION);
     assert_eq!(header(call, "mcp-session-id"), "s1");
     assert!(
-        call.headers.get("mcp-method").is_none(),
+        call.headers.get("mcp-method").is_none() && call.headers.get("mcp-name").is_none(),
         "a legacy call carries no 2026 routing headers; it sent {:?}",
         call.headers
     );

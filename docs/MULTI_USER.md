@@ -10,7 +10,7 @@
 > auth on, the tool-call audit log is required, and API keys are stored as
 > SHA-256 digests. Several of these refuse a 3.x config at startup; read
 > [UPGRADING-4.0.md](UPGRADING-4.0.md) before upgrading. Still open for 4.0.0:
-> [Known gaps](release/4.0.0-beta.4-notes.md#known-gaps).
+> [Known gaps](release/4.0.0-beta.6-notes.md#known-gaps).
 >
 > Evidence: `src/gateway/router/authorization.rs`, `tests/a0_per_caller_cache.rs`,
 > `src/control_plane/role_mapping.rs`, `src/gateway/router/sso_admin_tests.rs`,
@@ -582,10 +582,16 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
 ### Google OAuth web-client checklist
 
 0. Create a **dedicated Google Cloud project** that holds only this
-   gateway's OAuth client. When a user disconnects, the gateway revokes their
-   Google token, and Google's revoke removes that user's grant for every client
-   in the same project. In a shared project, your other apps would lose access
-   to the user's Google data and need the user to authorize them again. The
+   gateway's OAuth client. When a user disconnects, the gateway gives up its own
+   access to their tokens and asks Google once to revoke them. It does not ask
+   while another Google account is connected to the gateway, or while a server
+   in its config may sign in with Google, and it does not
+   retry a request that failed. In each case the page tells the user that the
+   access may still be active, and that they can remove it at
+   `myaccount.google.com/connections`. A revoke that succeeds removes that
+   user's grant for every client in the same project. In a shared project, your
+   other apps would lose access to the user's Google data and need the user to
+   authorize them again. The
    gateway cannot see which project a client lives in, so it refuses to
    start with more than one `personal_managed` descriptor whose `issuer` is
    `https://accounts.google.com`: put every Google scope in one descriptor.
@@ -602,6 +608,35 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
    `offline`, Google's token response carries no `refresh_token` and the
    journey fails `no_refresh_token`; Google also only issues a `refresh_token`
    on first consent unless `prompt=consent` forces reissue on reconnect.
+   For Google the gateway adds `select_account` itself, so everyone sees which
+   Google account they are connecting. `prompt: none` cannot go with that: the
+   gateway sends `select_account` instead and logs one line at start. The
+   account chooser does not stop someone who picks another person's open
+   Google session on purpose.
+6. Know whether the gateway can check the age of the Google login. It always
+   asks Google when the person signed in, but Google answers only for an OAuth
+   app that is published, verified by Google, and has "Session age claims"
+   switched on ([Google's setup
+   steps](https://developers.google.com/identity/siwg/security-bundle#setup)).
+   For most self-hosted setups the age of the login therefore stays unknown:
+   the gateway connects the account anyway and logs one line. If your app meets
+   all three conditions, a login more than 60 seconds older than the connect is
+   refused as `login_not_fresh`: people sign out of Google, then connect again.
+7. To let only your organization's accounts connect, list its domains in
+   `allowed_domains` of the key server's Google entry (`key_server.oidc`, with
+   `key_server.enabled: true`). Any other Google account is then refused as
+   `domain_not_allowed`, and the consent also asks for the account's address
+   (the `email` scope). A Workspace account counts by its Workspace domain; a
+   personal account counts only with a verified `gmail.com` or
+   `googlemail.com` address, and only if that domain is listed. **While
+   `key_server.enabled` is false, the list protects nothing:** any Google
+   account can connect, as it can without a Google entry or with an empty
+   list. Accounts connected earlier stay connected.
+
+When a connect is refused for one of these two reasons, or because Google did
+not prove which account it was, the gateway saves nothing. It asks Google to
+end the access just given, under the same limits as in step 0; if it could not
+ask, the page says so and where to end that access.
 
 ## Before exposing the port
 
@@ -644,7 +679,9 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
   labels are fixed words, never a key name, subject, backend, tool or path:
   - `mcp_auth_failures_total{kind}`: `missing_credential`, `invalid_credential`,
     `expired_api_key`, `session_expired`, `bootstrap_refused`,
-    `token_exchange_denied`, `token_exchange_invalid`.
+    `token_exchange_denied`, `token_exchange_invalid`, `too_many_failures`
+    (refused without a check: ten different wrong credentials came from that
+    address within a minute).
   - `mcp_authz_denials_total{route, reason}`: route `meta`, `direct`, `admin`,
     `ui` or `control_plane`; reason `backend_scope`, `account_not_usable`,
     `identity_grant`, `gateway_refusal`, `response_firewall`, `request_policy`,
@@ -653,7 +690,7 @@ A 3.x config that raised one still applies it, and `mcp-gateway doctor` lists it
 
   ```yaml
   - alert: GatewayCredentialGuessing
-    expr: sum(rate(mcp_auth_failures_total{kind="invalid_credential"}[10m])) > 1
+    expr: sum(rate(mcp_auth_failures_total{kind=~"invalid_credential|too_many_failures"}[10m])) > 1
     for: 10m
   - alert: GatewayAuditLogDegraded
     expr: max(mcp_audit_degraded) == 1

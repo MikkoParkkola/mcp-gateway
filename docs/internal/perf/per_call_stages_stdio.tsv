@@ -45,6 +45,9 @@ src/gateway/server/construct.rs	shutdown_account_custody	-	account-custody shutd
 src/gateway/server/construct.rs	shutdown_account_custody_by	-	account-custody shutdown, bounded by the stop deadline, once per stop
 src/gateway/server/construct.rs	start_account_custody	-	startup account custody, once per serve
 src/gateway/server/construct.rs	start_account_custody_inner	-	startup account custody, once per serve
+src/gateway/server/construct.rs	stop_signal	-	demo start only, once per process
+src/gateway/server/construct.rs	stopped_by	-	demo start only, once per process
+src/gateway/server/construct.rs	with_demo	-	Gateway construction, once at startup
 src/gateway/server/construct.rs	with_env	-	Gateway construction, once at startup
 src/gateway/server/construct.rs	with_watched_config	-	Gateway construction, once at startup
 src/gateway/server/control_plane_store.rs	auth_on_with_store_dir	-	test-only (inline cfg(test) module)
@@ -69,6 +72,9 @@ src/gateway/server/control_plane_store.rs	write_probe_does_not_follow_a_planted_
 src/gateway/server/counter_wiring.rs	shutdown_save	-	shutdown saves, off the request path
 src/gateway/server/counter_wiring.rs	save_now	-	startup and shutdown counter saves, off the request path
 src/gateway/server/counter_wiring.rs	start	-	startup counter restore and periodic saver, once per serve
+src/gateway/server/demo_call.rs	called	-	demo only; an ordinary gateway never calls it
+src/gateway/server/demo_call.rs	judge	-	demo only; an ordinary gateway never calls it
+src/gateway/server/demo_call.rs	limited	-	demo only; an ordinary gateway never calls it
 src/gateway/server/events_wiring.rs	install	-	startup events-hub and webhook wiring, once per serve
 src/gateway/server/events_wiring.rs	fence_binding	-	off-path: the events hub's fence read for a delivery and a listener run, never a tools/call
 src/gateway/server/events_wiring.rs	listener_mint_for_test	-	test-only: compiled out of every build but tests
@@ -113,6 +119,7 @@ src/gateway/server/identity_grants.rs	load_configured_identity_grants	-	startup 
 src/gateway/server/identity_grants.rs	snapshot_time	-	startup identity-grant audit, before serving
 src/gateway/server/identity_grants.rs	start_identity_grant_audit	-	startup identity-grant audit, before serving
 src/gateway/server/identity_grants.rs	stdio_identity_grants	-	startup identity-grant audit for stdio, before serving
+src/gateway/server/listener.rs	accept	-	once per accepted connection, not per call; the timed rows open no socket
 src/gateway/server/listener.rs	serve	-	the HTTP listener loop, started once per serve; the timed rows call the router in-process and over stdio pipes, with no socket
 src/gateway/server/mod.rs	answer_unprepared	-	on-path, untimed: a stdio request prepare_signing stopped only; the timed rows go on to dispatch
 src/gateway/server/mod.rs	attach_capability_revision	-	startup: hands the published config to the capability catalogue before the listener binds, not per call
@@ -196,6 +203,7 @@ src/gateway/server/stdio_channel.rs	reply_id	stdio_invoke_tiny	classifies every 
 src/gateway/server/stdio_channel.rs	resolve	-	on-path, untimed: replies to bridged client requests only; the timed rows make no bridged request
 src/gateway/server/stdio_channel.rs	send_request	-	on-path, untimed: bridged client prompts only; the timed rows raise none
 src/gateway/server/stdio_channel.rs	send_request_committing	-	on-path, untimed: bridged client prompts only; the timed rows raise none
+src/gateway/server/stdio_delivery.rs	changed	-	demo only; an ordinary gateway never calls it
 src/gateway/server/stdio_delivery.rs	deliver	stdio_invoke_tiny	records and settles every judged stdio answer
 src/gateway/server/stdio_delivery.rs	delivered_unjudged	-	test-only (cfg(test)); the serve loop judges via judge_and_commit
 src/gateway/server/stdio_delivery.rs	finalized	stdio_invoke_tiny	every stdio tools/call answer is finalized with it
@@ -223,6 +231,9 @@ src/gateway/server/stdio_notify.rs	dispatch_batch_read	stdio_batch_tiny	on the s
 src/gateway/server/stdio_notify.rs	dispatch_streaming_notifications	stdio_invoke_tiny	wraps each stdio dispatch inside run_stdio_on
 src/gateway/server/stdio_notify.rs	queue_notification	-	on-path, untimed: only when a dispatch emits a notification; the timed rows' backend emits none
 src/gateway/server/stdio_refusal.rs	admit_stdio_request	stdio_invoke_tiny	admits every stdio request in the read loop
+src/gateway/server/stdio_refusal.rs	answer_parse_error	-	only for a line that is not JSON; no call is served
+src/gateway/server/stdio_refusal.rs	refuse_busy	-	on-path, untimed: only when stdio admission is saturated; the timed rows never saturate it
+src/gateway/server/stdio_refusal.rs	refuse_busy_batch	-	on-path, untimed: only when stdio admission is saturated; the timed rows never saturate it
 src/gateway/server/stdio_refusal.rs	stdio_busy_batch_response	-	on-path, untimed: only when stdio admission is saturated; the timed rows never saturate it
 src/gateway/server/stdio_refusal.rs	stdio_busy_response	-	on-path, untimed: only when stdio admission is saturated; the timed rows never saturate it
 src/gateway/server/stdio_route_stage.rs	authorize_targets	stdio_invoke_tiny	the route stage every stdio tools/call runs before admission
@@ -333,6 +344,8 @@ src/gateway/server/test_seams.rs	shutdown_trigger_for_test	-	test-only seam (cfg
 src/gateway/server/test_seams.rs	spawner	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	stdio_drain_seams_for_test	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	meta_mcp_for_test	-	test-only seam (cfg(test))
+src/gateway/server/test_seams.rs	backends_for_test	-	test-only seam (cfg(test)): hands a test the registry the constructor built
+src/gateway/server/sign_in_sweep.rs	encrypt_saved_sign_ins	-	starts the background encryption of saved sign-ins, once per serve; no request waits for it
 src/gateway/server/test_seams.rs	take_shutdown_trigger	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	telemetry_save_every	-	test-only seam (cfg(test))
 src/gateway/server/test_seams.rs	window_save_every	-	test-only (the module is cfg(test))

@@ -41,7 +41,7 @@ const ROOTS: [&str; 3] = ["src/lib.rs", "src/main.rs", "src/bin/provenance-eval.
 /// writes only through its own `apply`.
 /// Found by the scan and cross-checked by a text search of the tree (the
 /// review packet lists both).
-const WRITERS: [&str; 11] = [
+const WRITERS: [&str; 12] = [
     "plan_config",
     "mutate_config_and_reload_with",
     "edit_config_text",
@@ -49,6 +49,7 @@ const WRITERS: [&str; 11] = [
     "write_spliced",
     "write_yaml_at",
     "replace_audited",
+    "replace_audited_revoke",
     "replace_traced",
     "replace_detached",
     "write_audited",
@@ -285,11 +286,15 @@ fn differences(found: &Counts, table: &Table) -> Vec<String> {
     wrong
 }
 
-/// Every write path the walk counts, by (file, function, kind).
+/// Every write path the walk counts, by (file, function, kind). The crate is
+/// walked once; each caller gets its own copy.
 fn counted() -> Counts {
-    let mut sites = Sites::default();
-    walk(crate_root(), &ROOTS, &mut sites).expect("the walk reads every module");
-    sites.counts
+    static SCAN: std::sync::LazyLock<Counts> = std::sync::LazyLock::new(|| {
+        let mut sites = Sites::default();
+        walk(crate_root(), &ROOTS, &mut sites).expect("the walk reads every module");
+        sites.counts
+    });
+    SCAN.clone()
 }
 
 /// W1 (CLIADD.7): every config write and backend insert in production code

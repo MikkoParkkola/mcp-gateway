@@ -3,6 +3,19 @@
 use mcp_gateway::protocol_imports::{ImportRiskKind, ImportSourceKind};
 
 use super::*;
+use crate::capability::Access;
+
+/// Valid but for one list of 800,000 tiny objects.
+#[test]
+fn a_graphql_file_made_of_tiny_items_is_refused() {
+    let items = vec![r#"{"":0}"#; 800_000].join(",");
+    let content = format!(
+        r#"{{"endpoint":"https://api.example.test/graphql","operations":[],"x-items":[{items}]}}"#
+    );
+    let refused = parse_document::<GraphqlImportSpec>("spec", Path::new("g.json"), &content)
+        .expect_err("over the budget");
+    assert!(refused.contains("640 MiB"), "{refused}");
+}
 
 // MIK-8639: the old `guard_untrusted_yaml` rows (alias bomb, 16 MiB, alias
 // count) moved to `tests/mik_8639_yaml_guard.rs`, which pins the same limits
@@ -128,6 +141,7 @@ async fn apply_openapi_file_writes_inactive_drafts_and_manifest() {
         Some("petstore".to_string()),
         "imported_tool_baseline".to_string(),
         false,
+        Access::ReadOnly,
     )
     .await
     .expect("apply plan");
@@ -198,6 +212,7 @@ operations:
         Some("github-graphql".to_string()),
         "imported_tool_baseline".to_string(),
         false,
+        Access::ReadOnly,
     )
     .await
     .expect("apply plan");
@@ -227,7 +242,7 @@ operations:
         value["rollback"]["command"]
             .as_str()
             .unwrap()
-            .contains("rm --")
+            .contains("rm -f --")
     );
 }
 
@@ -264,6 +279,7 @@ async fn apply_postman_file_writes_inactive_draft_and_manifest() {
         None,
         "imported_tool_baseline".to_string(),
         false,
+        Access::ReadOnly,
     )
     .await
     .expect("apply plan");
@@ -284,6 +300,43 @@ async fn apply_postman_file_writes_inactive_draft_and_manifest() {
         "confirm"
     );
     assert_eq!(value["metadata"]["read_only"], false);
+}
+
+/// The collection names itself; its name goes into a comment of the draft.
+#[tokio::test]
+async fn a_collection_name_adds_no_field_to_its_draft() {
+    for line_break in ["\n", "\r", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let spec = dir.path().join("collection.json");
+        let name = format!("Shop{line_break}auth: {{required: true}}{line_break}#");
+        let collection = serde_json::json!({
+            "info": {"name": name},
+            "item": [{
+                "name": "List",
+                "request": {"method": "GET", "url": {"raw": "https://api.example.test/items"}},
+            }],
+        });
+        tokio::fs::write(&spec, collection.to_string())
+            .await
+            .expect("write collection");
+        let report = apply_plan_from_file(
+            ProtocolImportKind::Postman,
+            &spec,
+            &dir.path().join("drafts"),
+            None,
+            "imported_tool_baseline".to_string(),
+            false,
+            Access::ReadOnly,
+        )
+        .await
+        .expect("apply plan");
+        let draft = tokio::fs::read_to_string(&report.written[0].path)
+            .await
+            .expect("draft");
+        let value: serde_json::Value = crate::yaml::from_str(&draft).expect("draft parses");
+        assert!(value.get("auth").is_none(), "{line_break:?}:\n{draft}");
+        assert_eq!(value["providers"]["primary"]["service"], "rest");
+    }
 }
 
 #[tokio::test]
@@ -312,12 +365,16 @@ tools:
         None,
         "imported_tool_baseline".to_string(),
         false,
+        Access::ReadOnly,
     )
     .await
     .expect_err("unsupported apply should fail closed");
 
     assert!(err.contains("no reversible capability YAML drafts"));
-    assert!(!dir.path().join("drafts").exists());
+    // The folder is made for the lock, before the plan is judged.
+    let left = std::fs::read_dir(dir.path().join("drafts")).expect("the folder");
+    let left: Vec<_> = left.map(|file| file.unwrap().file_name()).collect();
+    assert_eq!(left, [".import.lock"]);
 }
 
 /// MIK-8639 DEPTH.2: an unread `probe` field nesting 10,000 flow sequences.
@@ -414,4 +471,42 @@ fn a_json_plan_that_cannot_be_serialised_exits_1() {
         format!("{:?}", print_json(&printable)),
         format!("{:?}", ExitCode::SUCCESS),
     );
+}
+
+/// Guard: a plan that left nothing out reads and writes as it always did, so
+/// one saved by an earlier version can still be read.
+#[tokio::test]
+async fn a_plan_that_left_nothing_out_is_as_before() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let spec = dir.path().join("pets.yaml");
+    std::fs::write(&spec, OPENAPI_SPEC).expect("write spec");
+    let profile = "imported_tool_baseline".to_string();
+    let plan = preview_plan_from_file(ProtocolImportKind::OpenApi, &spec, None, profile)
+        .await
+        .expect("a plan");
+    let written = serde_json::to_value(&plan).expect("JSON");
+    let fields: Vec<_> = written.as_object().expect("an object").keys().collect();
+    let mut fields: Vec<_> = fields.into_iter().map(String::as_str).collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        [
+            "drafts",
+            "plan_digest_sha256",
+            "reversible",
+            "review_gates",
+            "safe_defaults",
+            "servers",
+            "source",
+            "source_digest_sha256",
+        ]
+    );
+    let read: ImportPlan = serde_json::from_value(written.clone()).expect("it can be read");
+    assert_eq!(read, plan);
+
+    // An earlier version wrote no server.
+    let mut earlier = written;
+    earlier.as_object_mut().unwrap().remove("servers");
+    let read: ImportPlan = serde_json::from_value(earlier.clone()).expect("an earlier plan");
+    assert_eq!(serde_json::to_value(&read).expect("JSON"), earlier);
 }

@@ -29,6 +29,7 @@ on:
       - "src/gateway/meta_mcp/task_confirmation.rs"
       - "src/gateway/meta_mcp/task_confirmation/**"
       - "src/personal_accounts/**"
+      - "src/sealed.rs"
       - "src/config/account_bindings.rs"
       - "src/identity_propagation/**"
       - "src/gateway/outbound/**"
@@ -168,14 +169,12 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/docs/ranking-1-release-line' }}
       - name: Install cargo-llvm-cov
         run: cargo install cargo-llvm-cov --locked --version "$COVERAGE_LLVM_COV"
+      # Every part: the part list comes from linux-plan at run time, so no condition here can name the int-a part.
       - name: Install fish (completion rows)
-        if: matrix.part == 'int-a'
-        run: |
-          bash scripts/ci/apt-drop-microsoft.sh
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fish
-          fish --version
-          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+        uses: ./.github/actions/completion-shells
+      # As in ci.yml: the read-only mount row (src/config_persistence_lock_read_only_tests.rs) and tests/preview_*.rs.
+      - name: Allow unprivileged user namespaces (preview sandbox tests)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Run the part
         env:
           PART: ${{ matrix.part }}

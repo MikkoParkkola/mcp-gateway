@@ -328,7 +328,10 @@ test('T19: the search also finds a server by name, in either letter case', async
 test('T8: an empty gateway, and a key without access', async ({ page }) => {
   await toolsScreen(page, { tools: [] });
   await page.goto('/ui/tools/status');
-  await expect(page.locator('#content')).toContainText('No tools yet. Add a server and its tools appear here.');
+  const empty = page.locator('#content [data-state="empty"]');
+  await expect(empty.locator('h2')).toHaveText('No tools yet');
+  // The body says what to do next, without repeating the title.
+  await expect(empty.locator('p')).toHaveText('Add a server and its tools appear here.');
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   await toolsScreen(page, { status: 403 });
   await page.goto('/ui/tools/status');

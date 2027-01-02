@@ -1,11 +1,12 @@
 name: Packaged test suite
 
-# The full test suite from the packaged crate (#1812). Pull requests only build
-# the packaged tests (ci.yml `package-tests`); running them doubles a test run,
-# so that happens here, after a merge, the same way the post-merge image and
-# code scans run. On a tag it runs inside release.yml, which publishes nothing
-# until it passes. ci.yml calls it on a dispatch with `rehearse_packaged_suite`,
-# so the path can be exercised before it is merged.
+# The full Linux test suite after a merge, built as an official release. ci.yml
+# skips its own `test` on that push because this runs. It uses the checkout:
+# the published crate has no tests, and ci.yml `package-tests` proves the crate
+# itself. The names date from when the suite ran inside the crate. On a tag it
+# runs inside release.yml, which publishes nothing until it passes. ci.yml calls
+# it on a dispatch with `rehearse_packaged_suite`, so the path can be exercised
+# before it is merged.
 on:
   push:
     branches: [main, docs/ranking-1-release-line]
@@ -37,8 +38,8 @@ jobs:
   packaged-suite:
     name: Tests from the packaged crate
     runs-on: ubuntu-24.04
-    # The suite by part took 69 and 84 min on two runners (2026-11-18, the same work); a slow runner needs the room.
-    timeout-minutes: 120
+    # The suite took 74 and 118 min on two hosted machines (2026-12-30, nearly the same work); a slow one needs the room.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,15 +49,12 @@ jobs:
         with:
           toolchain: 1.99.1
       # Shell completion rows: tests/completion_shells.rs runs the generated scripts under fish and pwsh, in
-      # required mode here as in ci.yml's int-a shard, so this is that shard's step. Ubuntu packages fish; the
-      # runner image already carries pwsh.
+      # required mode here as in ci.yml's int-a shard, so this is that shard's step.
       - name: Install fish (completion rows)
-        run: |
-          bash scripts/ci/apt-drop-microsoft.sh
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fish
-          fish --version
-          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+        uses: ./.github/actions/completion-shells
+      # As in ci.yml: the read-only mount row (src/config_persistence_lock_read_only_tests.rs) and tests/preview_*.rs.
+      - name: Allow unprivileged user namespaces (preview sandbox tests)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # No build cache: the release calls this, and a restored cache is input
       # nobody reviewed at the tag.
       - name: Run the tests from the packaged crate

@@ -65,6 +65,10 @@ pub(super) const S1_INTAKE_ALLOW: &[&str] = &[
     "gateway_writes::mark",      // invoke.rs:151
     "refuse_missing_str", // invoke.rs:153's required read, now noting the syntax kind (intake.rs:115-116)
     "TracedOutcome::Live", // invoke.rs:156 the gate answer mapping; the stage exit keeps this shape in the live body
+    // The demo's check, asked before the gate, and the mark of its refusal.
+    "self.caller_capabilities",
+    "audit::note_pre_send",
+    "crate::gateway::meta_mcp::dispatch_log::PreSend::Refused",
 ];
 
 /// S2 `directives`, now `invoke/intake.rs` `directives` (it was invoke.rs:159-199

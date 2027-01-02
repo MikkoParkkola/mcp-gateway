@@ -5,13 +5,8 @@
     "minimum": 9,
     "readme_benchmark": 11
   },
-  "capability_count": 141,
-  "held_capabilities": [
-    {
-      "name": "trawl_extract",
-      "reason": "loads but refuses to run: the tool cannot refuse private addresses at connect time, so the gateway cannot confine its network access (MIK-7788)"
-    }
-  ],
+  "capability_count": 129,
+  "held_capabilities": [],
   "held_operations": [
     {
       "capability": "cisco_scanner",
@@ -31,9 +26,24 @@
     "direct_tokens_per_tool": 150,
     "direct_tokens_per_tool_basis": "Assumed, not measured. A third-party measurement of eleven MCP servers (okaneland.com/study/the-mcp-context-tax, Claude Code 2.1.204, 2026-08-09) sized tools/list schemas at about 87 to 1,150 tokens per tool, median about 231 (its per-server table divided by tool count; tokens estimated at four characters each).",
     "gateway_tools": 11,
-    "gateway_tokens_per_tool": 100,
+    "gateway_tokens_per_tool": 270,
     "requests": 1000,
     "model": "Claude Opus",
     "input_cost_per_million_usd": 15.0
+  },
+  "context_space": {
+    "window_tokens": 200000,
+    "measured": [
+      { "connected_tools": 100, "bytes": 11833 },
+      { "connected_tools": 1000, "bytes": 11835 },
+      { "connected_tools": 10000, "bytes": 11837 }
+    ],
+    "measured_basis": "Measured: the tool definitions in the built program's tools/list answer to an administrator over HTTP, one stand-in server behind it (tests/context_space.rs).",
+    "bytes_per_token": 4,
+    "printed": {
+      "gateway_tokens": "3,000",
+      "direct_tokens": ["15,000", "150,000", "1,500,000"],
+      "web_page_bar": "20.0%"
+    }
   }
 }

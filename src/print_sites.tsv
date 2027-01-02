@@ -18,12 +18,14 @@ P	src/commands/upgrade.rs	migrate_4_0_0_release_notice	eprintln!("v4.0.0: {} cha
 P	src/commands/upgrade.rs	print_whats_new	println!("  - {item}")	serve path, but printed only when not quiet (serve passes quiet: true): version strings and fixed items
 P	src/commands/upgrade.rs	print_whats_new	println!("What's new in v{current}:")	serve path, but printed only when not quiet (serve passes quiet: true): version strings and fixed items
 P	src/commands/upgrade.rs	UpgradeContext::run	println!("  {verb}: {}" , m . description)	serve path, but printed only when not quiet (serve passes quiet: true): version strings and fixed items
+P	src/gateway/meta_mcp/handlers.rs	MetaMcp::tell_demo_size	writeln!(std :: io :: stderr () , "{line}")	serve path, the demo only: one line saying how many tools are connected and how large the AI's list is; stdout carries the protocol; fixed words and counts, no value of a user or a backend
 P	src/gateway/server/stdio_single.rs	Gateway::run_stdio	tokio::io::stdout()	the stdio transport JSON-RPC stream: serde_json frames escape control characters
 P	src/oauth/client/browser.rs	announce_on_stderr	std::io::stderr()	the OAuth link: a serialized url::Url carries no control characters
-P	src/preview_sandbox/helper_args.rs	refuse	eprintln!("preview-sandbox: refused at {step}")	every helper stage's refusal line (Linux helper and drop stage, macOS helper): a step name with helper error text, which can include process-specific detail; safe because a normal run never reads the helper's stderr (launcher.rs:183), and the macOS helper is not started by any run until the macOS flip
+P	src/oauth/client/browser.rs	tell_on_stderr	writeln!(std :: io :: stderr () , "{sentence}")	one fixed sentence saying Google was not asked to end the access; its only caller passes a constant, so no token and no link
+P	src/preview_sandbox/helper_args.rs	refuse	eprintln!("{REFUSED_AT}{step}")	every helper stage's refusal line (Linux helper and drop stage, macOS helper), control characters escaped: a step name with helper error text (an OS error, a plan path such as the program the user typed); read back in two places only: the Linux probe (/bin/true, no package, host_facts.rs) names the step in its availability refusal, and on macOS the preview route keeps it on an exit 97 (preview_command.rs refusal_step: exact prefix, printable ASCII, at most 512 bytes) and shows the step only to the user who confirmed that preview; the macOS helper's steps print no plan env value and no protected or home path (those are named by role), only the program or sandbox-exec path and OS errors
 P	src/preview_sandbox/linux/helper.rs	fault::trace	eprintln!("preview-sandbox: order {at}")	debug builds only (this fault module is cfg(debug_assertions)), printed only when a test armed the trace fault; at is a literal step name
-P	src/preview_sandbox/linux/helper.rs	run	eprintln!("preview-sandbox: refused at {detail}")	fetch refusal text, may carry the package fetcher's output tail; safe only because a normal run never reads the helper's stderr (launcher.rs:183)
-P	src/preview_sandbox/linux/helper.rs	run	eprintln!("preview-sandbox: refused at {}" , failure . detail)	carries helper error text, which can include process-specific detail, never sent over the control socket; safe because a normal run never reads the helper's stderr (launcher.rs:183)
+P	src/preview_sandbox/linux/helper.rs	run	eprintln!("{}{detail}" , super :: REFUSED_AT)	fetch refusal text, may carry the package fetcher's output tail; Linux only, and nothing reads it back: the preview route keeps no stderr line on Linux (Keep::Nothing in preview_command.rs, its helper refuses before the start), and the probe, the one Linux reader of the helper's stderr (host_facts.rs), runs no fetch
+P	src/preview_sandbox/linux/helper.rs	run	eprintln!("{}{}" , super :: REFUSED_AT , failure . detail)	carries helper error text, which can include process-specific detail, never sent over the control socket; Linux only: the preview route keeps no stderr line on Linux (Keep::Nothing in preview_command.rs), and the probe (/bin/true, no package, host_facts.rs) names the step in its availability refusal, as before
 P	src/preview_sandbox/linux/helper.rs	supervise	eprintln!("preview-sandbox: waiting for the target ({e})")	the sandbox child refusal line: a fixed step name or an OS error
 P	src/retire.rs	tail	writeln!(std :: io :: stderr () , "mcp-gateway: the log writer: {note}")	the log writer own fixed notice
 P	src/security/firewall/audit.rs	AuditLogger::stderr	io::stderr()	the firewall audit stderr fallback: serde_json lines
@@ -72,6 +74,8 @@ T	src/commands/cap/server_scan.rs	preview_shadow_adoption	-	CLI subcommand outpu
 T	src/commands/cap/server_scan.rs	print_discovered_servers	-	CLI subcommand output (cap/server_scan.rs)
 T	src/commands/cap/server_scan.rs	print_server_entry	-	CLI subcommand output (cap/server_scan.rs)
 T	src/commands/cap/server_scan.rs	print_shadow_report	-	CLI subcommand output (cap/server_scan.rs)
+T	src/commands/cap_access.rs	list	-	CLI subcommand output (cap_access.rs)
+T	src/commands/cap_access.rs	switch	-	CLI subcommand output (cap_access.rs)
 T	src/commands/cli_exit.rs	emit	-	CLI subcommand output (cli_exit.rs)
 T	src/commands/color.rs	for_stdout	-	CLI subcommand output (color.rs)
 T	src/commands/config_export/mod.rs	export_config	-	CLI subcommand output (config_export/mod.rs)
@@ -88,16 +92,17 @@ T	src/commands/doctor/shadow.rs	run_doctor_shadow_command	-	CLI subcommand outpu
 T	src/commands/hash_key.rs	run_hash_key_command	-	CLI subcommand output (hash_key.rs)
 T	src/commands/identity.rs	print_grant_result	-	CLI subcommand output (identity.rs)
 T	src/commands/identity.rs	print_grants	-	CLI subcommand output (identity.rs)
+T	src/commands/init.rs	init_inputs	-	CLI subcommand output (init.rs)
+T	src/commands/init.rs	print_init_success	-	CLI subcommand output (init.rs)
 T	src/commands/kubernetes.rs	print_cluster_apply_plan	-	CLI subcommand output (kubernetes.rs)
 T	src/commands/kubernetes.rs	print_cluster_execution_report	-	CLI subcommand output (kubernetes.rs)
 T	src/commands/kubernetes.rs	print_controller_report	-	CLI subcommand output (kubernetes.rs)
 T	src/commands/kubernetes.rs	print_plan	-	CLI subcommand output (kubernetes.rs)
 T	src/commands/kubernetes.rs	run_controller_command	-	CLI subcommand output (kubernetes.rs)
-T	src/commands/mod.rs	init_inputs	-	CLI subcommand output (mod.rs)
-T	src/commands/mod.rs	print_init_success	-	CLI subcommand output (mod.rs)
 T	src/commands/mod.rs	tls_init_ca	-	CLI subcommand output (mod.rs)
 T	src/commands/mod.rs	tls_issue_client	-	CLI subcommand output (mod.rs)
 T	src/commands/mod.rs	tls_issue_server	-	CLI subcommand output (mod.rs)
+T	src/commands/protocol_import.rs	apply_plan_to_directory	-	CLI subcommand output (protocol_import.rs)
 T	src/commands/protocol_import.rs	print_apply_plain	-	CLI subcommand output (protocol_import.rs)
 T	src/commands/protocol_import.rs	print_apply_table	-	CLI subcommand output (protocol_import.rs)
 T	src/commands/protocol_import.rs	print_json	-	CLI subcommand output (protocol_import.rs)
@@ -123,6 +128,7 @@ T	src/commands/skills.rs	run_skills_list	-	CLI subcommand output (skills.rs)
 T	src/commands/skills.rs	run_skills_remove	-	CLI subcommand output (skills.rs)
 T	src/commands/skills.rs	run_skills_search	-	CLI subcommand output (skills.rs)
 T	src/commands/skills.rs	run_skills_show	-	CLI subcommand output (skills.rs)
+P	src/commands/skills_refused.rs	print_old_pages	println!("{shown}: may come from a refused file; check it before you delete it")	CLI only: a page's path escaped by cli_support::shown, so a file name cannot start a line or move the cursor
 T	src/commands/stats.rs	run_stats_command	-	CLI subcommand output (stats.rs)
 T	src/commands/tool.rs	tool_completions	-	CLI subcommand output (tool.rs)
 T	src/commands/tool.rs	tool_list	-	CLI subcommand output (tool.rs)

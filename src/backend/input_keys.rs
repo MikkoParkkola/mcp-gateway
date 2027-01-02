@@ -344,7 +344,16 @@ impl Backend {
             // failure it stands in for, and a login wait as itself with its
             // remedy, accounted as nothing. `standard` forwards anything else,
             // and the dispatch then fails on its own.
-            Err(e) if super::catalogue_verdict::fill_error_answers(mode, &e) => return Err(e),
+            Err(e) if super::catalogue_verdict::fill_error_answers(mode, &e) => {
+                // It may be an earlier call's sign-in refusal, replayed inside
+                // the cooldown: recorded for this call too, as its answer.
+                if crate::oauth::login_gate::interactive()
+                    && crate::oauth::client::destination::is_sign_in_refusal(&e)
+                {
+                    crate::gateway::delivery_facts::refused_while_vouched();
+                }
+                return Err(e);
+            }
             Err(_) => return Ok(unavailable((mode, lens))),
         };
         // A store voided by a newer list (a list replaced the slot mid-fill)

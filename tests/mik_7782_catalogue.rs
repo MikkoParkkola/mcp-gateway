@@ -52,7 +52,7 @@ async fn every_shipped_process_capability_is_pinned_typed_and_allowed_or_held() 
     }
     println!("process capabilities: {process_caps}");
     assert!(
-        process_caps >= 23,
+        process_caps >= 22,
         "expected the shipped cli/mcp capabilities, found {process_caps}"
     );
 }

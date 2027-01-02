@@ -63,16 +63,34 @@ fn inv22_capture_is_the_first_statement_of_cli_run() {
 /// between the parse and the call. (Since the line's stdin-secrets change the parse is `try_parse_from`
 /// with a quiet error path, not `Cli::parse()`; the error path also drops suggestions of hidden
 /// commands before it exits. Only the error is reworded; the property is the same.)
+/// The parse is `parsed`, pinned whole: every command line but exactly `demo` goes to `try_parse_from`
+/// unchanged, and for that one the arguments only lose their variables.
 #[test]
 fn main1_main_passes_the_parsed_cli_unchanged() {
-    let code = flat(&read("src/main.rs"));
+    let text = read("src/main.rs");
+    // With its strings, unlike `flat`: the word `demo` is part of the pin.
+    let whole = production_text(&text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        whole.contains(
+            "fn parsed(args: &[OsString]) -> Result<Cli, clap::Error> { \
+             if !matches!(args, [_, command] if command == \"demo\") { \
+             return Cli::try_parse_from(args); } \
+             let command = Cli::command().mut_args(|arg| arg.env(None::<&'static str>)); \
+             Cli::from_arg_matches(&command.try_get_matches_from(args)?) }"
+        ),
+        "{whole}"
+    );
+    let code = flat(&text);
     assert!(
         code.contains("let args: Vec<std::ffi::OsString> = std::env::args_os().collect();"),
         "{code}"
     );
     assert!(
         code.contains(
-            "let cli = Cli::try_parse_from(&args).unwrap_or_else(|error| { \
+            "let cli = parsed(&args).unwrap_or_else(|error| { \
              let error = parse_errors::without_hidden_suggestions(&args, error); \
              parse_errors::quiet_for_secret_commands(&args, error).exit() }); \
              cli::run(cli)"

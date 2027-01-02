@@ -192,6 +192,16 @@ async fn save(
         }
     }
     let backend = select_backend(root, PROFILE, keychain).map_err(|error| store_failure(&error))?;
+    // Before the login writes its first record, so a refusal leaves nothing.
+    if let Backend::Keychain { store, .. } = &backend {
+        let limit = store.limit();
+        if key_text.len() > limit {
+            return Err(usage(
+                &format!("The key was not saved: the keychain keeps keys of up to {limit} bytes."),
+                "Ask for a shorter key, then run login again.",
+            ));
+        }
+    }
     let deadline = Instant::now() + LOCK_WAIT;
     let (_, previous) = login(
         root,

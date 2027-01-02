@@ -437,6 +437,8 @@ fn valid_body(path: &str) -> Option<Value> {
         p if p == routes::UI_SETTINGS => json!({
             "base_revision": "0".repeat(64), "fields": [],
         }),
+        // No import has the name in the path, so an admin gets a 404.
+        p if p == routes::UI_IMPORT_ACCESS => json!({"access": "read-only"}),
         p if p == routes::UI_BACKENDS || p == routes::UI_PREVIEWS => json!({"name": ""}),
         p if p == routes::UI_CONTROL_PLANE_GRANTS => json!({
             "grant": {"grant_id": "g-matrix", "subject_id": "s", "server_id": "srv",

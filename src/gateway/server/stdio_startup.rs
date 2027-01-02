@@ -114,15 +114,17 @@ impl Gateway {
         if self.config.capabilities.enabled {
             let account_strategies = meta_mcp.account_strategies();
             account_bindings::declare_account_descriptors(&self.config, &account_strategies);
-            let executor = Arc::new(
-                CapabilityExecutor::for_config(&self.config.capabilities)
-                    .with_env(Arc::clone(&self.env))
-                    .with_policy_epoch(Arc::clone(&meta_mcp.policy_epoch))
-                    .with_account_strategies(account_strategies)
-                    .with_stop_deadline(self.backends.stop_deadline()),
-            );
-            let mut cap_backend = CapabilityBackend::new(&self.config.capabilities.name, executor)
-                .with_revision_key(meta_mcp.record_key().config_revision_key());
+            let mut executor = CapabilityExecutor::for_config(&self.config.capabilities)
+                .with_env(Arc::clone(&self.env))
+                .with_policy_epoch(Arc::clone(&meta_mcp.policy_epoch))
+                .with_account_strategies(account_strategies)
+                .with_stop_deadline(self.backends.stop_deadline());
+            if let Some(demo) = &self.demo {
+                demo.hold(&mut executor);
+            }
+            let mut cap_backend =
+                CapabilityBackend::new(&self.config.capabilities.name, Arc::new(executor))
+                    .with_revision_key(meta_mcp.record_key().config_revision_key());
             if let Some(path) = self.config_path.as_ref().or(self.watched_config.as_ref()) {
                 cap_backend = cap_backend.with_config_path(path.clone());
             }
@@ -153,6 +155,9 @@ impl Gateway {
                 attempt,
             )
             .await?;
+            if let Some(demo) = &self.demo {
+                demo.install(&cap_backend)?;
+            }
             meta_mcp.set_capabilities(cap_backend);
         }
 

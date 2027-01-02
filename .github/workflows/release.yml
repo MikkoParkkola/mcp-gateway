@@ -73,7 +73,7 @@ jobs:
       - name: Advisory exceptions are dated and floored
         run: python3 scripts/ci/check_advisory_exceptions.py
       - name: Scan Rust dependencies against OSV
-        uses: google/osv-scanner-action/osv-scanner-action@b1d267aea5211fa648d9d442fa64b90dbdcbdd36 # v2.7.0
+        uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
         with:
           scan-args: |-
             --config=.github/osv-scanner.toml
@@ -174,11 +174,10 @@ jobs:
     needs: resolve
     uses: ./.github/workflows/mrtr7b-full-burst.yml
 
-  # The tests run from the packaged crate, as anyone installing it would. A
-  # file the tests read that `include` leaves out passes the checkout-based
-  # tests in `verify` and fails only here, so `release` waits on this, and
-  # every publishing job waits on `release`: a crates.io or npm version
-  # cannot be replaced once published.
+  # The whole suite once more, as an official release build, which the tests in
+  # `verify` are not. `release` waits on this and on `verify`, and every
+  # publishing job waits on `release`: a crates.io or npm version cannot be
+  # replaced once published.
   packaged-suite:
     needs: resolve
     uses: ./.github/workflows/packaged-suite.yml
@@ -242,6 +241,13 @@ jobs:
       - name: Lint
         run: cargo clippy --all-features -- -D warnings
 
+      # The test step runs tests/completion_shells.rs in required mode (CI is set), as ci.yml's int-a shard does.
+      - name: Install fish (completion rows)
+        uses: ./.github/actions/completion-shells
+      # As in ci.yml: the read-only mount row (src/config_persistence_lock_read_only_tests.rs) and tests/preview_*.rs.
+      - name: Allow unprivileged user namespaces (preview sandbox tests)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       # The skip names the job that runs the test in full, and its ticket:
       #   a_real_sdk_job_outlives_...: job `task-sdk-recovery`, MIK-7534.
       - name: Test
@@ -249,13 +255,27 @@ jobs:
         # doctests; memory every 30 s (scripts/ci/with-memory-log.sh), log-only until its duration is measured.
         run: scripts/ci/with-memory-log.sh scripts/ci/lib-parts.sh run --all-features -- --skip a_real_sdk_job_outlives_the_gateway_and_its_owner_reads_the_result
 
+      - name: Drop the file cache the tests left
+        # The memory check below is about program memory that did not fit. An hour of builds fills the rest of memory
+        # with cached files, and the next compile may then push program memory to swap although it would fit.
+        # The counters (in pages) come first: they show what was written to swap up to here.
+        run: |
+          grep -E '^(pswpout|zswpout) ' /proc/vmstat
+          sync
+          sudo sysctl -w vm.drop_caches=3
+
       - name: Verify publish package
         # The runner image replaces the crates-io source with a mirror, and
         # cargo refuses to publish against a replaced source unless the target
         # registry is named explicitly. The replacement is not carried in
         # CARGO_HOME, so overriding that does not clear it.
         # https://doc.rust-lang.org/cargo/reference/source-replacement.html
-        run: cargo publish --locked --dry-run --registry crates-io
+        run: scripts/ci/with-memory-log.sh cargo publish --locked --dry-run --registry crates-io
+
+      - name: Check the crate's size and contents
+        # A dry run does not notice a crate above the registry's limit: one pre-release was refused only after its
+        # GitHub release and npm package were out. This reads the crate the dry run has just made.
+        run: python3 scripts/ci/check_crate_contents.py target/package/tmp-crate/mcp-gateway-*.crate
 
       # The job's last step, so it counts every compile above, the dry-run's
       # included (scripts/ci/check_swap_jobs.py refuses a shell step after it).
@@ -297,6 +317,7 @@ jobs:
             packages: ""
 
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90 # measured: 31 minutes, the slowest target
     # Marks these binaries as official release builds when this run is
     # authorized to publish (resolve's decision), so their daily heartbeat reports the
     # version as published; any other build reports it with +source
@@ -369,6 +390,9 @@ jobs:
     needs: [resolve, build, verify, packaged-suite]
     if: needs.resolve.outputs.publish == '1'
     runs-on: ubuntu-latest
+    # The three 20-minute steps below plus 15; measured without them: 35 seconds.
+    # Stopped before "Publish the release", the release stays a draft.
+    timeout-minutes: 75
     # One release job per tag at a time, and never cancelled mid-publish: two
     # runs racing on one draft could each verify a set the other replaced.
     concurrency:
@@ -427,6 +451,8 @@ jobs:
       # SBOM per binary, SHA256SUMS.txt over binaries, SBOMs and the man page, a
       # signature bundle for each, all verified before any release exists.
       - name: Sign the binaries and write their SBOMs
+        # Room for three of the 12 files to need all attempts.
+        timeout-minutes: 20 # measured: 1.2 seconds a signature
         env:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
@@ -445,11 +471,13 @@ jobs:
         run: scripts/release/refuse-published-release.sh "$GITHUB_REPOSITORY" "$TAG"
 
       - name: Create Release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ needs.verify.outputs.tag }}
           name: MCP Gateway ${{ needs.verify.outputs.tag }}
           body: |
+            ${{ startsWith(needs.verify.outputs.version, '4.') && format('**Upgrading from 3.x?** Read the [upgrade guide](https://github.com/MikkoParkkola/mcp-gateway/blob/{0}/docs/UPGRADING-4.0.md) first: some 3.x settings have to change before 4.0 starts.', needs.verify.outputs.tag) || '' }}
+
             ## Installation
 
             ### Cargo (Recommended)
@@ -508,6 +536,8 @@ jobs:
       # What the draft serves, not what was uploaded: a dropped or renamed
       # asset fails here while the release is still invisible.
       - name: Verify the draft release's assets
+        # Room for three of the 12 files to need all attempts.
+        timeout-minutes: 20 # measured: 29 seconds for one binary, upload included
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.verify.outputs.tag }}
@@ -528,6 +558,9 @@ jobs:
       # undone here, but an asset changed between the draft check and now fails
       # the run loudly instead of passing unseen (GH1941.SIGN.1).
       - name: Verify the published release's assets
+        # Room for three of the 12 files to need all attempts: stopped here, the
+        # release is public and crates.io, npm and Homebrew never start.
+        timeout-minutes: 20 # measured: as the draft check above
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.verify.outputs.tag }}
@@ -542,6 +575,7 @@ jobs:
     needs: [resolve, release, verify]
     if: needs.resolve.outputs.publish == '1'
     runs-on: ubuntu-latest
+    timeout-minutes: 30 # measured: 4.5 minutes for the package check
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -570,6 +604,7 @@ jobs:
     # This package is a thin wrapper that needs nothing from that fleet.
     # https://docs.npmjs.com/generating-provenance-statements
     runs-on: ubuntu-latest
+    timeout-minutes: 15 # measured: 18 seconds
     permissions:
       id-token: write     # OIDC for npm trusted publishing + provenance attestation
       contents: read
@@ -578,7 +613,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
@@ -631,6 +666,7 @@ jobs:
     # skip does not read as a failure.
     if: needs.resolve.outputs.publish == '1' && needs.verify.outputs.is_prerelease != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15 # measured: 11 seconds
 
     steps:
       - name: Download checksums for the verified tag
@@ -686,7 +722,7 @@ jobs:
 
           cat > homebrew-tap/Formula/mcp-gateway.rb <<EOF
           class McpGateway < Formula
-            desc "MCP gateway: unlimited MCP servers, tools and APIs at a fixed context cost"
+            desc "Unlimited MCP servers, tools and APIs at a fixed context cost"
             homepage "https://github.com/MikkoParkkola/mcp-gateway"
             # Required because the artifact basename ends in the architecture (arm64/x86_64),
             # which a clean Homebrew install can otherwise mis-detect as the version.
@@ -746,7 +782,7 @@ jobs:
             end
 
             test do
-              assert_match version.to_s, shell_output("#{bin/"mcp-gateway"} --version")
+              assert_match version.to_s, shell_output("#{bin}/mcp-gateway --version")
             end
           end
           EOF
@@ -803,7 +839,7 @@ jobs:
     # unset classification lists nothing.
     if: needs.resolve.outputs.publish == '1' && needs.verify.result == 'success' && needs.release.result == 'success' && needs.verify.outputs.is_prerelease == 'false' && !cancelled()
     runs-on: ubuntu-24.04
-    # The sum of the step limits below (12 + 185 + 3 + 20 + 7 minutes) plus
+    # The sum of the step limits below (12 + 193 + 3 + 20 + 7 minutes) plus
     # the installs, with margin.
     timeout-minutes: 250
     permissions:
@@ -892,7 +928,7 @@ jobs:
       # tag cannot change what the registry points clients at.
       - name: Wait for CI to verify the release image
         id: image
-        timeout-minutes: 185
+        timeout-minutes: 193 # the 180-minute wait, then up to 12:40 of bounded calls
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.verify.outputs.tag }}
@@ -939,8 +975,8 @@ jobs:
             echo "::error::${IMAGE} serves ${DIGEST}, not ${VERIFIED}, the index ci.yml run ${run_id} verified"
             exit 1
           fi
-          cosign verify --timeout 2m --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \
-            "${IMAGE%:*}@${DIGEST}" > /dev/null
+          scripts/release/cosign-verify.sh verify --certificate-oidc-issuer "${ISSUER}" --certificate-identity "${SIGNER}" \
+            "${IMAGE%:*}@${DIGEST}"
           echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"
 
       # The OCI entry names the tag and the verified digest together

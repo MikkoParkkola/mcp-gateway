@@ -583,9 +583,9 @@ pub(super) fn sync_store_dir(dir: &Path, hook: Option<&CommitHook>) -> io::Resul
 }
 
 /// Claim a private temporary file, retrying past a name some earlier attempt
-/// left behind. Mirrors the reviewed `oauth::storage::create_secret_tmp`: the
-/// process id keeps two processes apart, the counter keeps two attempts apart,
-/// and a collision costs a nonce rather than another writer's evidence.
+/// left behind. The process id keeps two processes apart, the counter keeps two
+/// attempts apart, and a collision costs a nonce rather than another writer's
+/// evidence.
 fn create_temp(dir: &Path, name: &str, counter: &AtomicU64) -> io::Result<(fs::File, PathBuf)> {
     for _ in 0..TEMP_ATTEMPTS {
         let nonce = counter.fetch_add(1, Ordering::Relaxed);

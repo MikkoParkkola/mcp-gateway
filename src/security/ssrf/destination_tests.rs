@@ -4,6 +4,100 @@
 use super::DestinationPolicy;
 use crate::security::posture::SecurityPosture;
 
+/// Every kind of address a document can come from, against every kind it can
+/// name. Mapped spellings count as the IPv4 they embed; other encodings and
+/// the metadata addresses are refused from everywhere.
+#[test]
+fn a_source_may_name_public_addresses_and_its_own_network() {
+    let private = "10.0.0.5 172.16.0.5 192.168.1.5 ::ffff:10.0.0.5 fd12::5";
+    let loopback = "127.0.0.1 ::1 ::ffff:127.0.0.1";
+    let shared = "100.64.0.5 ::ffff:100.127.0.5";
+    let stand_in = "198.18.0.5 198.19.0.5";
+    let public = "8.8.8.8 2606:4700:4700::1111";
+    let never = "169.254.169.254 ::ffff:169.254.169.254 100.100.100.200 fd00:ec2::254 fe80::1 \
+                 0.0.0.0 :: 2002:0a00:0001:: 64:ff9b::10.0.0.5";
+    let kinds = [private, loopback, shared, stand_in, public, never];
+    for (source, reachable) in [
+        ("127.0.0.1", vec![private, loopback, public]),
+        ("::1", vec![private, loopback, public]),
+        ("10.0.0.9", vec![private, public]),
+        ("::ffff:10.0.0.9", vec![private, public]),
+        ("fd12::9", vec![private, public]),
+        ("100.64.0.9", vec![shared, public]),
+        ("198.18.0.9", vec![stand_in, public]),
+        ("8.8.4.4", vec![public]),
+        ("169.254.169.254", vec![public]),
+        ("100.100.100.200", vec![public]),
+        ("fd00:ec2::254", vec![public]),
+    ] {
+        let policy = DestinationPolicy::of_source(Some(source.parse().unwrap()));
+        for kind in kinds {
+            for named in kind.split_whitespace() {
+                let denied = policy.denies(named.parse().unwrap());
+                assert_eq!(denied, !reachable.contains(&kind), "{source} names {named}");
+            }
+        }
+    }
+    let unknown = DestinationPolicy::of_source(None);
+    assert_eq!(unknown, DestinationPolicy::Public);
+}
+
+/// A later hop never reaches more than an earlier one did.
+#[test]
+fn a_hop_only_narrows_what_may_be_reached() {
+    let from = |source: &str| DestinationPolicy::of_source(Some(source.parse().unwrap()));
+    let addresses = [
+        "127.0.0.1",
+        "10.0.0.5",
+        "100.64.0.5",
+        "198.18.0.5",
+        "8.8.8.8",
+        "169.254.169.254",
+    ];
+    for a in addresses {
+        assert_eq!(DestinationPolicy::Configured.narrowed_to(from(a)), from(a));
+        for b in addresses {
+            let both = from(a).narrowed_to(from(b));
+            for named in addresses.map(|named| named.parse().unwrap()) {
+                let denied = from(a).denies(named) || from(b).denies(named);
+                assert_eq!(both.denies(named), denied, "{a} then {b} names {named}");
+            }
+        }
+    }
+}
+
+/// The shared range inside a NAT64 address, from every kind of source, and
+/// every kind of NAT64 address from a source in the shared range. The other
+/// pairs are in `oauth/client/judged_tests.rs`.
+#[test]
+fn a_sign_in_never_reaches_the_shared_range_through_nat64() {
+    let shared = DestinationPolicy::of_source(Some([100, 64, 0, 1].into()));
+    for policy in [
+        DestinationPolicy::Configured,
+        DestinationPolicy::Public,
+        DestinationPolicy::Private,
+        DestinationPolicy::of_source(Some([198, 18, 0, 1].into())),
+        shared,
+    ] {
+        for named in ["64:ff9b::100.64.0.2", "64:ff9b::100.100.100.200"] {
+            let denied = policy.denies_sign_in(named.parse().unwrap());
+            assert!(denied, "{policy:?} {named}");
+        }
+    }
+    for (named, denied) in [
+        ("64:ff9b::8.8.8.8", false),
+        ("64:ff9b::10.0.0.5", true),
+        ("64:ff9b::127.0.0.1", true),
+        ("64:ff9b::169.254.169.254", true),
+        ("64:ff9b::168.63.129.16", true),
+        ("64:ff9b::198.18.0.1", true),
+        ("64:ff9b:1::1", true),
+    ] {
+        let judged = shared.denies_sign_in(named.parse().unwrap());
+        assert_eq!(judged, denied, "{named}");
+    }
+}
+
 fn url(text: &str) -> url::Url {
     url::Url::parse(text).unwrap()
 }
@@ -94,6 +188,9 @@ fn private_policy_denies() {
         ("fe80::1", true, true),
         ("::ffff:10.0.0.1", true, false),
         ("::ffff:169.254.169.254", true, true),
+        ("::ffff:0:10.0.0.1", true, true),
+        ("::ffff:0:8.8.8.8", true, true),
+        ("::ffff:1:8.8.8.8", false, false),
         ("::10.0.0.1", true, true),
         ("::8.8.8.8", false, false),
         ("64:ff9b::a00:1", true, true),
@@ -167,6 +264,24 @@ async fn private_pin_refuses_metadata_names() {
         "link-local by name"
     );
     assert!(resolve("127.0.0.1").await.is_ok(), "loopback by name");
+
+    // A sign-in's resolver reads the IPv4 address inside a NAT64 answer.
+    let sign_in = |policy: DestinationPolicy, ip: &str| {
+        let resolver = PinningResolver::new(Fixed(ip.parse().unwrap())).with_sign_in_policy(policy);
+        resolver.resolve("login.example".parse().unwrap())
+    };
+    for policy in [
+        DestinationPolicy::Configured,
+        DestinationPolicy::Public,
+        DestinationPolicy::Private,
+    ] {
+        let public = sign_in(policy, "64:ff9b::8.8.8.8").await;
+        assert!(public.is_ok(), "{policy:?}");
+        let private = sign_in(policy, "64:ff9b::10.0.0.5").await;
+        assert!(private.is_err(), "{policy:?}");
+    }
+    // Every other caller keeps refusing the whole prefix.
+    assert!(resolve("64:ff9b::8.8.8.8").await.is_err());
 }
 
 /// Row 13: at proxy time a listed backend's loopback URL passes and its

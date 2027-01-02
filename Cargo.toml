@@ -1,6 +1,6 @@
 [package]
 name = "mcp-gateway"
-version = "4.0.0-beta.4"
+version = "4.0.0-beta.6"
 edition = "2024"
 rust-version = "1.95"
 # Selects the lib test parts (MCP_GATEWAY_TEST_PART); kept with the split's other files.
@@ -14,112 +14,39 @@ documentation = "https://docs.rs/mcp-gateway"
 readme = "README.md"
 keywords = ["mcp", "mcp-gateway", "model-context", "proxy", "ai-agents"]
 categories = ["command-line-utilities", "network-programming", "web-programming"]
-# Keep the published crate focused on build/runtime assets and the fixtures
-# needed by package verification tests.
+# What a build and the licence need, and no tests: crates.io refuses a crate
+# above 10 MB. A module that only tests use gets a name left out below.
+# scripts/ci/check_crate_contents.py fails when product code is left out.
 include = [
-    "Cargo.toml",
-    "Cargo.lock",
-    "README.md",
-    "LICENSE",
-    "LICENSE-MIT",
-    "LICENSE-NONCOMMERCIAL",
-    "LICENSES.md",
-    "NOTICE.md",
-    "COMMERCIAL.md",
-    "CHANGELOG.md",
-    "CODE_OF_CONDUCT.md",
-    "CONTRIBUTING.md",
-    "SECURITY.md",
-    "llms.txt",
-    "demo.tape",
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/README.md",
+    "/LICENSE",
+    "/LICENSE-MIT",
+    "/LICENSE-NONCOMMERCIAL",
+    "/LICENSES.md",
+    "/NOTICE.md",
+    "/COMMERCIAL.md",
+    "/SECURITY.md",
     "src/**",
+    "!src/**/tests/**",
+    "!src/**/tests.rs",
+    "!src/**/*_tests.rs",
+    "!src/**/*_tests/**",
+    "!src/**/test_*.rs",
+    "!src/**/*_test_*.rs",
+    "!src/**/fixtures/**",
+    "!src/**/*_fixture*.rs",
+    "!src/**/*_fixture/**",
+    "!src/gateway/meta_mcp/boundary_pins.rs",
+    "!src/gateway/meta_mcp/boundary_pins/**",
     "scripts/dev/test-parts-build.rs",
     "scripts/dev/official-build.rs",
-    "tests/**",
-    "ui-tests/asset-names.mjs",
-    "benches/**",
-    "benchmarks/public_claims.json",
     "benchmarks/discovery_response_fixture.json",
-    "benchmarks/token_savings.py",
-    "benchmarks/live_agent_mcp_server.py",
-    "benchmarks/live_agent_tool_selection.py",
-    "benchmarks/results/mik-6977-live-agent-2026-09-04.json",
     "capabilities/**",
     "examples/**",
-    "docs/ARCHITECTURE.md",
-    "docs/BENCHMARKS.md",
-    "docs/COMMUNITY_REGISTRY.md",
-    "docs/FIREWALL.md",
-    "docs/QUICKSTART.md",
-    "ARCHITECTURE.md",
-    "codebase-map.md",
-    "docs/api/stable-ui-routes.md",
-    "docs/blog/security-aware-mcp-gateway.md",
-    "docs/design/RFC-0081-intelligent-tool-surfacing.md",
-    "docs/design/surface-4.0.md",
+    "deploy/kubernetes/enterprise-alpha/**",
     "docs/legal/dependency-licenses.tsv",
-    "homebrew/mcp-gateway.rb",
-    "npm/package.json",
-    ".github/workflows/release.yml",
-    # Read by the tests, at compile or run time. The package-tests job
-    # builds the tests from the packaged crate and packaged-suite.yml runs
-    # them, so a file missing here fails there. Exact paths, no globs.
-    ".gitignore",
-    "benchmarks/ranking-baseline/corpus.json",
-    "benchmarks/ranking-baseline/results.json",
-    "deploy/helm/mcp-gateway/templates/configmap.yaml",
-    "deploy/helm/mcp-gateway/templates/deployment.yaml",
-    "deploy/helm/mcp-gateway/values.schema.json",
-    "deploy/helm/mcp-gateway/values.yaml",
-    "deploy/kubernetes/enterprise-alpha/base/configmap.yaml",
-    "deploy/kubernetes/enterprise-alpha/base/deployment.yaml",
-    "deploy/kubernetes/enterprise-alpha/base/example-gateway.yaml",
-    "deploy/kubernetes/enterprise-alpha/base/networkpolicy.yaml",
-    "deploy/kubernetes/enterprise-alpha/base/rbac.yaml",
-    "deploy/kubernetes/enterprise-alpha/base/service.yaml",
-    "deploy/kubernetes/enterprise-alpha/crds/mcpgateway.io.yaml",
-    "deploy/kubernetes/enterprise-alpha/scripts/kind-smoke.sh",
-    "deploy/kubernetes/enterprise-alpha/scripts/preflight.sh",
-    "deploy/kubernetes/enterprise-alpha/scripts/server-dry-run.sh",
-    "deploy/kubernetes/enterprise-alpha/values.enterprise.example.yaml",
-    "deploy/single-node/docker-compose.yaml",
-    "Dockerfile",
-    "docs/CLI.md",
-    "docs/CLIENTS.md",
-    "docs/DEPLOYMENT.md",
-    "docs/identity_grants.md",
-    "docs/MULTI_USER.md",
-    "docs/PRIVACY.md",
-    "docs/release/4.0.0-beta.2-notes.md",
-    "docs/release/4.0.0-beta.3-notes.md",
-    "docs/release/4.0.0-beta.4-notes.md",
-    "docs/release/v4.0.0-supported-matrix.md",
-    "docs/release/verify/2026-09-23-claude-code-2.1.280.md",
-    "docs/requirements/nfr-sec1-control-inventory.md",
-    "docs/requirements/RELEASE-4.0.0-criteria-status.md",
-    "docs/requirements/RELEASE-4.0.0-requirements.md",
-    "docs/requirements/RELEASE-4.0.0-scope-status.json",
-    "docs/requirements/RELEASE-4.0.0-scope-tests.md",
-    "docs/requirements/RELEASE-4.0.0-scope-update.md",
-    "docs/requirements/RELEASE-4.0.0-workload-contract.md",
-    "docs/requirements/workload-pins-observed.md",
-    "docs/roadmap/trust-fabric.md",
-    "docs/runbooks/backup-restore-and-keys.md",
-    "docs/runtime/descriptor_spec.md",
-    "docs/runtime/divergence_registry.md",
-    "docs/runtime/substrate_mapping.md",
-    "docs/SECURITY_POSTURE.md",
-    "docs/SHADOW_SCAN.md",
-    "docs/TEAM_DEPLOYMENT.md",
-    "docs/trustcard.md",
-    "docs/UPGRADING-4.0.md",
-    # The one glob here: pending UPGRADING entries are one file per PR and
-    # leave at release preparation, so no exact path can name them (MIK-8185).
-    "upgrading.d/*.md",
-    "gateway.example.yaml",
-    "scripts/release/nfr_upgrade_1_rehearsal.sh",
-    "scripts/release/upgrading-startup-grammar.json",
-    "server.json",
 ]
 
 [workspace]
@@ -188,6 +115,8 @@ regex = "1.11"
 # One pass over a backend answer for every injected value; already in the tree via regex
 aho-corasick = "1.1"
 url = "2.5"
+# Reads the `%` codes of a path; already in the tree via url
+percent-encoding = "2"
 # NFC normalization for collusion fingerprints; already in the tree via idna
 # Exact pins: the email hash's NFC data must be the same on every build, and
 # `cargo install` honours Cargo.toml but not Cargo.lock. The data crate is a
@@ -217,6 +146,9 @@ hmac = "0.13"
 hkdf = "0.13"
 hex = "0.4"
 ring = "0.17"
+# ML-DSA-65 (FIPS 204) signatures, which ring does not have. Already compiled
+# for rustls and jsonwebtoken; promoted to direct, no new crate.
+aws-lc-rs = "1.18.1"
 # Key Server: OIDC JWT verification
 # aws_lc_rs backend avoids the rsa crate (RUSTSEC-2023-0071 Marvin Attack)
 jsonwebtoken = { version = "11.0", features = ["use_pem", "aws_lc_rs"] }
@@ -241,10 +173,18 @@ zeroize = "=1.9.0"
 process-wrap = { version = "10.0.1", default-features = false, features = ["tokio1", "process-group", "job-object", "kill-on-drop"] }
 
 # mTLS / TLS
-# PQC hardening (issue #116): tls12 feature removed — TLS 1.3 is the enforced minimum.
+# PQC hardening (issue #116): the listener accepts TLS 1.3 only, by the version list in
+# src/mtls/cert_manager.rs (reqwest and others turn rustls's tls12 feature on).
+# At least 0.23.49: from 0.23.48 on rustls puts the post-quantum X25519MLKEM768 first by
+# itself when it connects, and from 0.23.49 on also when it answers a client that lists it later.
 # aws_lc_rs provider is consistent with jsonwebtoken's aws_lc_rs backend and avoids
 # the RUSTSEC-2023-0071 Marvin Attack present in the rsa crate used by the ring backend.
-rustls = { version = "0.23.45", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs"] }
+# The operating system's certificate check, as reqwest uses it (src/outgoing_tls.rs).
+rustls-platform-verifier = "0.7"
+# At least 0.103.16, the first version that refuses the leaked eMudhra keys itself: rustls alone would allow an
+# older one, and Linux and the caller-given roots rely on it (src/leaked_authorities.rs, which also names its error).
+rustls-webpki = { version = "0.103.16", default-features = false, features = ["std"] }
 rcgen = { version = "0.14", features = ["pem", "x509-parser"] }
 time = { version = "0.3.47", default-features = false }
 x509-parser = "0.18"
@@ -273,8 +213,9 @@ metrics-exporter-prometheus = { version = "0.18", optional = true }
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
 mimalloc = { version = "0.1.52", default-features = false }
 
-# ADR-028: the macOS keychain behind `keychain:` references, used only by
-# `src/config/keychain_macos.rs`. Already in the lock file through rustls;
+# ADR-028: the macOS keychain behind `keychain:` references, used by
+# `src/config/keychain_macos.rs`; `src/leaked_authorities.rs` reads the trust
+# settings through it. Already in the lock file through rustls;
 # promoted to direct, with no features beyond what is already built.
 # `core-foundation` is the `CFData` the keychain writer hands `SecItemAdd`,
 # already in the lock file through `security-framework`.
@@ -298,8 +239,9 @@ nix = { version = "0.31", default-features = false, features = ["net"] }
 # namespaces; the gateway's own helper mounts the private root and drops its
 # privileges (rustix `mount` and `thread`, safe calls), then installs a seccomp
 # filter: seccompiler's `apply_filter` and `BpfProgram` are safe (source read
-# at =0.5.0). libc is already in the lock file; only its syscall numbers and
-# errno constants are used.
+# at =0.5.0). libc is already in the lock file; its syscall numbers and errno
+# constants are used, and one call: the helper's `close_range` of inherited
+# descriptors (`src/preview_sandbox/linux/close_range.rs`).
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1.1", features = ["fs", "process", "mount", "thread", "time"] }
 seccompiler = "=0.5.0"
@@ -314,6 +256,8 @@ libc = "0.2"
 nix = { version = "0.31", default-features = false, features = ["signal"] }
 
 [target.'cfg(windows)'.dependencies]
+# Reads the Windows certificate stores through safe functions (src/leaked_authorities.rs); already in the lock file.
+schannel = "0.1.29"
 windows-sys = { version = "0.61", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
@@ -347,6 +291,8 @@ syn = { version = "2.0.119", features = ["full", "visit"] }
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 # The owner-surface pin prints a parsed file back as tokens (already in Cargo.lock).
 quote = "1.0.47"
+# A test makes its own RSA key: agent tokens and company tokens share only RS256 (already in Cargo.lock).
+aws-lc-rs = "1.18.1"
 # Test-only: the stream socket rows grant HTTP/2 windows by hand; h2 is already locked via hyper.
 h2 = "=0.4.19"
 
@@ -384,7 +330,8 @@ runtime-substrate = []
 ## NEVER in a release build: the crate refuses to compile it without
 ## debug_assertions, and release clippy takes its list from
 ## scripts/ci/release_features.py, which leaves it out.
-sandbox-fixtures = []
+## Implies `webui`, because previews exist only there.
+sandbox-fixtures = ["webui"]
 
 [[bin]]
 name = "mcp-gateway"
@@ -403,7 +350,7 @@ required-features = ["task-sdk-recovery"]
 
 # The preview sandbox's integration rows call its test-only doors. They need
 # `--features sandbox-fixtures` (CI builds --all-features); without it cargo
-# skips these four targets.
+# skips these six targets.
 [[test]]
 name = "preview_sandbox_linux"
 path = "tests/preview_sandbox_linux.rs"
@@ -417,6 +364,16 @@ required-features = ["sandbox-fixtures"]
 [[test]]
 name = "preview_sandbox_inherited_fd"
 path = "tests/preview_sandbox_inherited_fd.rs"
+required-features = ["sandbox-fixtures"]
+
+[[test]]
+name = "preview_sandbox_macos"
+path = "tests/preview_sandbox_macos.rs"
+required-features = ["sandbox-fixtures"]
+
+[[test]]
+name = "preview_sandbox_macos_probe"
+path = "tests/preview_sandbox_macos_probe.rs"
 required-features = ["sandbox-fixtures"]
 
 [[test]]

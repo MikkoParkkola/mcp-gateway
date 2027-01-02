@@ -1,0 +1,2 @@
+# file	function	kind	count	class	reason
+src/preview_sandbox/macos/fetch.rs	fetch	env=	1	not-written	the environment of a macOS preview's two npm steps, with the fetch proxy's one-time credential: it reaches the helper over its input pipe, never as an argument, and no config file or store; the proxy refuses the credential once the fetch ends

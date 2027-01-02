@@ -27,6 +27,7 @@ use tracing::warn;
 
 use crate::gateway::auth::AuthenticatedClient;
 use crate::gateway::authz::authorize_backend;
+use crate::gateway::recovery::SurfaceRequest;
 use crate::gateway::router::CallerStanding;
 use crate::key_server::oidc::VerifiedIdentity;
 use crate::protocol::{
@@ -71,8 +72,7 @@ fn guide_resources() -> [Resource; 2] {
             name: "gateway-quickstart".to_string(),
             title: Some("Gateway Quickstart Guide".to_string()),
             description: Some(
-                "Search-first pattern, gateway_invoke routing, and cost tracking explained."
-                    .to_string(),
+                "Search-first pattern, tool calls, and cost tracking explained.".to_string(),
             ),
             mime_type: Some("text/plain".to_string()),
             size: None,
@@ -113,6 +113,16 @@ Example:
   gateway_invoke(server=\"brave\", tool=\"brave_web_search\",
                  arguments={\"query\": \"Rust async runtimes\"})
 
+## Find a tool
+
+  gateway_search(query=\"web search\")
+     Finds tools by keyword. Each match is named <server>:<tool>.
+
+## Run a tool
+
+  gateway_execute(tool=\"<server>:<tool>\", arguments={...})
+     Runs one tool. Copy its whole name from a search result.
+
 ## Cost report
 
 Each gateway_invoke records spend automatically.
@@ -151,7 +161,7 @@ Common categories and example tools:
   llm          — openrouter_generate, deepseek_generate, groq_generate
   productivity — notion_get_page, linear_get_issue, github_integration
   finance      — finnhub_quote, sec_edgar_filings, polygon_ohlcv
-  media        — screenshot_url, image_to_text, audio_tts
+  media        — screenshot_url, image_to_text, video_create
   security     — virustotal_scan, shodan_host, urlscan_result
 
 ## Composition chains
@@ -368,17 +378,30 @@ impl MetaMcp {
         client: Option<&AuthenticatedClient>,
         verified_identity: Option<&VerifiedIdentity>,
     ) -> JsonRpcResponse {
+        let id = (id, SurfaceRequest::Configured);
+        self.handle_resources_read_on(id, params, standing, client, verified_identity)
+            .await
+    }
+
+    /// [`Self::handle_resources_read`] for a request that may ask for the
+    /// two-tool mode itself.
+    pub(crate) async fn handle_resources_read_on(
+        &self,
+        (id, surface): (RequestId, SurfaceRequest),
+        params: Option<&Value>,
+        standing: CallerStanding,
+        client: Option<&AuthenticatedClient>,
+        verified_identity: Option<&VerifiedIdentity>,
+    ) -> JsonRpcResponse {
         let Some(uri) = extract_nested_optional_str(params, "uri") else {
             return missing_parameter_response(&id, "uri");
         };
 
         // Gateway-owned guides are served inline — no backend round-trip, and
         // projected through the same served set `tools/list` answers from.
-        let served: HashSet<String> = self
-            .meta_tools_for(standing, self.backend_counts())
-            .iter()
-            .map(|tool| tool.name.clone())
-            .collect();
+        let served = self
+            .shown_meta_tools(standing, surface, self.backend_counts())
+            .into_names();
         if let Some(response) = try_serve_guide(id.clone(), uri, &served) {
             return response;
         }

@@ -1,4 +1,4 @@
-sha256: c518134b3ef4ba17b583c4770248e4ade419f9f2724d088d3767a98088acb40f
+sha256: 08d5e9efa618624434f2cd69bc079057fd5151a9145c93803f5dc9fd2643c7b7
 fulcrum: "1.0"
 name: screenshot_url
 description: >
@@ -60,11 +60,10 @@ providers:
     timeout: 30
     config:
       base_url: https://shot.screenshotapi.net
-      path: /screenshot
+      path: /v3/screenshot
       method: GET
       response_format: binary
       params:
-        token: "{env.SCREENSHOT_API_KEY}"
         url: "{url}"
         width: "{width}"
         height: "{height}"

@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! Dynamic client registration: obtaining, validating and purging the client id.
 
+use crate::oauth::answer;
 use crate::security::http_diagnostics::oauth_request_error;
+use crate::security::safe_oauth_http_error;
 use crate::security::ssrf::is_ssrf_refusal;
-use crate::security::{safe_oauth_http_error, safe_reqwest_message};
 use crate::{Error, Result};
 use tracing::{debug, error, info, warn};
 
@@ -37,14 +38,14 @@ impl OAuthClient {
                     // every connection re-registers and opens a new OAuth tab.
                     let credential_key = self.credential_key()?;
                     // Polled, so this login's cancel can end a wait on another
-                    // process's repair lock (MIK-8344).
+                    // process's save lock.
                     match self
                         .storage
                         .save_client_id_polled(
                             &credential_key,
                             &self.resource_url,
                             &client_id,
-                            crate::oauth::storage::REPAIR_LOCK_BOUND,
+                            crate::oauth::storage::SAVE_LOCK_BOUND,
                         )
                         .await
                     {
@@ -157,7 +158,7 @@ impl OAuthClient {
 
         if !response.status().is_success() {
             let status = response.status();
-            let body = response.text().await.unwrap_or_default();
+            let body = answer::error_text("Client registration failed", response).await?;
             return Err(Error::OAuth(safe_oauth_http_error(
                 "Client registration failed",
                 status,
@@ -165,12 +166,8 @@ impl OAuthClient {
             )));
         }
 
-        let reg_response: ClientRegistrationResponse = response.json().await.map_err(|e| {
-            Error::OAuth(safe_reqwest_message(
-                "Failed to parse registration response",
-                &e,
-            ))
-        })?;
+        let reg_response: ClientRegistrationResponse =
+            answer::json("Failed to parse registration response", response).await?;
 
         info!(client_id = %reg_response.client_id, "Registered OAuth client");
         Ok(reg_response.client_id)

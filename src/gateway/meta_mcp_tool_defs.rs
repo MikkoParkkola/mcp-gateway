@@ -525,7 +525,7 @@ pub(crate) fn build_code_mode_execute_tool() -> Tool {
             "properties": {
                 "tool": {
                     "type": "string",
-                    "description": "Tool name from gateway_search results (format: \"server:tool_name\" or bare tool name)"
+                    "description": "Tool from gateway_search results, as \"server:tool_name\""
                 },
                 "arguments": {
                     "type": "object",
@@ -534,7 +534,7 @@ pub(crate) fn build_code_mode_execute_tool() -> Tool {
                 },
                 "chain": {
                     "type": "array",
-                    "description": "Optional: ordered list of tool calls to execute sequentially. Each element: {\"tool\": \"name\", \"arguments\": {...}}",
+                    "description": "Optional: ordered list of tool calls to execute sequentially. Each element: {\"tool\": \"server:tool_name\", \"arguments\": {...}}",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -676,6 +676,52 @@ impl MetaToolExposure {
         Self {
             allowed: Some(allowed),
         }
+    }
+
+    /// Exactly the meta-tools in `listed`: what one session is shown.
+    pub(crate) fn shown(listed: &[Tool]) -> Self {
+        Self {
+            allowed: Some(listed.iter().map(|tool| tool.name.clone()).collect()),
+        }
+    }
+
+    /// The names of a [`Self::shown`] list.
+    pub(crate) fn into_names(self) -> std::collections::HashSet<String> {
+        self.allowed.unwrap_or_default()
+    }
+
+    /// The tool that finds other tools. The standard mode and the two-tool
+    /// mode each have their own; a session is shown one of them or none.
+    pub(crate) fn search_tool(&self) -> Option<&'static str> {
+        ["gateway_search_tools", "gateway_search"]
+            .into_iter()
+            .find(|name| self.is_exposed(name))
+    }
+
+    /// The tool that calls other tools, as [`Self::search_tool`].
+    pub(crate) fn call_tool(&self) -> Option<&'static str> {
+        ["gateway_invoke", "gateway_execute"]
+            .into_iter()
+            .find(|name| self.is_exposed(name))
+    }
+
+    /// What stands between a server and its tool where a text names both:
+    /// `gateway_execute` takes them as one input.
+    pub(crate) fn tool_separator(&self) -> char {
+        match self.call_tool() {
+            Some("gateway_execute") => ':',
+            _ => '/',
+        }
+    }
+
+    /// How the call of `tool` on `server` is written.
+    pub(crate) fn call_example(&self, server: &str, tool: &str) -> Option<String> {
+        let name = self.call_tool()?;
+        Some(if name == "gateway_execute" {
+            format!("{name}(tool=\"{server}:{tool}\", arguments={{...}})")
+        } else {
+            format!("{name}(server=\"{server}\", tool=\"{tool}\", arguments={{...}})")
+        })
     }
 
     /// Whether `name` may be listed and called.

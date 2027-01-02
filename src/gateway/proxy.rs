@@ -28,8 +28,9 @@ use thiserror::Error;
 use tokio::sync::oneshot;
 use tracing::{debug, warn};
 
+use crate::error::rpc_codes::INVALID_REQUEST;
 use crate::gateway::session_id::{SessionId, session_fp};
-use crate::protocol::{ElicitationCreateParams, Root, SamplingCreateMessageParams};
+use crate::protocol::{ElicitationCreateParams, JsonRpcError, Root, SamplingCreateMessageParams};
 
 use super::input_bridge::{ClientChannel, DeliveryError};
 use super::streaming::{NotificationMultiplexer, TaggedNotification};
@@ -53,6 +54,22 @@ pub enum SamplingError {
     /// The pending request was cancelled before it received a response.
     #[error("Sampling request was cancelled")]
     Cancelled,
+}
+
+/// What the client said in its JSON-RPC `reply`: the `result`, or the `error`.
+///
+/// An `error` wins over a `result` beside it, and a reply with neither is an
+/// error too, so only a real answer is ever read as one.
+pub(super) fn client_answer(reply: &Value) -> Result<&Value, JsonRpcError> {
+    let invalid = || JsonRpcError {
+        code: INVALID_REQUEST,
+        message: "The client's reply is not a valid JSON-RPC response".to_string(),
+        data: None,
+    };
+    match reply.get("error") {
+        Some(error) => Err(serde_json::from_value(error.clone()).unwrap_or_else(|_| invalid())),
+        None => reply.get("result").ok_or_else(invalid),
+    }
 }
 
 // ============================================================================
@@ -279,6 +296,7 @@ impl ProxyManager {
     /// Forward an `elicitation/create` request and wait for the client response.
     ///
     /// Same session-targeted pattern as [`Self::forward_sampling_with_response`].
+    /// `Ok` is the client's whole JSON-RPC reply: the answer is its `result`.
     pub async fn forward_elicitation_with_response(
         &self,
         session_id: &str,

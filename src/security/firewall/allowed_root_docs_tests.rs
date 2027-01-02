@@ -1,15 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! Docs rows for per-tool allowed folders (D1, D2, D3): the upgrading
-//! fragment names the setting, the reason, the grammar, the section 1
-//! example and every limit; the firewall reference documents folder rules.
-//! The changelog fragment's existence is the release line's fragment check.
-//! Batch 6.
+//! Docs rows for per-tool allowed folders (D1, D3): the upgrade entry names
+//! the setting, the reason, the grammar, the section 1 example and every
+//! limit; the firewall reference documents folder rules. The entry's form
+//! (D2) is `scripts/release/upgrading_fragments.py check`'s, which reads
+//! every fragment. The changelog fragment's existence is the release line's
+//! fragment check. Batch 6.
 
 use super::super::RootReason;
 use super::config::EXAMPLE;
 
-const UPGRADING: &str = "upgrading.d/8939.md";
+/// The upgrade entry's title.
+const UPGRADING: &str = "Allowed folders for file tools";
 
 fn read(rel: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
@@ -34,7 +36,7 @@ const LIMITS: [&str; 10] = [
 /// every limit, plus the two compatibility notes.
 #[test]
 fn d1_upgrading_fragment_states_the_setting_and_its_limits() {
-    let text = read(UPGRADING);
+    let text = crate::test_upgrading_entry::entry(UPGRADING);
     for needed in [
         "allowed_roots",
         "path_args",
@@ -65,19 +67,6 @@ fn d1_upgrading_fragment_states_the_setting_and_its_limits() {
         text.contains("`reason`"),
         "{UPGRADING}: the audit-format note"
     );
-}
-
-/// D2: the upgrading fragment has the front matter and the startup line the
-/// fragment check reads.
-#[test]
-fn d2_fragments_exist_with_their_front_matter() {
-    let text = read(UPGRADING);
-    assert!(
-        text.starts_with("---\nchange: "),
-        "{UPGRADING}: front matter"
-    );
-    assert!(text.contains("\naction: "), "{UPGRADING}: action");
-    assert!(text.contains("**Startup:**"), "{UPGRADING}: startup line");
 }
 
 /// Every refusal reason, as the audit row and the wire spell it.

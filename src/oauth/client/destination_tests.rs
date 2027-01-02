@@ -44,6 +44,7 @@ async fn serve(advertised: &Advertised) -> u16 {
         "authorization_endpoint": format!("{reachable}/authorize"),
         "token_endpoint": fill(advertised.token),
         "registration_endpoint": fill(advertised.registration),
+        "code_challenge_methods_supported": ["S256"],
     });
     let app = Router::new()
         .route(
@@ -176,7 +177,8 @@ fn oauth_redirect_hop_policy() {
 }
 
 /// A loopback listener that counts connections and drops each at once.
-pub(super) async fn counting_listener() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+pub(in crate::oauth::client) async fn counting_listener()
+-> (u16, Arc<std::sync::atomic::AtomicUsize>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -219,7 +221,7 @@ async fn hardened_oauth_client_is_pinned() {
 }
 
 /// Answer every connection with a redirect to `location`.
-pub(super) async fn redirecting_listener(location: String) -> u16 {
+pub(in crate::oauth::client) async fn redirecting_listener(location: String) -> u16 {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     // port-check: the listener serves on in the spawned task
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -295,8 +297,7 @@ async fn read_request(stream: &mut tokio::net::TcpStream) -> String {
 #[cfg(tp3)]
 #[tokio::test]
 async fn hardened_oauth_client_refuses_a_literal_redirect() {
-    // `Configured` sends `http://` loopback through its direct client (the
-    // proxied one refuses a loopback hop: cleartext_tests), which follows.
+    // `Private` allows this machine, so its client follows.
     for (destination, client, followed) in [
         (
             DestinationPolicy::Public,
@@ -304,8 +305,8 @@ async fn hardened_oauth_client_refuses_a_literal_redirect() {
             false,
         ),
         (
-            DestinationPolicy::Configured,
-            super::loopback_client().unwrap(),
+            DestinationPolicy::Private,
+            super::http_client(DestinationPolicy::Private).unwrap(),
             true,
         ),
     ] {

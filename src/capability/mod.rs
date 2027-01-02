@@ -32,27 +32,44 @@
 //! The executor injects credentials at runtime, so they never appear in
 //! logs, error messages, or MCP responses.
 
+pub(crate) mod amazon;
 mod attribution;
 mod backend;
 #[cfg(tp1)]
 #[cfg(test)]
 #[cfg(feature = "webui")]
+mod backend_rug_pull_link_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+#[cfg(feature = "webui")]
 mod backend_rug_pull_locks_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+#[cfg(feature = "webui")]
+mod backend_rug_pull_marks_tests;
 #[cfg(test)]
 pub(crate) mod op_gate;
+#[cfg(all(test, feature = "webui"))]
+pub(crate) use backend::catalogue_copies;
 #[cfg(test)]
-pub(crate) use backend::listing_watches_started;
+pub(crate) use backend::{FILE_WATCHERS, listing_watches_started};
 #[cfg(tp1)]
 #[cfg(test)]
 mod cache_bound_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod cache_error_tests;
+#[cfg(tp1)]
+#[cfg(test)]
+mod cross_origin_redirect_tests;
 pub mod definition;
 #[cfg(feature = "discovery")]
 pub mod discovery;
 mod execution_context;
-mod executor;
+pub(crate) mod executor;
+#[cfg(tp1)]
+#[cfg(test)]
+mod file_text_tests;
 #[cfg(feature = "webui")]
 pub(crate) mod file_writer;
 #[cfg(feature = "webui")]
@@ -98,6 +115,10 @@ mod maps_pacing_tests;
 #[cfg(tp1)]
 #[cfg(test)]
 mod maps_tools_tests;
+/// Shared by the rows here and in `backend`, which another test part builds.
+#[cfg(test)]
+#[path = "nested_text_fixture_tests.rs"]
+pub(crate) mod nested_text_fixture;
 mod openapi;
 mod pacing;
 #[cfg(tp1)]
@@ -159,27 +180,40 @@ pub use definition::*;
 pub use discovery::{DiscoveryEngine, DiscoveryOptions, DiscoveryResult};
 pub use execution_context::CapabilityExecutionContext;
 pub(crate) use execution_context::{
-    AccountResolution, require_tls_for_auth, require_tls_for_credentials, require_tls_for_rest,
-    secret_templates, validate_capability_account_binding, validate_capability_url_for_context,
-    validate_oauth_isolation, validate_personal_capability_identity,
+    AccountResolution, is_json_type, require_tls_for_auth, require_tls_for_credentials,
+    require_tls_for_rest, secret_templates, validate_capability_account_binding,
+    validate_capability_url_for_context, validate_oauth_isolation,
+    validate_personal_capability_identity,
 };
 pub use executor::CapabilityExecutor;
 pub(crate) use executor::ProcessNote;
 pub(crate) use executor::credential_form;
 pub use executor::graphql::GraphqlExecutor;
 pub use executor::jsonrpc::JsonRpcExecutor;
-#[cfg(target_os = "linux")]
+#[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "webui"))]
 pub(crate) use executor::resolve_command;
 pub use executor::rest::{ExecutionContext, ProtocolExecutor};
 pub use hash::{compute_capability_hash, rewrite_with_pin, strip_sha256_line};
 pub use loader::CapabilityLoader;
+use loader::check_import;
+pub(crate) use loader::{IssueLog, refuse_unloadable, unloadable_issues};
+#[cfg(any(feature = "discovery", feature = "webui"))]
+pub(crate) use openapi::SPEC_LIMIT;
 #[cfg(feature = "webui")]
-pub(crate) use loader::unloadable_issues;
-pub(crate) use loader::{IssueLog, refuse_unloadable};
+pub(crate) use openapi::Servers;
+#[cfg(feature = "webui")]
+pub(crate) use openapi::holds_name;
 #[cfg(feature = "webui")]
 pub(crate) use openapi::is_name_taken;
 pub(crate) use openapi::name_taken;
+pub(crate) use openapi::{
+    Access, Entry, Folder, Import, Listed, NoSwitch, held_by, is_absolute, is_safe_method, refusal,
+    several, some_names,
+};
 pub use openapi::{AuthTemplate, CacheTemplate, GeneratedCapability, OpenApiConverter};
+#[cfg(any(feature = "discovery", feature = "webui"))]
+pub(crate) use openapi::{Converted, Source};
+pub(crate) use openapi::{NotImported, ServerAndKey, counted};
 pub(crate) use parser::validate_cli_templates;
 pub use parser::{parse_capability, parse_capability_file, validate_capability};
 pub use pin_file::pin_file;

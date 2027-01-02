@@ -110,15 +110,50 @@ const RUNNER_IMAGE: [(&str, &str, &str); 2] = [
 const TEST_STEP: &str = "- name: Run the tests from the packaged crate";
 
 /// Whether `workflow` installs `tool` with apt before its test step: in an unconditional step (no `if:`) above
-/// [`TEST_STEP`], one of its [`shell_lines`] holds `apt-get install` and the tool as one word. The file holds the
-/// one packaged job, so a step above the test step is in that job.
-fn installs_before_tests(workflow: &str, tool: &str) -> bool {
+/// [`TEST_STEP`], one of its [`shell_lines`] holds `apt-get install` and the tool as one word, or the step uses a
+/// local action (`uses: ./<path>`) whose `action.yml`, read by `action` from that path, has such a step. The file
+/// holds the one packaged job, so a step above the test step is in that job.
+fn installs_before_tests(workflow: &str, tool: &str, action: &dyn Fn(&str) -> String) -> bool {
     let Some(at) = workflow.find(TEST_STEP) else {
         return false;
     };
     let step_indent = workflow[..at].len() - workflow[..at].trim_end_matches(' ').len();
+    split_steps(&workflow[..at], step_indent)
+        .iter()
+        .any(|step| {
+            unconditional(step)
+                && (installs(step, tool)
+                    || local_action(step).is_some_and(|path| action_installs(&action(path), tool)))
+        })
+}
+
+/// A local action's own steps install `tool`: by the same rules, every unconditional step under its `steps:`.
+fn action_installs(action_yml: &str, tool: &str) -> bool {
+    // The `steps:` key on a line of its own; a comment that mentions steps is not it.
+    let Some(body) = action_yml
+        .split_inclusive('\n')
+        .position(|line| line.trim() == "steps:")
+        .map(|n| action_yml.split_inclusive('\n').skip(n).collect::<String>())
+    else {
+        return false;
+    };
+    let Some(indent) = body
+        .lines()
+        .skip(1)
+        .find(|line| line.trim_start().starts_with("- "))
+        .map(|line| line.len() - line.trim_start().len())
+    else {
+        return false;
+    };
+    split_steps(&body, indent)
+        .iter()
+        .any(|step| unconditional(step) && installs(step, tool))
+}
+
+/// The steps in `text` that start at `step_indent` with `- `, each as its trimmed lines.
+fn split_steps(text: &str, step_indent: usize) -> Vec<Vec<&str>> {
     let mut steps: Vec<Vec<&str>> = Vec::new();
-    for line in workflow[..at].lines() {
+    for line in text.lines() {
         let indent = line.len() - line.trim_start().len();
         if indent == step_indent && line.trim_start().starts_with("- ") {
             steps.push(Vec::new());
@@ -127,14 +162,45 @@ fn installs_before_tests(workflow: &str, tool: &str) -> bool {
             step.push(line.trim());
         }
     }
-    steps.iter().any(|step| {
-        let conditional = step
-            .iter()
-            .any(|line| line.trim_start_matches("- ").starts_with("if:"));
-        !conditional
-            && shell_lines(step).iter().any(|line| {
-                line.contains("apt-get install") && line.split_whitespace().any(|word| word == tool)
-            })
+    steps
+}
+
+fn unconditional(step: &[&str]) -> bool {
+    !step
+        .iter()
+        .any(|line| line.trim_start_matches("- ").starts_with("if:"))
+}
+
+fn installs(step: &[&str], tool: &str) -> bool {
+    shell_lines(step).iter().any(|line| {
+        line.contains("apt-get install") && line.split_whitespace().any(|word| word == tool)
+    })
+}
+
+/// The crate-root-relative path of a step's local action (`uses: ./<path>`), if it has one.
+fn local_action<'a>(step: &[&'a str]) -> Option<&'a str> {
+    step.iter().find_map(|line| {
+        line.trim_start_matches("- ")
+            .strip_prefix("uses:")?
+            .trim()
+            .strip_prefix("./")
+            .map(|path| path.trim_end_matches('/'))
+    })
+}
+
+/// The `action.yml` of the local action at `path`, read as a [`PinnedFile`]. Only reached once the workflow itself was
+/// read, so the repository is here: an action that is not pinned, or not read, fails rather than counting as no install.
+fn read_action(path: &str) -> String {
+    let rel = format!("{path}/action.yml");
+    [
+        PinnedFile::AddSwapAction,
+        PinnedFile::CompletionShellsAction,
+    ]
+    .into_iter()
+    .find(|file| file.path() == rel)
+    .and_then(repo_file)
+    .unwrap_or_else(|| {
+        panic!("{rel}, used by the packaged workflow, is not pinned or not read; add a PinnedFile variant for it")
     })
 }
 
@@ -177,19 +243,78 @@ fn the_install_check_reads_unconditional_steps_above_the_test_step() {
         "{}      - name: Late\n        run: sudo apt-get install -y fish\n",
         job("")
     );
-    assert!(installs_before_tests(&plain, "fish"));
+    let none = |path: &str| panic!("no action is named here, got {path}");
+    assert!(installs_before_tests(&plain, "fish", &none));
     let continued = job(
         "      - name: Install\n        run: |\n          sudo apt-get install -y \\\n            fish\n",
     );
-    assert!(installs_before_tests(&continued, "fish"), "continued line");
+    assert!(
+        installs_before_tests(&continued, "fish", &none),
+        "continued line"
+    );
     let trailing = job("      - name: Install\n        run: sudo apt-get install -y curl # fish\n");
     assert!(
-        !installs_before_tests(&trailing, "fish"),
+        !installs_before_tests(&trailing, "fish", &none),
         "trailing comment"
     );
     for (case, text) in [("commented", commented), ("gated", gated), ("below", below)] {
-        assert!(!installs_before_tests(&text, "fish"), "{case}");
+        assert!(!installs_before_tests(&text, "fish", &none), "{case}");
     }
+}
+
+/// A local action counts by its own steps: an unconditional install in it does; a commented one, or one under its
+/// own `if:`, does not; and the `uses:` step itself must be unconditional and above the test step.
+#[test]
+fn the_install_check_reads_a_local_actions_steps() {
+    let job = |steps: &str| format!("    steps:\n{steps}      {TEST_STEP}\n        run: go\n");
+    let uses = "      - name: Shells\n        uses: ./.github/actions/shells\n";
+    let action = |step: &str| {
+        format!(
+            "name: x\nruns:\n  using: composite\n  steps:\n    - name: a\n      shell: bash\n{step}"
+        )
+    };
+    let plain = action("      run: |\n        sudo apt-get install -y fish\n");
+    let commented = action("      run: |\n        # sudo apt-get install -y fish\n");
+    let gated = action("      if: runner.os == 'Linux'\n      run: sudo apt-get install -y fish\n");
+    let reads = |text: String| {
+        move |path: &str| {
+            assert_eq!(path, ".github/actions/shells", "the action's path");
+            text.clone()
+        }
+    };
+    assert!(installs_before_tests(
+        &job(uses),
+        "fish",
+        &reads(plain.clone())
+    ));
+    let unnamed = "      - uses: ./.github/actions/shells\n";
+    assert!(
+        installs_before_tests(&job(unnamed), "fish", &reads(plain.clone())),
+        "a step that starts with uses"
+    );
+    let no_steps = "name: x\nruns:\n  using: node24\n".to_owned();
+    assert!(
+        !installs_before_tests(&job(uses), "fish", &reads(no_steps)),
+        "an action without steps"
+    );
+    assert!(
+        !installs_before_tests(&job(uses), "fish", &reads(commented)),
+        "commented in the action"
+    );
+    assert!(
+        !installs_before_tests(&job(uses), "fish", &reads(gated)),
+        "gated in the action"
+    );
+    let uses_gated = uses.replace("        uses", "        if: matrix.x\n        uses");
+    assert!(
+        !installs_before_tests(&job(&uses_gated), "fish", &reads(plain.clone())),
+        "gated uses"
+    );
+    let below = format!("{}{uses}", job(""));
+    assert!(
+        !installs_before_tests(&below, "fish", &reads(plain)),
+        "uses below the test step"
+    );
 }
 
 /// The census key of a test source: its test target (`tests/<name>.rs`), so a module reached through a parent
@@ -238,8 +363,73 @@ fn a_target_reaches_required_mode_through_a_shared_helper() {
     ));
 }
 
-/// Mutant: drop the "Install fish" step from packaged-suite.yml (or move it below the test step); this row names
-/// fish. Second mutant: remove a census entry; the census half names the unclassified file.
+/// Each tool of [`NEEDS_TOOLS`] the packaged job neither installs before its test step nor has on its runner image.
+fn missing_tools(workflow: &str, action: &dyn Fn(&str) -> String) -> Vec<String> {
+    let image = runs_on(workflow).expect("the packaged job names its runner");
+    let mut missing = Vec::new();
+    for (file, tools) in NEEDS_TOOLS {
+        for tool in tools {
+            let carried = RUNNER_IMAGE
+                .iter()
+                .any(|(t, on, _)| t == tool && *on == image);
+            if !installs_before_tests(workflow, tool, action) && !carried {
+                missing.push(format!("{tool} (needed by {file}; runner {image})"));
+            }
+        }
+    }
+    missing
+}
+
+/// The real packaged workflow and its shells action, each broken in one place: the `uses:` step moved below the test
+/// step, the `uses:` step given an `if:`, the install line commented out in the action. Each names fish.
+#[test]
+fn the_packaged_install_mutants_each_name_fish() {
+    let Some(workflow) = repo_file(PinnedFile::PackagedSuiteWorkflow) else {
+        return;
+    };
+    let uses = "      - name: Install fish (completion rows)\n        uses: ./.github/actions/completion-shells\n";
+    assert_eq!(
+        workflow.matches(uses).count(),
+        1,
+        "the packaged job's shells step, as written"
+    );
+    let moved = format!("{}{uses}", workflow.replacen(uses, "", 1));
+    let test_at = moved.find(TEST_STEP).expect("the test step");
+    assert!(
+        moved.find(uses).expect("moved") > test_at,
+        "the step really moved"
+    );
+    let gated = workflow.replacen(
+        uses,
+        &uses.replace("        uses", "        if: always()\n        uses"),
+        1,
+    );
+    let action = repo_file(PinnedFile::CompletionShellsAction).expect("read, as the workflow was");
+    let install = "        sudo apt-get install -y --no-install-recommends fish\n";
+    assert_eq!(
+        action.matches(install).count(),
+        1,
+        "the action's install line, as written"
+    );
+    let commented = action.replacen(install, &install.replace("sudo", "# sudo"), 1);
+    let real: &dyn Fn(&str) -> String = &read_action;
+    let broken: &dyn Fn(&str) -> String = &|_: &str| commented.clone();
+    for (case, text, read) in [
+        ("uses below the test step", moved.as_str(), real),
+        ("uses under an if", gated.as_str(), real),
+        ("install commented in the action", workflow.as_str(), broken),
+    ] {
+        let missing = missing_tools(text, read);
+        assert!(
+            missing.iter().any(|m| m.starts_with("fish ")),
+            "{case}: {missing:?}"
+        );
+    }
+}
+
+/// Mutants: [`the_packaged_install_mutants_each_name_fish`] breaks the shells step of packaged-suite.yml and its
+/// action (`.github/actions/completion-shells`) in three ways, and each names fish. Second mutant: remove a census
+/// entry; the census half names the unclassified file.
 #[test]
 fn every_tool_a_required_skip_names_reaches_the_packaged_run() {
     let root = crate_root();
@@ -287,18 +477,7 @@ fn every_tool_a_required_skip_names_reaches_the_packaged_run() {
     let Some(workflow) = repo_file(PinnedFile::PackagedSuiteWorkflow) else {
         return;
     };
-    let image = runs_on(&workflow).expect("the packaged job names its runner");
-    let mut missing = Vec::new();
-    for (file, tools) in NEEDS_TOOLS {
-        for tool in tools {
-            let carried = RUNNER_IMAGE
-                .iter()
-                .any(|(t, on, _)| t == tool && *on == image);
-            if !installs_before_tests(&workflow, tool) && !carried {
-                missing.push(format!("{tool} (needed by {file}; runner {image})"));
-            }
-        }
-    }
+    let missing = missing_tools(&workflow, &read_action);
     assert!(
         missing.is_empty(),
         "the packaged job neither installs these before its test step nor does its runner image carry them: \

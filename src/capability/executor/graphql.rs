@@ -11,8 +11,9 @@ use serde_json::Value;
 use std::time::Duration;
 
 use super::CapabilityExecutor;
-use super::params::status_error;
+use super::params::{path_steps, status_error, value_at};
 use super::rest::{ExecutionContext, ProtocolExecutor};
+use super::sent_keys::{keys_in, without_keys};
 use crate::capability::definition::ProtocolConfig;
 use crate::capability::execution_context::{RefusalTest, record_refusal};
 use crate::capability::validate_personal_capability_identity;
@@ -45,7 +46,8 @@ impl GraphqlExecutor<'_> {
     /// 2. `config.query` (default from capability definition)
     ///
     /// Variables are merged: `config.variables` as base, then
-    /// `params.variables` (or all remaining params) overlaid on top.
+    /// `params.variables` overlaid on top. Any other parameter only fills its
+    /// `{placeholder}` in the query.
     pub(crate) fn build_body(
         config: &crate::capability::GraphqlConfig,
         params: &Value,
@@ -140,41 +142,13 @@ impl GraphqlExecutor<'_> {
 
         // Apply response_path extraction if configured
         if let Some(path) = response_path {
-            Ok(extract_path(&result, path))
+            // `data` is unwrapped already.
+            let steps = path_steps(path).skip_while(|step| *step == "data");
+            Ok(value_at(&result, steps))
         } else {
             Ok(result)
         }
     }
-}
-
-/// Extract a value at a dot-separated path from a JSON value.
-fn extract_path(value: &Value, path: &str) -> Value {
-    let mut current = value;
-
-    for segment in path.split('.') {
-        if segment.is_empty() {
-            continue;
-        }
-
-        // Skip the "data" prefix since we already unwrapped it
-        if segment == "data" && std::ptr::eq(current, value) {
-            continue;
-        }
-
-        current = match current {
-            Value::Object(map) => map.get(segment).unwrap_or(&Value::Null),
-            Value::Array(arr) => {
-                if let Ok(index) = segment.parse::<usize>() {
-                    arr.get(index).unwrap_or(&Value::Null)
-                } else {
-                    &Value::Null
-                }
-            }
-            _ => &Value::Null,
-        };
-    }
-
-    current.clone()
 }
 
 #[async_trait]
@@ -217,6 +191,7 @@ impl ProtocolExecutor for GraphqlExecutor<'_> {
         let body = Self::build_body(graphql_config, &params)?;
 
         // Build headers with secret/env substitution
+        super::request::refuse_open_host(&graphql_config.headers)?;
         let mut headers = reqwest::header::HeaderMap::new();
         for (name, value_template) in &graphql_config.headers {
             let value = self.executor.substitute_string(value_template, &params)?;
@@ -247,6 +222,7 @@ impl ProtocolExecutor for GraphqlExecutor<'_> {
         crate::capability::pacing::refuse_unpaced_protocol(&graphql_config.endpoint, "GraphQL")
             .inspect_err(|_| crate::gateway::delivery_facts::refused_while_vouched())?;
         let timeout = Duration::from_secs(ctx.timeout_secs);
+        let keys = keys_in(&headers);
         let response = super::send_with_retry(
             self.executor
                 .client
@@ -261,17 +237,22 @@ impl ProtocolExecutor for GraphqlExecutor<'_> {
         )
         .await?;
 
+        let every_key = || {
+            let templates = graphql_config.headers.values().map(String::as_str);
+            self.executor.every_key(keys, templates)
+        };
         let status = response.status();
         if !status.is_success() {
-            return Err(status_error(response, "GraphQL endpoint").await);
+            return Err(status_error(response, "GraphQL endpoint", &every_key()).await);
         }
 
-        let response_body: Value = response
-            .json()
-            .await
-            .map_err(|e| Error::Protocol(format!("Failed to parse GraphQL response: {e}")))?;
+        let response_body: Value = response.json().await.map_err(|e| {
+            let e = super::client::redact_url(e);
+            Error::Protocol(format!("Failed to parse GraphQL response: {e}"))
+        })?;
 
         Self::parse_response(response_body, graphql_config.response_path.as_deref())
+            .map_err(|error| without_keys(error, &every_key()))
     }
 }
 
@@ -508,6 +489,15 @@ mod tests {
 
         let result = GraphqlExecutor::parse_response(response.clone(), None).unwrap();
         assert_eq!(result, response);
+    }
+
+    #[test]
+    fn parse_response_path_takes_an_index_in_brackets() {
+        let response = serde_json::json!({ "data": { "items": [{ "id": 7 }] } });
+        for path in ["items[0].id", "data.items[0].id", "data.items.0.id"] {
+            let found = GraphqlExecutor::parse_response(response.clone(), Some(path)).unwrap();
+            assert_eq!(found, 7, "{path}");
+        }
     }
 
     #[test]

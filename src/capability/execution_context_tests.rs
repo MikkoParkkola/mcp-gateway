@@ -40,7 +40,8 @@ async fn recorded_effect(error: Error, test: RefusalTest<'_>) -> Option<serde_js
 /// The shared guard records a policy refusal and nothing else: an SSRF
 /// refusal under `Destination`, a cleartext refusal of a URL that names a
 /// host under `Cleartext`. A configuration error records no refusal under
-/// either, on every site that uses it, the token endpoint included.
+/// either, on every site that uses it, the token endpoint included. Under
+/// `AnotherHost` every error is a refusal.
 #[tokio::test]
 async fn the_refusal_guard_records_only_a_policy_refusal() {
     let ssrf = || {
@@ -83,6 +84,7 @@ async fn the_refusal_guard_records_only_a_policy_refusal() {
             RefusalTest::Cleartext("http://[::1/x"),
             false,
         ),
+        ("another host", config(), RefusalTest::AnotherHost, true),
     ];
     let mut fails = Vec::new();
     for (case, error, test, expect) in cases {
@@ -129,6 +131,23 @@ fn the_cleartext_check_refuses_every_hostless_endpoint() {
         Some("x"),
         "premise: https:///x names host x"
     );
+}
+
+#[test]
+fn a_json_type_ends_in_the_word_json() {
+    for (kind, wanted) in [
+        ("application/json", true),
+        ("text/json", true),
+        ("application/merge-patch+json", true),
+        ("APPLICATION/JSON", true),
+        ("application/x-ndjson", false),
+        ("application/jwt", false),
+        ("", false),
+        ("application/json;", false),
+        ("application/json+", false),
+    ] {
+        assert_eq!(is_json_type(kind), wanted, "{kind:?}");
+    }
 }
 
 #[test]
@@ -199,6 +218,8 @@ fn oauth_isolation_refuses_shared_gateway_oauth_on_multi_user_gateway_with_no_pe
     let err = validate_oauth_isolation(&cap, &CapabilityExecutionContext::default(), true)
         .expect_err("shared oauth:<provider> credential on a multi-user gateway must be refused");
     assert!(err.to_string().contains("not isolated per user"), "{err}");
+    let sole_user = crate::config::AuthConfig::SOLE_USER_REMEDY;
+    assert!(err.to_string().contains(sole_user), "{err}");
 }
 
 #[test]

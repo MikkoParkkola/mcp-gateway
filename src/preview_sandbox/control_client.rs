@@ -4,10 +4,6 @@
 //! helper has no async runtime, so this is blocking: every read has one
 //! absolute deadline per frame, the socket timeout set to the time left
 //! before each read, and the same 1 KiB cap as the gateway's reader.
-#![cfg_attr(
-    not(target_os = "linux"),
-    expect(dead_code, reason = "the macOS helper uses it after the macOS flip")
-)]
 
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
@@ -205,7 +201,7 @@ fn wait_for_close(stream: &mut UnixStream) {
     }
 }
 
-#[cfg(tp1)]
+#[cfg(tp2)]
 #[cfg(test)]
 #[cfg(target_os = "linux")]
 #[path = "control_client_tests.rs"]

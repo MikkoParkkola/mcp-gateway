@@ -12,9 +12,16 @@
 //! decided without reading a secret or knowing the caller, so they stay served.
 
 use std::collections::HashMap;
+use std::path::Path;
 
-use super::super::{AuthConfig, CapabilityDefinition};
+use reqwest::StatusCode;
+
+use super::super::{AuthConfig, CapabilityDefinition, RestConfig, amazon, secret_templates};
 use super::CapabilityExecutor;
+use super::body::sends_body;
+use crate::oauth::client::use_stored;
+use crate::oauth::{Stored, TokenInfo, TokenStorage};
+use crate::{Error, Result};
 
 /// The environment variable an `auth.key` names, in each spelling
 /// `fetch_credential` reads: `env:NAME`, `{env.NAME}`, or a bare `NAME`.
@@ -28,17 +35,70 @@ fn env_var_of(key: &str) -> Option<&str> {
     CapabilityExecutor::looks_like_env_var_name(key).then_some(key)
 }
 
+/// What a listing looks up for a login.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum LoginKind {
+    /// An environment variable.
+    Variable,
+    /// A provider's token; the answer also depends on whether the asking
+    /// capability can refresh it.
+    Provider { refreshable: bool },
+}
+
+/// What one listing has looked up already: by kind, then by name.
+pub(crate) type SeenLogins = HashMap<LoginKind, HashMap<String, bool>>;
+
+/// The answer `seen` holds for `name`, else `look`'s, kept in it. The name is
+/// copied only then.
+fn seen_or(
+    seen: &mut SeenLogins,
+    kind: LoginKind,
+    name: &str,
+    look: impl FnOnce() -> bool,
+) -> bool {
+    let known = seen.entry(kind).or_default();
+    if let Some(answer) = known.get(name) {
+        return *answer;
+    }
+    let answer = look();
+    known.insert(name.to_string(), answer);
+    answer
+}
+
+/// Adds to a 401 or 403 what is probably missing, when the tool sent no key.
+/// Such a 401 is not typed as one: there is no login that could be renewed.
+pub(super) fn explain_refusal(
+    refusal: Error,
+    status: StatusCode,
+    auth: &AuthConfig,
+    config: &RestConfig,
+) -> Error {
+    let refused = matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN);
+    let mut templates = secret_templates(config).into_iter();
+    if !refused || auth.required || templates.any(|(_, text)| crate::secrets::names_secret(text)) {
+        return refusal;
+    }
+    let said = match refusal {
+        Error::Protocol(text) => text,
+        other => other.to_string(),
+    };
+    Error::Protocol(format!(
+        "{said} (this tool sends no key, and the service may ask for one)"
+    ))
+}
+
 impl CapabilityExecutor {
     /// What is missing before a capability with this `auth` can run, or
     /// `None` when nothing is (or when it cannot be decided here).
     ///
-    /// `oauth_seen` memoises provider lookups across one listing, so a
-    /// catalogue with many capabilities on one provider stats its token file
-    /// once.
+    /// `seen` memoises the answers across one listing, so a catalogue with
+    /// many capabilities on one key reads its variable once, or its token file
+    /// once per provider, with and without a refresh endpoint. The caller
+    /// drops it with the listing.
     pub(crate) fn missing_credential(
         &self,
         auth: &AuthConfig,
-        oauth_seen: &mut HashMap<String, bool>,
+        seen: &mut SeenLogins,
     ) -> Option<String> {
         // A per-caller account credential depends on who calls; a shared
         // account is gateway-held, so its key is checked like any other.
@@ -49,16 +109,17 @@ impl CapabilityExecutor {
         if !auth.required || per_caller {
             return None;
         }
+        if amazon::signs(auth) {
+            let [id, secret, _] = amazon::variables(env_var_of(&auth.key)?);
+            let mut needed = [id, secret].into_iter();
+            return needed.find(|name| !self.has_variable(name, seen));
+        }
         if let Some(var) = env_var_of(&auth.key) {
-            let present = self.env.get().resolve(var).is_some_and(|v| !v.is_empty());
-            return (!present).then(|| var.to_string());
+            return (!self.has_variable(var, seen)).then(|| var.to_string());
         }
         let provider = auth.key.strip_prefix("oauth:")?;
         let refreshable = auth.token_endpoint.is_some();
-        // The answer depends on whether this capability can refresh, so the
-        // memo is per provider and per endpoint presence.
-        let memo = format!("{provider}\0{refreshable}");
-        let logged_in = *oauth_seen.entry(memo).or_insert_with(|| {
+        let logged_in = seen_or(seen, LoginKind::Provider { refreshable }, provider, || {
             // The rule `fetch_oauth_token` runs: an unexpired cached or stored
             // token, or an expired stored one with a refresh token and an
             // endpoint to use it at (the cache is never refreshed). A file that
@@ -72,7 +133,7 @@ impl CapabilityExecutor {
                 || self
                     .token_storage
                     .as_ref()
-                    .and_then(|storage| storage.load(provider, provider))
+                    .and_then(|storage| storage.stored(provider, provider).token())
                     .is_some_and(|token| {
                         !token.is_expired() || (refreshable && token.refresh_token.is_some())
                     })
@@ -80,19 +141,94 @@ impl CapabilityExecutor {
         (!logged_in).then(|| format!("a {provider} login"))
     }
 
-    /// An executor that can answer readiness the way the running gateway does:
-    /// `env` is the environment its config starts with, and the config's
-    /// declared account descriptors are known, so a shared account's key is
-    /// checked and a per-caller one is not.
+    fn has_variable(&self, name: &str, seen: &mut SeenLogins) -> bool {
+        seen_or(seen, LoginKind::Variable, name, || {
+            self.env.get().resolve(name).is_some_and(|v| !v.is_empty())
+        })
+    }
+
+    /// [`Self::missing_credential`], then the first variable that a header, a
+    /// query value or the body of `cap` needs and that is not set: its call
+    /// stops without it. A body that is never sent needs nothing. Only for a
+    /// REST tool: the other kinds do not fill all of these fields.
+    pub(crate) fn missing_key(
+        &self,
+        cap: &CapabilityDefinition,
+        seen: &mut SeenLogins,
+    ) -> Option<String> {
+        if let Some(missing) = self.missing_credential(&cap.auth, seen) {
+            return Some(missing);
+        }
+        let provider = cap
+            .primary_provider()
+            .filter(|provider| matches!(provider.service.as_str(), "rest" | ""))?;
+        let with_body = sends_body(&provider.config);
+        secret_templates(&provider.config)
+            .into_iter()
+            .filter(|(field, _)| with_body || field != "body")
+            .flat_map(|(_, template)| crate::secrets::needed_variables(template))
+            .find(|name| !self.has_variable(name, seen))
+    }
+
+    /// The executor of a loaded config on the command line, to list and to run
+    /// capabilities: `env` is the environment the config starts with, and its
+    /// key opens saved sign-ins. The config's account descriptors are declared,
+    /// so a shared account is checked and used like any other login. A
+    /// per-caller one is not checked, and a call that needs it is refused:
+    /// there is no caller here.
     #[must_use]
-    pub fn for_listing(
+    pub fn for_command_line(
         config: &crate::config::Config,
         env: std::sync::Arc<crate::config::LiveEnv>,
     ) -> Self {
         let accounts =
             std::sync::Arc::new(crate::identity_propagation::AccountStrategyRegistry::default());
         crate::gateway::declare_account_descriptors(config, &accounts);
-        Self::new().with_env(env).with_account_strategies(accounts)
+        env.use_sign_in_key(config);
+        Self::for_config(&config.capabilities)
+            .with_env(env)
+            .with_account_strategies(accounts)
+    }
+
+    /// `provider`'s stored sign-in, an unencrypted one encrypted first.
+    ///
+    /// # Errors
+    ///
+    /// There is one, and it cannot be opened.
+    pub(super) async fn saved_sign_in(
+        storage: &TokenStorage,
+        provider: &str,
+    ) -> Result<Option<TokenInfo>> {
+        let found = use_stored(storage, provider, provider).await;
+        if let Stored::Unreadable(why) = &found {
+            return Err(Error::Config(format!(
+                "OAuth token for '{provider}' cannot be used: {why}"
+            )));
+        }
+        Ok(found.token())
+    }
+
+    /// The answer for an expired sign-in. Whoever calls the tool learns the
+    /// files' names, the log where they are.
+    pub(super) fn expired_sign_in(storage: &TokenStorage, provider: &str) -> Error {
+        let sealed = storage.sealed_sign_in_path(provider, provider);
+        let plain = storage.token_path(provider, provider);
+        tracing::warn!(
+            provider,
+            encrypted = %sealed.display(),
+            unencrypted = %plain.display(),
+            "A saved sign-in has expired"
+        );
+        let name = |path: &Path| {
+            let name = path.file_name().unwrap_or_default();
+            name.to_string_lossy().into_owned()
+        };
+        Error::Config(format!(
+            "OAuth token for '{provider}' is expired. Sign in again through the gateway. If you \
+             put its file there by hand, delete '{}' if it exists and put the new token in '{}'",
+            name(&sealed),
+            name(&plain)
+        ))
     }
 
     /// When this listed capability stops being listed with no reload: the
@@ -114,7 +250,7 @@ impl CapabilityExecutor {
         let stored = self
             .token_storage
             .as_ref()
-            .and_then(|storage| storage.load(provider, provider));
+            .and_then(|storage| storage.stored(provider, provider).token());
         if auth.token_endpoint.is_some()
             && stored.as_ref().is_some_and(|t| t.refresh_token.is_some())
         {
@@ -132,7 +268,7 @@ impl CapabilityExecutor {
     }
 
     /// The line `mcp-gateway cap list` prints for `cap`: name, description and
-    /// auth type, then `off: needs <KEY>` when [`Self::missing_credential`]
+    /// auth type, then `off: needs <KEY>` when [`Self::missing_key`]
     /// says the gateway would not list it. One rule, shared with `tools/list`.
     #[must_use]
     pub fn list_line(&self, cap: &CapabilityDefinition) -> String {
@@ -142,7 +278,7 @@ impl CapabilityExecutor {
             String::new()
         };
         let off = self
-            .missing_credential(&cap.auth, &mut HashMap::new())
+            .missing_key(cap, &mut HashMap::new())
             .map(|what| format!(" off: needs {what}"))
             .unwrap_or_default();
         format!("  {} - {}{}{}", cap.name, cap.description, auth_info, off)

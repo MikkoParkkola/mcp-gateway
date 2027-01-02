@@ -13,11 +13,10 @@ use mcp_gateway::capability::parse_capability;
 /// so the scan is shown to reach them (an empty walk would otherwise pass) and
 /// so the lists in UPGRADING item 147 and the changelog stay true.
 const NON_OBJECT_ROOTS: &[&str] = &[
-    "country_info",
     "hackernews_ask",
     "hackernews_show",
     "hackernews_top",
-    "number_facts",
+    "jsonrpc_eth_block_number",
     "public_holidays",
     "sentry_list_issues",
     "uuid_generate",

@@ -11,7 +11,7 @@ mcp-gateway serve                            # 3. run
 mcp-gateway doctor                           # 4. verify
 ```
 
-The wizard scans Claude Desktop, Claude Code, Cursor, Windsurf, Zed, Continue.dev, and Codex (its `config.toml` in `$CODEX_HOME` or `~/.codex`; project-level `.codex/` files are not read) for existing MCP servers, imports them into `gateway.yaml`, previews the gateway client entry, writes it into detected clients, verifies the write, and prints any backup/rollback paths.
+The wizard scans Claude Desktop, Claude Code, Cursor, Windsurf, Zed, Continue.dev (servers in `mcpServers` of its `config.yaml` and in JSON files directly in its `mcpServers/` folder, in `$CONTINUE_GLOBAL_DIR` or else `~/.continue`; anything else there is named, not imported), and Codex (its `config.toml` in `$CODEX_HOME` or `~/.codex`; project-level `.codex/` files are not read) for existing MCP servers, imports them into `gateway.yaml`, previews the gateway client entry, writes it into detected clients, verifies the write, and prints any backup/rollback paths.
 
 > **Nothing to import yet?** `mcp-gateway setup wizard --configure-client` now bootstraps the local starter profile when no existing MCP servers are found. You can still run `mcp-gateway init --profile local` directly if you only want to create `gateway.yaml` plus zero-key sample capability files. The starter profile turns on the memory and sequential-thinking servers, which recommend Node.js 24 or later.
 
@@ -23,7 +23,7 @@ The wizard scans Claude Desktop, Claude Code, Cursor, Windsurf, Zed, Continue.de
 ### Prerequisites
 
 - **Rust toolchain** (1.95+): [rustup.rs](https://rustup.rs), or use Homebrew
-- **Node.js with `npx`**, for the manual config's example backend. Its first start downloads the package, so it needs network access once. The built-in filesystem, memory and sequential-thinking servers (2.0.0) recommend Node.js 24 or later; they run on Node 22 too.
+- **Node.js with `npx`**, for the manual config's example backend. Its first start downloads the package, so it needs network access once. The built-in filesystem, memory and sequential-thinking servers call for Node.js 24 or later.
 
 ### 1. Install
 
@@ -81,7 +81,13 @@ not this pattern. Run the matching recipe as the user who ran init:
 
 ```bash
 # macOS Keychain: service = NAME, account = mcp-gateway
-export MCP_GATEWAY_TOKEN="$(security find-generic-password -a mcp-gateway -s 'NAME' -w)"
+# The gateway stores the value as mcp-gateway:base64:<value in base64>;
+# an entry made by an older version holds the plain value.
+MCP_GATEWAY_TOKEN="$(security find-generic-password -a mcp-gateway -s 'NAME' -w)"
+case "$MCP_GATEWAY_TOKEN" in mcp-gateway:base64:*)
+  MCP_GATEWAY_TOKEN="$(printf %s "${MCP_GATEWAY_TOKEN#mcp-gateway:base64:}" | base64 -D)" ;;
+esac
+export MCP_GATEWAY_TOKEN
 
 # Linux Secret Service: service attribute = NAME (requires secret-tool)
 export MCP_GATEWAY_TOKEN="$(secret-tool lookup service 'NAME')"
@@ -424,9 +430,9 @@ For a team-shared gateway, keep auth enabled, bind behind TLS or mTLS, and distr
 
 ## Next Steps
 
-- **Add more backends**: `mcp-gateway add tavily` (34 servers in the built-in registry). Or `mcp-gateway add my-server -- npx -y @some/mcp-server`.
-- **Add more capabilities**: Copy any YAML from the `capabilities/` directory that ships with the gateway. 140+ ship; the keyless ones work with zero config, and one that needs an API key is listed once you set that key.
-- **Import OpenAPI specs**: `mcp-gateway cap import stripe-openapi.yaml --output capabilities/`
+- **Add more backends**: `mcp-gateway add tavily` (56 servers in the built-in registry). Or `mcp-gateway add my-server -- npx -y @some/mcp-server`.
+- **Add more capabilities**: Copy any YAML from the `capabilities/` directory that ships with the gateway. 120+ ship; the keyless ones work with zero config, and one that needs an API key is listed once you set that key.
+- **Import OpenAPI specs**: `mcp-gateway cap import stripe-openapi.yaml --output capabilities/`; tools that can change data start switched off ([how to allow them](CLI.md#what-an-imported-api-may-do-cap-access))
 - **Add remote backends**: For a zero-auth remote backend you can try in seconds, see [Adding remote MCP backends](REMOTE_BACKENDS.md).
 - **Find unmanaged MCP servers**: `mcp-gateway cap discover --shadow --format json` emits a passive ShadowRadar report with stable finding IDs, ownership, transport exposure, trust status, data risk, recommended action, confidence, verification, and rollback. It does not invoke discovered tools. Add `--write-config` only after reviewing adoptable local findings.
 - **Inspect the local control plane**: Open `http://127.0.0.1:39400/ui#control-plane` for read-only inventory, runtime health, decision queue, RBAC, and license-boundary status.

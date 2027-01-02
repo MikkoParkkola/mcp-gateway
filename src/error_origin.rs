@@ -57,6 +57,8 @@ impl Error {
             | Self::Protocol(_)
             | Self::ProtocolVersionRejected { .. }
             | Self::OAuth(_)
+            | Self::SignInMoved(_)
+            | Self::SignInKeyNeeded(_)
             | Self::AuthorizationIncomplete { .. }
             | Self::AuthorizationCancelled { .. }
             | Self::AuthorizationRequired { .. }

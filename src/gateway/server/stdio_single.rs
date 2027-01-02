@@ -8,7 +8,7 @@ use super::Gateway;
 
 #[cfg(test)]
 use super::{STDIO_CREDENTIAL_PRINCIPAL, StdioNonce};
-use super::{stdio_delivery, stdio_tasks};
+use super::{demo_call, stdio_delivery, stdio_tasks};
 use crate::Result;
 use crate::gateway::meta_mcp::MetaMcp;
 #[cfg(test)]
@@ -340,6 +340,20 @@ impl Gateway {
         Option<stdio_delivery::StdioAnswer>,
         crate::gateway::meta_mcp::invoke::relay::StagedReceipts,
     ) {
+        use crate::gateway::meta_mcp::invoke::relay::StagedReceipts;
+
+        // The demo's gate; any other gateway only finds that it is not one.
+        let mut allowed = None;
+        if let Some(demo) = meta_mcp.demo.get() {
+            match demo_call::judge(demo, &request) {
+                demo_call::Verdict::Go(tools) => allowed = Some((demo, tools)),
+                demo_call::Verdict::Dropped => return (None, StagedReceipts::none()),
+                demo_call::Verdict::Refused(answer) => {
+                    let answer = stdio_delivery::StdioAnswer::Built(answer);
+                    return (Some(answer), StagedReceipts::none());
+                }
+            }
+        }
         // One visibility judgement per request (MIK-8340), as on HTTP.
         // Boxed first, as on HTTP: the memo wraps a pointer, not a copy.
         // The minted-receipt scope rides outside the memo.
@@ -348,15 +362,19 @@ impl Gateway {
                 Self::dispatch_relay_scoped(meta_mcp, generation, mtls_policy, request, client),
             )),
         ));
-        if meta_mcp.relay_active() {
-            return meta_mcp.collecting_staged(Box::pin(dispatch)).await;
-        }
-        // `MIK-8408` D5: with detection off nothing is staged, but what
-        // the gateway writes into a stored answer is still noted.
-        (
-            crate::gateway::meta_mcp::invoke::relay::collecting_writes(dispatch).await,
-            crate::gateway::meta_mcp::invoke::relay::StagedReceipts::none(),
-        )
+        let (answer, staged) = if meta_mcp.relay_active() {
+            meta_mcp.collecting_staged(Box::pin(dispatch)).await
+        } else {
+            // `MIK-8408` D5: with detection off nothing is staged, but what
+            // the gateway writes into a stored answer is still noted.
+            let answer = crate::gateway::meta_mcp::invoke::relay::collecting_writes(dispatch).await;
+            (answer, StagedReceipts::none())
+        };
+        let Some((demo, tools)) = allowed else {
+            return (answer, staged);
+        };
+        let answer = answer.map(|answer| demo_call::limited(demo, &tools, answer));
+        (answer, staged)
     }
 
     /// Dispatch a JSON-RPC batch request.

@@ -141,8 +141,7 @@ fn bad_name(name: &str) -> (StatusCode, Json<Value>) {
 /// Find the YAML file for `name` across all configured capability directories.
 ///
 /// Returns `(path, dir_index)` of the first match found (`.yaml` preferred
-/// over `.yml`). The `OpenAPI` import checks a name against it too, so both
-/// writers see a file in any directory the gateway loads.
+/// over `.yml`). A tool that is off is not found: it is no tool to show or edit.
 pub(super) fn find_capability_file(dirs: &[String], name: &str) -> Option<PathBuf> {
     for dir in dirs {
         for ext in &["yaml", "yml"] {
@@ -187,6 +186,10 @@ pub struct CapabilityMeta {
     pub pin: &'static str,
     /// SHA-256 of the raw bytes: the editor's base for `If-Match`.
     pub sha256: String,
+    /// Why the loader refuses this file's content, a pin that does not match
+    /// included; absent when it does not. `pin` alone tells the pin's state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) not_served: Option<String>,
 }
 
 // ── Parse helpers ─────────────────────────────────────────────────────────────
@@ -273,6 +276,7 @@ pub(super) async fn list_capabilities(
                 path: path.to_string_lossy().into_owned(),
                 pin: file_writer::pin_state(&yaml),
                 sha256: file_writer::sha256_of(&yaml),
+                not_served: file_writer::not_served_because(&yaml, &path),
             });
         }
     }
@@ -648,8 +652,12 @@ pub(super) async fn create_capability(
 
     let dirs = state.capability_dirs.as_slice();
 
-    // Conflict check across every directory, not only the one written to.
-    if find_capability_file(dirs, &name).is_some() {
+    // Conflict check across every directory, not only the one written to. A
+    // tool that is off has its name too.
+    if dirs
+        .iter()
+        .any(|dir| crate::capability::holds_name(dir.as_ref(), &name))
+    {
         return structured_error(
             StatusCode::CONFLICT,
             "already_exists",

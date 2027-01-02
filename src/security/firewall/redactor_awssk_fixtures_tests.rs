@@ -64,10 +64,17 @@ pub(super) fn value(seed: usize) -> String {
     ['Q', 'w', '7'].into_iter().chain(rest).collect()
 }
 
+/// One redactor for all redactor tests, as production reuses one: building it
+/// compiles every pattern, and scanning never changes it.
+pub(super) fn redactor() -> &'static Redactor {
+    static SHARED: std::sync::LazyLock<Redactor> = std::sync::LazyLock::new(Redactor::new);
+    &SHARED
+}
+
 /// Redact a copy of `leaf`: the findings' descriptions and the result.
 pub(super) fn scan(leaf: &Value) -> (Vec<String>, Value) {
     let mut out = leaf.clone();
-    let found = Redactor::new().scan_and_redact(&mut out);
+    let found = redactor().scan_and_redact(&mut out);
     (found.into_iter().map(|f| f.description).collect(), out)
 }
 

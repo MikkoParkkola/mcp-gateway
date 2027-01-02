@@ -23,6 +23,8 @@ on:
       - "scripts/dev/check-registry-packages.py"
       - "scripts/dev/test_check_registry_packages.py"
       - "scripts/dev/test_check_registry_content.py"
+      - "scripts/dev/registry_currency.py"
+      - "scripts/dev/test_registry_currency.py"
       - "scripts/dev/registry-integrity.json"
       - "scripts/dev/testdata/**"
       - ".github/workflows/registry-packages.yml"
@@ -45,6 +47,23 @@ permissions:
   contents: read
 
 jobs:
+  # Red here means an advisory names a pin, its project is archived, or a source
+  # could not be read. A pin that is only behind is a warning. It runs on the
+  # daily schedule alone: what somebody else published must not fail a change.
+  behind:
+    name: No pin is named by an advisory or archived (daily)
+    if: ${{ github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare every pin with its current release and its advisories
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/dev/check-registry-packages.py --behind
+
   resolve:
     name: Every registry entry resolves (live)
     runs-on: ubuntu-latest
@@ -132,7 +151,26 @@ jobs:
           printf '%s\n' "$out"
           [ "$rc" -eq 0 ] || { echo "expected exit 0, got $rc"; exit 1; }
           # A parser miss that made every entry ineligible must not pass.
-          for name in memory sequential-thinking fetch time; do
+          for name in memory sequential-thinking fetch time azure firebase kubernetes microsoft-365 sqlite; do
             grep -qx "PASS $name" <<<"$out" || { echo "missing PASS $name"; exit 1; }
           done
-          grep -qx '4/4 eligible entries start' <<<"$out"
+          grep -qx '9/9 eligible entries start' <<<"$out"
+
+  # Shipped tools that need no key call public services this repo does not
+  # control. Once a day each one gets one harmless read. Red means a service is
+  # gone or answers in another shape; a busy service is only listed.
+  tool-services:
+    name: Services behind the keyless tools answer (live)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install PyYAML
+        run: python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user --quiet 'pyyaml==6.0.2'
+      - name: Check a dead service and a changed answer are refused
+        run: python3 scripts/dev/check-tool-services.py --self-check
+      - name: Ask each service once
+        run: python3 scripts/dev/check-tool-services.py

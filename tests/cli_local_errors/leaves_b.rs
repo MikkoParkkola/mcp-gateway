@@ -125,6 +125,12 @@ pub(super) fn rows() -> Vec<(&'static str, Expect)> {
             Expect::TwoLines(|p| missing_input(p, &["cap", "validate"], "missing.yaml", &[])),
         ),
         (
+            "cap access",
+            Expect::TwoLines(|p| {
+                missing_input(p, &["cap", "access", "--directory"], "missing-dir", &[])
+            }),
+        ),
+        (
             "cap pin",
             Expect::TwoLines(|p| missing_input(p, &["cap", "pin"], "missing.yaml", &[])),
         ),

@@ -58,6 +58,51 @@ async fn a_start_queued_behind_a_failed_login_shares_its_outcome() {
     );
 }
 
+/// A call queued behind a login that the gateway refused, for a blocked
+/// address or a moved sign-in, is recorded as refused itself.
+#[tokio::test]
+async fn a_call_queued_behind_a_refused_login_records_refused() {
+    let blocked = crate::security::ssrf::validate_url_not_ssrf("http://127.0.0.1/token");
+    queued_call_records_refused(&blocked.expect_err("a blocked address")).await;
+    queued_call_records_refused(&Error::SignInMoved("backend 'queued' moved".into())).await;
+}
+
+async fn queued_call_records_refused(refusal: &Error) {
+    use crate::gateway::delivery_facts;
+    use crate::oauth::login_gate::Begin;
+
+    let backend = Backend::new(
+        "queued",
+        BackendConfig::default(),
+        &crate::config::FailsafeConfig::default(),
+        Duration::from_secs(60),
+    );
+    let entry = backend.shared_entry();
+    let first_start = entry.start_lock.lock().await;
+    let Begin::Lead(login) = backend.login_gate.begin(None, None) else {
+        panic!("no login in flight, so the first caller leads");
+    };
+
+    let call = delivery_facts::scope(async {
+        let outcome = backend.ensure_started().await;
+        (outcome, delivery_facts::snapshot())
+    });
+    let login_ends = async {
+        // Both are polled once before this goes on: the call waits by then.
+        tokio::task::yield_now().await;
+        login.end(Some(refusal));
+        drop(first_start);
+    };
+    let ((outcome, facts), ()) =
+        within("the queued call", async { tokio::join!(call, login_ends) }).await;
+
+    let error = outcome.expect_err("the queued call shares the login's end");
+    assert_eq!(error.to_string(), refusal.to_string());
+    let mut fields = serde_json::Map::new();
+    delivery_facts::record_fields(facts.as_ref(), false, &mut fields);
+    assert_eq!(fields.get("response_effect"), Some(&"refused".into()));
+}
+
 /// LOGINDL.24: a transport re-connecting after its session expired, whose
 /// connect waits for the OAuth client another task holds (a login or a
 /// refresh), gives up at its own bound (`startup.rs`, the connect client-wait

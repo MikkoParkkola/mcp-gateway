@@ -225,6 +225,87 @@ async fn a_data_swap_reloads() {
     drop(tx);
 }
 
+/// A `..data` swap that lands after an install's last look at the lock: that
+/// install goes in under the old generation, and the watcher then reloads, so
+/// the catalogue is built again under the new one: `one`, whose name it
+/// reserves, goes, and `two`, whose name only the old one reserved, comes.
+/// Nothing here reloads by hand after the swap. The install is held until the
+/// real file event has gone through the row into the watcher's loop. Fails if
+/// the watcher does not look at the lock, forgets what it hears during an
+/// install, or only turns off what the new generation refuses.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_data_swap_after_an_installs_last_look_is_picked_up_by_the_watcher() {
+    use crate::capability::op_gate::{self, Gate, Step};
+    let (dir, config) = config_dir();
+    let root = TempDir::new().unwrap();
+    for name in ["one", "two"] {
+        let text = crate::capability::stage_install_tests::tiny(name);
+        std::fs::write(root.path().join(format!("{name}.yaml")), text).unwrap();
+    }
+    let backend = backend_for(&config, &root);
+    let served = || ["one", "two"].map(|name| backend.has_capability(name));
+    project(dir.path(), "..2026_a", &lock_text("y.yaml", "two"));
+    backend.reload().await.unwrap();
+    assert_eq!(served(), [true, false], "the old one reserves `two`");
+    // Staged before the watcher exists: only the rename below can announce it.
+    let next = dir.path().join("..2026_b");
+    std::fs::create_dir(&next).unwrap();
+    std::fs::write(next.join("capabilities.lock"), lock_text("x.yaml", "one")).unwrap();
+    let tmp = dir.path().join("..data_tmp");
+    std::os::unix::fs::symlink("..2026_b", &tmp).unwrap();
+    let (heard_tx, mut heard) = mpsc::channel(100);
+    let lock_dir = backend.lock_dir();
+    let _files = CapabilityWatcher::create_watcher(
+        heard_tx,
+        &backend.watched_directories(),
+        lock_dir.as_deref(),
+    )
+    .unwrap();
+    let (event_tx, event_rx) = mpsc::channel(100);
+    let (tx, rx) = broadcast::channel(1);
+    let tuning = ReloadTuning::default();
+    CapabilityWatcher::spawn_reload_task_tuned(Arc::clone(&backend), event_rx, rx, None, tuning);
+
+    let (gate, arrived, release) = Gate::open(Step::Swap);
+    let installing = Arc::clone(&backend);
+    let reloading = std::thread::spawn(move || {
+        op_gate::arm_quiet(vec![gate]);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a current-thread runtime")
+            .block_on(installing.reload())
+            .is_ok()
+    });
+    arrived
+        .recv_timeout(crate::test_wait::HANG_BOUND)
+        .expect("the reload is past its last look");
+    std::fs::rename(&tmp, dir.path().join("..data")).unwrap();
+    tokio::time::timeout(crate::test_wait::HANG_BOUND, heard.recv())
+        .await
+        .expect("the swap is announced")
+        .expect("the file watcher lives");
+    event_tx.send(()).await.expect("the loop lives");
+    assert!(
+        eventually(|| event_tx.capacity() == event_tx.max_capacity()).await,
+        "the loop takes the event while the install is still under way"
+    );
+    release.send(()).expect("the reload still waits");
+    assert!(
+        reloading.join().expect("the reload ends"),
+        "a swap after the last look does not undo the install"
+    );
+    assert!(
+        eventually(|| served() == [false, true]).await,
+        "the watcher rebuilds under the new generation, which reserves `one` \
+         and frees `two`; served now: {:?}",
+        served()
+    );
+    assert_eq!(listed(&backend), ["x.yaml"], "the new lock is in force");
+    drop(tx);
+}
+
 /// A tree walk that gives up at its bounds.
 fn bounded_walk(_dirs: &[String]) -> Option<Fingerprint> {
     None
@@ -474,4 +555,60 @@ async fn an_approval_with_no_reload_is_followed_by_the_stale_check() {
         eventually(verified).await,
         "the stale check brought the catalogue to the lock"
     );
+}
+
+/// Guard: a tool is switched on and off by one rename, and a running gateway
+/// follows it both ways, through the real file watcher.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rename_switches_a_tool_off_and_on_in_a_running_gateway() {
+    use crate::capability::verify_fixture_tests::{Fx, cap_yaml, names};
+    let fx = Fx::new(1);
+    fx.write(0, "a.yaml", &cap_yaml("a", "stays"));
+    fx.write(0, "b.yaml.off", &cap_yaml("b", "is switched"));
+    let backend = Arc::new(fx.backend());
+    backend.reload().await.unwrap();
+    assert_eq!(names(&backend), ["a"], "a tool that is off is not loaded");
+    let (tx, rx) = broadcast::channel(1);
+    let _watcher = CapabilityWatcher::start(Arc::clone(&backend), rx, None).unwrap();
+    let [on, off] = ["b.yaml", "b.yaml.off"].map(|name| fx.roots[0].path().join(name));
+    std::fs::rename(&off, &on).unwrap();
+    assert!(
+        eventually(|| names(&backend) == ["a", "b"]).await,
+        "switched on"
+    );
+    std::fs::rename(&on, &off).unwrap();
+    assert!(
+        eventually(|| names(&backend) == ["a"]).await,
+        "switched off"
+    );
+    drop(tx);
+}
+
+/// Guard: an approved tool that is switched off is no finding. Back on it is
+/// approved as long as its text is the approved one.
+#[tokio::test]
+async fn an_approved_tool_can_be_off_and_come_back() {
+    use crate::capability::verify_fixture_tests::{Fx, cap_yaml, finding, names};
+    let fx = Fx::new(1);
+    let approved = cap_yaml("b", "approved");
+    fx.write(0, "b.yaml.off", &approved);
+    fx.lock(&[(0, "b.yaml", &approved, "b")]);
+    let backend = fx.backend();
+    backend.reload().await.unwrap();
+    assert!(names(&backend).is_empty());
+    assert!(finding(&backend, "b.yaml").is_none(), "off is no finding");
+    assert!(backend.rug_pull_records().is_empty(), "off is no alarm");
+
+    let [on, off] = ["b.yaml", "b.yaml.off"].map(|name| fx.roots[0].path().join(name));
+    std::fs::rename(&off, &on).unwrap();
+    backend.reload().await.unwrap();
+    assert_eq!(names(&backend), ["b"], "unchanged");
+
+    std::fs::rename(&on, &off).unwrap();
+    std::fs::write(&off, cap_yaml("b", "changed while it was off")).unwrap();
+    backend.reload().await.unwrap();
+    std::fs::rename(&off, &on).unwrap();
+    backend.reload().await.unwrap();
+    assert!(names(&backend).is_empty(), "changed");
+    assert!(finding(&backend, "b.yaml").is_some(), "the change is named");
 }

@@ -240,6 +240,8 @@ const ROUTE_WORDS = new Map([
   ['POST /ui/api/discovery/adopt', 'Found server brought in'],
   ['POST /ui/api/import/openapi/preview', 'OpenAPI import previewed'],
   ['POST /ui/api/import/openapi', 'OpenAPI tools imported'],
+  ['POST /ui/api/imports', 'OpenAPI tools imported'],
+  ['POST /ui/api/imports/{name}/access', 'Setting of an import changed'],
   ['POST /ui/api/previews', 'Server previewed'],
   ['POST /ui/api/control-plane/grants', 'Grant changed'],
   ['POST /ui/api/control-plane/policies', 'Policy changed'],

@@ -60,6 +60,8 @@ only in an assertion message is unused there and fails the build with
 The `Windows check` job runs `cargo test --all-features --tests --no-fail-fast`: the
 library, the binary and every integration target under `tests/`, with no `--skip`
 filters. It also runs the privileged owner-only rows (`win_privileged::`, `--ignored`).
+On a pull request into the release branch the six test shards follow their own rule
+(**Heavy checks on pull requests** below).
 Nothing else is counted as Windows coverage, and no met release criterion cites Windows
 execution evidence (`scripts/release/test_windows_job_scope.py`).
 
@@ -270,16 +272,34 @@ A **docs-only** pull request (every changed file under `docs/`, or a Markdown or
 the repository root, with no root file deleted; `scripts/ci/changed-scope.sh`) skips clippy, feature combinations, Kani,
 formatting, audit, Helm/kind, the upgrade rehearsal and the smoke jobs. Every job that runs tests
 still runs (tests read the docs), as do hygiene, the secret scans, public claims, the release
-ledger and the file-size check. If that decision fails, everything runs.
+ledger and the file-size check. The one exception is the Windows test shards: on a pull request
+into the release branch they follow their own decision (**Heavy checks on pull requests** below).
+If the docs-only decision fails, everything runs.
 Maintainer `throwaway/` branches (red-first and mutation-proof runs, never merged) run only the
 test suite (`Tests (throwaway)`), on a hosted runner until the project's own arm64 runner is
 registered, then on that runner; see `scripts/ci/trusted-runner/`.
-**Heavy checks on pull requests.** A pull request into the release branch runs the four Windows
-shards, Windows clippy (`Windows check`), the feature combinations, the release tooling tests,
+**Heavy checks on pull requests.** A pull request into the release branch runs Windows clippy, the
+build of the Windows library tests, the feature combinations, the release tooling tests,
 Task SDK recovery, gws dry-run, Linux keychain, Kani and the upgrade rehearsal on its own CI, the
-same jobs its merge train runs, so a Windows or feature-gating break fails the pull request that
-made it. A docs-only pull request skips the ones the docs-only rule skips. The merge train still
+same jobs its merge train runs, so a change that does not compile on Windows fails the pull request
+that made it. The six Windows test shards (`Windows check` judges them with clippy and that build)
+run there only when the diff can matter on Windows: it touches the secret store, file locks,
+signals, the macOS preview, platform code such as `cfg(windows)` or `target_os`, a Rust file named for locks, reload
+or Windows, a `Cargo.toml` or `Cargo.lock`, or what builds and runs the shards
+(`windows_reasons` in `scripts/ci/os_sensitive_diff.py`; `docs/design/lane-windows-shards.md`).
+Every merge train runs all six, and so does a pull request from a fork or one whose `scope` job
+failed. Of the 14 feature-combination shards a lane runs two, `no defaults 8/8` and
+`windows target 2/2`: of the 9 failures where a combination alone failed, they caught 3
+directly and 6 by the older, wider shard each replaced. Its merge train runs all 14, so a
+break that only a skipped shard sees fails there. All 14 also run on a
+push to `main` or the release branch, a `v*` tag and a manual dispatch
+(`docs/design/lane-feature-combos.md`). A docs-only pull request, lane or train, skips the ones
+the docs-only rule skips, and a `throwaway/` branch of this repository skips them all. The merge train still
 judges all of them (`Heavy checks (merge train)`).
+**The `windows-shards` label.** Add it to run the Windows test shards on a pull request whose diff
+does not ask for them, for example when it edits a line inside an existing `cfg(windows)` block.
+`os-sensitive` and `os-int` below run them too. It counts from the next push or reopen, as for
+`os-sensitive`.
 **The `os-sensitive` label.** A pull request into the release branch skips the macOS test shards;
 the merge train runs them. Label a pull request `os-sensitive` when it touches file
 paths, temporary directories, file permissions or ACLs, sockets, process spawning or signals, or
@@ -318,7 +338,7 @@ Hosted repeats re-run one filtered lib test on the binary CI already built. Push
 `throwaway/repeat-<name>` as the commit under test plus one commit that adds only
 `.repeat/spec.json` (`sha`, `filter`, `runs`, `parallel`, `exact`). CI for that sha must
 have finished; its binary artifact lives 1 day. The job reuses that binary and compiles
-nothing. Read the verdict as PASSED/TOTAL in the job summary. Limits: `runs` <= 50,
+nothing. The filter must select tests of one lib test part only; the job names the parts if not. Read the verdict as PASSED/TOTAL in the job summary. Limits: `runs` <= 50,
 `parallel` <= 4. One queue is shared with other lanes (concurrency group `repeat-linux-hosted`).
 
 ### Moving code between files
@@ -428,7 +448,7 @@ We want your PR to merge fast. Here is what helps.
 - [ ] **CI green on Linux**. We ignore known-flaky checks labelled `flaky-ci`, but Linux must pass.
 - [ ] **`cargo fmt --all && cargo clippy --all-features -- -D warnings`** clean on your branch.
 - [ ] **Files stay at 800 lines or fewer**: `python3 scripts/dev/check-file-size.py --base origin/<base-branch>` passes. It is the one size gate, and it covers test files too. It measures Rust files under `src/`, `tests/` and `crates/`, and the Python files git tracks under `scripts/` (an untracked install such as `scripts/gate-env/.venv` is not measured; shell, YAML and docs are not). A `mod child;` declaration, and the inert attributes above it, are not counted: attaching a split-out module must not count as growth, or the rule would punish the very refactor it exists to encourage (#609). Python lines are counted as they are. The files already over the limit are listed in `scripts/dev/file-size-baseline.txt`. A listed file may shrink but never grow, and a PR may not add a row or raise one, with two exceptions: a file that was already over the limit at the base commit gets a row at its current length (it was oversized before anything recorded it), and a move, a row with `# moved-from <path>` above it that names a row of the same kind (Rust or script) that shrank or left in the same change. Otherwise split the file instead.
-- [ ] **A test that reads a repository file** (`include_str!`, or a path under `CARGO_MANIFEST_DIR`) has that exact path in `Cargo.toml` `include`. The published crate carries only that list; the `package-tests` job builds the tests from it and fails otherwise.
+- [ ] **Test-only modules have a test's name**, such as `*_tests.rs`, `test_*.rs`, `*_fixture.rs` or a file in `tests/`; product modules do not. The published crate leaves those names out (`Cargo.toml` `include`), and the `package-tests` job fails when product code is missing from it, or when more test-only modules are in it than the number recorded in `scripts/ci/check_crate_contents.py`. A file that product code embeds must be in `include`.
 - [ ] **Threat-model note for security-sensitive code** (auth, OAuth, URL handling, path handling, secrets, deserialization of untrusted input): a short note in the PR description covering what inputs come from untrusted sources, what validation you run, what you chose not to validate and why.
 
 ### Strongly encouraged
@@ -438,7 +458,8 @@ We want your PR to merge fast. Here is what helps.
   `removed`, `fixed`, `security`. When that name is taken by an earlier PR under the same
   number, add `changelog.d/<number>-<n>.<type>.md` with the next unused `<n>` from 2 up, for
   example `526-2.fixed.md`. It holds your bullet(s) exactly as they should read in
-  CHANGELOG.md, for example `- doctor: report why a stdio backend died (#526)`. Do not edit
+  CHANGELOG.md, for example `- doctor: report why a stdio backend died (#526)`, with no tracker
+  id: cite the pull request as `(#N)`. Do not edit
   CHANGELOG.md itself: a shared section makes every open PR conflict whenever one merges.
   A PR that changes a shipped file without a fragment, or edits CHANGELOG.md
   by hand, fails the *Changelog fragment* check; a maintainer can apply the `no-changelog`

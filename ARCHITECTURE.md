@@ -4,7 +4,7 @@
 
 ## System Overview
 
-The gateway sits between LLM clients (Claude Code, Cursor, etc.) and multiple MCP tool servers. Instead of loading all tool definitions into context (thousands of tokens), clients connect to the gateway and use a small set of **meta-tools** to discover and invoke tools on demand. The README's 93% figure is a schema-only first-request model; completed-task results also count discovery turns and responses.
+The gateway sits between LLM clients (Claude Code, Cursor, etc.) and multiple MCP tool servers. Instead of loading all tool definitions into context (thousands of tokens), clients connect to the gateway and use a small set of **meta-tools** to discover and invoke tools on demand. [Benchmarks](docs/BENCHMARKS.md) shows how much of the context window that leaves free.
 
 ```
                             +-----------------------+
@@ -353,7 +353,7 @@ Validates LLM-supplied arguments against capability YAML schemas before HTTP dis
 
 ### `ResponseCache` (`cache.rs`)
 
-`DashMap<String, CachedResponse>` with per-entry TTL. Keys computed from `SHA-256(server:tool:canonical_args)`. Supports bounded `max_entries` with eviction. Atomic hit/miss/eviction counters.
+`DashMap<String, CachedResponse>` with per-entry TTL. Keys computed from `SHA-256(server:tool:canonical_args)`. Each of the two instances holds at most `max_entries` answers and 64 MiB; at either limit the expired answers go first, then the oldest eighth. Expired answers are also freed every 60 s. Atomic hit/miss/eviction counters.
 
 ## Persistence
 

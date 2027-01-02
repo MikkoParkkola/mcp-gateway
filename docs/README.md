@@ -7,6 +7,7 @@ Start with the [README](../README.md); this directory is the depth behind it.
 | Document | Covers |
 | --- | --- |
 | [QUICKSTART](QUICKSTART.md) | First run, first backend, first tool call |
+| [DEMO](DEMO.md) | Trying the gateway without setup: what it calls and what it keeps |
 | [ARCHITECTURE](ARCHITECTURE.md) | How a request reaches a backend and comes back |
 | [CLI](CLI.md) | What commands print, their exit codes, and which commands have a JSON form |
 | [DEPLOYMENT](DEPLOYMENT.md) | Containers, Kubernetes, and the production posture |
@@ -23,7 +24,7 @@ Start with the [README](../README.md); this directory is the depth behind it.
 
 | Document | Covers |
 | --- | --- |
-| [BENCHMARKS](BENCHMARKS.md) | The numbers, how they were measured, and where the model is optimistic |
+| [BENCHMARKS](BENCHMARKS.md) | How much of the context window stays free, and where every number comes from |
 | [OWASP_AGENTIC_AI_COMPLIANCE](OWASP_AGENTIC_AI_COMPLIANCE.md) | A scoped self-assessment, not a certification |
 | [SECURITY_AUDIT](SECURITY_AUDIT.md) | Findings and their disposition |
 | [spec-divergences](spec-divergences.md) | Where this gateway departs from the MCP specification, and why |

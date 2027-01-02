@@ -225,7 +225,9 @@ pub(crate) async fn install_bundle_kept(
                     target = %link_path.display(),
                     "Linked skill bundle"
                 );
-                paths.push(link_path);
+                if link_path != bundle_dir {
+                    paths.push(link_path);
+                }
             }
             Err(e) => {
                 warn!(
@@ -253,9 +255,33 @@ pub fn default_agent_paths(base_dir: &Path) -> Vec<PathBuf> {
     ]
 }
 
-/// Attempt a symlink; fall back to recursive copy on platforms that reject it.
+/// A symlink on Unix, a recursive copy elsewhere.
 async fn link_or_copy(src: &Path, dst: &Path, keep: &InstallKeep) -> Result<()> {
-    // Remove stale target if present
+    // The output folder may be the agent's own, or linked there already:
+    // replacing `dst` would then remove the bundle itself.
+    let (from, to) = (src.to_path_buf(), dst.to_path_buf());
+    let in_place = kept_blocking(keep, move || {
+        let real = (std::fs::canonicalize(from), std::fs::canonicalize(to));
+        Ok(matches!(real, (Ok(from), Ok(to)) if from == to))
+    });
+    if in_place.await? {
+        return Ok(());
+    }
+
+    // On Unix an earlier install left a link; anything else there is the
+    // user's. Only ever unlinked, so a folder put there meanwhile stays.
+    #[cfg(unix)]
+    if dst.is_symlink() {
+        let stale = dst.to_path_buf();
+        kept_blocking(keep, move || std::fs::remove_file(stale)).await?;
+    } else if dst.exists() {
+        return Err(crate::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "not a link an earlier install made; left as it was",
+        )));
+    }
+    // Elsewhere an earlier install left a copy.
+    #[cfg(not(unix))]
     if dst.exists() || dst.is_symlink() {
         let stale = dst.to_path_buf();
         if dst.is_dir() && !dst.is_symlink() {
@@ -271,8 +297,9 @@ async fn link_or_copy(src: &Path, dst: &Path, keep: &InstallKeep) -> Result<()> 
         kept_blocking(keep, move || std::fs::create_dir_all(parent)).await?;
     }
 
-    let (src, dst) = (src.to_path_buf(), dst.to_path_buf());
-    // Try symlink first (Unix), fall back to copy
+    // Absolute: a relative link would be read from the agent's folder.
+    let src = std::path::absolute(src).map_err(crate::Error::Io)?;
+    let dst = dst.to_path_buf();
     #[cfg(unix)]
     {
         #[cfg(test)]
@@ -413,6 +440,50 @@ mod tests {
         let link = agent_root.join("mcp-gateway-finance");
         assert!(link.exists(), "agent path link should exist");
         assert_eq!(result.paths.len(), 2);
+    }
+
+    /// The output folder may itself be an agent's folder: the bundle is in
+    /// place already, and nothing in it is removed.
+    #[tokio::test]
+    async fn an_output_folder_that_is_the_agent_folder_keeps_its_pages() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join(".agents").join("skills");
+        let folder = root.join("mcp-gateway-finance");
+        std::fs::create_dir_all(folder.join("commands")).unwrap();
+        std::fs::write(folder.join("commands/notes.md"), "mine").unwrap();
+        let bundle = make_bundle("finance", &["get_quote"]);
+        let result = install_bundle(&bundle, &root, std::slice::from_ref(&root))
+            .await
+            .unwrap();
+        for (page, text) in [
+            ("SKILL.md", bundle.skill_index.as_str()),
+            ("commands/get_quote.md", "# get_quote\ndescription\n"),
+            ("commands/notes.md", "mine"),
+        ] {
+            let kept = std::fs::read_to_string(folder.join(page)).ok();
+            assert_eq!(kept.as_deref(), Some(text), "{page}");
+        }
+        assert_eq!(result.paths, std::slice::from_ref(&folder), "reported once");
+        let linked = link_or_copy(&folder, &folder, &InstallKeep::default()).await;
+        assert!(linked.is_ok(), "not a failed link: {linked:?}");
+    }
+
+    /// On Unix an install makes links, so a real folder is the user's.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_real_folder_at_the_link_path_survives() {
+        let tmp = TempDir::new().unwrap();
+        let agent_root = tmp.path().join("agent");
+        let theirs = agent_root.join("mcp-gateway-finance");
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::fs::write(theirs.join("notes.md"), "mine").unwrap();
+        let bundle = make_bundle("finance", &["get_quote"]);
+        let result = install_bundle(&bundle, tmp.path(), &[agent_root])
+            .await
+            .unwrap();
+        let kept = std::fs::read_to_string(theirs.join("notes.md")).ok();
+        assert_eq!(kept.as_deref(), Some("mine"));
+        assert!(!result.paths.contains(&theirs), "not reported as linked");
     }
 
     #[tokio::test]

@@ -35,10 +35,10 @@ fn make_capability(name: &str, description: &str, tags: Vec<&str>) -> Capability
 
 #[test]
 fn github_graphql_sample_capability_loads() {
-    // GIVEN: the github_graphql.yaml sample capability
+    // GIVEN: the github_graphql_viewer.yaml sample capability
     // WHEN: parsed as CapabilityDefinition
     // THEN: all fields are correct and service maps to graphql
-    let yaml = include_str!("../../../capabilities/examples/github_graphql.yaml");
+    let yaml = include_str!("../../../capabilities/examples/github_graphql_viewer.yaml");
     let cap: CapabilityDefinition = crate::yaml::from_str(yaml).unwrap();
 
     assert_eq!(cap.name, "github_graphql_viewer");
@@ -60,7 +60,7 @@ fn github_graphql_sample_capability_loads() {
 
 #[test]
 fn jsonrpc_sample_capability_loads() {
-    let yaml = include_str!("../../../capabilities/examples/jsonrpc_example.yaml");
+    let yaml = include_str!("../../../capabilities/examples/jsonrpc_eth_block_number.yaml");
     let cap: CapabilityDefinition = crate::yaml::from_str(yaml).unwrap();
 
     assert_eq!(cap.name, "jsonrpc_eth_block_number");
@@ -74,7 +74,9 @@ fn jsonrpc_sample_capability_loads() {
     let proto = provider.protocol_config();
     assert_eq!(proto.protocol_name(), "jsonrpc");
     let jrpc = proto.as_jsonrpc().unwrap();
-    assert_eq!(jrpc.endpoint, "http://localhost:8545");
+    assert_eq!(jrpc.endpoint, "https://your-node.example");
     assert_eq!(jrpc.method, "eth_blockNumber");
-    assert_eq!(jrpc.default_params["tag"], "latest");
+    // The method takes no parameters, so the tool offers and sends none.
+    assert!(jrpc.default_params.is_null());
+    assert_eq!(cap.schema.input["properties"], serde_json::json!({}));
 }

@@ -7,20 +7,17 @@ use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tracing::{debug, info, warn};
 
-use super::BuiltMetaMcp;
-use super::Gateway;
-use super::persistence;
-use super::stdio_refusal::{admit_stdio_request, stdio_busy_batch_response, stdio_busy_response};
-use super::warmstart::build_warm_start_list;
-use super::warmstart::{WarmStartMode, WarmerGuard};
+use super::stdio_refusal::{
+    admit_stdio_request, answer_parse_error, refuse_busy, refuse_busy_batch,
+};
+use super::warmstart::{WarmStartMode, WarmerGuard, build_warm_start_list};
 use super::{
     AbortOnDrop, MAX_CONCURRENT_STDIO_DISPATCHES, MAX_INFLIGHT_STDIO_REQUESTS, STDIO_DRAIN_TIMEOUT,
     STDIO_SESSION_ID, StdioClient, StdioTelemetry, stdio_channel, stdio_shutdown, stdio_tasks,
 };
+use super::{BuiltMetaMcp, Gateway, persistence};
 use super::{StdioNonce, identity_grants, spawn_health_loop, spawn_idle_reaper, stdio_dispatches};
 use crate::Result;
-use crate::error::rpc_codes::PARSE_ERROR;
-use crate::gateway::outbound::OutboundFrame;
 
 impl Gateway {
     /// [`Self::run_stdio`] over any pipe pair. Test builds may pass a gate the
@@ -137,7 +134,12 @@ impl Gateway {
         );
         meta_mcp.set_live_config(Arc::clone(&live_config));
         // MIK-7272.OWNER.2: `<tasks.store_dir>/stdio`, or `None` to serve as before.
-        let task_store = stdio_tasks::open(&self.config, &meta_mcp, &live_config).await;
+        // The demo answers no `tasks/*`, so it opens no store and offers no tasks.
+        let task_store = if self.demo.is_some() {
+            None
+        } else {
+            stdio_tasks::open(&self.config, &meta_mcp, &live_config).await
+        };
         // MIK-7839.CANCEL.3: a session future dropped before EOF never reaches
         // the async teardown; this guard still stops its task workers.
         let _stop_tasks = task_store.as_ref().map(|(tasks, _)| tasks.stop_on_drop());
@@ -153,14 +155,18 @@ impl Gateway {
         // The heartbeat ends on the signal, or when the sender drops with
         // this function (end of input).
         let heartbeat_stop = signal_tx.subscribe();
-        #[cfg(test)]
-        let stop_signal = super::test_seams::shutdown_signal_or_trigger(
-            signal_tx,
-            self.test_seams.take_shutdown_trigger(),
-        );
-        #[cfg(not(test))]
-        let stop_signal = super::support::shutdown_signal(signal_tx);
-        tokio::pin!(stop_signal);
+        // One caught before the session may have fired already, so it is used.
+        let caught = self.caught_stop.lock().take();
+        let mut stop_signal = caught.unwrap_or_else(|| {
+            #[cfg(test)]
+            let own = super::test_seams::shutdown_signal_or_trigger(
+                signal_tx,
+                self.test_seams.take_shutdown_trigger(),
+            );
+            #[cfg(not(test))]
+            let own = super::support::shutdown_signal(signal_tx);
+            Box::pin(own)
+        });
         // Polled once here, before the catalogue install and warm start can
         // spawn a backend, so the OS handlers are registered from now on
         // rather than from the read loop's first poll: a signal in between
@@ -199,17 +205,20 @@ impl Gateway {
 
         // The daily heartbeat (docs/PRIVACY.md, "Daily heartbeat"): never
         // awaited; stdout stays the protocol's alone (it logs at debug only).
-        let _heartbeat = crate::heartbeat::start(
-            self.config.security.posture,
-            data_dir.clone(),
-            heartbeat_stop,
-        );
+        // The demo sends nothing but its calls.
+        let _heartbeat = self.demo.is_none().then(|| {
+            crate::heartbeat::start(
+                self.config.security.posture,
+                data_dir.clone(),
+                heartbeat_stop,
+            )
+        });
 
         // Reap what warm-start and lazy starts spawn, and probe backends so a
         // dead one recovers. Both were HTTP-only or EOF-only before: stdio has
         // no broadcast shutdown channel, so these guards own the tasks and abort
         // them on EVERY exit path, not just the one that reaches EOF.
-        let idle_reaper = AbortOnDrop::new(spawn_idle_reaper(Arc::clone(&self.backends), None));
+        let idle_reaper = AbortOnDrop::new(spawn_idle_reaper(&self.backends, &meta_mcp, None));
         let health_loop = AbortOnDrop::new(spawn_health_loop(
             Arc::clone(&self.backends),
             &self.config.failsafe.health_check,
@@ -227,6 +236,7 @@ impl Gateway {
             ))
         });
 
+        let sign_in_sweep = AbortOnDrop::new(self.encrypt_saved_sign_ins(None));
         info!("MCP Gateway stdio mode ready — reading JSON-RPC from stdin");
 
         // ── Read → dispatch → write loop ────────────────────────────────────
@@ -252,7 +262,15 @@ impl Gateway {
             nudge_rx,
             writer.clone(),
         );
-        let _capability_watcher = meta_mcp.get_capabilities().and_then(|cap_backend| {
+        // The demo's tools are part of the program: there is nothing to watch.
+        let (told, watched) = match meta_mcp.get_capabilities() {
+            connected if self.demo.is_some() => (connected, None),
+            connected => (None, connected),
+        };
+        if let Some(connected) = told {
+            meta_mcp.tell_demo_size(&connected);
+        }
+        let _capability_watcher = watched.and_then(|cap_backend| {
             cap_backend.spawn_listing_watch(Arc::clone(&self.backends), announcer.shutdown());
             #[allow(
                 clippy::disallowed_methods,
@@ -367,21 +385,7 @@ impl Gateway {
             let request: serde_json::Value = match serde_json::from_str(&line) {
                 Ok(v) => v,
                 Err(e) => {
-                    // `try_send` (MIK-7684): the reader never waits for stdout
-                    // room, or a client that stops reading parks it before EOF.
-                    // A full queue drops the answer, as for the busy refusal;
-                    // it has no id, so the client could not match it anyway.
-                    let parse_error = serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "id": null,
-                        "error": {"code": PARSE_ERROR, "message": format!("Parse error: {e}")}
-                    });
-                    if writer
-                        .try_send(OutboundFrame::gateway_stdio(parse_error))
-                        .is_err()
-                    {
-                        warn!("stdio: a parse error could not be queued, dropped");
-                    }
+                    answer_parse_error(&writer, &e);
                     continue;
                 }
             };
@@ -437,16 +441,7 @@ impl Gateway {
             // may run at once.
             if request.is_array() {
                 let Some(slot) = admit_stdio_request(&inflight) else {
-                    warn!("stdio: refusing a batch, too many requests already in flight");
-                    if let Some(refusal) = stdio_busy_batch_response(&request)
-                        && writer
-                            .try_send(OutboundFrame::gateway_stdio(refusal))
-                            .is_err()
-                    {
-                        warn!(
-                            "stdio: the batch refusal itself could not be queued, ids unanswered"
-                        );
-                    }
+                    refuse_busy_batch(&writer, &request);
                     continue;
                 };
                 if writer.is_closed() {
@@ -518,24 +513,7 @@ impl Gateway {
             // takes no slot: nothing is in flight yet when it runs.
             let slot = if spawned {
                 let Some(slot) = admit_stdio_request(&inflight) else {
-                    warn!("stdio: refusing a request, too many already in flight");
-                    if let Some(refusal) = stdio_busy_response(&request) {
-                        // `try_send`, not `send`: the refusal exists to avoid
-                        // parking the reader, and awaiting a full stdout queue
-                        // parks it just the same. A queue with no room is
-                        // already telling the client to slow down.
-                        if writer
-                            .try_send(OutboundFrame::gateway_stdio(refusal))
-                            .is_err()
-                        {
-                            // Dropped, not buffered: any wait here is the
-                            // parked reader again. Logged because the client
-                            // is then holding an id that will never be
-                            // answered, and the drop is the only record of
-                            // why.
-                            warn!("stdio: the refusal itself could not be queued, id unanswered");
-                        }
-                    }
+                    refuse_busy(&writer, &request);
                     continue;
                 };
                 Some(slot)
@@ -678,6 +656,7 @@ impl Gateway {
             }
         }
 
+        drop(sign_in_sweep); // The stop begins: no further file is encrypted.
         // A signal that wins the select hides an EOF that arrived with it: a
         // parent with no time left closes stdin and signals in one instant. A
         // signal after EOF hurries the stop, so count that EOF.

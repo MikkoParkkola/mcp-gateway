@@ -2,37 +2,21 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! HTTP router and handlers
 
-use crate::gateway::routes;
 use std::sync::Arc;
 
-use axum::{
-    Router,
-    extract::DefaultBodyLimit,
-    middleware,
-    routing::{get, post},
-};
-use tower_http::{catch_panic::CatchPanicLayer, compression::CompressionLayer, trace::TraceLayer};
+use axum::{Router, middleware};
+use tower_http::compression::CompressionLayer;
 
-use super::auth::{AuthState, auth_middleware};
-use super::health_metrics::layers::{error_layer, latency_layer};
-use super::meta_mcp::MetaMcp;
-use super::oauth::{AgentAuthState, GatewayKeyPair, agent_auth_middleware, jwks_handler};
-use super::openwebui_adapter::{OpenWebUiAdapterState, openwebui_adapter_middleware};
-use super::proxy::ProxyManager;
-use super::streaming::NotificationMultiplexer;
-use crate::backend::BackendRegistry;
-use crate::config::{AgentIdentityConfig, StreamingConfig};
-use crate::control_plane::ControlPlaneStore;
-use crate::key_server::{KeyServer, handler::key_server_routes};
-use crate::mtls::MtlsPolicy;
-#[cfg(feature = "firewall")]
-use crate::security::firewall::Firewall;
+use super::auth::AuthState;
 
 mod accounts;
 pub(crate) use accounts::SessionConfirmed;
+mod app_state;
+pub use app_state::AppState;
 mod app_state_announce;
-use crate::personal_accounts::AccountHandles;
+mod assemble;
 pub(crate) use accounts::{ConnectOffers, account_handles_of};
+pub(crate) use assemble::create_router_with_accounts;
 pub(crate) use handlers::shape_modern_response;
 mod authorization;
 pub use authorization::CallerStanding;
@@ -249,6 +233,9 @@ mod task_lifecycle_tests;
 #[cfg(all(test, feature = "webui"))]
 mod activity_secret_tests;
 
+#[cfg(tp1)]
+#[cfg(all(test, feature = "a2a", feature = "firewall"))]
+mod a2a_shared_controls_tests;
 #[cfg(tp1)]
 #[cfg(all(test, feature = "webui"))]
 mod activity_counts_route_tests;
@@ -727,170 +714,13 @@ mod ui_tool_call_tests;
 #[cfg(test)]
 mod webhook_scope_tests;
 
-/// Shared application state
-#[allow(clippy::struct_excessive_bools)] // Independent feature flags; grouping into a substruct
-// would force churn across every call site for no gain.
-pub struct AppState {
-    /// Backend registry
-    pub backends: Arc<BackendRegistry>,
-    /// Meta-MCP handler
-    pub meta_mcp: Arc<MetaMcp>,
-    /// Whether Meta-MCP is enabled
-    pub meta_mcp_enabled: bool,
-    /// Notification multiplexer for streaming
-    pub multiplexer: Arc<NotificationMultiplexer>,
-    /// Proxy manager for server-to-client capability forwarding
-    pub proxy_manager: Arc<ProxyManager>,
-    /// Streaming configuration
-    pub streaming_config: StreamingConfig,
-    /// Single-use value that opens the dashboard from the link `serve` prints.
-    pub dashboard_bootstrap: Arc<crate::gateway::auth::DashboardBootstrap>,
-    /// Listeners on open `subscriptions/listen` streams.
-    ///
-    /// Separate from `multiplexer`, which is keyed by session id: this revision
-    /// deleted sessions, so there is nothing to key on. Kept beside it rather
-    /// than inside it so the two lifetimes stay distinguishable.
-    pub subscriptions: Arc<crate::gateway::subscription_registry::SubscriptionRegistry>,
-    /// Durable tasks, scoped to the principal that created them.
-    pub tasks: Arc<crate::gateway::task_service::TaskService>,
-    /// Worker pool and publication seam for in-flight tasks.
-    pub task_executor: Arc<crate::gateway::task_service::TaskExecutor>,
-    /// Key server for OIDC-issued temporary tokens (optional)
-    pub key_server: Option<Arc<KeyServer>>,
-    /// Certificate-based mTLS tool access policy
-    pub mtls_policy: Arc<MtlsPolicy>,
-    /// Whether URLs declared in `backends:` config are pre-authorised
-    /// (skip runtime SSRF check at proxy time). MIK-3529.
-    pub trust_configured_backends: bool,
-    /// Continuation keys, spent-ledger and held legacy exchanges — one owner,
-    /// one lifetime, generated per process at startup.
-    ///
-    /// Not three fields: a keyring outliving its ledger is a replay window. The
-    /// keys are never shared with another process, which is what makes a
-    /// continuation single-use across replicas without a shared store. See
-    /// [`crate::protocol::continuation::ContinuationState`].
-    pub continuation: Arc<crate::protocol::continuation::ContinuationState>,
-    /// In-flight request tracker for graceful drain.
-    /// Each in-flight request holds a permit; shutdown waits for all permits
-    /// to be returned.
-    pub inflight: Arc<tokio::sync::Semaphore>,
-    /// Agent auth state (issue #80 — agent-scoped JWT permissions).
-    pub agent_auth: AgentAuthState,
-    /// Gateway RSA key pair for JWKS endpoint.
-    pub gateway_key_pair: Arc<GatewayKeyPair>,
-    /// Configured capability directories (for Web UI capability management).
-    /// Empty when the capability system is disabled.
-    pub capability_dirs: Vec<String>,
-    /// Path to the gateway config file on disk (enables API-driven config writes).
-    /// `None` when the gateway was started without a config file path.
-    pub config_path: Option<std::path::PathBuf>,
-    /// Security firewall — bidirectional request/response scanning (RFC-0071).
-    #[cfg(feature = "firewall")]
-    pub firewall: Option<Arc<Firewall>>,
-    /// Per-agent identity configuration (OWASP ASI03).
-    pub agent_identity_config: AgentIdentityConfig,
-    /// Durable control-plane store (grants/policies + governance audit log).
-    /// `None` when the control-plane data directory could not be opened, in
-    /// which case governance mutation routes return 503 (MIK-6686).
-    pub control_plane_store: Option<Arc<dyn ControlPlaneStore>>,
-    /// Where the control-plane store lives and which setting chose it,
-    /// resolved once at startup (MIK-7570 F6). The admin API reports it and
-    /// names it in a 503 when the store could not be opened there. `None`
-    /// only for a state built without a startup (embedders, tests).
-    pub control_plane_base: Option<crate::control_plane::role_mapping::ControlPlaneBaseInfo>,
-    /// Live gateway configuration (hot-reloadable). The control-plane RBAC role
-    /// mapping is read through this so a `/reload` that changes
-    /// `control_plane.role_mapping` takes effect without a restart — e.g. a
-    /// removed admin rule stops granting Admin (MIK-6702 CP.RELOAD.1). The
-    /// config-reload loop swaps the inner `Arc<Config>` on every applied reload.
-    pub live_config: Arc<crate::config_reload::LiveConfig>,
-    /// SIEM export status, present when the export background task is running
-    /// (MIK-6703). Drives the `EvidenceExport` entitlement + export-status route.
-    pub export_status: Option<Arc<crate::control_plane::ExportStatus>>,
-    /// The environment the gateway resolves against, so a route reading an
-    /// operator-supplied variable sees what a reload published rather than what
-    /// the process was started with. `None` in tests that construct the state
-    /// directly, which then read the process environment as before.
-    pub env: Option<Arc<crate::config::LiveEnv>>,
-    /// Tamper-evident transparency log (issue #133, D3), shared with `MetaMcp`.
-    /// Lets the direct backend route (`backend_handlers::backend_handler`),
-    /// which bypasses `MetaMcp`, write identity-propagation audit events
-    /// (`idp_mint` / `idp_refuse`) into the same hash chain (MIK-6740). `None`
-    /// when the transparency log is disabled — audit writes are then a no-op.
-    pub transparency_log: Option<Arc<crate::security::TransparencyLogger>>,
-    /// The governance audit log's writer, when the control-plane store is
-    /// open: the web UI's live stream reads its config rows through it.
-    /// `None` without a store; the stream then has no config source.
-    pub governance_log: Option<Arc<crate::security::TransparencyLogger>>,
-    /// Lifecycle registry for TTL-reaped per-identity state
-    /// (`MIK-7215.CONTROL.4`). `None` when the gateway was constructed
-    /// without lifecycle wiring — tests and any embedder that does not run
-    /// the reaper — in which case tracking and sweeping are both no-ops.
-    pub session_lifecycle: Option<Arc<crate::gateway::session_lifecycle::SessionLifecycle>>,
-    /// When this process started and what it recorded while starting. Set
-    /// where server start builds the state; the web UI's uptime counts from it.
-    pub process: Arc<ProcessFacts>,
-}
-
 /// Create the router.
 #[allow(clippy::needless_pass_by_value)] // Arc<T> is idiomatically passed by value
 pub fn create_router(state: Arc<AppState>) -> Router {
     create_router_with(state, None)
 }
 
-/// `/livez`; the invariant is stated at the route table.
-async fn probe_ok() -> &'static str {
-    "ok"
-}
-
-/// `/readyz`: `/livez` plus the audit log (D1-f) and the capability catalogue
-/// (MIK-7268). While the log is degraded the probe itself attempts one bounded
-/// append, so a pod the Service has drained still recovers without call
-/// traffic (Revision 3). A backend still in its startup scan answers every
-/// call with an empty or partial catalogue; no backend means none configured,
-/// which is ready. `/livez` stays constant, so the kubelet unreadies the pod
-/// but never restarts it.
-async fn readyz(
-    axum::extract::State(state): axum::extract::State<Arc<AppState>>,
-) -> (axum::http::StatusCode, String) {
-    match &state.transparency_log {
-        // The cause is a fixed label such as `storage_full`, never a path.
-        Some(log) if log.admit().await.is_err() => (
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            format!(
-                "audit log unavailable: {}",
-                if log.is_stalled() {
-                    "stalled"
-                } else {
-                    log.last_failure_cause().unwrap_or("io_error")
-                }
-            ),
-        ),
-        _ => match capabilities_unready(&state) {
-            Some(reason) => (axum::http::StatusCode::SERVICE_UNAVAILABLE, reason),
-            None => (axum::http::StatusCode::OK, "ok".to_string()),
-        },
-    }
-}
-
-/// Why the capability catalogue is not ready, if it is not: still loading, or
-/// the scan has failed five attempts and is being retried. Fixed texts: a
-/// probe is often reachable without credentials, so no error text is in them;
-/// the operator log has it.
-fn capabilities_unready(state: &AppState) -> Option<String> {
-    let capabilities = state.meta_mcp.get_capabilities()?;
-    if capabilities.initial_scan_complete() {
-        return None;
-    }
-    Some(
-        capabilities
-            .scan_failure_reason()
-            .unwrap_or("capabilities loading")
-            .to_string(),
-    )
-}
-
-/// The one `AuthState` builder: ingress ([`auth_middleware`], wired in
+/// The one `AuthState` builder: ingress ([`super::auth::auth_middleware`], wired in
 /// [`create_router_with`]) and the UI stream's per-second credential
 /// re-check both judge with it, so a stream can never decide differently
 /// from the request that opened it.
@@ -908,278 +738,6 @@ pub(crate) fn build_auth_state(state: &AppState) -> AuthState {
 
 pub fn create_router_with(state: Arc<AppState>, extra: Option<Router>) -> Router {
     create_router_with_accounts(state, extra, None)
-}
-
-/// Agent auth, then the Open `WebUI` adapter, then authentication. Layers wrap
-/// outward, so a layer added LATER runs EARLIER: authentication runs first and
-/// the adapter reads an assertion only once the presenter is identified, which
-/// it then requires to be a named API key. Reversing the adapter and auth
-/// lines would let an unauthenticated request assert an identity. One helper
-/// for both the main chain and the accounts owner routes, so the order is
-/// written once. `None` adapter installs no layer: the no-adapter deployment
-/// keeps its exact previous behaviour.
-fn authenticate(
-    routes: Router<Arc<AppState>>,
-    agent_auth: AgentAuthState,
-    adapter: Option<OpenWebUiAdapterState>,
-    auth: AuthState,
-) -> Router<Arc<AppState>> {
-    let mut routes = routes.layer(middleware::from_fn_with_state(
-        agent_auth,
-        agent_auth_middleware,
-    ));
-    if let Some(adapter) = adapter {
-        routes = routes.layer(middleware::from_fn_with_state(
-            adapter,
-            openwebui_adapter_middleware,
-        ));
-    }
-    routes.layer(middleware::from_fn_with_state(auth, auth_middleware))
-}
-
-/// `/metrics`, carrying the scrape token resolved once at router build.
-#[cfg(feature = "metrics")]
-fn metrics_route(
-    config: &crate::config::Config,
-    multiplexer: Arc<NotificationMultiplexer>,
-) -> Router {
-    let token = config
-        .server
-        .resolve_metrics_token(&config.env_overlay())
-        .map(Arc::<str>::from);
-    Router::new()
-        .route(routes::METRICS, get(handlers::metrics_handler))
-        .with_state(handlers::MetricsState { token, multiplexer })
-}
-
-/// Routes on the app state that run outside authentication and the E1-f audit
-/// layer, merged after both are applied: dashboard logout (E5), which an
-/// expired session and an audit outage must never block, and the dashboard
-/// handoff code (#2130), whose posted code is its own credential.
-fn unauthenticated_routes() -> Router<Arc<AppState>> {
-    #[cfg(feature = "webui")]
-    {
-        super::ui::session::logout_router()
-    }
-    #[cfg(not(feature = "webui"))]
-    {
-        Router::new()
-    }
-}
-
-/// Webhook delivery re-validates each session against the same authorizer
-/// the middleware uses, so the two cannot disagree about who may see what.
-/// MIN.2: every session-stream copy is judged for its session's caller, on
-/// the same process read history the answers are judged against.
-fn bind_multiplexer(state: &AppState, auth_state: &AuthState) {
-    state.multiplexer.set_authorizer(auth_state.clone());
-
-    if let Some(judge) = crate::gateway::outbound::SessionJudge::new(
-        helpers::read_guard(state),
-        state.meta_mcp.rejection_audit(),
-        state.meta_mcp.transparency_log().cloned(),
-    ) {
-        state.multiplexer.set_read_judge(judge);
-    }
-}
-
-/// RFC 9728 protected-resource metadata, unauthenticated: clients fetch it
-/// before they hold a token.
-fn protected_resource_route(state: &Arc<AppState>, bind_origin: Option<String>) -> Router {
-    Router::new()
-        .route(
-            routes::PROTECTED_RESOURCE,
-            get(
-                move |axum::extract::State(state): axum::extract::State<Arc<AppState>>| {
-                    let bind_origin = bind_origin.clone();
-                    async move {
-                        well_known::oauth_protected_resource_handler(state, bind_origin).await
-                    }
-                },
-            ),
-        )
-        .with_state(Arc::clone(state))
-}
-
-/// [`create_router_with`] plus the managed-account handles, which only a
-/// gateway that brought custody up has.
-pub(crate) fn create_router_with_accounts(
-    state: Arc<AppState>,
-    extra: Option<Router>,
-    accounts: Option<AccountHandles>,
-) -> Router {
-    let auth_state = build_auth_state(&state);
-    bind_multiplexer(&state, &auth_state);
-    // `state` moves into the router below; `/metrics` keeps this handle.
-    #[cfg(feature = "metrics")]
-    let multiplexer = Arc::clone(&state.multiplexer);
-
-    // Agent auth middleware state (cloned to avoid Arc wrapping AgentAuthState).
-    let agent_auth_state = state.agent_auth.clone();
-
-    // Key server routes run outside the standard auth middleware (they ARE the auth step).
-    let maybe_ks_routes: Option<Router> = state
-        .key_server
-        .as_ref()
-        .map(|ks| key_server_routes(Arc::clone(ks)));
-
-    // JWKS endpoint — unauthenticated, no agent auth required.
-    let jwks_route = Router::new()
-        .route(routes::JWKS, get(jwks_handler))
-        .with_state(Arc::clone(&state.gateway_key_pair));
-
-    // RFC 9728 protected-resource metadata — unauthenticated (clients fetch it
-    // before holding a token). Populated from config, not the request Host.
-    // The bind fallback origin is snapshotted from the *startup* config here:
-    // `server.host`/`port` are restart-required, so the advertised origin must
-    // not follow a hot host/port edit that has not moved the listener.
-    // `public_url` is still read live inside the handler.
-    let startup_config = state.live_config.get();
-    let bind_origin =
-        well_known::bind_fallback_origin(&startup_config.server.host, startup_config.server.port);
-    let origin_policy = Arc::new(origin_guard::OriginPolicy::from_live(&state.live_config));
-    let pin_source = Arc::clone(&state.live_config);
-    let protected_resource_route = protected_resource_route(&state, bind_origin);
-
-    #[allow(unused_mut)]
-    let mut routes = Router::new()
-        .route(routes::HEALTH, get(handlers::health_handler))
-        // Orchestrator probes answer from the process alone. `/health` fails
-        // when any backend is down, and probing it restarted every replica for
-        // one flapping upstream. Reaching this handler means the config loaded
-        // and the listener is up; readiness adds the audit log (D1-f) and the
-        // startup capability scan (MIK-7268).
-        // Graceful shutdown closes the listener, which is how both turn red.
-        .route(routes::LIVEZ, get(probe_ok))
-        .route(routes::READYZ, get(readyz))
-        .route(routes::API_COSTS, get(backend_handlers::costs_handler))
-        .route(
-            routes::MCP,
-            timed_post(handlers::meta_mcp_handler)
-                .get(handlers::mcp_sse_handler)
-                .delete(handlers::mcp_delete_handler),
-        )
-        // No sub-path alias: one with a wildcard tail never served, because
-        // `backend_handler` extracts the name alone and answered 500 (MIK-7650).
-        .route(
-            routes::MCP_BACKEND,
-            timed_post(backend_handlers::backend_handler),
-        )
-        // Helpful error for deprecated SSE endpoint (common misconfiguration)
-        .route(
-            routes::SSE,
-            get(handlers::sse_deprecated_handler).post(handlers::sse_deprecated_handler),
-        );
-
-    // Merge web UI API routes (auth-aware: admin gets full data, public gets redacted)
-    #[cfg(feature = "webui")]
-    {
-        routes = routes.merge(super::ui::admin_audit::audited_api_router(&state));
-    }
-
-    // Open WebUI assertion adapter; `None` when none is configured, and then
-    // no environment lookup happens.
-    let openwebui_adapter =
-        OpenWebUiAdapterState::from_config(&startup_config, &startup_config.env_overlay());
-    // The dispatch sites offer from the same custody the owner routes use.
-    if let Some(handles) = &accounts {
-        let live = Arc::clone(&state.live_config);
-        let offers = ConnectOffers::new(Arc::clone(&handles.journeys), live);
-        state.meta_mcp.install_connect_offers(offers);
-    }
-    // Merged outside the main `TraceLayer` below, with its own path-only span
-    // (§4.3): the callback's query carries the code and state.
-    let accounts_router = accounts::router(accounts, &startup_config, |owner| {
-        authenticate(
-            owner,
-            agent_auth_state.clone(),
-            openwebui_adapter.clone(),
-            auth_state.clone(),
-        )
-    })
-    .map(|router| router.with_state(Arc::clone(&state)));
-
-    let mut app = authenticate(routes, agent_auth_state, openwebui_adapter, auth_state)
-        .merge(unauthenticated_routes())
-        .layer(CatchPanicLayer::new())
-        .layer(compression())
-        // Method and route only (#1529). Routes merged below are outside it.
-        .layer(TraceLayer::new_for_http().make_span_with(trace_span::span_for))
-        .with_state(state);
-
-    // Merge key server routes (unauthenticated) if enabled
-    if let Some(ks_routes) = maybe_ks_routes {
-        app = app.merge(ks_routes);
-    }
-
-    // Merge JWKS route (unauthenticated)
-    app = app.merge(jwks_route);
-
-    // Merge RFC 9728 protected-resource metadata route (unauthenticated)
-    app = app.merge(protected_resource_route);
-
-    // Merge /metrics outside auth: it checks its own scrape token, not the bearer
-    #[cfg(feature = "metrics")]
-    {
-        app = app.merge(metrics_route(&startup_config, multiplexer));
-    }
-
-    // Merge web UI HTML route (unauthenticated — static HTML, no data). Outside
-    // the TraceLayer as before, but compressed by the same one rule as the rest.
-    #[cfg(feature = "webui")]
-    {
-        app = app.merge(super::ui::html_router().layer(compression()));
-    }
-
-    if let Some(extra) = extra {
-        app = app.merge(extra);
-    }
-
-    if let Some(accounts_router) = accounts_router {
-        app = app.merge(accounts_router);
-    }
-
-    // `server.max_body_size` caps every body read, the /mcp handlers included
-    // (they buffer through `helpers::read_body`). Like the origin gate it must
-    // wrap the FULLY MERGED router: a layer covers only the routes merged
-    // before it, and the key server, webhooks and accounts are merged above.
-    app = app.layer(DefaultBodyLimit::max(startup_config.server.max_body_size));
-
-    // Origin/Host validation wraps the FULLY MERGED router, and does so last so
-    // it runs first. Two properties depend on that placement:
-    //
-    // - it is outside authentication, so a cross-site request is refused before
-    //   any identity, the anonymous one included, is assigned;
-    // - it covers the routes merged above, which sit outside the auth layer and
-    //   would otherwise skip the gate entirely. That set includes the key
-    //   server's token exchange and revocation endpoints.
-    //
-    // Non-browser callers are unaffected: they send no `Origin`, and Prometheus
-    // and health probes reach `/metrics` and `/health` as before.
-    let app = app.layer(middleware::from_fn_with_state(
-        origin_policy,
-        origin_guard::origin_guard_middleware,
-    ));
-    outermost(app, pin_source)
-}
-
-/// The layers added last, so they run first on every route merged above and
-/// the fallback, whether or not the route authenticates. The generation is
-/// pinned before anything else runs (ADR-023); the error count wraps that, so
-/// it sees the final answer of every route, authentication's and the admin
-/// routes' refusals included.
-fn outermost(app: Router, pin_source: Arc<crate::config_reload::LiveConfig>) -> Router {
-    app.layer(middleware::from_fn_with_state(pin_source, pin_generation))
-        .layer(middleware::from_fn(error_layer))
-}
-
-/// A `POST` route whose calls leave an added-latency sample.
-fn timed_post<H, T>(handler: H) -> axum::routing::MethodRouter<Arc<AppState>>
-where
-    H: axum::handler::Handler<T, Arc<AppState>>,
-    T: 'static,
-{
-    post(handler).layer(middleware::from_fn(latency_layer))
 }
 
 /// The gateway's one compression rule, tower-http's default predicate, and
@@ -1202,14 +760,6 @@ async fn pin_generation(
     #[cfg(test)]
     crate::gateway::meta_mcp::visible::seams::pinned();
     next.run(request).await
-}
-
-impl AppState {
-    /// The process's record key: resolved once at startup, the same in every
-    /// generation, so any generation's copy is this one.
-    pub(crate) fn record_key(&self) -> Arc<crate::gateway::record_principal::RecordPrincipalKey> {
-        self.live_config.generation().auth().shared_record_key()
-    }
 }
 
 /// The refusal for a request that reached a reader without a pinned

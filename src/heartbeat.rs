@@ -553,27 +553,31 @@ async fn send(
 }
 
 /// The client policy every heartbeat client shares: 3 s, no redirects, no
-/// proxy, no cookies.
-pub(crate) fn base_builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
+/// proxy, no cookies. `tls` is the system's roots outside tests.
+pub(crate) fn base_builder(
+    tls: crate::outgoing_tls::OutgoingTls,
+) -> Result<reqwest::ClientBuilder, rustls::Error> {
+    let builder = crate::outgoing_tls::client_builder(tls)?
         .timeout(std::time::Duration::from_secs(3))
         .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
+        .no_proxy();
+    Ok(builder)
 }
 
 /// The release client's builder: [`base_builder`] plus HTTPS only, with
 /// certificate verification on. Shared so a row's trusting control differs
 /// from the release client only by one extra root.
-pub(crate) fn production_builder() -> reqwest::ClientBuilder {
-    let builder = base_builder().https_only(true);
-    // A row stands in for a build with no usable TLS backend: an unknown TLS
-    // config makes `build()` fail the same way, so the fallback after a failed
-    // build is what the row exercises.
+pub(crate) fn production_builder(
+    tls: crate::outgoing_tls::OutgoingTls,
+) -> Result<reqwest::ClientBuilder, rustls::Error> {
+    let builder = base_builder(tls)?.https_only(true);
+    // A row stands in for a build with no usable TLS backend: `build()` fails,
+    // so the fallback after a failed build is what the row exercises.
     #[cfg(test)]
     if seam::release_client_broken() {
-        return builder.use_preconfigured_tls(());
+        return Ok(crate::outgoing_tls::broken(builder));
     }
-    builder
+    Ok(builder)
 }
 
 /// The release client, or `None` when it cannot be built (no TLS backend):
@@ -582,7 +586,8 @@ pub(crate) fn production_client() -> Option<reqwest::Client> {
     // `base_builder` already refuses redirects; the policy is stated again on
     // the chain that builds, because the redirect scan (security::ssrf) reads only
     // the function that calls `build()`.
-    production_builder()
+    production_builder(crate::outgoing_tls::OutgoingTls::system())
+        .ok()?
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .ok()
@@ -636,6 +641,8 @@ pub(crate) fn start(
     data_dir: PathBuf,
     mut shutdown: tokio::sync::broadcast::Receiver<()>,
 ) -> tokio::task::JoinHandle<()> {
+    #[cfg(test)]
+    seam::STARTED.with(|started| started.set(started.get() + 1));
     tokio::spawn(async move {
         // No release client (no TLS backend): the task ends and sends nothing.
         let Some(target) = resolve(&data_dir) else {

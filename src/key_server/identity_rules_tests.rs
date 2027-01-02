@@ -407,12 +407,22 @@ async fn token_from_a_cleartext_issuer_is_refused() {
 async fn token_from_an_uppercase_https_or_loopback_issuer_verifies() {
     let h = Harness::start(&config_yaml("[]", "")).await;
     for issuer in ["HTTPS://idp-u.example", "http://127.0.0.1:1", "mcp-gateway"] {
-        let token = h.mint(issuer, "alice", &json!({}));
+        // A gateway assertion names its source provider; it is keyed by it.
+        let source = "https://idp-u.example";
+        let (extra, want) = if issuer == "mcp-gateway" {
+            (
+                json!({"tenant": source}),
+                crate::key_server::email_trust::assertion_authority(source),
+            )
+        } else {
+            (json!({}), issuer.to_owned())
+        };
+        let token = h.mint(issuer, "alice", &extra);
         let id = unvalidated_verifier(&h, issuer)
             .verify(&token, &AGE)
             .await
             .unwrap_or_else(|e| panic!("{issuer}: {e}"));
-        assert_eq!(id.issuer(), issuer);
+        assert_eq!(id.issuer(), want);
     }
 }
 
@@ -516,6 +526,33 @@ async fn a_blank_subject_is_refused_as_a_missing_claim() {
         body.get("access_token").is_none(),
         "no token is issued: {body}"
     );
+}
+
+/// An ID token right in everything but `aud` is refused with 401 over HTTP
+/// and buys no gateway token, whether `aud` is a string or a list. The same
+/// token naming this gateway is exchanged. Mutant: the audience not checked.
+#[tokio::test]
+async fn an_id_token_for_another_audience_is_refused_with_401() {
+    let rules = rule(&format!("{{ issuer: \"{ISS_A}\" }}"));
+    let h = Harness::start(&config_yaml("[]", &policies(&rules))).await;
+    for aud in [json!("another-app"), json!(["another-app", "a-third-app"])] {
+        let token = h.mint(ISS_A, "alice", &json!({ "aud": aud }));
+        let (status, body) = h.exchange(&token).await;
+        assert_eq!(status, 401, "{aud}: {body}");
+        assert_eq!(body["error"], "invalid_token", "{aud}: {body}");
+        assert!(body.get("access_token").is_none(), "{aud}: {body}");
+        assert_eq!(
+            h.ks.store.count_for_subject(ISS_A, "alice").await,
+            0,
+            "{aud}: nothing stored"
+        );
+    }
+    for aud in [json!(AUD), json!(["another-app", AUD])] {
+        let token = h.mint(ISS_A, "alice", &json!({ "aud": aud }));
+        let (status, body) = h.exchange(&token).await;
+        assert_eq!(status, 200, "{aud}: {body}");
+        assert!(body["access_token"].is_string(), "{aud}: {body}");
+    }
 }
 
 /// MIK-8286 code review: an empty `sub` is refused as nameless even when a

@@ -10,6 +10,8 @@ use std::path::PathBuf;
 
 use clap::{Subcommand, ValueEnum};
 
+use crate::capability::Access;
+
 use crate::cli::output::OutputFormat;
 
 mod trust;
@@ -98,6 +100,10 @@ pub(crate) enum CapCommand {
         #[arg(long, value_name = "REFERENCE")]
         auth_key: Option<String>,
 
+        /// Whether the tools that can change data are on
+        #[arg(long, value_enum, default_value_t)]
+        access: Access,
+
         /// Gateway only: list the tools and print the digest, writing nothing
         #[arg(long)]
         preview: bool,
@@ -125,6 +131,27 @@ pub(crate) enum CapCommand {
         /// Import into the local directory even when `MCP_GATEWAY_URL` is set.
         #[arg(long, hide = true)]
         local: bool,
+    },
+
+    /// Show or change which imported APIs may change data
+    ///
+    /// A tool that can change data and is off keeps its file under the name `NAME.yaml.off`, which no gateway loads.
+    #[command(
+        about = "Show or change which imported APIs may change data",
+        after_help = "Examples:\n  mcp-gateway cap access\n  mcp-gateway cap access petstore read-write\n"
+    )]
+    Access {
+        /// Name of the import, as the list shows it
+        #[arg(requires = "access")]
+        name: Option<String>,
+
+        /// The new setting
+        #[arg(value_enum)]
+        access: Option<Access>,
+
+        /// Folder of the capability files
+        #[arg(short, long, default_value = "capabilities")]
+        directory: PathBuf,
     },
 
     /// Execute a capability once and print the result (useful for debugging)
@@ -293,9 +320,9 @@ pub(crate) enum CapCommand {
         #[arg(long)]
         auth: Option<String>,
 
-        /// Maximum number of endpoints to generate capabilities for
-        #[arg(long, default_value_t = 50)]
-        max_endpoints: usize,
+        /// Write at most this many tools, the best described first (default: every operation)
+        #[arg(long)]
+        max_endpoints: Option<usize>,
 
         /// Show what would change without writing anything
         #[arg(long)]
@@ -304,6 +331,10 @@ pub(crate) enum CapCommand {
         /// Cost per API call in USD (annotated in generated capability metadata)
         #[arg(long)]
         cost_per_call: Option<f64>,
+
+        /// Whether the tools that can change data are on
+        #[arg(long, value_enum, default_value_t)]
+        access: Access,
     },
 }
 
@@ -374,6 +405,10 @@ pub enum ProtocolImportCommand {
         /// Replaces existing draft files and the manifest.
         #[arg(long)]
         force: bool,
+
+        /// Whether the tools that can change data are on
+        #[arg(long, value_enum, default_value_t)]
+        access: Access,
     },
 }
 
@@ -517,7 +552,7 @@ pub(crate) struct ListOutput {
     pub(crate) local: bool,
 }
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 mod tests {
     use clap::Parser;

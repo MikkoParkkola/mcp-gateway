@@ -10,6 +10,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::QualifiedTool;
 use crate::{Error, Result};
 
 /// Default tools blocked for security reasons.
@@ -49,7 +50,8 @@ pub struct ToolPolicyConfig {
     /// Exact names or a trailing `prefix*`; any other `*` is refused at load
     /// (MIK-8298).
     pub allow: Vec<String>,
-    /// Explicit deny list.
+    /// Explicit deny list. Each entry also holds for the other spellings of
+    /// the names it matches (`write_file` for `writeFile`).
     /// Exact names or a trailing `prefix*`; any other `*` is refused at load
     /// (MIK-8298).
     pub deny: Vec<String>,
@@ -106,6 +108,12 @@ pub struct ToolPolicy {
     deny_exact: HashSet<String>,
     /// Deny prefix patterns (from `pattern*` entries).
     deny_prefixes: Vec<String>,
+    /// Every deny entry as written, configured before built-in: what the
+    /// other spellings of a name are matched against.
+    denies: Vec<(List, String)>,
+    /// Whether an exact entry holds a `:`, so may be a `server:tool`; without
+    /// one no lookup needs the joined name.
+    exact_joined: bool,
     /// Whether to log denied invocations.
     log_denied: bool,
     /// Each entry's keyed id, on a policy compiled with a rule key.
@@ -153,35 +161,33 @@ struct PolicyIds {
     default_action: crate::security::rule_id::RuleId,
 }
 
-impl PolicyIds {
-    /// The entry of `list` that decides `tool`: an exact match before a
-    /// prefix, a longer prefix before a shorter one, then configured order.
+impl ToolPolicy {
+    /// The id of the entry of `list` that decides `tool`: an exact match
+    /// before a prefix, a longer prefix before a shorter one, then configured
+    /// order. `None` on a policy compiled without a key.
     fn deciding(
         &self,
         list: List,
-        tool: &str,
-        qualified: &str,
+        tool: &QualifiedTool<'_>,
     ) -> Option<&crate::security::rule_id::RuleId> {
-        let exact = [tool, qualified]
-            .into_iter()
-            .filter_map(|name| self.exact.get(name))
+        let ids = self.ids.as_deref()?;
+        let joined = self.exact_joined.then(|| tool.joined());
+        let exact = std::iter::once(tool.tool)
+            .chain(joined)
+            .filter_map(|name| ids.exact.get(name))
             .flatten()
             .filter(|(of, _, _)| *of == list)
             .min_by_key(|(_, at, _)| *at);
         if let Some((_, _, id)) = exact {
             return Some(id);
         }
-        self.prefixes
+        ids.prefixes
             .iter()
-            .filter(|e| {
-                e.list == list && (tool.starts_with(&e.prefix) || qualified.starts_with(&e.prefix))
-            })
+            .filter(|e| e.list == list && tool.starts_with(&e.prefix))
             .min_by_key(|e| (std::cmp::Reverse(e.prefix.len()), e.at))
             .map(|e| &e.id)
     }
-}
 
-impl ToolPolicy {
     /// Compile a policy from configuration.
     #[must_use]
     pub fn from_config(config: &ToolPolicyConfig) -> Self {
@@ -215,9 +221,20 @@ impl ToolPolicy {
             }
         }
 
+        let configured = config.deny.iter().map(|p| (List::Deny, p.clone()));
+        let builtin = DEFAULT_DENIED_PATTERNS
+            .iter()
+            .filter(|_| config.use_default_deny)
+            .map(|p| (List::BuiltinDeny, (*p).to_string()));
+
         Self {
             enabled: config.enabled,
             default_action: config.default_action,
+            denies: configured.chain(builtin).collect(),
+            exact_joined: allow_exact
+                .iter()
+                .chain(&deny_exact)
+                .any(|p| p.contains(':')),
             allow_exact,
             allow_prefixes,
             deny_exact,
@@ -301,7 +318,6 @@ impl ToolPolicy {
     /// `deny` or `builtin_deny`), as written in the config. `None` on a policy
     /// compiled without a key, and for an entry this policy does not hold (a
     /// built-in deny while `use_default_deny` is off).
-    #[cfg(feature = "webui")]
     pub(crate) fn entry_id(
         &self,
         list: &str,
@@ -339,14 +355,24 @@ impl ToolPolicy {
         if !self.enabled {
             return Ok(None);
         }
-        let qualified = format!("{server}:{tool}");
-        let ids = self.ids.as_deref();
+        let name = QualifiedTool::new(server, tool);
         // Check allow list first (takes precedence)
-        if self.is_allowed(tool, &qualified) {
-            return Ok(ids.and_then(|ids| ids.deciding(List::Allow, tool, &qualified)));
+        if self.listed(&self.allow_exact, &self.allow_prefixes, &name) {
+            return Ok(self.deciding(List::Allow, &name));
         }
-        // Check deny list: a configured deny is named over a builtin one.
-        if self.is_denied(tool, &qualified) {
+        // Check deny list: a configured deny is named over a builtin one, and
+        // an entry matching the name as written over one matching another
+        // spelling of it.
+        let denied = if self.listed(&self.deny_exact, &self.deny_prefixes, &name) {
+            Some(
+                self.deciding(List::Deny, &name)
+                    .or_else(|| self.deciding(List::BuiltinDeny, &name)),
+            )
+        } else {
+            self.respelled_deny(&name)
+                .map(|(list, pattern)| self.entry_id(list.name(), pattern))
+        };
+        if let Some(id) = denied {
             if self.log_denied {
                 tracing::warn!(
                     server = server,
@@ -354,10 +380,6 @@ impl ToolPolicy {
                     "Tool invocation denied by policy"
                 );
             }
-            let id = ids.and_then(|ids| {
-                ids.deciding(List::Deny, tool, &qualified)
-                    .or_else(|| ids.deciding(List::BuiltinDeny, tool, &qualified))
-            });
             return Err((
                 Error::Protocol(format!(
                     "Tool '{tool}' on server '{server}' is blocked by security policy"
@@ -380,30 +402,36 @@ impl ToolPolicy {
                     Error::Protocol(format!(
                         "Tool '{tool}' on server '{server}' is not in the allow list"
                     )),
-                    ids.map(|ids| &ids.default_action),
+                    self.ids.as_deref().map(|ids| &ids.default_action),
                 ))
             }
         }
     }
 
-    /// Check if a tool is explicitly allowed.
-    fn is_allowed(&self, tool: &str, qualified: &str) -> bool {
-        if self.allow_exact.contains(tool) || self.allow_exact.contains(qualified) {
-            return true;
-        }
-        self.allow_prefixes
+    /// The deny entry that names `tool` in another spelling, ranked as
+    /// [`Self::deciding`] ranks them.
+    fn respelled_deny(&self, tool: &QualifiedTool<'_>) -> Option<(List, &str)> {
+        self.denies
             .iter()
-            .any(|prefix| tool.starts_with(prefix) || qualified.starts_with(prefix))
+            .filter(|(_, pattern)| tool.respelled_as(pattern))
+            .min_by_key(|(list, pattern)| {
+                let prefix = pattern.ends_with('*');
+                let longest = prefix.then_some(std::cmp::Reverse(pattern.len()));
+                (*list == List::BuiltinDeny, longest)
+            })
+            .map(|(list, pattern)| (*list, pattern.as_str()))
     }
 
-    /// Check if a tool is denied.
-    fn is_denied(&self, tool: &str, qualified: &str) -> bool {
-        if self.deny_exact.contains(tool) || self.deny_exact.contains(qualified) {
-            return true;
-        }
-        self.deny_prefixes
-            .iter()
-            .any(|prefix| tool.starts_with(prefix) || qualified.starts_with(prefix))
+    /// Whether one of this policy's lists holds `tool`, alone or joined.
+    fn listed(
+        &self,
+        exact: &HashSet<String>,
+        prefixes: &[String],
+        tool: &QualifiedTool<'_>,
+    ) -> bool {
+        exact.contains(tool.tool)
+            || (self.exact_joined && exact.contains(tool.joined()))
+            || prefixes.iter().any(|prefix| tool.starts_with(prefix))
     }
 }
 

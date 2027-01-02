@@ -8,7 +8,9 @@
 //! All core logic is delegated to [`mcp_gateway::gateway::ui::backend_ops`],
 //! which provides `Result<T>` functions usable from both CLI and HTTP handlers.
 
+use crate::backend::{Backend, BackendRegistry, google_account_configured, google_server};
 use crate::cli::stdout::println;
+use crate::personal_accounts::GoogleElsewhere;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -215,8 +217,9 @@ pub(crate) fn remove_edit(
 
 /// Run `mcp-gateway remove`. Asked consent covers only a removal checked first; a backend that appears after a failed
 /// check (another writer) is refused under the lock rather than removed unasked. A dry run settles consent the same
-/// way but asks nothing, since it writes nothing: a removal the check finds is previewed as consented.
-pub fn run_remove_command(
+/// way but asks nothing, since it writes nothing: a removal the check finds is previewed as consented. Once the config
+/// is written, the server's saved sign-in is deleted and ended at its provider, as the dashboard does.
+pub async fn run_remove_command(
     name: &str,
     config: &Path,
     mode: CommentLoss,
@@ -235,7 +238,12 @@ pub fn run_remove_command(
         }
         Consent::Ask => Consent::Ask,
     };
+    // Read as the gateway reads it, with its variables and secrets filled in; the text the edit sees has only their
+    // names. A config that cannot be read that way still names the server's address.
+    let read = mcp_gateway::config::Config::load(Some(config)).ok();
+    let mut typed = None;
     let edit = |gateway_config: &mut mcp_gateway::config::Config| {
+        typed = Some(gateway_config.clone());
         remove_edit(gateway_config, name, config, settled).map(|()| SecretPlan::none())
     };
     if write == RewriteMode::DryRun {
@@ -250,7 +258,25 @@ pub fn run_remove_command(
     }
 
     println!("Removed '{name}'.");
+    if let Some(before) = read.or(typed)
+        && let Some(note) = Box::pin(end_sign_in(&before, name)).await
+    {
+        println!("{note}");
+    }
     ExitCode::SUCCESS
+}
+
+/// End the sign-in of `name`, which `before` still holds. No gateway runs in this process, so every other server or
+/// account that could be Google's counts as one that is.
+async fn end_sign_in(before: &mcp_gateway::config::Config, name: &str) -> Option<String> {
+    let server = Backend::unstarted(before, name)?;
+    let google = if google_account_configured(before) {
+        GoogleElsewhere::Possible
+    } else {
+        google_server(before, &BackendRegistry::new(), Some(name))
+    };
+    let end = server.end_sign_in(google).await?;
+    Some(end.user_note())
 }
 
 // ── list ─────────────────────────────────────────────────────────────────────

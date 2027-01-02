@@ -88,6 +88,12 @@ pub(super) enum PinnedFile {
     WorkloadConfigMixed,
     /// `.github/workflows/packaged-suite.yml`, read by the required-tools row in `packaged_suite_tests`.
     PackagedSuiteWorkflow,
+    /// `.github/actions/completion-shells/action.yml`, the local action that workflow uses, read by the same row.
+    CompletionShellsAction,
+    /// `.github/actions/add-swap/action.yml`, read like `CompletionShellsAction`.
+    AddSwapAction,
+    /// `docs/index.html`, the web page, read by `the_web_page_prints_the_claimed_figures`.
+    WebPage,
 }
 
 impl PinnedFile {
@@ -111,6 +117,9 @@ impl PinnedFile {
             PinnedFile::WorkloadConfig => "benchmarks/workload/gateway.workload.yaml",
             PinnedFile::WorkloadConfigMixed => "benchmarks/workload/gateway.workload.mixed.yaml",
             PinnedFile::PackagedSuiteWorkflow => ".github/workflows/packaged-suite.yml",
+            PinnedFile::CompletionShellsAction => ".github/actions/completion-shells/action.yml",
+            PinnedFile::AddSwapAction => ".github/actions/add-swap/action.yml",
+            PinnedFile::WebPage => "docs/index.html",
         }
     }
 }
@@ -245,6 +254,9 @@ fn pinned_repo_files_are_read_in_a_checkout() {
         PinnedFile::WorkloadConfig,
         PinnedFile::WorkloadConfigMixed,
         PinnedFile::PackagedSuiteWorkflow,
+        PinnedFile::CompletionShellsAction,
+        PinnedFile::AddSwapAction,
+        PinnedFile::WebPage,
     ] {
         let rel = match file {
             PinnedFile::RegistryBanClippy => "scripts/lint/registry-ban/clippy.toml",
@@ -264,6 +276,9 @@ fn pinned_repo_files_are_read_in_a_checkout() {
             PinnedFile::WorkloadConfig => "benchmarks/workload/gateway.workload.yaml",
             PinnedFile::WorkloadConfigMixed => "benchmarks/workload/gateway.workload.mixed.yaml",
             PinnedFile::PackagedSuiteWorkflow => ".github/workflows/packaged-suite.yml",
+            PinnedFile::CompletionShellsAction => ".github/actions/completion-shells/action.yml",
+            PinnedFile::AddSwapAction => ".github/actions/add-swap/action.yml",
+            PinnedFile::WebPage => "docs/index.html",
         };
         assert_eq!(rel, file.path(), "path() names the pinned file");
         assert!(
@@ -288,6 +303,72 @@ fn the_workload_configs_keep_their_rate() {
         let rate = &tree["failsafe"]["rate_limit"];
         assert_eq!(rate["requests_per_second"], 500, "{}", file.path());
         assert_eq!(rate["burst_size"], 500, "{}", file.path());
+    }
+}
+
+/// A shipped JSON file, parsed.
+fn shipped_json(rel: &str) -> serde_json::Value {
+    let text = std::fs::read_to_string(crate_root().join(rel)).expect(rel);
+    serde_json::from_str(&text).expect(rel)
+}
+
+/// Whether the web page says each phrase once and nothing of the old lookup
+/// result, which belongs in the benchmark page's footnote.
+fn web_page_follows_the_claims(page: &str, phrases: &[String]) -> bool {
+    let lookup = shipped_json("benchmarks/results/mik-6977-live-agent-2026-09-04.json");
+    let old_result = lookup["summary"].as_array().expect("summary rows");
+    assert!(!old_result.is_empty(), "the old result has no rows");
+    phrases.iter().all(|said| page.matches(said).count() == 1)
+        && !page.contains("more input tokens")
+        && old_result.iter().all(|row| {
+            let saved = row["measured_input_token_savings_percent"]
+                .as_f64()
+                .expect("measured input-token delta");
+            !page.contains(&format!("{:.1}%", -saved))
+        })
+}
+
+/// The web page is not in the published crate, so a packaged run skips it. The
+/// other public pages are checked in `tests/public_claims_validation.rs`,
+/// which also derives the claims file's printed figures from the measured sizes.
+#[test]
+fn the_web_page_prints_the_claimed_figures() {
+    let Some(page) = repo_file(PinnedFile::WebPage) else {
+        return;
+    };
+    let claims = shipped_json("benchmarks/public_claims.json");
+    let printed = &claims["context_space"]["printed"];
+    let text = |figure: &serde_json::Value| figure.as_str().expect("a printed figure").to_owned();
+    let gateway = text(&printed["gateway_tokens"]);
+    let hundred = text(&printed["direct_tokens"][0]);
+    let ten_thousand = text(&printed["direct_tokens"][2]);
+    let bar = text(&printed["web_page_bar"]);
+    let per_tool = &claims["readme_token_savings"]["direct_tokens_per_tool"];
+    let phrases = [
+        format!("style=\"width:{bar}\""),
+        format!(
+            "<strong>~{gateway} tokens</strong> of tool definitions per request through the gateway (measured size)"
+        ),
+        format!("<strong>~{hundred}</strong> for a client that loads every definition (modelled)"),
+        format!("{ten_thousand} tokens (modelled). The model counts {per_tool} tokens per tool"),
+        "The measured size is counted at four bytes per token.".to_owned(),
+        format!("~{hundred} tokens for a client that loads every definition (modelled)"),
+        format!("~{gateway} tokens (measured size)"),
+    ];
+    assert!(
+        web_page_follows_the_claims(&page, &phrases),
+        "the web page should say each of these once, and nothing of the old lookup result: {phrases:#?}"
+    );
+    // Falsifiers: each figure wrong, each phrase missing, and the old result in either form.
+    let wrong =
+        [&gateway, &hundred, &ten_thousand, &bar].map(|figure| page.replacen(figure, "1", 1));
+    let missing = phrases.iter().map(|said| page.replacen(said, "", 1));
+    let old = ["more input tokens", "16.1%"].map(|said| format!("{page}{said}"));
+    for (at, changed) in wrong.into_iter().chain(missing).chain(old).enumerate() {
+        assert!(
+            !web_page_follows_the_claims(&changed, &phrases),
+            "change {at} passed"
+        );
     }
 }
 

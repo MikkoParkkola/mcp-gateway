@@ -7,6 +7,31 @@
 use super::*;
 
 pub(super) const ROWS: &[Row] = &[
+    // src/gateway/ui/imports.rs (list_handler)
+    row(
+        "/ui/api/imports",
+        Method::GET,
+        "/ui/api/imports",
+        Payload::None,
+        [401, 403, 403, 200],
+    ),
+    // src/gateway/ui/import.rs (import_handler)
+    row(
+        "/ui/api/imports",
+        Method::POST,
+        "/ui/api/imports",
+        Payload::Import,
+        [401, 403, 403, 200],
+    ),
+    // src/gateway/ui/imports.rs (access_handler). The admin reaches it, and no
+    // import has that name.
+    row(
+        "/ui/api/imports/{name}/access",
+        Method::POST,
+        "/ui/api/imports/absent_one/access",
+        Payload::Json(r#"{"access":"read-only"}"#),
+        [401, 403, 403, 404],
+    ),
     // src/gateway/ui/capabilities.rs:217 (list_capabilities)
     row(
         "/ui/api/capabilities",

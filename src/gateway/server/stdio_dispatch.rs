@@ -554,6 +554,12 @@ impl Gateway {
                 client,
                 (meta_mcp.record_key(), pinned),
             );
+            // Whoever starts the demo administers nothing through it.
+            if meta_mcp.demo.get().is_some() {
+                caller.admin = crate::gateway::authz::AdminStanding::None;
+            }
+            #[cfg(test)]
+            super::stdio_caller_context::LAST_STANDING.with(|last| last.set(Some(caller.admin)));
             // The signing nonce is admitted before the route stage, so a bad
             // nonce is refused without paying for the payload
             // (MIK-7377.SIGNING.5 row 40); a call the route stage refuses

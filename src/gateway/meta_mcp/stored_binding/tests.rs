@@ -60,13 +60,18 @@ fn rb_unit_a_step_recorded_twice_is_refused() {
     assert!(judge(&twice, now(Some("b#1"))).is_err());
 }
 
-/// RB-unit-legacy: the legacy refusal is its own text, naming the re-run.
+/// RB-unit-legacy: the legacy refusal is its own text. It says that the call
+/// may have run before it names the new key, since a client acts on the text.
 #[test]
 fn rb_unit_legacy_refusal_is_distinct() {
     let legacy = Refusal::Legacy.error("srv").to_string();
     assert_ne!(legacy, rebound());
     assert!(legacy.contains("predates credential binding"), "{legacy}");
-    assert!(legacy.contains("new idempotency key"), "{legacy}");
+    let (warning, _) = legacy
+        .split_once("new idempotency key")
+        .expect("names the way to run it again");
+    assert!(warning.contains("may already have run"), "{legacy}");
+    assert!(warning.contains("check its effect first"), "{legacy}");
 }
 
 /// The token of `descriptor` declared as `work`.

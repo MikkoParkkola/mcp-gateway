@@ -26,25 +26,22 @@ struct Discovered {
     resource_metadata: Option<ProtectedResourceMetadata>,
     scopes: Option<Vec<String>>,
     auth: AuthorizationServerMetadata,
+    /// What `auth` may name.
+    named: crate::security::ssrf::DestinationPolicy,
 }
 
 /// OAuth client for a specific backend
 pub struct OAuthClient {
-    /// HTTP client for token requests
+    /// The pinned policies' client for discovery and registration. Under
+    /// `Configured` no request goes through it.
     http_client: Client,
 
-    /// Under `Configured`, the client for `http://` on a loopback host: never
-    /// proxied, since the carve-out holds only while the request stays on the
-    /// machine. `None` if it could not be built; such a fetch then fails.
-    loopback_client: Option<Client>,
+    /// The pinned policies' refresh client with redirects off, built on first
+    /// use.
+    refresh_client: std::sync::OnceLock<Client>,
 
-    /// Refresh-token clients with redirects off, built on first use: index 0
-    /// the policy route, 1 the unproxied loopback route (MIK-8018).
-    refresh_clients: [std::sync::OnceLock<Client>; 2],
-
-    /// Whether refreshes go through `refresh_clients` or the caller's own
-    /// `http_client` (MIK-8018).
-    refresh_route: destination::RefreshRoute,
+    /// The default posture's clients (see [`judged`]).
+    clients: judged::Clients,
 
     /// Backend name (for storage key)
     backend_name: String,
@@ -126,6 +123,9 @@ pub struct OAuthClient {
     /// production; a recorder in tests).
     announce: Box<dyn Fn(&str) + Send + Sync>,
 
+    /// Tells that person a finished sentence, in the same places.
+    tell: Box<dyn Fn(&str) + Send + Sync>,
+
     /// Fixed callback port (None = OS-assigned).
     callback_port: Option<u16>,
 
@@ -139,6 +139,17 @@ pub struct OAuthClient {
 
     /// Where advertised URLs may point (the backend's destination policy).
     destination: crate::security::ssrf::DestinationPolicy,
+
+    /// Where the kept authorization-server metadata may point: `destination`
+    /// narrowed by where the documents came from (see [`judged`]).
+    named: crate::security::ssrf::DestinationPolicy,
+
+    /// Whether `security.hardened.private_backends` lists this backend.
+    pub(crate) listed_private: bool,
+
+    /// What a test says a connection's peer was.
+    #[cfg(test)]
+    peer_seam: Option<judged::PeerSeam>,
 }
 
 /// OAuth token response
@@ -229,6 +240,10 @@ impl std::fmt::Debug for OAuthClientConfig {
 
 impl OAuthClient {
     /// Create a new OAuth client for a backend
+    ///
+    /// `http_client` is not used: it could go around the address checks. The
+    /// gateway's own client sends every request, `https://` through the
+    /// environment's proxy.
     #[must_use]
     pub fn new(
         http_client: Client,
@@ -247,9 +262,8 @@ impl OAuthClient {
             .then_some(ClientIdSource::Configured);
         Self {
             http_client,
-            loopback_client: destination::loopback_client().ok(),
-            refresh_clients: [std::sync::OnceLock::new(), std::sync::OnceLock::new()],
-            refresh_route: destination::RefreshRoute::Supplied,
+            refresh_client: std::sync::OnceLock::new(),
+            clients: judged::Clients::default(),
             backend_name,
             login_gate: None,
             resource_url,
@@ -265,10 +279,15 @@ impl OAuthClient {
             callback_host: cfg.callback_host,
             open_browser: Box::new(browser::open_browser),
             announce: Box::new(browser::announce_on_stderr),
+            tell: Box::new(browser::tell_on_stderr),
             callback_port: cfg.callback_port,
             callback_path: cfg.callback_path,
             token_refresh_buffer_secs: cfg.token_refresh_buffer_secs,
             destination: crate::security::ssrf::DestinationPolicy::Configured,
+            named: crate::security::ssrf::DestinationPolicy::Configured,
+            listed_private: false,
+            #[cfg(test)]
+            peer_seam: None,
             sign_in_status: None,
             installed_seen: std::sync::atomic::AtomicU64::new(0),
             #[cfg(all(test, feature = "webui"))]
@@ -298,15 +317,26 @@ impl OAuthClient {
     /// should not occur since both success and error paths set it.
     pub async fn initialize(&mut self) -> Result<()> {
         let discovered = self.discover_documents().await?;
-        self.commit_discovery(discovered)
+        self.commit_discovery(discovered)?;
+        self.seal_saved_sign_in().await;
+        Ok(())
     }
 
-    /// Fetch the protected-resource and authorization-server documents without
-    /// keeping any of them: nothing on the client changes until
-    /// [`Self::commit_discovery`].
+    /// Fetch both documents, judge the addresses they name, and hold them to
+    /// what is recorded for this backend's sign-in. Nothing on the client
+    /// changes until [`Self::commit_discovery`].
     async fn discover_documents(&self) -> Result<Discovered> {
-        let base_url = metadata::base_url(&self.resource_url)?;
+        let discovered = self.find_documents().await?;
+        // Checked before it is kept: a refused document never reaches a request.
+        self.check_advertised_endpoints(&discovered.auth, discovered.named)?;
+        self.hold_to_records(&discovered.auth).await?;
+        Ok(discovered)
+    }
 
+    /// Fetch the protected-resource and authorization-server documents. The
+    /// endpoints in the answer are neither judged nor held to a record, so only
+    /// the issuer's name may be used from it.
+    async fn find_documents(&self) -> Result<Discovered> {
         // Which kind of issuer string this ends up with decides how exactly the
         // discovered metadata is held to it: an identifier the resource server
         // published is the authorization server's own spelling, while
@@ -314,23 +344,25 @@ impl OAuthClient {
         // assignment rather than inferred later, because by then only the
         // string is left and the two are indistinguishable.
         let mut issuer_source = IssuerSource::Origin;
-        let mut oauth_base_url = base_url.clone();
+        let mut oauth_base_url = metadata::base_url(&self.resource_url)?;
         let mut scopes = None;
 
         // Which protected-resource document describes this backend, held to
         // the configured resource (MIK-8320, MIK-8324). A mismatch or a policy
         // refusal is an answer, not a missing document: it ends discovery
         // rather than falling back (MIK-7701).
-        let resource_metadata = self.discover_resource_metadata().await?;
-        if let Some(meta) = &resource_metadata {
+        let found = self.discover_resource_metadata().await?;
+        let mut named = self.destination;
+        if let Some((meta, source)) = &found {
             // Read before the macro so its count is graded (MIK-7725).
-            let resource = &meta.resource;
+            let resource = crate::security::sanitize::redact_url_for_diagnostics(&meta.resource);
             debug!(resource = %resource, "Found protected resource metadata");
 
             // Get authorization server from metadata
             if let Some(auth_server) = meta.authorization_server() {
                 oauth_base_url = auth_server.to_string();
                 issuer_source = IssuerSource::Advertised;
+                named = *source;
             }
 
             // Use scopes from metadata if not specified
@@ -342,20 +374,18 @@ impl OAuthClient {
         }
 
         // Discover authorization server metadata
-        self.check_destination(&oauth_base_url, "authorization server")?;
-        let auth = AuthorizationServerMetadata::discover(
-            self.client_for(&oauth_base_url)?,
-            &oauth_base_url,
-            issuer_source,
-        )
-        .await?;
-        // Checked before it is kept: a refused document never reaches a request.
-        self.check_advertised_endpoints(&auth)?;
+        self.check_named(named, &oauth_base_url, "authorization server")?;
+        let url = AuthorizationServerMetadata::url(&oauth_base_url)?;
+        let labels = ("authorization server", "Failed to fetch OAuth metadata");
+        let (response, named) = self.fetch_document(named, &url, labels).await?;
+        let auth =
+            AuthorizationServerMetadata::read(response, &oauth_base_url, issuer_source).await?;
         Ok(Discovered {
             oauth_base_url,
-            resource_metadata,
+            resource_metadata: found.map(|(meta, _)| meta),
             scopes,
             auth,
+            named,
         })
     }
 
@@ -371,13 +401,13 @@ impl OAuthClient {
             self.resource_metadata = discovered.resource_metadata;
         }
         self.auth_metadata = Some(discovered.auth);
+        self.named = discovered.named;
+        self.note_provider();
 
         self.drop_credentials_from_other_issuer(previous_issuer.as_deref());
 
         // Load any cached token
-        let loaded = self
-            .storage
-            .load(&self.credential_key()?, &self.resource_url);
+        let loaded = self.saved_sign_in(&self.credential_key()?);
         if let Some(token) = &loaded {
             self.cache_if_current(token.clone());
         }
@@ -539,6 +569,7 @@ fn generate_client_id() -> String {
 
 #[cfg(test)]
 pub(crate) mod authorize_tests;
+mod binding;
 mod browser;
 #[cfg(tp3)]
 #[cfg(test)]
@@ -585,6 +616,12 @@ impl OAuthClient {
 
 #[cfg(all(test, feature = "webui"))]
 impl OAuthClient {
+    /// This client with `record` reading what a person at the terminal is told.
+    pub(crate) fn with_tell(mut self, record: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        self.tell = Box::new(record);
+        self
+    }
+
     /// Store `token` under this client's credential and hold it in memory, as
     /// a completed login would, and publish the status.
     pub(crate) fn seed_token_for_test(&self, token: &TokenInfo) {
@@ -629,7 +666,14 @@ impl OAuthClient {
 #[cfg(test)]
 use url::Url;
 
+#[cfg(tp3)]
+#[cfg(test)]
+mod answer_limit_tests;
+#[cfg(tp3)]
+#[cfg(test)]
+mod configured_reference_tests;
 mod grants;
+mod judged;
 pub(crate) use grants::OAUTH_AUTHORIZATION_WINDOW;
 #[cfg(tp3)]
 #[cfg(test)]
@@ -642,7 +686,7 @@ mod refresh_flight;
 pub(crate) use refresh_flight::busy_error_for_test;
 pub(crate) use refresh_flight::{
     RefreshCaller, RefreshRequest, Refreshed, StoredCredential, is_credential_lock_busy,
-    refresh_stored,
+    refresh_stored, takeover::sweep_when_ready, takeover::use_stored,
 };
 #[cfg(tp3)]
 #[cfg(test)]

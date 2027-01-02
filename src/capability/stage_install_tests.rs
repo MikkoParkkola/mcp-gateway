@@ -16,6 +16,8 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 use super::lock_place::{Observed, lock_path};
+#[cfg(unix)]
+use super::lock_place_tests::project;
 use super::lock_place_tests::{config_dir, lock_text};
 use super::op_gate::{self, Gate, Step};
 use super::{CapabilityBackend, CapabilityExecutor};
@@ -132,6 +134,46 @@ fn a_lock_edited_between_build_and_install_discards_the_build() {
     );
     reload(&fix);
     assert_eq!(listed(&fix), Vec::<String>::new(), "the next reload agrees");
+}
+
+/// PUB.2: a `ConfigMap` projection moved to a new generation between build and
+/// install (the kubelet's swap of the `..data` link, which leaves the lock's own
+/// path untouched) discards the build, as a plain edit does.
+/// Knock-out: the install ignores the final look (`commit_lock(..).ok()?` in
+/// `install_built` made to install whatever it answers); `one` is then served
+/// under the generation that reserves its name for another file.
+#[cfg(unix)]
+#[test]
+fn a_configmap_projection_swapped_between_build_and_install_discards_the_build() {
+    let fix = fixture(&["one"]);
+    let dir = fix.config.parent().unwrap().to_path_buf();
+    project(&dir, "..2026_a", &lock_text("y.yaml", "other"));
+    let discarded = reload_holding(&fix, Step::Load, || {
+        project(&dir, "..2026_b", &lock_text("x.yaml", "one"));
+    });
+    assert!(discarded, "the caller is told the reload installed nothing");
+    assert_eq!(
+        listed(&fix),
+        Vec::<String>::new(),
+        "a catalogue built under the old generation is not installed under the new one"
+    );
+    reload(&fix);
+    assert_eq!(listed(&fix), Vec::<String>::new(), "the next reload agrees");
+}
+
+/// The control for the row above: the same first generation, with nothing
+/// swapped, admits `one`, so the swap row's empty catalogue is the discard's.
+#[cfg(unix)]
+#[test]
+fn a_configmap_projection_that_stays_put_admits_its_file() {
+    let fix = fixture(&["one"]);
+    project(
+        fix.config.parent().unwrap(),
+        "..2026_a",
+        &lock_text("y.yaml", "other"),
+    );
+    reload(&fix);
+    assert_eq!(listed(&fix), ["one"], "the first generation admits `one`");
 }
 
 /// P12 (PUB.1): a reload that discards leaves the lock state as the last

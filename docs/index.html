@@ -4,13 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MCP Gateway: unlimited MCP tools at one fixed context cost</title>
-<meta name="description" content="A single Rust binary between your AI client and all of its tools. Connect any number of MCP servers and REST APIs; the agent sees a compact set of 11 tools and finds the rest on demand.">
+<meta name="description" content="A single Rust binary between your AI client and all of its tools. Connect any number of MCP servers and REST APIs; the agent sees a compact set of at most 11 tools and finds the rest on demand.">
+<link rel="canonical" href="https://mikkoparkkola.github.io/mcp-gateway/">
 <link rel="icon" href="site/mark.svg" type="image/svg+xml">
 <meta property="og:title" content="MCP Gateway: unlimited MCP tools at one fixed context cost">
 <meta property="og:description" content="A single Rust binary between your AI client and all of its tools. The agent sees a compact set of tools and finds the rest on demand.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://mikkoparkkola.github.io/mcp-gateway/">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://opengraph.githubassets.com/1/MikkoParkkola/mcp-gateway">
+<meta property="og:image:alt" content="The mcp-gateway repository on GitHub">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "MCP Gateway",
+  "alternateName": "mcp-gateway",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "macOS, Linux, Windows",
+  "description": "A single Rust binary between an AI client and all of its tools. Connect any number of MCP servers and REST APIs; the agent sees a compact set of tools and finds the rest on demand.",
+  "url": "https://mikkoparkkola.github.io/mcp-gateway/",
+  "downloadUrl": "https://github.com/MikkoParkkola/mcp-gateway/releases",
+  "sameAs": "https://github.com/MikkoParkkola/mcp-gateway",
+  "license": "https://polyformproject.org/licenses/noncommercial/1.0.0"
+}
+</script>
 <link rel="stylesheet" href="site/copper.css">
 <link rel="stylesheet" href="site/site.css">
 </head>
@@ -19,7 +37,9 @@
   <a class="brand" href="./"><img src="site/mark.svg" alt="" width="28" height="28"><span>mcp-gateway</span></a>
   <nav aria-label="Primary">
     <a href="#how">How it works</a>
+    <a href="#features">Features</a>
     <a href="#install">Install</a>
+    <a href="#faq">FAQ</a>
     <a href="#license">License</a>
     <a href="https://github.com/MikkoParkkola/mcp-gateway">GitHub</a>
   </nav>
@@ -29,20 +49,36 @@
   <section class="hero">
     <p class="plate">MCP Gateway</p>
     <h1>Unlimited MCP servers, tools and APIs. One fixed context cost.</h1>
-    <p class="lede">Plug every tool you own into Claude, Cursor, Codex or any MCP client. MCP Gateway is a single Rust binary that sits between an AI client and all of its tools. The agent sees a compact set of meta-tools (11 in the default setup) instead of hundreds of tool definitions, and finds and calls the right backend tool when it needs it.</p>
+    <p class="lede">Plug every tool you own into Claude, Cursor, Codex or any MCP client. MCP Gateway is a single Rust binary that sits between an AI client and all of its tools. The agent sees a compact set of meta-tools (at most 11 in the default setup) instead of hundreds of tool definitions, and finds and calls the right backend tool when it needs it.</p>
     <div class="actions">
       <a class="btn primary" href="#install">Install</a>
       <a class="btn" href="https://github.com/MikkoParkkola/mcp-gateway">View on GitHub</a>
     </div>
+    <figure>
+      <details open>
+        <summary>The demo, recorded</summary>
+        <img src="site/demo.gif" width="1200" height="700" alt="A terminal: 1,003 tools are connected and the AI's own list has 2. A search finds a weather report tool and the call returns the report for KJFK. A second search and call return the carriages of a train.">
+      </details>
+      <figcaption class="note">A real run of <code>mcp-gateway demo</code> at real speed. A script asks here, not an AI, and pauses between the steps so you can read along.</figcaption>
+    </figure>
+  </section>
+
+  <section id="who">
+    <h2>Who it is for</h2>
+    <ul class="lines" role="list">
+      <li><strong>You use more than one AI client.</strong> Set up each server once, in the gateway, instead of once per client.</li>
+      <li><strong>You have more tools than fit in the context.</strong> The space their definitions take stays the same when you add more.</li>
+      <li><strong>You share tools with a team.</strong> Decide in one place who can reach which server. You can also keep a record of the calls.</li>
+    </ul>
   </section>
 
   <section class="measure" aria-label="Context cost on a 100-tool stack">
     <h2>Context cost on a 100-tool stack</h2>
     <div class="dim">
-      <div class="bar"><span class="fill" style="width:7.3%"></span></div>
-      <p><strong>~1,100 tokens</strong> of tool definitions per request through the gateway, against <strong>~15,000</strong> when every tool is loaded directly.</p>
+      <div class="bar"><span class="fill" style="width:20.0%"></span></div>
+      <p><strong>~3,000 tokens</strong> of tool definitions per request through the gateway (measured size), against <strong>~15,000</strong> for a client that loads every definition (modelled).</p>
     </div>
-    <p class="note">Modeled, not measured: about 150 tokens per tool and 100 per meta-tool, from the project's published benchmark claims. A client that loads definitions lazily pays less either way, and a task that searches before it calls can spend more tokens over the whole task. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/main/docs/BENCHMARKS.md">Method</a></p>
+    <p class="note">With 10,000 tools connected the gateway's side stays the same size; loaded directly they would take 1,500,000 tokens (modelled). The model counts 150 tokens per tool; a client that loads definitions on demand uses less. The measured size is counted at four bytes per token. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/main/docs/BENCHMARKS.md">Method</a></p>
   </section>
 
   <section id="how">
@@ -50,15 +86,95 @@
     <ol class="route">
       <li><span class="station"></span><div><h3>Your AI client connects once</h3><p>Claude, Cursor, Codex or any MCP client talks to one gateway and loads its small, fixed set of meta-tools.</p></div></li>
       <li><span class="station"></span><div><h3>The agent searches the catalog</h3><p><code>gateway_search_tools</code> finds the right tool across every connected server and API.</p></div></li>
-      <li><span class="station"></span><div><h3>It calls the tool on demand</h3><p><code>gateway_invoke</code> routes the call to the backend: an MCP server over stdio or HTTP, or one of 140+ built-in REST capabilities.</p></div></li>
+      <li><span class="station"></span><div><h3>It calls the tool on demand</h3><p><code>gateway_invoke</code> routes the call to the backend: an MCP server over stdio or HTTP, or one of 120+ built-in REST capabilities.</p></div></li>
     </ol>
   </section>
 
-  <section class="grid" aria-label="Features">
-    <article><h3>One binary</h3><p>Self-hosted gateway and proxy in one Rust binary. No runtime to install.</p></article>
-    <article><h3>Import what you have</h3><p>One command imports the MCP servers you already use and wires up your clients.</p></article>
-    <article><h3>140+ capabilities built in</h3><p>REST APIs such as GitHub and Stripe are ready to call without writing a server.</p></article>
-    <article><h3>Security in the path</h3><p>A firewall checks requests and responses, and access rules decide which caller sees which tools.</p></article>
+  <section id="why">
+    <h2>Why use it</h2>
+    <div class="grid wide">
+      <article><h3>One fixed context cost</h3><p>The client loads at most 11 tools in the default setup, whether you connect three servers or three hundred.</p></article>
+      <article><h3>One place for every server and API</h3><p>One command imports the MCP servers you already use. 120+ REST capabilities, such as GitHub and Stripe, are built in.</p></article>
+      <article><h3>Old and new MCP versions</h3><p>Clients and servers on different MCP versions, from 2024-11-05 to 2026-07-28, can make ordinary tool calls to each other.</p></article>
+      <article><h3>Security in the path</h3><p>A firewall checks requests and responses, and access rules decide which caller sees which tools.</p></article>
+      <article><h3>Runs on your own machine</h3><p>One self-hosted Rust binary with no runtime to install. By default it listens only on your own computer.</p></article>
+      <article><h3>Room for a team</h3><p>Give each person their own key, limited to the servers and tools you choose. <span class="tag">opt-in</span></p></article>
+    </div>
+  </section>
+
+  <section id="compare">
+    <h2>Direct loading or the gateway</h2>
+    <div class="scroll" tabindex="0" role="region" aria-label="Comparison table">
+      <table>
+        <thead><tr><td></td><th scope="col">Every server loaded directly</th><th scope="col">Through the gateway</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Tool definitions per request, 100 tools</th><td>~15,000 tokens for a client that loads every definition (modelled)</td><td>~3,000 tokens (measured size)</td></tr>
+          <tr><th scope="row">Adding a server</th><td>In each client</td><td>Once, in the gateway</td></tr>
+          <tr><th scope="row">Adding a REST API</th><td>Needs an MCP server</td><td>A YAML file or an OpenAPI import</td></tr>
+          <tr><th scope="row">Checking requests and results</th><td>Up to each client and server</td><td>One firewall for all of them</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="features">
+    <h2>Features</h2>
+    <p class="note">On by default unless marked. <span class="tag">opt-in</span> means you switch it on in the configuration. <span class="tag">preview</span> means it is not finished.</p>
+    <div class="grid wide">
+      <article>
+        <h3>Connect</h3>
+        <ul>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/QUICKSTART.md">Import the servers</a> your AI clients already use</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/REMOTE_BACKENDS.md">Local and remote MCP servers</a> over stdio, streamable HTTP and SSE</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/tree/docs/ranking-1-release-line/capabilities">120+ REST capabilities</a> in the box</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/OPENAPI_IMPORT.md">OpenAPI import</a> turns an API description into tools</li>
+        </ul>
+      </article>
+      <article>
+        <h3>Find and call</h3>
+        <ul>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/README.md#meta-tools">One search</a> across every connected server and API</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/TASKS.md">Long-running calls</a> can continue in the background as tasks, when the client asks for it</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/PROTOCOL_COMPATIBILITY.md">Version bridging</a> between older and newer MCP clients and servers</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/CODE_MODE.md">Code Mode</a> shows two tools instead of 11 <span class="tag">opt-in</span></li>
+        </ul>
+      </article>
+      <article>
+        <h3>Security</h3>
+        <ul>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/FIREWALL.md">Request firewall</a> blocks shell injection and path traversal it detects</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/SECURITY_POSTURE.md#on-by-default">Credentials it finds in results</a> are redacted</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/SECURITY_POSTURE.md#on-by-default">Strict start</a>: an unknown setting stops the gateway</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/SECURITY_POSTURE.md#opt-in">Audit log</a> that shows if a record was changed <span class="tag">opt-in</span></li>
+        </ul>
+      </article>
+      <article>
+        <h3>Sign-in and teams</h3>
+        <ul>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/OAUTH_CONFIG.md">OAuth sign-in</a> to the servers that ask for it <span class="tag">opt-in</span></li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/MULTI_USER.md#2-what-they-may-reach">Keys per person</a>, each limited to chosen servers and tools <span class="tag">opt-in</span></li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/MULTI_USER.md#isolated-personal-accounts">Personal accounts</a> kept apart from each other <span class="tag">opt-in</span></li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/MULTI_USER.md#admins-from-your-identity-provider">Admins from your identity provider</a> <span class="tag">opt-in</span></li>
+        </ul>
+      </article>
+      <article>
+        <h3>Web UI</h3>
+        <ul>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/README.md#web-dashboard">Dashboard</a> with live status, tool search, server health and costs</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/PRIVACY.md#what-it-does-not-do">Nothing loaded from other sites</a>; the binary serves it all</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/README.md#web-dashboard">New web UI</a> <span class="tag">preview</span></li>
+        </ul>
+      </article>
+      <article>
+        <h3>Operate</h3>
+        <ul>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/DEPLOYMENT.md#what-triggers-a-config-reload">Live reload</a> when you add or change a server</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/README.md#why-use-mcp-gateway">Circuit breakers and health checks</a> isolate a failing server</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/DEPLOYMENT.md#prometheus-metrics">Prometheus metrics</a> for your own monitoring</li>
+          <li><a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/DEPLOYMENT.md">Docker, systemd and launchd</a> instructions</li>
+        </ul>
+      </article>
+    </div>
   </section>
 
   <section id="install">
@@ -70,6 +186,16 @@ mcp-gateway setup wizard --configure-client
 mcp-gateway serve
 mcp-gateway doctor   # in a second terminal, while serve runs</code></pre>
     <p>Also on <a href="https://crates.io/crates/mcp-gateway">crates.io</a>: <code>cargo install mcp-gateway</code>. Nothing to import yet? <code>mcp-gateway init</code> writes a working configuration with public capabilities.</p>
+  </section>
+
+  <section id="faq">
+    <h2>Questions</h2>
+    <details><summary>What does it cost?</summary><p>Nothing for permitted noncommercial and nonprofit use. Commercial use outside those permissions needs a paid license. See <a href="#license">License</a>.</p></details>
+    <details><summary>What do I gain?</summary><p>Room. Your agent can reach every tool you own, and its context window goes to your files and your conversation instead of to tool definitions. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/BENCHMARKS.md">Benchmarks</a></p></details>
+    <details><summary>Which clients work with it?</summary><p>Any client that speaks MCP over stdio or streamable HTTP can be pointed at it. Verified against 4.0 with Claude Code; the gateway also writes the settings for Claude Desktop, Cursor, VS Code Copilot, Windsurf, Cline and Zed. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/CLIENTS.md">Supported clients</a></p></details>
+    <details><summary>Does it run on Windows, macOS and Linux?</summary><p>Yes. Each release has files for Windows (x64), macOS (Apple silicon and Intel) and Linux (x64 and ARM). A few features need macOS or Linux. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/CONTRIBUTING.md#windows-test-coverage">Windows limits</a></p></details>
+    <details><summary>Where does my data go?</summary><p>Calls go from your machine to the servers and APIs you connect, and the results go to your AI client. The author never receives them. A release build sends the author one small message a day with the version, the operating system and processor type, a random install number and the install date. The receiver also notes the approximate city and country it came from. <code>DO_NOT_TRACK=1</code> turns it off. <a href="https://github.com/MikkoParkkola/mcp-gateway/blob/docs/ranking-1-release-line/docs/PRIVACY.md">Privacy</a></p></details>
+    <details><summary>How do I remove it?</summary><p>Take the gateway entry out of your client's settings, or restore the backup with <code>mcp-gateway setup export --rollback &lt;backup-file&gt;</code>. Stop the gateway, then remove it the way you installed it: <code>brew uninstall mcp-gateway</code>, <code>cargo uninstall mcp-gateway</code>, or delete the file you downloaded. The folder <code>~/.mcp-gateway</code> holds saved sign-ins and records; delete it last if you no longer need them.</p></details>
   </section>
 
   <section id="license">

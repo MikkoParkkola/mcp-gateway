@@ -43,6 +43,59 @@ with source files, is in the [OWASP Agentic AI self-assessment](OWASP_AGENTIC_AI
 
 To turn CLI capabilities off entirely, set `capabilities.process_execution: disabled`.
 
+## What is post-quantum and what is not
+
+A large quantum computer could one day break today's public-key cryptography. Traffic recorded
+now could then be decrypted, so key exchange matters first. Signatures matter once such a machine
+exists, because it could then forge them.
+
+### Connections
+
+This table is about the key exchange. There is nothing to turn on for it: the gateway uses what
+the other side supports.
+
+| Connection | Post-quantum? |
+|---|---|
+| Outgoing HTTPS and secure WebSocket: backends, REST capabilities, agent-to-agent, sign-in, event callbacks, skill downloads, `doctor` checks, the daily heartbeat | Yes, when the other server supports it, even if it prefers a classical key exchange. The fallback for older servers is described below |
+| Incoming connections with `mtls.enabled: true` | Yes, when the client supports X25519MLKEM768, wherever it lists it |
+| Incoming connections through a reverse proxy | Decided by the proxy and the client |
+| Plain HTTP, such as the default loopback listener | Not encrypted at all |
+| Stdio backends such as `npx` and `uvx` servers | Decided by that program for its own connections |
+
+Outgoing connections start with a post-quantum-only offer: X25519MLKEM768, SecP256r1MLKEM768 or
+SecP384r1MLKEM1024. A server counts as old if it rejects this offer, hangs up, or has not completed the TLS
+handshake 3 seconds after it began, even if it is only slow. It then gets a second connection that
+allows classical key exchange, and for the next hour the gateway allows it from the start. For
+HTTPS that hour covers every service on the same host name, for WebSocket only that host and port. A log
+line with the server's name reports this. A caller that gives up on an unfinished handshake after a
+second or more has the same effect.
+
+Your request travels only over the connection that succeeds, so the server receives it once. With a
+proxy, a repeat means another `CONNECT` if the failed attempt already ran through the proxy's tunnel.
+If the TLS connection to the proxy itself failed, no `CONNECT` had been sent yet.
+
+This protects against recording now and decrypting later. It does not stop someone who can block
+your traffic: by breaking the first attempt they can cause the classical fallback. The server's
+certificate is still checked then.
+
+The certificates that prove who is at the other end still use classical signatures (RSA or
+ECDSA), on every connection.
+
+### Signatures and keys
+
+| What | Algorithm | Post-quantum? |
+|---|---|---|
+| Message signing, signed audit log entries, attestation tokens, the receipt's own seal, webhook signatures | HMAC-SHA256 | Yes, with a random secret of 32 bytes or more |
+| Stored account tokens | AES-256-GCM | Yes |
+| Agent tokens signed with a shared secret | HS256 | Yes, with a random secret of 32 bytes or more |
+| Agent tokens signed with a key pair | RS256 | No. The gateway warns when it accepts one; use HS256 |
+| Public signature on receipts and Activity exports, with a 64-byte signing seed | Ed25519 and ML-DSA-65 | Yes, for a verifier whose trust entry holds both keys, because it then requires both signatures. See [Post-quantum signature](provenance-public-key.md#post-quantum-signature) |
+| The same signature with a 32-byte seed | Ed25519 | No |
+| Signature chain, remote backend provenance | Ed25519 | No |
+| Identity assertions the gateway sends to backends, and the client assertion (`private_key_jwt`) it signs for token exchange | ES256 | No |
+| Sign-in tokens from an identity provider | RSA or ECDSA, chosen by the provider | No |
+| Certificates from `mcp-gateway tls` | ECDSA P-384 | No |
+
 ## Known limits
 
 - **The starter config leaves tools open.** `mcp-gateway init` turns auth on for the dashboard
@@ -55,8 +108,12 @@ To turn CLI capabilities off entirely, set `capabilities.process_execution: disa
 - **Configured backend URLs are trusted.** The SSRF guard does not re-check URLs you put in
   `backends:` unless you set `security.trust_configured_backends: false` or use the hardened
   posture.
-- **Failed logins are not throttled.** Rate limits and circuit breakers apply only after a
-  token authenticates.
+- **Failed logins are limited per address, not in total.** Ten different wrong credentials within
+  a minute block new logins from that address, normally until the minute ends; one IPv6 /64
+  network counts as one address. A credential already accepted from that address keeps working
+  during a block. A block can end sooner when more than 4,096 addresses fail at once, and a
+  company token already being checked can still get in. Someone with many addresses gets that
+  many tries from each, so use long random keys.
 - **Legacy HTTP clients skip destructive confirmation** when they cannot answer it. They get a
   warning instead.
 - **A stdio caller is always admin**, because it started the gateway process itself.

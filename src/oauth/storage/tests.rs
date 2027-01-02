@@ -495,3 +495,26 @@ fn an_unreadable_clock_reads_every_token_as_expired() {
         "an unreadable clock cannot date a live one"
     );
 }
+
+/// The caller gets the buffer that was decrypted, which it wipes, and not a
+/// copy of it: there is still room for the 16 bytes of the seal.
+#[test]
+fn the_opened_bytes_are_the_decrypted_buffer_itself() {
+    let (key, text) = ([7_u8; 32], b"a sign-in".to_vec());
+    let sealed = crate::sealed::seal_bytes("test", "id", &key, b"bound", text.clone()).unwrap();
+    let opened = crate::sealed::open_bytes("test", &key, b"bound", &sealed, 64).unwrap();
+    assert!(opened == text, "another text came out");
+    assert!(opened.capacity() >= text.len() + 16, "this is a copy");
+}
+
+/// A fresh envelope that opens to anything but what went in is never written.
+#[test]
+fn an_envelope_that_opens_to_something_else_is_refused() {
+    let bytes = |text: &str| crate::wiped_bytes::WipedBytes::new(text.as_bytes().to_vec());
+    let text = bytes("a sign-in");
+    assert!(sealed_file::opens_to(&bytes("a sign-in"), &text).is_ok());
+    for other in ["", "a sign-i", "a sign-in ", "a sign-on"] {
+        let answer = sealed_file::opens_to(&bytes(other), &text);
+        assert!(answer.is_err(), "{other:?} was accepted");
+    }
+}

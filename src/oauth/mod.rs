@@ -12,6 +12,7 @@
 //! - Browser-based authorization
 //! - Callback server for auth code reception
 
+pub(crate) mod answer;
 mod callback;
 pub mod client;
 pub(crate) mod login_gate;
@@ -25,4 +26,9 @@ mod upgrade_path_tests;
 pub(crate) use client::OAUTH_AUTHORIZATION_WINDOW;
 pub use client::{OAuthClient, OAuthClientConfig};
 pub use metadata::{AuthorizationServerMetadata, IssuerSource, ProtectedResourceMetadata};
+pub(crate) use storage::{
+    ConfiguredKey, KeyWatch, SignInKeys, Stored, key_source_for, no_config_read, saved_sign_ins_row,
+};
+#[cfg(test)]
+pub(crate) use storage::{KeyAnswer, MemoryKeys, SaveFor};
 pub use storage::{TokenInfo, TokenStorage};

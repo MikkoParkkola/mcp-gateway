@@ -99,12 +99,8 @@ fn s2_validity_over_the_cap_agrees_with_value() {
     for doc in rows {
         let text = over_cap(&doc);
         let (out, _) = deliver(&text);
-        assert_eq!(
-            out,
-            expected(&text),
-            "row {}",
-            &doc[doc.len().saturating_sub(40)..]
-        );
+        let row = &doc[doc.len().saturating_sub(40)..];
+        assert_same_text(&out, &expected(&text), "delivered text for row", row);
     }
 }
 
@@ -200,12 +196,14 @@ fn s7_over_the_cap_cost() {
         body.push_str(row);
     }
     let text = format!(r#"{{"items":[{body}{{}}],"total_count":3}}"#);
-    let warm = redactor();
+    // Timed: its own redactor, which no other test thread uses meanwhile.
+    let warm = Redactor::new();
     let mut value = json!({ "content": [{ "type": "text", "text": &text }] });
     let started = std::time::Instant::now();
     warm.scan_and_redact(&mut value);
     let walked = started.elapsed();
-    assert_eq!(value["content"][0]["text"].as_str(), Some(text.as_str()));
+    let out = value["content"][0]["text"].as_str().expect("text");
+    assert_same_text(out, &text, "delivered text for", &text);
     let started = std::time::Instant::now();
     assert!(!warm.set.is_match(&text));
     let base = started.elapsed();
@@ -283,7 +281,8 @@ fn time_against_base(label: &str, text: &str) -> (String, f64) {
 /// `differs`: whether the projection must deliver other bytes than base; not
 /// so when every match sits inside one literal.
 fn time_against(label: &str, text: &str, differs: bool) -> (String, f64) {
-    let warm = redactor();
+    // Timed: its own redactor, which no other test thread uses meanwhile.
+    let warm = Redactor::new();
     // The fastest of five alternating runs each: one slow sample cannot move a ratio.
     // Inputs built up front, so a sample times the scan, not a 1 MB copy.
     let mut fresh: Vec<Value> = (0..5)
@@ -299,7 +298,7 @@ fn time_against(label: &str, text: &str, differs: bool) -> (String, f64) {
     );
     let out = value["content"][0]["text"].as_str().expect("text");
     if differs {
-        assert_ne!(out, whole, "{label}: the projection must have run");
+        assert!(out != whole, "{label}: the projection must have run");
     }
     let ratio = projected.as_secs_f64() / base.as_secs_f64();
     println!("{label}: projection {projected:?}, whole leaf {base:?}, ratio {ratio:.2}");
@@ -314,7 +313,7 @@ const PASS: &str = "hunter2-long-enough";
 fn assert_as_under_cap(doc: &str, exempt: &dyn Fn(&str) -> bool) {
     let (small, small_findings) = deliver_unless(doc, exempt);
     let (large, large_findings) = deliver_unless(&over_cap(doc), exempt);
-    assert_eq!(large, over_cap(&small), "{doc}");
+    assert_same_text(&large, &over_cap(&small), "delivered text for", doc);
     assert_eq!(large_findings, small_findings, "findings for {doc}");
 }
 
@@ -414,7 +413,7 @@ fn s4_the_raw_value_token_over_the_cap_reads_as_value_does() {
     ] {
         assert!(!parses(&doc), "{doc}");
         let text = over_cap(&doc);
-        assert_eq!(deliver(&text).0, today(&text), "{doc}");
+        assert_same_text(&deliver(&text).0, &today(&text), "delivered text for", &doc);
     }
 }
 
@@ -515,6 +514,32 @@ fn s14_offsets_past_32_bits_are_not_walked() {
     assert!(!json_literal::fits_offsets(max + 1));
 }
 
+/// A key between paired XML tags, past the cap, behind one layer of escapes
+/// and behind two: only the value goes, and pass two finds nothing.
+#[test]
+fn s16_a_key_in_xml_tags_goes_over_the_cap() {
+    let value = "Ab3+/".repeat(5);
+    let log = |key: &str| format!("say \"hi\"\t<api_key>\n  {key}\n</api_key> \"end\"");
+    let once = |key: &str| over_cap(&json!(log(key)).to_string());
+    let twice = |key: &str| {
+        let inner = json!({ "log": log(key), "n": 1 }).to_string();
+        over_cap(&json!(inner).to_string())
+    };
+    for (row, sent, want) in [
+        ("once", once(&value), once(MARK)),
+        ("twice", twice(&value), twice(MARK)),
+    ] {
+        assert!(sent.len() > CAP, "{row}: over the cap");
+        let (out, found) = deliver(&sent);
+        assert!(!out.contains(&value), "{row}: the value is still there");
+        assert!(out == want, "{row}: the text around the value changed");
+        assert_eq!(found.len(), 1, "{row}: number of findings");
+        let (again, more) = deliver(&out);
+        assert!(again == out, "{row}: pass two rewrote the text");
+        assert_eq!(more.len(), 0, "{row}: pass two reports findings");
+    }
+}
+
 // ── F: cost ───────────────────────────────────────────────────────────────
 
 /// The fastest of five runs each of `projection` and `base`, with their
@@ -596,6 +621,17 @@ fn three_breaches_in_a_row_fail_a_cost_row() {
     assert_eq!(ratios, [3.5, 3.4, 3.3], "no fourth trial");
 }
 
+/// [`deliver`] as the cost rows time it. Every pass, on both sides of a ratio,
+/// builds its own redactor: no other test thread uses it while the clock runs.
+fn timed_deliver(text: &str) -> String {
+    deliver_by(&Redactor::new(), text).0
+}
+
+/// [`today`] as the cost rows time it.
+fn timed_today(text: &str) -> String {
+    today_by(&Redactor::new(), text)
+}
+
 /// F1: the projection on a document near the size cap, of short literals with
 /// one connection string (sparse) or one in every 10 (dense), against base's
 /// whole-leaf path. A regression guard in every test run: each ratio is the
@@ -628,9 +664,9 @@ fn f1_projection_cost() {
         text.push(']');
         let (ratio, ratios) = confirmed_ratio(|| {
             let ((out, projected), (whole, base)) =
-                fastest_pair(|| deliver(&text).0, || today(&text));
+                fastest_pair(|| timed_deliver(&text), || timed_today(&text));
             assert!(parses(&out), "every {every}");
-            assert_ne!(out, whole, "every {every}: the projection must have run");
+            assert!(out != whole, "every {every}: the projection must have run");
             let ratio = projected.as_secs_f64() / base.as_secs_f64();
             println!(
                 "every {every}: projection {projected:?}, whole leaf {base:?}, ratio {ratio:.2}"
@@ -652,8 +688,9 @@ fn f1_projection_cost() {
     }
     let text = format!(r#"{{"s":"{body}"}}"#);
     let (ratio, ratios) = confirmed_ratio(|| {
-        let ((out, projected), (whole, base)) = fastest_pair(|| deliver(&text).0, || today(&text));
-        assert_eq!(out, whole, "matches inside one literal redact as base");
+        let ((out, projected), (whole, base)) =
+            fastest_pair(|| timed_deliver(&text), || timed_today(&text));
+        assert_same_text(&out, &whole, "one literal redacts as base:", &text);
         let ratio = projected.as_secs_f64() / base.as_secs_f64();
         println!(
             "one literal, 40000 matches: projection {projected:?}, whole leaf {base:?}, ratio {ratio:.2}"
@@ -663,5 +700,84 @@ fn f1_projection_cost() {
     assert!(
         ratio < COST_BAR,
         "dense escapes: ratios {ratios:.2?}, each over the plan's 3x"
+    );
+}
+
+/// A log of about `size` bytes with a secret behind escapes on every line:
+/// half of it one line a literal, the rest all in one.
+fn escaped_log(size: usize) -> String {
+    let line = |i: usize| format!(r#"line {i} api_key=\"{i:024}\" sent\n"#);
+    let mut text = String::from("[");
+    let mut i = 0;
+    while text.len() < size / 2 {
+        text.push('"');
+        text.push_str(&line(i));
+        text.push_str("\",");
+        i += 1;
+    }
+    text.push('"');
+    while text.len() < size {
+        text.push_str(&line(i));
+        i += 1;
+    }
+    text.push_str("\"]");
+    text
+}
+
+/// F2: secrets behind escapes, past the cap. The baseline is the same work on
+/// half the text: linear reads near 2x and quadratic near 4x, so the bar of 3x
+/// lies between them, on a slow machine too. It covers what the byte counts do
+/// not see, such as finding a match's place in the raw text. The counts then
+/// show that the one layer of escapes is decoded once. 2 MiB, since an
+/// unoptimised build needs seconds for each run.
+#[test]
+fn f2_escaped_secrets_over_the_cap_cost() {
+    let (small, large) = (escaped_log(CAP + 1024), escaped_log(2 * (CAP + 1024)));
+    assert!(small.len() > CAP, "{}", small.len());
+    let (ratio, ratios) = confirmed_ratio(|| {
+        let ((out, whole), (_, half)) =
+            fastest_pair(|| timed_deliver(&large), || timed_deliver(&small));
+        assert!(parses(&out), "the log still parses");
+        assert!(!out.contains("api_key"), "every line is redacted");
+        let ratio = whole.as_secs_f64() / half.as_secs_f64();
+        println!("escaped log: whole {whole:?}, half {half:?}, ratio {ratio:.2}");
+        ratio
+    });
+    assert!(
+        ratio < COST_BAR,
+        "twice the log: ratios {ratios:.2?}, each 3x or more"
+    );
+    let (decoded, scanned) = super::super::quoted::work::counted(|| {
+        deliver(&large);
+    });
+    let (len, rules) = (large.len(), super::super::quoted::RULES.len());
+    assert!(decoded > len / 2, "decoded {decoded} of {len}");
+    assert!(decoded <= len, "decoded {decoded} of {len}");
+    assert!(scanned <= rules * len, "scanned {scanned} of {len}");
+}
+
+/// F3: tags that label nothing, past the cap: opened and never closed, or
+/// closed by another name, so the search goes on after every one. Against half
+/// the text, as in F2.
+#[test]
+fn f3_key_tags_that_do_not_pair_stay_linear() {
+    let unit = format!(
+        "<api_key a <api_key>  <api_key>{}</x_api_key>",
+        "7".repeat(24)
+    );
+    let text = |size: usize| format!(r#"["{}"]"#, unit.repeat(size / unit.len() + 1));
+    let (small, large) = (text(CAP), text(2 * CAP));
+    assert!(small.len() > CAP, "{}", small.len());
+    let (ratio, ratios) = confirmed_ratio(|| {
+        let ((out, whole), (_, half)) =
+            fastest_pair(|| timed_deliver(&large), || timed_deliver(&small));
+        assert!(out == large, "nothing is redacted");
+        let ratio = whole.as_secs_f64() / half.as_secs_f64();
+        println!("key tags: whole {whole:?}, half {half:?}, ratio {ratio:.2}");
+        ratio
+    });
+    assert!(
+        ratio < COST_BAR,
+        "twice the tags: ratios {ratios:.2?}, each 3x or more"
     );
 }

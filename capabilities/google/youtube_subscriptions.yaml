@@ -1,7 +1,7 @@
-sha256: bdf5691d7e03a85de23f56db86da778f277cffc50e3b1b4c9a6dd110c7dc1047
+sha256: f294fe291ca527e0998b4ba9f9d3dcaca9667ed70c0983feb404321c0ec5d4fa
 fulcrum: "1.0"
 name: youtube_subscriptions
-description: List your YouTube channel subscriptions with latest videos
+description: List your YouTube channel subscriptions
 
 schema:
   input:
@@ -9,7 +9,9 @@ schema:
     properties:
       max_results:
         type: integer
-        description: "Maximum subscriptions to return (default: 50, max: 50)"
+        description: "Maximum subscriptions to return (max: 50)"
+        default: 50
+        maximum: 50
       page_token:
         type: string
         description: Token for pagination (from previous response)
@@ -17,25 +19,32 @@ schema:
   output:
     type: object
     properties:
-      subscriptions:
+      items:
         type: array
         items:
           type: object
           properties:
-            channel_id:
-              type: string
-            channel_title:
-              type: string
-            description:
-              type: string
-            thumbnail:
-              type: string
-            subscribed_at:
-              type: string
-      next_page_token:
+            snippet:
+              type: object
+              properties:
+                title:
+                  type: string
+                description:
+                  type: string
+                resourceId:
+                  type: object
+                  description: Holds the channelId of the channel subscribed to
+                thumbnails:
+                  type: object
+                publishedAt:
+                  type: string
+      nextPageToken:
         type: string
-      total_results:
-        type: integer
+      pageInfo:
+        type: object
+        properties:
+          totalResults:
+            type: integer
 
 providers:
   primary:

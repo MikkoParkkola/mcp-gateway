@@ -38,7 +38,7 @@ use crate::security::ssrf::validate_url_not_ssrf;
 /// Result of discovering an API specification from a URL.
 #[derive(Debug, Clone)]
 pub struct DiscoveryResult {
-    /// The URL where the spec was found.
+    /// The URL where the spec was found, after any redirect.
     pub spec_url: String,
     /// Detected specification format.
     pub format: SpecFormat,
@@ -91,7 +91,7 @@ pub struct DiscoveryOptions {
     pub output_dir: PathBuf,
     /// Authorization header value (e.g., "Bearer `sk_test_xxx`").
     pub auth: Option<String>,
-    /// Maximum number of endpoints to generate (default: 50).
+    /// Maximum number of endpoints to generate (default: no limit).
     pub max_endpoints: usize,
     /// If true, print what would be generated without writing files.
     pub dry_run: bool,
@@ -111,7 +111,7 @@ impl Default for DiscoveryOptions {
             prefix: None,
             output_dir: PathBuf::from("capabilities"),
             auth: None,
-            max_endpoints: 50,
+            max_endpoints: usize::MAX,
             dry_run: false,
             interactive: false,
             existing_names: Vec::new(),
@@ -165,7 +165,8 @@ impl DiscoveryEngine {
         // every name this client connects to, probes and redirect targets
         // alike; the base-URL check sees IP literals only (#2027).
         let client = discovery_client(
-            crate::security::ssrf::pinned_client_builder(),
+            // invariant: no certificate or identity input, so only TLS backend initialisation can fail this
+            crate::security::ssrf::pinned_client_builder().expect("Failed to set up TLS"),
             options.timeout,
         );
         Self { client, options }
@@ -187,6 +188,14 @@ impl DiscoveryEngine {
         &self,
         base_url: &str,
     ) -> crate::Result<Vec<crate::capability::GeneratedCapability>> {
+        Ok(self.discover_report(base_url).await?.tools)
+    }
+
+    /// [`Self::discover`], with what the user should be told.
+    pub(crate) async fn discover_report(
+        &self,
+        base_url: &str,
+    ) -> crate::Result<crate::capability::Converted> {
         // The URL as given can carry a credential (userinfo, a token query): the messages below name its origin
         // only, and the logs name none of it. The address check quotes a URL it cannot parse, or one with no host,
         // whole.
@@ -212,6 +221,9 @@ impl DiscoveryEngine {
                     "SSRF check failed for base URL: {refusal}"
                 )));
             }
+            if let Some(refusal) = chain.size_refusal() {
+                return Err(crate::Error::Config(refusal.to_string()));
+            }
             return Err(crate::Error::Config(format!(
                 "No API spec found at {shown} — tried well-known paths, HTML scanning"
             )));
@@ -220,7 +232,7 @@ impl DiscoveryEngine {
         info!(format = %result.format, "Discovered API spec");
 
         // 3. Verify format with SpecDetector (double-check chain's quick sniff)
-        let confirmed_format = SpecDetector::detect(&result.spec_content).unwrap_or(result.format);
+        let confirmed_format = SpecDetector::detect(&result.spec_content)?.unwrap_or(result.format);
 
         if confirmed_format == SpecFormat::GraphQL {
             warn!("GraphQL spec detected — support is Phase 2, skipping");
@@ -237,20 +249,29 @@ impl DiscoveryEngine {
             converter = converter.with_prefix(prefix);
         }
 
-        let candidates = converter
-            .convert_string(&result.spec_content)
+        let source = crate::capability::Source::fetched(base_url, &result.spec_url);
+        let mut report = converter
+            .report_from(&result.spec_content, &source)
             .map_err(|e| crate::Error::Config(format!("Failed to convert spec: {e}")))?;
 
-        info!(count = candidates.len(), "Converted spec to capabilities");
+        info!(count = report.tools.len(), "Converted spec to capabilities");
 
         // 5. Dedup against existing names
-        let deduped = deduplicate(candidates, &self.options.existing_names);
+        let names = report.tools.iter().map(|cap| &cap.name);
+        let mut existing: Vec<_> = names
+            .filter(|name| self.options.existing_names.contains(name))
+            .cloned()
+            .collect();
+        existing.sort();
+        let deduped = deduplicate(report.tools, &self.options.existing_names);
 
         // 6. Score and sort by quality
         let ranked = rank_capabilities(deduped);
 
         // 7. Truncate to max_endpoints
-        let final_caps: Vec<_> = ranked
+        let over_limit = ranked.len().saturating_sub(self.options.max_endpoints);
+        report.left_out = crate::capability::openapi::left_out(&existing, over_limit);
+        report.tools = ranked
             .into_iter()
             .take(self.options.max_endpoints)
             .map(|(cap, quality)| {
@@ -259,8 +280,8 @@ impl DiscoveryEngine {
             })
             .collect();
 
-        info!(count = final_caps.len(), "Discovery complete");
-        Ok(final_caps)
+        info!(count = report.tools.len(), "Discovery complete");
+        Ok(report)
     }
 }
 
@@ -283,7 +304,8 @@ mod tests {
     #[test]
     fn discovery_options_defaults() {
         let opts = DiscoveryOptions::default();
-        assert_eq!(opts.max_endpoints, 50);
+        // A limit nobody asked for would drop most of a large API.
+        assert_eq!(opts.max_endpoints, usize::MAX);
         assert!(!opts.dry_run);
         assert!(opts.prefix.is_none());
         assert_eq!(opts.timeout, std::time::Duration::from_secs(30));
@@ -332,6 +354,62 @@ mod tests {
         text
     }
 
+    /// What `discover` says of a host whose `/openapi.json` is `lead` padded
+    /// with spaces to `len` bytes, sent with no length.
+    async fn discover_from(lead: String, len: usize) -> crate::Error {
+        let app = axum::Router::new().route(
+            "/openapi.json",
+            axum::routing::get(move || {
+                let answer = crate::test_big_answer::body(&lead, len);
+                async move { answer }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let engine = DiscoveryEngine {
+            client: discovery_client(
+                crate::security::ssrf::pinned_client_builder()
+                    .unwrap()
+                    .resolve("spec.discovery-fixture.test", address),
+                crate::test_wait::HANG_BOUND,
+            ),
+            options: DiscoveryOptions::default(),
+        };
+        engine
+            .discover(&format!(
+                "http://spec.discovery-fixture.test:{}",
+                address.port()
+            ))
+            .await
+            .map(|found| found.len())
+            .expect_err("refused")
+    }
+
+    #[tokio::test]
+    async fn a_description_over_64_mib_is_named_as_too_large() {
+        let spec = r#"{"openapi":"3.0.0","info":{"title":"t","version":"1"},"paths":{}}"#;
+        let refused = discover_from(spec.to_string(), 64 * 1024 * 1024 + 1).await;
+        assert!(matches!(refused, crate::Error::Config(_)), "{refused:?}");
+        let text = refused.to_string();
+        // The host alone: no scheme, port or path around it.
+        let says = "from spec.discovery-fixture.test is over the 64 MiB limit";
+        assert!(text.ends_with(says), "{text}");
+        assert!(!text.contains("://"), "{text}");
+    }
+
+    /// Refused by the format check, the first parse, not by the converter.
+    #[tokio::test]
+    async fn a_description_made_of_tiny_items_is_refused_by_the_format_check() {
+        let items = vec![r#"{"":0}"#; 800_000].join(",");
+        let bomb = format!(
+            r#"{{"openapi":"3.0.0","info":{{"title":"t","version":"1"}},"paths":{{}},"x-items":[{items}]}}"#
+        );
+        let text = discover_from(bomb, 0).await.to_string();
+        assert!(text.contains("640 MiB"), "{text}");
+        assert!(!text.contains("Failed to convert"), "{text}");
+    }
+
     #[tokio::test]
     async fn discover_refuses_a_base_name_resolving_to_loopback() {
         let (port, accepted) = counting_listener().await;
@@ -368,5 +446,158 @@ mod tests {
             0,
             "the listener was reached"
         );
+    }
+
+    /// A document whose server is `/v1`, found through a redirect to `host`.
+    async fn discover_through(host: &str) -> (crate::Result<Vec<String>>, String) {
+        // port-check: the listener serves on in the spawned task
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        // One port for both, so that only the host can differ.
+        let served = listener.local_addr().unwrap();
+        let spec = r#"{"openapi":"3.0.0","info":{"title":"t","version":"1"},"servers":[{"url":"/v1"}],"paths":{"/x":{"get":{"operationId":"x"}}}}"#;
+        let answer = axum::routing::get(move || async move { spec });
+        let last_host = format!("{host}:{}", served.port());
+        let target = format!("http://me:word@{last_host}/spec.json");
+        let away = axum::routing::get(move || async move {
+            let to = [(axum::http::header::LOCATION, target)];
+            (axum::http::StatusCode::FOUND, to)
+        });
+        let app = axum::Router::new()
+            .route("/spec.json", answer)
+            .route("/openapi.json", away);
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let engine = DiscoveryEngine {
+            client: discovery_client(
+                crate::security::ssrf::pinned_client_builder()
+                    .unwrap()
+                    .resolve("typed.discovery-fixture.test", served)
+                    .resolve("other.discovery-fixture.test", served),
+                crate::test_wait::HANG_BOUND,
+            ),
+            options: DiscoveryOptions::default(),
+        };
+        let url = format!(
+            "http://me:word@typed.discovery-fixture.test:{}",
+            served.port()
+        );
+        let found = engine.discover(&url).await;
+        let files = found.map(|made| made.into_iter().map(|cap| cap.yaml).collect());
+        (files, last_host)
+    }
+
+    /// What a host with 51 operations gives, `op_000` to `op_050`.
+    async fn discover_51(
+        change: impl FnOnce(&mut DiscoveryOptions),
+    ) -> crate::capability::Converted {
+        let mut document = serde_json::json!({
+            "openapi": "3.0.0", "servers": [{ "url": "https://own.test" }], "paths": {},
+        });
+        for n in 0..51 {
+            let operation = serde_json::json!({ "operationId": format!("op_{n:03}") });
+            document["paths"][format!("/{n}")] = serde_json::json!({ "get": operation });
+        }
+        let answer = axum::routing::get(move || async move { axum::Json(document) });
+        let app = axum::Router::new().route("/openapi.json", answer);
+        // port-check: the listener serves on in the spawned task
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let mut options = DiscoveryOptions::default();
+        change(&mut options);
+        let engine = DiscoveryEngine {
+            client: discovery_client(
+                crate::security::ssrf::pinned_client_builder()
+                    .unwrap()
+                    .resolve("spec.discovery-fixture.test", address),
+                crate::test_wait::HANG_BOUND,
+            ),
+            options,
+        };
+        let url = format!("http://spec.discovery-fixture.test:{}", address.port());
+        engine.discover_report(&url).await.expect("a document")
+    }
+
+    /// Nothing is left out unless the user asks for it, and what is left out is
+    /// told.
+    #[tokio::test]
+    async fn an_import_by_web_address_takes_every_operation_and_says_what_it_leaves_out() {
+        let named = |count: usize| (0..count).map(|n| format!("op_{n:03}")).collect::<Vec<_>>();
+        let mut wrong = Vec::new();
+        for (row, limit, existing, tools, says) in [
+            ("no limit", None, named(0), 51, ""),
+            (
+                "a limit",
+                Some(50),
+                named(0),
+                50,
+                "1 more operation was left out by --max-endpoints\n",
+            ),
+            ("a limit that is not reached", Some(51), named(0), 51, ""),
+            (
+                "one tool exists",
+                None,
+                named(1),
+                50,
+                "1 operation already had a tool and was left as it is: op_000\n",
+            ),
+            (
+                "many tools exist, and a limit",
+                Some(10),
+                named(7),
+                10,
+                "7 operations already had a tool and were left as they are: op_000, op_001, \
+                 op_002, op_003, op_004 and 2 more\n34 more operations were left out by \
+                 --max-endpoints\n",
+            ),
+            (
+                "every tool exists",
+                None,
+                named(51),
+                0,
+                "51 operations already had a tool and were left as they are: op_000, op_001, \
+                 op_002, op_003, op_004 and 46 more\n",
+            ),
+        ] {
+            let got = discover_51(|options| {
+                if let Some(limit) = limit {
+                    options.max_endpoints = limit;
+                }
+                options.existing_names = existing;
+            })
+            .await;
+            if got.tools.len() != tools || got.left_out != says {
+                wrong.push(format!("{row}: {} {:?}", got.tools.len(), got.left_out));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[tokio::test]
+    async fn a_path_as_server_is_joined_after_a_redirect_on_the_same_host() {
+        let (files, last) = discover_through("typed.discovery-fixture.test").await;
+        let files = files.expect("found through the redirect");
+        assert_eq!(files.len(), 1);
+        assert!(files[0].contains(&format!("http://{last}/v1")), "{files:?}");
+        assert!(!files[0].contains("me:word"), "{files:?}");
+        // The file every other route writes for this server.
+        let same = format!(
+            r#"{{"openapi":"3.0.0","info":{{"title":"t","version":"1"}},"servers":[{{"url":"http://{last}/v1"}}],"paths":{{"/x":{{"get":{{"operationId":"x"}}}}}}}}"#
+        );
+        let converter = crate::capability::OpenApiConverter::new();
+        let tools = converter.convert_string(&same).expect("converts");
+        assert_eq!(files[0], tools[0].yaml);
+    }
+
+    /// The tools call no host the user never saw; the refusal names it, so the
+    /// user can import from there.
+    #[tokio::test]
+    async fn a_path_as_server_is_refused_after_a_redirect_to_another_host() {
+        let (files, last) = discover_through("other.discovery-fixture.test").await;
+        let refusal = files.expect_err("refused").to_string();
+        assert!(
+            refusal.contains(&format!("http://{last}/spec.json")),
+            "{refusal}"
+        );
+        assert!(!refusal.contains("me:word"), "{refusal}");
     }
 }

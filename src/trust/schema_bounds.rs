@@ -139,8 +139,9 @@ fn resolves(root: &Value, pointer: &str) -> bool {
     resolve(root, pointer).is_some()
 }
 
-/// The target of a local `$ref`, for the key walker in [`closed_keys`].
-fn resolve<'a>(root: &'a Value, pointer: &str) -> Option<&'a Value> {
+/// The target of a local `$ref`, for the key walker in [`closed_keys`] and the
+/// API importer.
+pub(crate) fn resolve<'a>(root: &'a Value, pointer: &str) -> Option<&'a Value> {
     let decoded = percent_decode(pointer.strip_prefix('#')?)?;
     if decoded.is_empty() {
         return Some(root);

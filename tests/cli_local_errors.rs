@@ -20,6 +20,8 @@ mod pty;
 mod scenarios;
 #[path = "common/stream.rs"]
 mod stream;
+#[path = "common/upgrading_entry.rs"]
+mod upgrading_entry;
 
 use std::path::Path;
 use std::process::Output;
@@ -152,7 +154,7 @@ fn tls_taken(p: &Path, name: &str) -> (String, Pin, Pin) {
     write(&out.join(name), "taken\n");
     // Joined, not formatted with `/`: Windows writes the path with backslashes.
     let first = Pin::Exact(format!("error: {} already exists.", text(&out.join(name))));
-    let second = Pin::Exact("Remove it first or choose a different --out.".to_owned());
+    let second = Pin::Exact("Remove it first or choose a different --output.".to_owned());
     (text(&out), first, second)
 }
 
@@ -242,6 +244,18 @@ fn table() -> Vec<(&'static str, Expect)> {
         (
             "tls issue-client",
             Expect::TwoLines(|p| tls_issue(p, "issue-client", "agent 1", "agent-1.crt")),
+        ),
+        (
+            "demo",
+            // Every row runs with `--log-level off`, an option the demo refuses.
+            Expect::TwoLines(|_| Case {
+                env: Vec::new(),
+                args: strings(&["demo"]),
+                exit: 2,
+                stdout: String::new(),
+                first: Pin::Exact("error: the demo takes no options".to_owned()),
+                second: Pin::Exact("Run 'mcp-gateway demo --help' for usage.".to_owned()),
+            }),
         ),
         (
             "doctor",

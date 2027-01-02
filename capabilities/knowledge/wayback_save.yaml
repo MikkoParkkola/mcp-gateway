@@ -1,19 +1,15 @@
-sha256: 7b5454cac258bfa278b18ff0b91e855a4c9f085b71e98225510c9470d707c4c5
+sha256: 047469adcf1292cb56f7dbe17c6c0ee6d983a29088371f43196f03c09639e40c
 fulcrum: "1.0"
 name: wayback_save
 description: |
   Capture a URL into the Internet Archive Wayback Machine via the authenticated
-  "Save Page Now" (SPN2) endpoint.
-  Triggers a fresh archival crawl, POST https://web.archive.org/save/{url}.
-  Use at URL-triage time, only for an address the operator supplied, for
-  link-rot prophylaxis and to lock durable, timestamped evidence of a source
-  before it changes or disappears.
+  "Save Page Now" (SPN2) endpoint. Use it only for an address the operator
+  supplied, for link-rot prophylaxis and to lock durable, timestamped evidence
+  of a source before it changes or disappears.
 
-  Requires an IA S3 credential (IA_S3_AUTH env var) — IA retired anonymous
-  saving in 2024 (GET /save/<url> now 404s, unauthenticated POST returns 401).
-  The save is asynchronous: a 200 (isError=false) means the crawl was queued.
-  Confirm the durable snapshot URL + timestamp with wayback_availability
-  (allow ~1-2 min for the capture to register).
+  Requires an IA S3 credential (IA_S3_AUTH env var). A job_id in the answer
+  means the capture was accepted, not that it is saved: confirm the snapshot
+  URL and timestamp with wayback_availability after 1-2 minutes.
 
 schema:
   input:
@@ -30,10 +26,13 @@ schema:
       - url
   output:
     type: object
-    description: >
-      Empty object on a 200 (the path-style SPN2 endpoint accepts the capture
-      without a JSON body). isError=false means the crawl was queued; confirm
-      the snapshot with wayback_availability.
+    properties:
+      url:
+        type: string
+        description: The address that was sent for capture
+      job_id:
+        type: string
+        description: Id of the accepted capture; it does not mean the page is saved
 
 providers:
   primary:
@@ -42,11 +41,14 @@ providers:
     timeout: 60
     config:
       base_url: https://web.archive.org
-      path: /save/{url}
+      path: /save
       method: POST
       headers:
         Accept: "application/json"
         User-Agent: "mcp-gateway-knowledge/1.0"
+      body_content_type: "application/x-www-form-urlencoded"
+      body:
+        url: "{url}"
 
 cache:
   strategy: none  # each save is a fresh capture; never cache

@@ -31,7 +31,7 @@ Amended 2026-10-26 (B3): backend `env` and `headers` values did not parse throug
 
 | OS | Read | Write / delete | Unsafe in our crate | New dependency |
 |---|---|---|---|---|
-| macOS | `security-framework` only (never the `security` CLI) | create via `ItemAddOptions::add()` (`SecItemAdd`, which itself refuses a duplicate: create-only) / `delete_generic_password` | none | none (already locked, F4; becomes a direct macOS-only dependency) |
+| macOS | `/usr/bin/security`, after two checks through `security-framework` (amended 2026-12-29, rule 7) | create via `security -i`, the value on standard input (it refuses a duplicate itself: create-only) / `security delete-generic-password` | none | none (already locked, F4; becomes a direct macOS-only dependency) |
 | Linux | `secret-tool lookup service NAME`, bounded and non-interactive (rule 5), stdout into a wiped buffer, no `trim()` | `secret-tool store --label=... service NAME` with the secret on **stdin**; `secret-tool clear service NAME` | none | none (runtime needs `libsecret-tools`, `libglib2.0-bin` and a Secret Service) |
 | Windows | Credential Manager `CredReadW` | `CredWriteW` (`CRED_TYPE_GENERIC`, `CRED_PERSIST_LOCAL_MACHINE`; create-only: `exists()` first under the vault lock, rule 3) / `CredDeleteW` | **one new scoped module**, `src/win_cred.rs` (ADR-016 extension, §2a) | none: the `Win32_Security_Credentials` feature of the already-direct `windows-sys` 0.61 |
 
@@ -52,7 +52,7 @@ ADR-016 allowed one Windows-only file of `unsafe` code for owner-only DACLs. Thi
 
 Option W2, the `keyring` crate, was rejected. It moves the same `unsafe` into a dependency we do not review, and adds a tree on every OS. Option W3, a refusal on Windows, was rejected by the requirement for full keychain support.
 
-The macOS `security` CLI is **not** used to write: `add-generic-password -w SECRET` puts the secret in argv (KC.3).
+The macOS `security` CLI never gets a value as an argument: `add-generic-password -w SECRET` puts the secret in argv (KC.3). Amended 2026-12-29: it is used to write, with the whole command on the standard input of `security -i`.
 
 ### 3. Fresh names
 
@@ -113,6 +113,7 @@ The value never appears in argv, logs or error text. Readers and writers pass it
 2. **Value limits.** Every value is checked against the chosen store's limit before any entry is created; a refused value names the limit and offers `files`.
    - An empty value is refused on every store.
    - Windows: 2,560 bytes (`CRED_MAX_CREDENTIAL_BLOB_SIZE`).
+   - macOS: 2,560 bytes (`security -i` reads lines of up to 4,097 bytes, and the value goes in as base64).
    - Linux: 8,192 bytes (`secret-tool` 0.21.8 truncates piped input past it).
    - `files`: 64 KiB (the existing `file:` limit).
 
@@ -121,7 +122,7 @@ The value never appears in argv, logs or error text. Readers and writers pass it
 3. **One vault lock.** Several gateways can share one user's keychain (ADR-024), and the config writer lock is per `gateway.yaml`. So every secret write holds one per-user lock, `<home>/.mcp-gateway-secrets.lock` (`crate::home_dir::home_dir()`), from the absence check through commit or rollback. It uses the same flock mechanism as `config_persistence_lock`.
    - The path never follows `--data-dir`, `MCP_GATEWAY_CONFIG_DIR`, `XDG_*` or `gateway_data_dir()`, so two gateways with different data dirs still share one lock. Two processes with different home directories are treated as different users.
    - Lock order: the config writer lock first, then the vault lock, on every path that holds both.
-   - macOS: `SecItemAdd` refuses a duplicate itself.
+   - macOS: `security` refuses a duplicate itself (exit code 45), and the attributes search confirms it.
    - Linux and Windows: `exists(name)` false, then create, under that lock.
    - Rollback deletes only names this save confirmed absent and then created.
 
@@ -151,12 +152,19 @@ The value never appears in argv, logs or error text. Readers and writers pass it
    - (Superseded by the amendment below.) A store that timed out is treated as possibly written: its name is already in the index, so rollback checks `exists()` and deletes it.
    - Amended 2026-10-26 (B2b): a create that timed out is never deleted, whatever `exists()` reads, and its index row is never marked removed. The abandoned native call (SecItemAdd, CredWriteW, or a killed `secret-tool store`) can land after rollback has looked. Deleting on `exists()` could then remove an entry the call answered as a duplicate. Marking the row removed would leave a late landing outside the index, where no listing could find it. The live row makes a late landing an unused entry instead, which the listing reports and `mcp-gateway doctor` counts. A create the store refused as a duplicate retires its row, so the listing never offers another program's entry. A create that returned success is rolled back by delete, as is one that failed outright and is then seen to exist; only a timed-out create is never deleted.
    - The probe is a fast refusal, not the guarantee. A later failure still rolls back through ADR-024's sequence.
-   - **macOS:** every keychain call runs with `SecKeychain::disable_user_interaction()` held (`security-framework` 3.7, `os/macos/keychain.rs:98`).
+   - **macOS** (amended 2026-12-29): macOS ties an entry to the program that wrote it, and each release of an unsigned gateway counts as another program. Reading through the library therefore failed after every update (-25293). Apple's `security` stays the same, so it writes, reads and deletes.
+     - It opens a window for an entry it may not read and for a locked keychain. Two checks in the gateway's own process come first: the entry's comment is `mcp-gateway`, which entries written by the beta's library call never carry (any program can set a comment, so it is no proof of who wrote the entry), and `SecKeychain::unlock` without a password succeeds, which it does only on an unlocked keychain. If either fails, `security` is not asked for the value.
+     - A whole read or write has 2 s, and a `security` still running then is killed. If the keychain locks between the check and the call, a window can open for that time: the same residual as on Linux.
+     - Only the default keychain is used, and each call names it by its path.
+     - The stored text is `mcp-gateway:base64:` and the value in base64. Text without that prefix was typed by hand and is used as it is.
+     - A write is read back. If that fails, the entry and its index row stay, as after a timeout.
+     - An entry without the comment is refused with the steps to save it again. The gateway cannot repair it.
+   - **macOS, the checks:** every library call runs with `SecKeychain::disable_user_interaction()` held (`security-framework` 3.7, `os/macos/keychain.rs:98`).
      - It is a safe API, so no new `unsafe`. The returned `KeychainUserInteractionLock` re-enables prompts when dropped, so it is stored in a process-lifetime static, never discarded. It is taken once when the keychain backend starts and kept for the process lifetime, because the flag is process-wide and a gateway never wants a dialog.
      - With it held, a call that would prompt fails with `errSecInteractionNotAllowed` (-25308) instead.
      - The probe queries a missing name. `errSecItemNotFound` means available; -25308, `errSecAuthFailed` or any other error means unavailable.
-     - A locked or read-only keychain can still pass the probe. `security-framework` has no safe status call, and this ADR adds no macOS `unsafe`. Such a keychain then fails at the first `SecItemAdd`, and the save is refused with the reason and the `files` switch. Nothing is left half-written (KC.5), and the save is refused: the web UI and the CLI saves stay fail-closed. `init` is the one exception (2026-11-12): under `auto` it retries once against the files store with a freshly generated token, because a first-run command must not abort on a Mac reached over SSH or with a locked keychain. The retry logs the same `secrets go to files` warning with the failure reason, never a value. A write that timed out is never deleted and stays indexed, so a late landing is an unused entry that `doctor` lists; the fresh token means that entry holds a credential nothing references. An explicit `secrets.store: keychain` still refuses. `init` also honours `MCP_GATEWAY_SECRETS__STORE` for that run, resolved through the same setting parser as the runtime, and prints where the token went.
-     - The guard does not reach the `security` CLI child that capability `{keychain.X}` reads still use (rule 11). Those reads stay as interactive as they are today.
+     - A locked or read-only keychain can still pass the probe. `security-framework` has no safe status call, and this ADR adds no macOS `unsafe`. Such a keychain then fails at the first create, and the save is refused with the reason and the `files` switch. Nothing is left half-written (KC.5), and the save is refused: the web UI and the CLI saves stay fail-closed. `init` is the one exception (2026-11-12): under `auto` it retries once against the files store with a freshly generated token, because a first-run command must not abort on a Mac reached over SSH or with a locked keychain. The retry logs the same `secrets go to files` warning with the failure reason, never a value. A write that timed out is never deleted and stays indexed, so a late landing is an unused entry that `doctor` lists; the fresh token means that entry holds a credential nothing references. An explicit `secrets.store: keychain` still refuses. `init` also honours `MCP_GATEWAY_SECRETS__STORE` for that run, resolved through the same setting parser as the runtime, and prints where the token went.
+     - The guard does not reach a `security` child. The capability `{keychain.X}` reads (rule 11) run without the two checks, so they can still open a window, but they now end after 2 s.
    - **Linux:** a missing `secret-tool` or `gdbus`, no session bus, or the timeout means unavailable.
      - Runtime needs `libsecret-tools` and `libglib2.0-bin`. The refusal names the missing package.
      - Readiness is read over D-Bus with `gdbus`: the default collection exists and its `Locked` property is false. Locked means unavailable, and the probe never triggers an unlock prompt.
@@ -190,12 +198,12 @@ The value never appears in argv, logs or error text. Readers and writers pass it
 
    KC.2 has a test per secret field.
 10. **The `unsafe` allow-list.** Production `unsafe` lives in exactly `src/win_acl.rs` and `src/win_cred.rs`; ADR-016's test-only `src/gateway/server/tests/alloc_meter.rs` stays. A source-scan test pins the list, and the implementing PR updates ADR-016's "exactly one module" sentence and the `src/lib.rs` comment. This supersedes §2a's two-file scan.
-11. **Capability files are out of scope.** Their `keychain:` and `{keychain.X}` keep the old readers, and a UI save never writes a `keychain:` reference into capability YAML until they share these backends; unifying them is a separate change.
+11. **Capability files are out of scope.** Their `keychain:` and `{keychain.X}` keep the old readers, and a UI save never writes a `keychain:` reference into capability YAML until they share these backends; unifying them is a separate change. Amended 2026-12-29: on macOS they decode an entry the gateway wrote, and end after 2 s.
 12. **Acceptance cases.** The implementing PR proves each one:
     - a locked default collection, and an entry in a locked non-default collection, each refused without spawning `secret-tool`;
     - on Linux, a collection locked after the probe but before the per-spawn check, refused without spawning; a lock between that check and the spawn is the recorded residual;
     - exact-byte round trips (leading and trailing whitespace, a trailing newline) and a value at and one byte over each store's limit;
     - a store that times out after writing, cleaned up by rollback;
-    - a locked macOS keychain, refused at `SecItemAdd` with nothing left behind;
+    - a locked macOS keychain, refused before `security` is started, with nothing left behind;
     - two gateways with different data dirs, serialised by the one vault lock;
-    - a capability `{keychain.X}` read, unchanged.
+    - a capability `{keychain.X}` read, unchanged. Amended 2026-12-29: on macOS it still finds an entry by its service name alone and uses hand-typed text as before, but it also decodes an entry the gateway wrote, and it ends after 2 s with a message that says how to allow the read.

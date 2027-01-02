@@ -16,7 +16,7 @@ Static checks on every workflow and on scripts/ci/shard_tests.py, read as data:
 - T4: each macOS leg uploads its part lists under `if: !cancelled()` with `overwrite: true`; the union
   job downloads every leg's lists, one folder per leg, so a part listed by two legs stays visible (lib_union.py reads
   pK/list.txt at any depth: a lone matching artifact is unpacked without its folder).
-- T5: limits: the job 180, lib-b's and lib-c's lib steps 150 each, int's suite 110 and part step 50.
+- T5: limits: the job 180, lib-b's and lib-c's lib steps 150 each, int's suite 110 and part step 40.
 - T6: the handoff is gone: no `rehearse_macos_lib_fallback` input, no MACOS_LIB_REHEARSE_FALLBACK,
   no `macos-lib-tests` artifact, no macOS PREBUILT entry.
 - T7: each leg's lib floor is its parts' recorded macOS counts minus 2%, rounded down.
@@ -27,14 +27,22 @@ Static checks on every workflow and on scripts/ci/shard_tests.py, read as data:
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import glob
 import importlib.util
+import io
+import os
 import re
 import sys
+import tempfile
 from pathlib import Path
+from unittest import mock
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ignored_rows  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SHARD_JOB, CHECK_JOB, UNION_JOB, UNION_NAME = "macos-shards", "macos-check", "macos-lib-union", "macOS lib union"
@@ -46,7 +54,7 @@ UNION = "python3 scripts/ci/lib_union.py"
 # The union's third gate: every leg's own result, so a red, skipped or cancelled leg fails it with complete lists.
 NEEDS_GATE = "python3 scripts/ci/check_needs.py macos-shards"
 NEEDS_ENV = "${{ toJSON(needs) }}"
-LIMITS = {"job": 180, "lib-b": 150, "lib-c": 150, "int-suite": 110, "int-lib": 50}
+LIMITS = {"job": 180, "lib-b": 150, "lib-c": 150, "int-suite": 110, "int-lib": 40}
 LISTS = "macos-lib-lists-"
 # The steps that let a part's root rows run (local users, a reachable parts folder): on every part leg.
 SETUP = ("Local users for the writer's root rows", "mcpg-c can reach the part binaries")
@@ -251,7 +259,7 @@ def fixture():
             {"name": "lib-c", "if": "matrix.shard == 'lib-c'", "timeout-minutes": 150, "run": lib.format("lib-c")},
             {"name": "suite", "if": "matrix.shard == 'int'", "timeout-minutes": 110,
              "run": "python3 scripts/ci/shard_tests.py run macos ${{ matrix.shard }}"},
-            {"name": "part 5", "if": "matrix.shard == 'int'", "timeout-minutes": 50, "run": lib.format("int-lib")},
+            {"name": "part 5", "if": "matrix.shard == 'int'", "timeout-minutes": 40, "run": lib.format("int-lib")},
             {"name": "lists", "if": "${{ !cancelled() }}", "uses": "actions/upload-artifact@x",
              "with": {"name": LISTS + "${{ matrix.shard }}", "overwrite": True}}]},
         CHECK_JOB: {"needs": [SHARD_JOB, UNION_JOB]},
@@ -350,7 +358,54 @@ def mutants():
     return rows
 
 
+def login_rows(st) -> None:
+    """LOGIN_PART runs the login keychain rows by name with the switch on, also after its own red run; a red, a
+    missing or an ignored row fails the leg, and so does a part that no longer lists them."""
+    rows = ignored_rows.LOGIN_ROWS
+    # The switch is the client's own, the names are the test file's, and the part is the one its module is built in.
+    tests = Path(ROOT, "src/config/keychain_update_tests.rs").read_text()
+    client = Path(ROOT, "src/config/keychain_macos.rs").read_text()
+    assert 'SWITCH: &str = "MCP_GW_TEST_LOGIN_KEYCHAIN"' in client
+    assert len(rows) == 3 and all(f"\nfn {x.split('::')[-1]}() {{" in tests for x in rows), rows
+    assert re.search(rf"#\[cfg\(tp{ignored_rows.LOGIN_PART}\)\]\n#\[cfg[^\n]*\nmod keychain_update_tests;",
+                     Path(ROOT, "src/config/mod.rs").read_text()), "keychain_update_tests moved to another part"
+    a, b, c = rows
+    with tempfile.TemporaryDirectory() as root:
+        log, build = os.path.join(root, "log"), os.path.join(root, "build.sh")
+        # Stand-in build: a binary that reports m::a on a plain run (exit PLAIN_EXIT), and with --ignored logs its call
+        # and prints what LOGIN_SAYS holds, as libtest would (exit 101 when that has a FAILED).
+        with open(build, "w") as f:
+            f.write('#!/bin/sh\nmkdir -p "$3/p$2"\necho "m::a: test" > "$3/p$2/list.txt"\n'
+                    'cat > "$3/p$2/lib-tests-p$2" <<"EOF"\n#!/bin/sh\ncase " $* " in *" --ignored "*)\n'
+                    '  echo "switch=${MCP_GW_TEST_LOGIN_KEYCHAIN:-} $*" >> "$LOG"\n  printf "$LOGIN_SAYS"\n'
+                    '  case "$LOGIN_SAYS" in *FAILED*) exit 101 ;; esac\n  exit 0 ;; esac\n'
+                    'for x in "$@"; do lf=$x; done\necho "ok m::a" > "$lf"\nexit "${PLAIN_EXIT:-0}"\nEOF\n')
+
+        def leg(says: str, plain_exit: str = "0") -> tuple[int, list[str]]:
+            open(log, "w").close()
+            with (mock.patch.dict(os.environ, LOG=log, LOGIN_SAYS=says, PLAIN_EXIT=plain_exit, MACOS_LIB_SOLO=""),
+                  mock.patch.dict(st.SHARDS["macos"], {"lib-b": [("parts", ["--lib"], [], 1)]}),
+                  contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8")) as out):
+                rc = st.run_built_parts("macos", "lib-b", tempfile.mkdtemp(dir=root), ("sh", build))
+                out.flush()
+            assert ("test binary exited 1" in out.buffer.getvalue().decode()) == (plain_exit == "1")
+            return rc, open(log).read().splitlines()
+
+        def says(*results: tuple[str, str]) -> str:
+            return "".join(f"test {name} ... {result}\\n" for name, result in results)
+
+        call = [f"switch=1 {a} {b} {c} --exact --ignored --show-output --test-threads=1"]
+        # All pass. The part's own red run does not skip them. Fewer passes is a failure.
+        good = says((a, "ok"), (b, "ok"), (c, "ok"))
+        assert leg(good) == (0, call), leg(good)
+        assert leg(good, "1") == (1, call), "a red part skipped the login keychain rows"
+        for bad in (says((a, "FAILED"), (b, "ok"), (c, "ok")), says((a, "ok"), (b, "ok")),
+                    says((a, "ok"), (b, "ok"), (c, "ignored")), ""):
+            assert leg(bad) == (1, call), bad
+
+
 def self_test() -> int:
+    login_rows(load("shard_tests", ROOT / "scripts/ci/shard_tests.py"))
     wrong = 0
     wfs, st = fixture()
     clean = problems(wfs, st, 5)

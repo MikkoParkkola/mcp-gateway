@@ -27,6 +27,12 @@ mod allowed_root_routes;
 #[cfg(all(unix, feature = "firewall"))]
 mod allowed_root_secret_rows;
 #[cfg(tp5)]
+mod demo_answers;
+#[cfg(tp5)]
+mod demo_driver;
+#[cfg(tp5)]
+mod demo_gate;
+#[cfg(tp5)]
 mod descriptor_copies;
 #[cfg(tp5)]
 mod fresh_slot_verdict;
@@ -207,6 +213,8 @@ mod stdio1_discover_versions;
 mod stdio_reused_id;
 #[cfg(tp5)]
 mod task_drain_timeout;
+#[cfg(tp5)]
+mod task_expiry_stall;
 #[cfg(tp5)]
 mod task_shutdown_tail;
 

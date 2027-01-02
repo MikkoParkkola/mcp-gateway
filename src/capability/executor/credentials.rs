@@ -101,6 +101,9 @@ impl CapabilityExecutor {
         capability: &super::super::CapabilityDefinition,
         mut context: CapabilityExecutionContext,
     ) -> Result<CapabilityExecutionContext> {
+        // Every call passes here before it reads a credential of any kind.
+        super::address::require_filled_in(capability)
+            .inspect_err(|_| crate::gateway::delivery_facts::refused_while_vouched())?;
         let auth = &capability.auth;
         // MIK-8407: the account the meta route resolved and recorded is the
         // one this execution runs under, none and shared included: a
@@ -208,6 +211,13 @@ impl CapabilityExecutor {
         #[cfg(test)]
         crate::secrets::lookup_probe::hit();
         let key = &auth.key;
+
+        // Its key signs a REST call. Whoever asks for it here would send it.
+        if auth.auth_type == crate::capability::amazon::SIGNED {
+            return Err(Error::Config(
+                "only a `rest` tool can be signed for Amazon".to_string(),
+            ));
+        }
 
         // A managed or external account's credential is a per-caller HEADER
         // minted by the shared resolver, not an opaque secret this function can
@@ -351,7 +361,7 @@ impl CapabilityExecutor {
 
         // 2. Disk storage
         if let Some(ref storage) = self.token_storage
-            && let Some(token) = storage.load(provider, provider)
+            && let Some(token) = Self::saved_sign_in(storage, provider).await?
         {
             if !token.is_expired() {
                 let tokens = self.oauth_tokens.read();
@@ -386,9 +396,7 @@ impl CapabilityExecutor {
                 );
             }
 
-            return Err(Error::Config(format!(
-                "OAuth token for '{provider}' is expired. Re-authenticate using the gateway OAuth flow or refresh the token."
-            )));
+            return Err(Self::expired_sign_in(storage, provider));
         }
 
         Err(Error::Config(format!(
@@ -474,25 +482,17 @@ impl CapabilityExecutor {
     #[cfg(target_os = "macos")]
     #[allow(unknown_lints, clippy::unused_async, clippy::unused_async_trait_impl)]
     pub(super) async fn fetch_from_keychain(&self, key: &str) -> Result<String> {
-        use std::process::{Command, Stdio};
-        // Spawned alone (`spawn_alone`): a backend forked at the same instant
-        // could keep this pipe open, and the read below would never end.
-        // Stdio as `output()` sets it.
-        let mut command = Command::new("security");
-        command
-            .args(["find-generic-password", "-s", key, "-w"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let output = crate::transport::spawn_alone(|| command.spawn())
-            .and_then(std::process::Child::wait_with_output)
-            .map_err(|e| Error::Config(format!("Failed to access keychain: {e}")))?;
-        if output.status.success() {
-            Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-        } else {
-            Err(Error::Config(format!(
-                "Keychain entry '{key}' not found. Add it with: security add-generic-password -s '{key}' -a 'mcp-gateway' -w 'YOUR_SECRET'"
-            )))
+        use crate::config::keychain::{how_to_add, lookup_service};
+        match lookup_service(key) {
+            Ok(Some(secret)) => Ok(secret),
+            Ok(None) => Err(Error::Config(format!(
+                "Keychain entry '{key}' not found. {}",
+                how_to_add(key)
+            ))),
+            Err(why) => Err(Error::Config(format!(
+                "Keychain entry '{key}' could not be read: {}",
+                why.reason()
+            ))),
         }
     }
 
@@ -548,7 +548,6 @@ impl crate::oauth::client::RefreshCaller for ProviderRefresh<'_> {
             endpoint,
             params,
             destination: self.executor.refresh.destination,
-            route: crate::oauth::client::destination::RefreshRoute::Owned,
             // What this request sent is what the record keeps.
             finish: Box::new(move |mut token| {
                 token.token_endpoint = Some(kept_endpoint.clone());
@@ -644,6 +643,7 @@ mod tests {
             process_slots: DashMap::new(),
             mcp_children: Arc::default(),
             multi_user: std::sync::atomic::AtomicBool::new(false),
+            demo: None,
             test_loopback_egress: false,
         }
     }

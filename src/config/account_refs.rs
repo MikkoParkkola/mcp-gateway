@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-//! The `accounts` block's secret references, recorded after validation (#2248).
+//! The secret references that stay references in the config: those of the
+//! `accounts` block and `secrets.sign_in_key`, recorded after validation (#2248).
 
 use std::collections::BTreeSet;
 
@@ -9,10 +10,11 @@ use super::env_overlay::{SecretFileDigests, SecretRefsRead, digest};
 use super::secret_ref::{self, SecretRef};
 
 impl Config {
-    /// The `accounts` block's secret references: names, and a digest of each
-    /// `file:` target, for reload's rotation report.
+    /// The secret references of `secrets.sign_in_key` and of the `accounts`
+    /// block: names, and a digest of each `file:` target, for reload's
+    /// rotation report.
     ///
-    /// Empty when the store is disabled AND no adapter is configured: then no
+    /// None of `accounts` when the store is disabled AND no adapter is configured: then no
     /// holder ever reads them. An adapter runs with the store disabled and
     /// resolves its own secret and the store keys (no-reuse check), so its
     /// references are recorded either way.
@@ -22,19 +24,15 @@ impl Config {
     /// malformed block never opens a file (#2248).
     pub(super) fn record_account_refs(&self) -> SecretRefsRead {
         let (mut seen, mut files) = (BTreeSet::new(), SecretFileDigests::new());
-        let Some(accounts) = self
+        let mut references: Vec<&String> = self.secrets.sign_in_key.iter().collect();
+        if let Some(accounts) = self
             .accounts
             .as_ref()
             .filter(|a| a.enabled || !a.adapters.is_empty())
-        else {
-            return (seen, files);
-        };
-        let references = accounts.keys.values().chain(
-            accounts
-                .adapters
-                .iter()
-                .map(|adapter| &adapter.hmac_secret_ref),
-        );
+        {
+            references.extend(accounts.keys.values());
+            references.extend(accounts.adapters.iter().map(|a| &a.hmac_secret_ref));
+        }
         for reference in references {
             match SecretRef::parse(reference) {
                 SecretRef::Env(name) => {

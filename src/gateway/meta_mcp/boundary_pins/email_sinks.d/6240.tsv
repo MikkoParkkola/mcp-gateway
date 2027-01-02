@@ -1,0 +1,4 @@
+src/key_server/email_trust.rs	GoogleDomains::admit	read	1	judges a Google address against the operator's allowed domains and returns only yes or no; no log or export
+src/key_server/oidc_nonce.rs	verify_consent_token	read	1	hands the verified consent token's address to the account domain check; the claims Debug prints no field, and nothing is stored or logged
+src/key_server/email_trust.rs	GoogleDomains::admit	body	56894754d2d5cb9063b13c70255d9ddf77becba94caebc01a55b92a18470f47b	the reviewed body of the reader in the read row above; an edit to it is a reviewed change
+src/key_server/oidc_nonce.rs	verify_consent_token	body	bcc3133b5e61b23a5a5a84d24d5aad6379ed66fa0879f547f85e8a23baeb36ab	the reviewed body of the reader in the read row above; an edit to it is a reviewed change

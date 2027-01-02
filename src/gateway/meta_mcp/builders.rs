@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! `MetaMcp` builder methods.
 
+use std::sync::atomic::Ordering;
+
 use super::{
     Arc, AtomicU64, CapabilityBackend, CapabilityErrorBudgetConfig, ContextIntegrityKernel,
     Duration, Error, ErrorBudgetConfig, IdempotencyCache, KillSwitch, LocalIdentityGrantStore,
     MessageSigner, MetaMcp, MetaToolExposure, NonceStore, ProfileRegistry, ReloadContext, Result,
     RwLock, SessionProfileStore, ToolRegistry, TransitionTracker, WebhookRegistry, catalogue_cache,
-    publish_identity_grants, signing, spawn_cleanup_task, warn,
+    signing, spawn_cleanup_task, warn,
 };
 #[cfg(feature = "cost-governance")]
 use super::{BudgetEnforcer, CostRegistry};
@@ -382,9 +384,12 @@ impl MetaMcp {
         let (reason, fix) = if backend.oauth_requires_per_user_isolation() {
             (
                 "uses a gateway-held OAuth login that is not isolated per user",
-                "supply a per-user credential by enabling identity propagation for \
-                 this backend, or set `oauth.shared_account = true` if this is a \
-                 genuinely shared service account",
+                format!(
+                    "{} If several people use it, supply a per-user credential by enabling \
+                     identity propagation for this backend, or set `oauth.shared_account = true` \
+                     if this is a genuinely shared service account",
+                    crate::config::AuthConfig::SOLE_USER_REMEDY
+                ),
             )
         } else if backend.account_descriptor_id().is_some() {
             // A surviving `account` reference is `personal_managed`:
@@ -398,7 +403,8 @@ impl MetaMcp {
                 "is bound to a personal account descriptor",
                 "give the descriptor a per-user binding, or use an \
                  `accounts.descriptors` entry with `mode: shared` if this is a \
-                 genuinely shared service account",
+                 genuinely shared service account"
+                    .to_string(),
             )
         } else if backend
             .identity_propagation_config()
@@ -411,7 +417,8 @@ impl MetaMcp {
                 "this route carries no end-user identity, so a required propagation \
                  can never be satisfied on it: keep the backend off the meta routes, \
                  or set `identity_propagation.required = false` and give it a \
-                 genuinely shared service account",
+                 genuinely shared service account"
+                    .to_string(),
             )
         } else {
             return Ok(());
@@ -427,7 +434,7 @@ impl MetaMcp {
         warn!(
             server = %server,
             reason,
-            fix,
+            fix = fix.as_str(),
             "refused: multi-user gateway would serve one user's personal backend \
              credential to another (ADR-008 INV-2)"
         );
@@ -681,4 +688,33 @@ impl MetaMcp {
     pub(crate) fn set_capability_budget_config(&self, config: CapabilityErrorBudgetConfig) {
         *self.capability_budget_config.write() = config;
     }
+}
+
+/// Publish a grant store and advance the policy epoch, in that order, under
+/// the store's write lock.
+///
+/// THE ONE PLACE THAT ORDERING LIVES. `MetaMcp::set_identity_grants` and
+/// `ReloadContext::reload_identity_grants` both route through here rather than
+/// each spelling out write-then-bump: duplicating four lines at a second site
+/// is how the `Release` gets dropped in a later edit, and the failure is
+/// silent — a reader observing the new epoch while still seeing the old
+/// grants.
+pub(crate) fn publish_identity_grants(
+    sink: &RwLock<LocalIdentityGrantStore>,
+    epoch: &AtomicU64,
+    grants: LocalIdentityGrantStore,
+    key: Option<&crate::security::rule_id::RuleKey>,
+) {
+    // Keyed before the swap, so no reader sees the new rows without ids.
+    let grants = match key {
+        Some(key) => grants.with_rule_ids(key),
+        None => grants,
+    };
+    let mut lock = sink.write();
+    *lock = grants;
+    let prev = epoch.fetch_add(1, Ordering::Release);
+    debug_assert!(
+        epoch.load(Ordering::Relaxed) > prev,
+        "policy epoch must be monotonic; a reset reuses keys minted under superseded grants"
+    );
 }

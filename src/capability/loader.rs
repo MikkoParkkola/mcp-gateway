@@ -3,6 +3,7 @@
 //! Capability directory loader
 
 use super::lock::Lock;
+use super::validator::HIDDEN_TEXT;
 use super::verify::{Admission, Finding, Verdict};
 use super::{
     CapabilityDefinition, Issue, IssueSeverity, validate_capability, validate_capability_definition,
@@ -34,6 +35,8 @@ pub(crate) struct LoadedCapability {
     pub(crate) path: String,
     /// The buffer [`super::parser::parse_capability_text`] accepted.
     pub(crate) bytes: Vec<u8>,
+    /// The folder the reader held open for this file.
+    pub(crate) folder: Option<(u64, u128)>,
     /// The capability that parse produced.
     pub(crate) definition: CapabilityDefinition,
 }
@@ -64,8 +67,8 @@ pub(crate) struct DirectoryFiles {
 }
 
 /// Judge one file the walk read against `lock`: its finding is kept, its
-/// definition (when it may be served) joins `files`, and a file that does not
-/// parse at all is a plain failure.
+/// definition (when it may be served) joins `files`, and an unlisted file that
+/// does not parse is a failure as well.
 fn judge_read(
     lock: &Lock,
     root: &str,
@@ -89,16 +92,16 @@ fn judge_read(
             files.push(LoadedCapability {
                 path: source,
                 bytes: read.bytes,
+                folder: read.folder,
                 definition,
             });
         }
-        // Judged and refused: nothing to serve, and not a read failure; the
-        // finding says why.
-        None if judged.finding.is_some() => {}
-        None => {
-            warn!(path = %read.path.display(), "Failed to load capability: it does not parse");
-            failures.push(FileFailure { path: source });
-        }
+        // Judged and refused: nothing to serve, and not a read failure. The
+        // load's summary logs the finding's reason.
+        None if judged.finding.as_ref().is_some_and(|f| !f.name.is_empty()) => {}
+        // No name: it did not parse (the parser falls back to the file stem and
+        // a lock entry always has a name), so the catalogue is partial.
+        None => failures.push(FileFailure { path: source }),
     }
 }
 
@@ -268,6 +271,7 @@ impl CapabilityLoader {
                     files.push(LoadedCapability {
                         path: source_path(root, &read.path),
                         bytes,
+                        folder: read.folder,
                         definition,
                     });
                 }
@@ -371,7 +375,6 @@ pub(crate) enum IssueLog {
 /// # Errors
 ///
 /// The legacy `validate_capability` error, which refuses before any issue.
-#[cfg(feature = "webui")]
 pub(crate) fn unloadable_issues(
     capability: &CapabilityDefinition,
     path: &Path,
@@ -426,11 +429,51 @@ pub(crate) fn refuse_unloadable(
         .filter(|i| i.severity == IssueSeverity::Error)
         .count();
     if errors > 0 {
+        let advice = if hidden_text_errors(&issues).is_empty() {
+            String::new()
+        } else {
+            format!(
+                ". Reword the text (or import the file again), then run \
+                 `mcp-gateway cap validate {path_str}`. If you generated skills from it, \
+                 run `mcp-gateway skills generate` to list the old pages"
+            )
+        };
         return Err(Error::Config(format!(
-            "Capability '{path_str}' has {errors} structural error(s); skipping"
+            "Capability '{path_str}' has {errors} structural error(s); skipping{advice}"
         )));
     }
     Ok(())
+}
+
+/// The findings of a hidden instruction that refuse a file, as printed.
+fn hidden_text_errors(issues: &[Issue]) -> Vec<String> {
+    issues
+        .iter()
+        .filter(|i| i.code == HIDDEN_TEXT && i.severity == IssueSeverity::Error)
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// Whether an import may write `yaml`: a tool that carries a hidden
+/// instruction is reported now, not at the next start. Every other problem
+/// stays the loader's to report, so a file an operator must finish by hand
+/// is still written.
+///
+/// # Errors
+///
+/// Every finding, joined.
+pub(super) fn check_import(yaml: &str) -> Result<()> {
+    let Ok(capability) = super::parse_capability(yaml) else {
+        return Ok(());
+    };
+    let found = hidden_text_errors(&validate_capability_definition(&capability, None));
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Config(format!(
+        "not written: {}. Reword the text in the specification, then import again",
+        found.join("; ")
+    )))
 }
 
 /// Count how many `capabilities` have no `sha256:` pin.

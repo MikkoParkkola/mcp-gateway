@@ -29,6 +29,8 @@ pub use display::secret_slot;
 mod flagged_tools;
 mod input_schema;
 pub(crate) mod keychain;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod keychain_child;
 #[cfg(target_os = "linux")]
 mod keychain_linux;
 #[cfg(target_os = "macos")]
@@ -75,7 +77,7 @@ use config_file::ConfigFile;
 pub(crate) use config_file::{PENDING_SLOT_PREFIX, reserved_slot_reference};
 #[cfg(feature = "webui")]
 pub(crate) use pattern_grammar::check_backend_allowed_tools;
-pub(crate) use pattern_grammar::tool_pattern_matches;
+pub(crate) use pattern_grammar::{QualifiedTool, tool_deny_matches, tool_pattern_matches};
 
 pub(crate) use env_overlay::StartupSlot;
 pub use env_overlay::{EnvOverlay, Evaluated, HomeResolver, LiveEnv, ResolvedEnvFiles, SystemHome};
@@ -90,8 +92,8 @@ pub(crate) use secret_ref::{is_keychain_name, is_reference, is_template_syntax};
 pub(crate) use secret_file::Protects;
 pub(crate) use secret_file::read_recovery_journal_v2;
 pub(crate) use secret_file::{
-    CheckedFile, UnreadConfig, read_checked_bytes, read_checked_file, read_checked_text,
-    read_config_text, read_recovery_text,
+    CheckedFile, UnreadConfig, canonical_or_parent, read_checked_bytes, read_checked_file,
+    read_checked_text, read_config_text, read_recovery_text,
 };
 
 // Re-export all feature config types so external code needs only `crate::config::Foo`.
@@ -168,7 +170,7 @@ pub struct Config {
     pub security: SecurityConfig,
     /// Where secrets saved through the gateway are written (ADR-028).
     #[serde(skip_serializing_if = "SecretsConfig::is_default")]
-    pub secrets: SecretsConfig, // ci-allow-secret-debug: the store choice only, never a value
+    pub secrets: SecretsConfig, // ci-allow-secret-debug: its Debug shows no value
     /// Webhook receiver configuration.
     pub webhooks: WebhookConfig,
     /// Routing profiles for session-scoped tool access control.
@@ -690,6 +692,23 @@ impl Config {
             &mut unresolved,
             &mut configured,
         );
+        // Before validation compares these ids with the audiences the gateway
+        // accepts: a reference's spelling would never match one.
+        let accounts = self.accounts.as_mut().filter(|accounts| accounts.enabled);
+        for (key, account) in accounts
+            .and_then(|accounts| accounts.descriptors.as_mut())
+            .into_iter()
+            .flatten()
+        {
+            let Some(id) = account.client_id.as_mut() else {
+                continue;
+            };
+            let field = format!("accounts.descriptors.{key}.client_id");
+            match secret_ref::evaluate_backend_value(&field, id, overlay) {
+                Ok(evaluated) => *id = evaluated,
+                Err(message) => unresolved.push(message),
+            }
+        }
         let mut expand = |field: String, value: &mut String| match secret_ref::expand_field(
             &field, value, overlay,
         ) {
@@ -837,11 +856,20 @@ mod keychain_macos_tests;
 #[cfg(test)]
 mod keychain_ref_tests;
 #[cfg(tp3)]
+#[cfg(all(test, target_os = "macos"))]
+mod keychain_security_tests;
+#[cfg(tp3)]
 #[cfg(test)]
 mod keychain_test_build_tests;
 #[cfg(tp3)]
+#[cfg(all(test, target_os = "macos"))]
+mod keychain_update_tests;
+#[cfg(tp3)]
 #[cfg(all(test, windows))]
 mod keychain_windows_tests;
+#[cfg(tp3)]
+#[cfg(test)]
+mod oauth_reference_tests;
 #[cfg(tp3)]
 #[cfg(test)]
 mod oauth_rewrite_latch_tests;

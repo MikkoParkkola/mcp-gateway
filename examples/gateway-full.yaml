@@ -35,6 +35,15 @@ server:
 # The default needs no section. To switch, uncomment and set store.
 # secrets:
 #   store: auto
+#
+# Saved backend sign-ins are encrypted with a key the gateway makes and keeps in
+# the system's password store. Where there is no such store, or with store:
+# files, a new sign-in is refused until sign_in_key is set.
+# To use your own key instead, set sign_in_key to an env:, file: or keychain:
+# reference to 32 bytes in base64 (openssl rand -base64 32).
+# Keep the file outside ~/.mcp-gateway/oauth, and back the key up: without it
+# every backend needs a new sign-in. A change needs a restart.
+#   sign_in_key: file:/run/secrets/mcp-gateway-sign-in-key
 
 # --- Authentication ---
 
@@ -301,11 +310,14 @@ backends:
   #   description: "GitMCP — on-demand docs + code search for any GitHub repo"
   #   timeout: 30s
 
-  # Example: backend with OAuth
-  # google:
-  #   url: "https://mcp.googleapis.com/mcp"
-  #   description: "Google services"
+  # Example: backend with OAuth, the server `mcp-gateway add google-tasks` sets up.
+  # You make the OAuth client: docs/REMOTE_BACKENDS.md, "Google's own servers".
+  # google-tasks:
+  #   url: "https://tasksmcp.googleapis.com/mcp/v1"
+  #   description: "Google Tasks lists and tasks, read and write (Google-hosted, OAuth)"
   #   oauth:
+  #     client_id: "${GOOGLE_MCP_CLIENT_ID}"
+  #     client_secret: "${GOOGLE_MCP_CLIENT_SECRET}"
   #     scopes:
-  #       - "https://www.googleapis.com/auth/gmail.readonly"
-  #     client_id: "env:GOOGLE_CLIENT_ID"
+  #       - "https://www.googleapis.com/auth/tasks.readonly"
+  #       - "https://www.googleapis.com/auth/tasks"

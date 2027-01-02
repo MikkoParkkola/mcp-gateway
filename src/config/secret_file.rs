@@ -14,6 +14,10 @@ use crate::{Error, Result};
 
 use crate::config_persistence::journal::v2::MAX_JOURNAL_BYTES;
 
+mod recovery;
+pub(crate) use recovery::{canonical_or_parent, read_recovery_journal_v2, read_recovery_text};
+use recovery::{is_linked_to_its_recovery_files, is_recovery_file, read_text_of};
+
 /// The UPGRADING-4.0 item that documents this rule. One place to renumber.
 #[cfg(unix)]
 const UPGRADE_ITEM: u32 = 35;
@@ -46,6 +50,8 @@ pub(crate) enum SecretFile {
     IdentityGrants,
     /// A control-plane `grants.json` or `policies.json`.
     ControlPlaneCollection,
+    /// The sign-in server or token host recorded for an OAuth sign-in.
+    SignInRecord,
     /// A replace journal or the staged original a crash recovery restores as
     /// gateway.yaml. A refusal never suggests fixing its owner or mode:
     /// either file may be another account's plant, and fixing it would make
@@ -144,6 +150,7 @@ impl SecretFile {
             Self::TlsCrl => "certificate revocation list",
             Self::IdentityGrants => "identity grants file",
             Self::ControlPlaneCollection => "control-plane file",
+            Self::SignInRecord => "sign-in record",
             Self::RecoveryFile | Self::RecoveryJournalV2 => "replace journal or staged original",
             Self::ConfigHistory => "config history file",
         }
@@ -170,9 +177,11 @@ impl SecretFile {
 
     pub(crate) const fn protects(self) -> Protects {
         match self {
-            Self::TlsCert | Self::TlsCrl | Self::IdentityGrants | Self::ControlPlaneCollection => {
-                Protects::Integrity
-            }
+            Self::TlsCert
+            | Self::TlsCrl
+            | Self::IdentityGrants
+            | Self::ControlPlaneCollection
+            | Self::SignInRecord => Protects::Integrity,
             _ => Protects::Secrecy,
         }
     }
@@ -513,6 +522,8 @@ pub(crate) enum CheckedFile {
     IdentityGrants,
     /// A control-plane `grants.json` or `policies.json`.
     ControlPlaneCollection,
+    /// The sign-in server or token host recorded for an OAuth sign-in.
+    SignInRecord,
     /// `gateway.yaml`, reread by a read-only report.
     Config,
     /// The config history file under the data directory.
@@ -574,6 +585,7 @@ fn checked_class(what: CheckedFile) -> SecretFile {
         CheckedFile::CredentialFile => SecretFile::CredentialFile,
         CheckedFile::IdentityGrants => SecretFile::IdentityGrants,
         CheckedFile::ControlPlaneCollection => SecretFile::ControlPlaneCollection,
+        CheckedFile::SignInRecord => SecretFile::SignInRecord,
         CheckedFile::Config => SecretFile::Config,
         CheckedFile::ConfigHistory => SecretFile::ConfigHistory,
     }
@@ -639,107 +651,6 @@ pub(crate) fn read_config_text(
         )));
     }
     read_text_of(path, SecretFile::Config)
-}
-
-/// `path`, canonical; for a missing file, its canonical parent plus its name;
-/// `path` itself when even the parent cannot be resolved.
-fn canonical_or_parent(path: &Path) -> std::path::PathBuf {
-    std::fs::canonicalize(path)
-        .ok()
-        .or_else(|| {
-            let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
-            let parent = std::fs::canonicalize(parent.unwrap_or_else(|| Path::new("."))).ok()?;
-            Some(parent.join(path.file_name()?))
-        })
-        .unwrap_or_else(|| path.to_path_buf())
-}
-
-/// Whether `path`, resolved against `base` when relative, is the replace
-/// journal or staged original of some config:
-/// the config its name would belong to is derived, recovery's own helpers
-/// are applied to that config, and the results are compared canonical, so a
-/// symlink to one, or a spelling through another directory, is still that
-/// file. Nothing here is listed or opened, so nothing can fail open.
-fn is_recovery_file(base: &Path, path: &Path) -> bool {
-    use crate::config_persistence::journal::{config_beside, journal_path, original_path};
-    let target = canonical_or_parent(&base.join(path));
-    config_beside(&target).is_some_and(|config| {
-        [journal_path(&config), original_path(&config)]
-            .iter()
-            .any(|file| canonical_or_parent(file) == target)
-    })
-}
-
-/// Whether `path` is the same file as its own replace journal or staged
-/// original under another name (a hard link), which no path comparison sees.
-/// Compared only for files that exist; a hard link between two different
-/// configs is out of scope.
-fn is_linked_to_its_recovery_files(path: &Path) -> bool {
-    use crate::config_persistence::journal::{journal_path, original_path};
-    // A config that cannot be stat'ed has nothing to compare; the read that
-    // follows reports it.
-    file_identity(path).is_ok_and(|config| {
-        [journal_path(path), original_path(path)]
-            .iter()
-            .any(|file| file_identity(file).is_ok_and(|id| id == config))
-    })
-}
-
-/// (device, inode) of what `path` names, read without opening it, so a FIFO
-/// cannot block the read.
-#[cfg(unix)]
-fn file_identity(path: &Path) -> std::io::Result<(u64, u128)> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = std::fs::metadata(path)?;
-    Ok((meta.dev(), u128::from(meta.ino())))
-}
-
-/// (volume serial, file id) of what `path` names, from a handle opened for
-/// attributes only. Unix keeps its own stat above: the shared helper opens
-/// the file there, which would block on a FIFO.
-#[cfg(windows)]
-fn file_identity(path: &Path) -> std::io::Result<(u64, u128)> {
-    crate::security::transparency_log::rotation::path_id(path)
-}
-
-/// [`read_config_text`] for a replace journal or its staged original: the
-/// same rule, with a refusal that never suggests fixing the file's owner or
-/// mode ([`SecretFile::RecoveryFile`]).
-///
-/// # Errors
-///
-/// As [`read_config_text`].
-pub(crate) fn read_recovery_text(
-    path: &Path,
-) -> std::result::Result<Option<WipedText>, UnreadConfig> {
-    read_text_of(path, SecretFile::RecoveryFile)
-}
-
-/// [`read_recovery_text`] with a 1 MiB limit for the v2 recovery journal.
-///
-/// # Errors
-///
-/// As [`read_recovery_text`], also refusing an oversized journal.
-pub(crate) fn read_recovery_journal_v2(
-    path: &Path,
-) -> std::result::Result<Option<WipedText>, UnreadConfig> {
-    read_text_of(path, SecretFile::RecoveryJournalV2)
-}
-
-fn read_text_of(
-    path: &Path,
-    what: SecretFile,
-) -> std::result::Result<Option<WipedText>, UnreadConfig> {
-    match read_guarded_file(path, what) {
-        Ok(text) => Ok(Some(text)),
-        Err(GuardedRead::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(GuardedRead::Io(e)) => Err(UnreadConfig::Failed(format!(
-            "Cannot read {} {}: {e}",
-            what.noun(),
-            path.display()
-        ))),
-        Err(GuardedRead::Refused(text)) => Err(UnreadConfig::Refused(text)),
-    }
 }
 
 /// [`read_guarded_file`] with both failures as today's `Error::Config` texts.

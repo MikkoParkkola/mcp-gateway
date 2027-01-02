@@ -14,6 +14,12 @@ const ADMIN_READERS: &[(&str, &str, usize, &str)] = &[
         "the key config Debug field",
     ),
     (
+        ".admin",
+        "src/gateway/server/stdio_dispatch.rs",
+        2,
+        "none read: the demo sets its caller to None, and a cfg(test) observer copies the result (rows the_demo_caller_is_no_administrator and an_ordinary_stdio_caller_is_one)",
+    ),
+    (
         "resolve_role(",
         "src/control_plane/role_mapping.rs",
         10,
@@ -221,7 +227,7 @@ const ADMIN_READERS: &[(&str, &str, usize, &str)] = &[
     (
         "CallerStanding::Admin",
         "src/gateway/meta_mcp/list_paging_e2e.rs",
-        3,
+        4,
         "a cfg(test) module the file-name filter does not see",
     ),
     (

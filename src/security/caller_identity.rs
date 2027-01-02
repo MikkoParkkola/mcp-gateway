@@ -113,6 +113,7 @@ impl CallerIdentityConfig {
                     ));
                 }
                 if crate::identity_grants::RESERVED_AUTHORITIES.contains(&authority)
+                    || crate::key_server::email_trust::assertion_tenant(authority).is_some()
                     || key_server.oidc.iter().any(|p| p.issuer.trim() == authority)
                     || access_issuer.as_deref() == Some(authority)
                 {

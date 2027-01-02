@@ -546,6 +546,10 @@ pub struct LiveEnv {
     startup_configured: std::sync::Mutex<Option<super::configured_secrets::ConfiguredByBackend>>,
     /// The serve load's startup session, taken once by the construction that finishes it.
     startup_session: std::sync::Mutex<Option<crate::config_reload::startup_settle::StartupSession>>,
+    /// Where the keys of saved sign-ins are, one source for every backend and
+    /// capability that runs on this environment. Set once: a change needs a
+    /// restart.
+    sign_in_key: std::sync::OnceLock<Arc<crate::oauth::KeyWatch>>,
 }
 
 impl Default for LiveEnv {
@@ -568,7 +572,37 @@ impl LiveEnv {
             startup_inputs: std::sync::Mutex::new(None),
             startup_configured: std::sync::Mutex::new(None),
             startup_session: std::sync::Mutex::new(None),
+            sign_in_key: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Encrypt saved sign-ins with the key `config` names, or else with one in
+    /// the system's password store.
+    pub(crate) fn use_sign_in_key(&self, config: &super::Config) {
+        let keys = crate::oauth::key_source_for(config, self.get());
+        let _ = (self.sign_in_key).set(Arc::new(crate::oauth::KeyWatch::new(keys)));
+    }
+
+    /// Test-only: use `keys` in place of what a config names later.
+    #[cfg(test)]
+    pub(crate) fn set_sign_in_keys(&self, keys: Arc<dyn crate::oauth::SignInKeys>) {
+        let _ = (self.sign_in_key).set(Arc::new(crate::oauth::KeyWatch::new(keys)));
+    }
+
+    /// The key source [`Self::use_sign_in_key`] set, if it was called.
+    pub(crate) fn chosen_sign_in_keys(&self) -> Option<Arc<dyn crate::oauth::SignInKeys>> {
+        self.sign_in_key_watch().map(|watch| watch as _)
+    }
+
+    /// The same source, for whoever waits until it has a key.
+    pub(crate) fn sign_in_key_watch(&self) -> Option<Arc<crate::oauth::KeyWatch>> {
+        self.sign_in_key.get().cloned()
+    }
+
+    /// The key source for saved sign-ins; without a config it has no key.
+    pub(crate) fn sign_in_keys(&self) -> Arc<dyn crate::oauth::SignInKeys> {
+        self.chosen_sign_in_keys()
+            .unwrap_or_else(crate::oauth::no_config_read)
     }
 
     /// The serve load's startup session, once: every later call returns `None`.

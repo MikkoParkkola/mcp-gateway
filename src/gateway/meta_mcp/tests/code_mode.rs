@@ -387,6 +387,20 @@ async fn code_mode_execute_bare_tool_name_without_server_returns_error() {
     );
 }
 
+/// The description every client reads offers only the reference form the two
+/// rows around it show the code accepts: `server:tool`, single call and chain.
+#[test]
+fn code_mode_execute_description_offers_only_prefixed_names() {
+    let tool = crate::gateway::meta_mcp_helpers::build_code_mode_execute_tool();
+    let properties = &tool.input_schema["properties"];
+    let single = properties["tool"]["description"].as_str().unwrap();
+    let chain = properties["chain"]["description"].as_str().unwrap();
+    assert!(!single.contains("bare"), "{single}");
+    for text in [single, chain] {
+        assert!(text.contains("server:tool_name"), "{text}");
+    }
+}
+
 #[tokio::test]
 async fn code_mode_execute_chain_empty_array_returns_error() {
     // GIVEN: empty chain

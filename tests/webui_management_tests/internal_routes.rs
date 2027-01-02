@@ -143,6 +143,7 @@ static SERVED_SHELL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// A minimal `OpenAPI` document, as in `openapi_import.rs`.
 const OPENAPI_SPEC: &str = r#"
 openapi: "3.0.0"
+servers: [{ url: https://api.example.com }]
 info:
   title: Test API
   version: "1.0"
@@ -631,7 +632,7 @@ const ROWS: &[Row] = &[
         [200, 200, 200, 200],
     ),
     // src/gateway/ui/mod.rs:168 (index), in html_router, which
-    // src/gateway/router/mod.rs:875-880 merges outside authentication: the
+    // src/gateway/router/assemble.rs merges outside authentication: the
     // static page for every caller.
     row(
         "/ui/classic",
@@ -651,7 +652,7 @@ const ROWS: &[Row] = &[
         [200, 200, 200, 200],
     ),
     // src/gateway/ui/session.rs:49, merged outside authentication
-    // (src/gateway/router/mod.rs:703-716, :851): logout (session.rs:81-120)
+    // (src/gateway/router/assemble.rs): logout (session.rs:81-120)
     // answers 303 to /ui with or without a session, and the origin guard
     // admits a request with no Origin (src/gateway/router/origin_guard.rs:10-12).
     row(
@@ -663,7 +664,7 @@ const ROWS: &[Row] = &[
     ),
     // src/gateway/ui/session.rs `signin`, on the handoff router inside
     // `logout_router`, merged outside authentication
-    // (src/gateway/router/mod.rs `unauthenticated_routes`). This fixture sends
+    // (src/gateway/router/assemble.rs `unauthenticated_routes`). This fixture sends
     // no Origin, and an absent Origin is the route's own 401 (JSON-RPC, not
     // the origin guard's 403) for every caller. The served 303 mint is cited
     // in `SERVED_BY`.

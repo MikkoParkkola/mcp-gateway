@@ -246,6 +246,29 @@ async fn a_mixed_load_summarises_at_warn_and_warns_per_file() {
     assert_eq!(counts.borrow()[2], 1);
 }
 
+/// An unlisted file that does not parse is logged once, with its path and the
+/// reason, and with nothing of the value the parser refused.
+#[test]
+fn an_unparseable_files_reason_is_logged_without_its_value() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let fx = Fx::new(1);
+    let approved = cap_yaml("foo", "approved");
+    fx.write(0, "a.yaml", &approved);
+    fx.lock(&[(0, "a.yaml", &approved, "foo")]);
+    fx.write(0, "bad.yaml", "name: fresh\nschema: canary-7f3a\n");
+    let backend = fx.backend();
+    let (loaded, log) =
+        crate::test_log_capture::capture_warnings(|| runtime.block_on(backend.reload()));
+    loaded.unwrap();
+    let lines: Vec<&str> = log.lines().filter(|l| l.contains("bad.yaml")).collect();
+    assert_eq!(lines.len(), 1, "{log}");
+    assert!(lines[0].contains("invalid type"), "{log}");
+    assert!(!log.contains("canary-7f3a"), "{log}");
+}
+
 /// V20: one file reached through two roots (a link to the first) and listed
 /// under one of them: an edit that gives it a new name is refused through
 /// both, never served unpinned through the alias.

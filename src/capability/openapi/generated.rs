@@ -12,6 +12,7 @@ use std::path::Path;
 use serde::Serialize;
 use tracing::info;
 
+use crate::capability::CapabilityDefinition;
 use crate::{Error, Result};
 
 /// Template for auth configuration
@@ -61,24 +62,56 @@ pub(crate) fn is_name_taken(error: &Error) -> bool {
 }
 
 impl GeneratedCapability {
+    /// The tool as the gateway would load it, or why it would not. The
+    /// loader's own words can repeat the document's text, so only its code is
+    /// told.
+    pub(super) fn loaded(&self) -> std::result::Result<CapabilityDefinition, &'static str> {
+        const REFUSED: &str = "the gateway would not load its file";
+        let path = format!("{}.yaml", self.name);
+        let tool = crate::capability::parse_capability(&self.yaml).map_err(|_| REFUSED)?;
+        let issues = crate::capability::unloadable_issues(&tool, Path::new(&path));
+        let issues = issues.map_err(|_| REFUSED)?;
+        let Some(issue) = issues.first() else {
+            return Ok(tool);
+        };
+        Err(match issue.code {
+            "CAP-001" => "the gateway would not load its file (CAP-001)",
+            "CAP-003" => "the gateway would not load its file (CAP-003)",
+            "CAP-004" => "the gateway would not load its file (CAP-004)",
+            "CAP-005" => "the gateway would not load its file (CAP-005)",
+            "CAP-006" => "the gateway would not load its file (CAP-006)",
+            "CAP-008" => "the gateway would not load its file (CAP-008)",
+            "CAP-016" => "the gateway would not load its file (CAP-016)",
+            _ => REFUSED,
+        })
+    }
+
     /// Write capability to a file in the specified directory, never over a
     /// file already there.
     ///
     /// # Errors
     ///
     /// Returns an error if the directory cannot be created or the file cannot
-    /// be written. When `directory` already holds this name, as
-    /// `<name>.yaml` or as `<name>.yml` (the loader reads both), the write is
-    /// refused with an [`Error::Io`] of kind `AlreadyExists` (`is_name_taken`
-    /// tells it apart) and the existing file is left byte-identical.
+    /// be written, or if the tool's text carries a hidden instruction
+    /// (CAP-016); then nothing is written. When `directory` already holds this
+    /// name, as `<name>.yaml` or as `<name>.yml` (the loader reads both), or a
+    /// tool of that name is there but off, the write is refused with an
+    /// [`Error::Io`] of kind `AlreadyExists` (`is_name_taken` tells it apart)
+    /// and the existing file is left byte-identical.
     pub fn write_to_file(&self, directory: &str) -> Result<()> {
+        self.write_as(directory, &format!("{}.yaml", self.name), &self.yaml)
+    }
+
+    /// [`Self::write_to_file`] with the file's name and text as an import
+    /// wants them.
+    pub(super) fn write_as(&self, directory: &str, filename: &str, yaml: &str) -> Result<()> {
+        crate::capability::check_import(yaml)?;
         let dir = Path::new(directory);
         if !dir.exists() {
             fs::create_dir_all(dir)
                 .map_err(|e| Error::Config(format!("Failed to create directory: {e}")))?;
         }
 
-        let filename = format!("{}.yaml", self.name);
         let path = dir.join(filename);
         let failed = |e: io::Error| Error::Config(format!("Failed to write capability file: {e}"));
         let taken = || {
@@ -86,10 +119,11 @@ impl GeneratedCapability {
             Error::Io(e)
         };
 
-        // The loader reads `.yml` too, so a file (or link) of that name holds
-        // the name as well. Best effort: unlike the `.yaml` create below, a
-        // `.yml` made by another process after this look is not seen.
-        if fs::symlink_metadata(dir.join(format!("{}.yml", self.name))).is_ok() {
+        // The loader reads `.yml` too, and a tool that is off keeps its name,
+        // so a file (or link) of these names holds the name as well. Best
+        // effort: unlike the create below, one made by another process after
+        // this look is not seen.
+        if super::access::holds_name(dir, &self.name) {
             return Err(taken());
         }
         // Created only if absent, in one step: no check made before the write
@@ -105,7 +139,7 @@ impl GeneratedCapability {
         };
         // Never removed on failure: by then the path may name another
         // writer's file. The message says a partial file may be left.
-        file.write_all(self.yaml.as_bytes()).map_err(|e| {
+        file.write_all(yaml.as_bytes()).map_err(|e| {
             Error::Config(format!(
                 "Failed to write capability file: {e}; a partial {} may be left, remove it before importing again",
                 path.display()

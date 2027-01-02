@@ -13,7 +13,7 @@ use crate::error::rpc_codes::INTERNAL_ERROR;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::LIST_MAX_PAGES;
+use super::MAX_LIST_MIB;
 use super::pool::PooledEntry;
 use crate::failsafe::CircuitState;
 use crate::oauth::client::is_credential_lock_busy;
@@ -32,7 +32,7 @@ pub(crate) const LIST_FILL_WAIT_GRACE: Duration = Duration::from_secs(1);
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum FillBound {
     /// Discovery, `gateway_search` and every other request-triggered fill:
-    /// the drain's own structural stop (`CACHE_LIST_DRAIN_BUDGET`), gated on
+    /// the drain's own structural stop (`LIST_DRAIN_BUDGET`), gated on
     /// and recorded against the slot's failsafe (#1300).
     DrainBudget,
     /// A check-site fill: the drain is abandoned after this long, and the
@@ -94,6 +94,8 @@ impl Replay {
             Error::Config(m) => (Error::Config, m.clone()),
             Error::ConfigValidation(m) => (Error::ConfigValidation, m.clone()),
             Error::OAuth(m) => (Error::OAuth, m.clone()),
+            Error::SignInMoved(m) => (Error::SignInMoved, m.clone()),
+            Error::SignInKeyNeeded(m) => (Error::SignInKeyNeeded, m.clone()),
             Error::ProtocolVersionRejected { supported } => {
                 return Some(Self::VersionRejected(supported.clone()));
             }
@@ -412,6 +414,8 @@ pub(crate) fn is_transport_failure(error: &Error) -> bool {
             | Error::Config(_)
             | Error::ConfigValidation(_)
             | Error::OAuth(_)
+            | Error::SignInMoved(_)
+            | Error::SignInKeyNeeded(_)
     )
 }
 
@@ -433,7 +437,7 @@ pub(crate) const TEXT_UNAVAILABLE: &str = "the gateway could not read this tool'
 pub(crate) fn text_partial() -> String {
     format!(
         "the gateway could not read this backend's whole tool list (it stopped at the \
-         {LIST_MAX_PAGES}-page cap, at a repeated page cursor, or at the list time budget), \
+         {MAX_LIST_MIB} MiB cap, at a repeated page cursor, or at the list time budget), \
          and this tool is not in the part it read, so its input schema cannot be checked"
     )
 }
@@ -447,7 +451,7 @@ pub(crate) fn text_absent(tool: &str) -> String {
 #[cfg(tp3)]
 #[cfg(test)]
 mod tests {
-    use super::{LIST_FILL_COOLDOWN, LIST_MAX_PAGES};
+    use super::LIST_FILL_COOLDOWN;
 
     /// MIK-7979: a cold tools/list fill that runs out of time has not sent the
     /// tools/call it was checking for, so it is a pre-send refusal.
@@ -473,9 +477,10 @@ mod tests {
         let section = section.split_whitespace().collect::<Vec<_>>().join(" ");
         let secs = LIST_FILL_COOLDOWN.as_secs();
         for quoted in [
-            format!("{LIST_MAX_PAGES}-page cap"),
+            // `text_partial` prints the constant and f13_t10 pins it to 64.
+            "64 MiB cap".to_owned(),
             format!("{secs} s."),
-            format!("The {LIST_MAX_PAGES} pages and the {secs} s above"),
+            format!("The 64 MiB and the {secs} s above"),
             // A3: both answers to a failed list are described.
             "the same error a failed tool call to that backend gets".to_owned(),
             "not counted as a backend failure".to_owned(),

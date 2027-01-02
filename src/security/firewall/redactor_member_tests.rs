@@ -11,6 +11,7 @@
 //! that walk lands (see the red record). Findings stay one per matched raw
 //! pattern, plus one per member.
 
+use super::awssk_fixtures::redactor;
 use super::*;
 use serde_json::{Value, json};
 
@@ -18,10 +19,6 @@ const MARK: &str = "[REDACTED:credential]";
 const MEMBER: &str = "Credential detected: Generic API Key in key=value (object member)";
 const AWS: &str = "Credential detected: AWS Access Key ID";
 const PAT: &str = "Credential detected: GitHub Personal Access Token";
-
-fn redactor() -> Redactor {
-    Redactor::new()
-}
 
 /// `n` characters of the rule's value class, built at run time so no
 /// credential-shaped literal sits in source; includes `+`, `/` and `=`.
@@ -190,12 +187,10 @@ fn r2a_r2b_member_in_compact_and_pretty_text() {
 
 #[test]
 fn r2c_member_is_the_only_secret_in_the_leaf() {
-    // No raw pattern matches this text: ruling A must still admit it.
+    // No rule the walk runs matches this text: ruling A must still admit it.
     let text = serde_json::to_string(&json!({ "secret_key": class_value(40) })).expect("json");
-    assert!(
-        redactor().credential_spans(&text).is_empty(),
-        "no raw span on base"
-    );
+    let matched: Vec<usize> = redactor().set.matches(&text).into_iter().collect();
+    assert_eq!(matched, [QUOTED_NAME], "only the rule the walk skips");
     assert_members_redacted(&text, &["/secret_key"]);
 }
 
@@ -459,11 +454,20 @@ fn p6_leaf_over_the_walk_cap_pairs_members_too() {
 }
 
 #[test]
-fn p7_broken_json_text_keeps_today_s_path() {
-    let text = format!("{{ \"api_key\": \"{}\"", class_value(24));
+fn p7_broken_json_text_is_read_as_plain_text() {
+    // A name only the member check knows: no pairing on a failed parse.
+    let text = format!("{{ \"password\": \"{}\"", class_value(24));
     let (out, findings) = deliver(&text);
-    assert_eq!(out, text, "no pairing on a failed parse");
+    assert_eq!(out, text);
     assert!(findings.is_empty());
+    // The quoted-name rule reads text, whole document or not.
+    let cut = |value: &str| format!("{{ \"api_key\": \"{value}\"");
+    let (out, findings) = deliver(&cut(&class_value(24)));
+    assert_eq!(out, cut(MARK));
+    assert_eq!(
+        descriptions(&findings),
+        ["Credential detected: Generic API Key with a quoted name"]
+    );
 }
 
 #[test]

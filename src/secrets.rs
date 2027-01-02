@@ -5,7 +5,7 @@
 //! Resolves credential patterns like `{keychain.SERVICE}` and `{env.VAR}`
 //! from secure system keychains and environment variables.
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
 use dashmap::DashMap;
@@ -80,6 +80,36 @@ pub(crate) fn names_secret(template: &str) -> bool {
     found
 }
 
+/// Whether every `{name}` in `template` is a secret's. The resolver looks those
+/// up itself and never takes one from a caller, set or not. Reads nothing.
+pub(crate) fn only_secrets(template: &str) -> bool {
+    let mut only = true;
+    let _ = fill_placeholders(template, |name| {
+        only &= secret_name(name).is_some();
+        Ok(None)
+    });
+    only
+}
+
+/// The variables without which `template` cannot be filled: every `{env.X}`
+/// but `{env.X:-}`, which may be empty. Reads nothing.
+pub(crate) fn needed_variables(template: &str) -> Vec<String> {
+    let mut needed = Vec::new();
+    // Most templates name none, and every listing asks for every tool.
+    if !template.contains("{env.") {
+        return needed;
+    }
+    let _ = fill_placeholders(template, |name| {
+        if let Some(SecretName::Env(name)) = secret_name(name)
+            && !name.ends_with(":-")
+        {
+            needed.push(name.to_string());
+        }
+        Ok(None)
+    });
+    needed
+}
+
 /// Secret resolver with caching
 pub struct SecretResolver {
     /// Cached resolved secrets for the session
@@ -108,6 +138,19 @@ impl SecretResolver {
     pub fn with_env(mut self, env: std::sync::Arc<crate::config::LiveEnv>) -> Self {
         self.env = env;
         self
+    }
+
+    /// The key source for saved sign-ins.
+    pub(crate) fn sign_in_keys(&self) -> std::sync::Arc<dyn crate::oauth::SignInKeys> {
+        self.env.sign_in_keys()
+    }
+
+    /// [`Self::sign_in_keys`], if a config was read for it.
+    #[cfg(test)]
+    pub(crate) fn chosen_sign_in_keys(
+        &self,
+    ) -> Option<std::sync::Arc<dyn crate::oauth::SignInKeys>> {
+        self.env.chosen_sign_in_keys()
     }
 
     /// Resolve a value containing secret patterns
@@ -190,36 +233,20 @@ impl SecretResolver {
     /// - **Other**: Returns error
     #[cfg(target_os = "macos")]
     fn fetch_from_keychain(service: &str) -> Result<String> {
-        use std::process::Stdio;
-        // Spawned alone (`spawn_alone`): a backend forked at the same instant
-        // could keep this pipe open, and the read below would never end.
-        // Stdio as `output()` sets it.
-        let mut command = Command::new("security");
-        command
-            .args(["find-generic-password", "-s", service, "-w"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let output = crate::transport::spawn_alone(|| command.spawn())
-            .and_then(std::process::Child::wait_with_output)
-            .map_err(|e| Error::Config(format!("Failed to access macOS Keychain: {e}")))?;
-
-        if output.status.success() {
-            let secret = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if secret.is_empty() {
-                Err(Error::Config(format!(
-                    "Keychain entry '{service}' is empty. Check with: security find-generic-password -s '{service}'"
-                )))
-            } else {
-                Ok(secret)
-            }
-        } else {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            tracing::warn!(service = service, error = %stderr, "Keychain lookup failed");
-            Err(Error::Config(format!(
-                "Keychain entry '{service}' not found. Add it with:\n  \
-                security add-generic-password -s '{service}' -a 'mcp-gateway' -w 'YOUR_SECRET'"
-            )))
+        use crate::config::keychain::{how_to_add, lookup_service};
+        match lookup_service(service) {
+            Ok(Some(secret)) if secret.is_empty() => Err(Error::Config(format!(
+                "Keychain entry '{service}' is empty. Check with: security find-generic-password -s '{service}'"
+            ))),
+            Ok(Some(secret)) => Ok(secret),
+            Ok(None) => Err(Error::Config(format!(
+                "Keychain entry '{service}' not found. {}",
+                how_to_add(service)
+            ))),
+            Err(why) => Err(Error::Config(format!(
+                "Keychain entry '{service}' could not be read: {}",
+                why.reason()
+            ))),
         }
     }
 
@@ -301,6 +328,24 @@ pub(crate) mod lookup_probe {
 mod tests {
     use super::*;
 
+    /// By name alone: the test opens no real key store.
+    #[test]
+    fn only_a_name_with_a_store_counts_as_a_secret() {
+        for (template, only) in [
+            ("h.example", true),
+            ("{env.X}", true),
+            ("{keychain.X}", true),
+            ("{env.X}.{keychain.Y}", true),
+            ("{site}", false),
+            ("{env.X}.{site}", false),
+            ("{keychain.X}.{site}", false),
+            ("{env.}", false),
+            ("{keychain.}", false),
+        ] {
+            assert_eq!(only_secrets(template), only, "{template}");
+        }
+    }
+
     #[test]
     fn test_resolve_env_var() {
         // Use PATH which is always set on all platforms
@@ -371,11 +416,16 @@ mod tests {
     fn test_keychain_pattern_detection() {
         let resolver = SecretResolver::new();
         let value = "Bearer {keychain.test-service}";
-        // This will fail if the keychain entry doesn't exist, which is expected
-        let result = resolver.resolve(value);
-        // We're just testing the pattern is recognized
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("not found"));
+        // A stand-in that answers as `security` does when there is no entry:
+        // a test asks nothing of the keychains of whoever runs it.
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("security");
+        crate::test_stub::write_executable(&program, "#!/bin/sh\nexit 44\n");
+        let error =
+            crate::config::keychain::security_program::with(&program, || resolver.resolve(value))
+                .unwrap_err()
+                .to_string();
+        assert!(error.contains("'test-service' not found"), "{error}");
     }
 
     #[test]

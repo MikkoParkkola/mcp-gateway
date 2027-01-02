@@ -310,6 +310,11 @@ pub(crate) enum RefusalTest<'a> {
     /// [`require_tls_for_credentials`] (or a check built on it) for this same
     /// URL, whose only failure for a URL naming a host is the cleartext refusal.
     Cleartext(&'a str),
+    /// The checks that a filled path stays on the server of `base_url` and
+    /// inside the path the file names, and that the file fixes the `Host`
+    /// header: their only failure is a refusal. A faulty file and a caller's
+    /// value look the same.
+    AnotherHost,
 }
 
 /// Record `refused` on the open delivery when `error` is a policy refusal
@@ -327,6 +332,7 @@ pub(crate) fn record_refusal(error: &Error, test: RefusalTest<'_>) {
     let refused = match test {
         RefusalTest::Destination => crate::security::ssrf::is_ssrf_refusal(error),
         RefusalTest::Cleartext(url) => names_a_host(url),
+        RefusalTest::AnotherHost => true,
     };
     if refused {
         crate::gateway::delivery_facts::refused_while_vouched();
@@ -408,6 +414,16 @@ pub(crate) fn secret_templates(config: &super::RestConfig) -> Vec<(String, &str)
     out
 }
 
+/// Whether a body of the type `kind`, without parameters, is JSON: its last word
+/// says so, as in `text/json` and `application/merge-patch+json`. `x-ndjson` is
+/// one JSON text on each line, which as a whole is not.
+pub(crate) fn is_json_type(kind: &str) -> bool {
+    let mut words = kind.rsplit(|c: char| !c.is_ascii_alphanumeric());
+    words
+        .next()
+        .is_some_and(|last| last.eq_ignore_ascii_case("json"))
+}
+
 fn url_targets_loopback_ip(url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(url) else {
         return false;
@@ -462,10 +478,12 @@ pub(crate) fn validate_oauth_isolation(
         format!(
             "Capability '{}' uses a gateway-held OAuth login ('{}') that is not \
              isolated per user. On a multi-user gateway this call is refused so one \
-             user's token is never served to another. Fix: mark the capability \
-             `exposure: personal` with a matching `identity_owner`, or set \
+             user's token is never served to another. Fix: {} If several people use it, \
+             mark the capability `exposure: personal` with a matching `identity_owner`, or set \
              `auth.shared_account = true` if this is a genuinely shared service account.",
-            capability.name, auth.key
+            capability.name,
+            auth.key,
+            crate::config::AuthConfig::SOLE_USER_REMEDY
         ),
     ))
 }

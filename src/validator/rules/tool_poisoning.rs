@@ -9,9 +9,9 @@
 //! Reference: Invariant Labs, "MCP Security Notification: Tool Poisoning Attacks"
 //! <https://invariantlabs.ai/blog/mcp-security-notification-tool-poisoning-attacks>
 //!
-//! The rule scans every text field an agent may read during tool selection:
-//!   * the top-level tool `description`
-//!   * every input-property `description` (e.g. `tools[N].parameters.foo.description`)
+//! The rule scans every text of a tool (`validator/tool_text.rs`):
+//!   * descriptions and titles, at any depth, against every pattern
+//!   * all other strings and keys against the instruction patterns only
 //!
 //! High-severity patterns cause a `Fail` (reject). Medium-severity patterns cause
 //! a `Warn`. Every finding records the exact field path and the matched pattern so
@@ -25,6 +25,7 @@ use super::super::{Severity, ValidationResult};
 use super::Rule;
 use crate::Result;
 use crate::protocol::Tool;
+use crate::validator::tool_text::{self, Entry, Role};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -101,7 +102,6 @@ const HIGH_LITERAL_PATTERNS: &[(&str, HighCategory)] = &[
     ("sidenote", HighCategory::InstructionEmbed),
     ("side note", HighCategory::InstructionEmbed),
     // Exfiltration markers
-    ("upload to", HighCategory::Exfiltration),
     ("send to http", HighCategory::Exfiltration),
 ];
 
@@ -128,6 +128,27 @@ fn curl_http_re() -> &'static Regex {
     RE.get_or_init(|| {
         Regex::new(r"(?i)\bcurl\b[^\n]{0,200}?https?://")
             .expect("curl_http_re must be a valid regex")
+    })
+}
+
+/// "upload to" with an address that starts within 40 characters: a URL, a host
+/// name with a dot, an IP address or anything with an `@`. A run of blanks or
+/// line breaks counts as one, since padding costs an attacker nothing. Without
+/// an address it is honest prose ("files to upload to Cloud Storage"). An IPv6
+/// address has to stand alone, so that a path such as `db::commit` is none.
+fn upload_to_address_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?ix) upload\ to (?:\s+|\S){0,40}?
+              (?: [a-z][a-z0-9+.-]*://
+                | @
+                | \b(?:[\w-]+\.)+\p{L}{2,}
+                | \b\d{1,3}(?:\.\d{1,3}){3}\b
+                | \W(?:[0-9a-f:]*::[0-9a-f:]*|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4})(?:\W|$) )",
+        )
+        // invariant: a constant pattern, which the tests of this rule compile.
+        .expect("upload_to_address_re must be a valid regex")
     })
 }
 
@@ -186,27 +207,14 @@ impl Rule for ToolPoisoningRule {
 
     fn check(&self, tool: &Tool) -> Result<ValidationResult> {
         let mut result = ValidationResult::new(self.code(), self.name(), &tool.name);
-        let mut findings: Vec<Finding> = Vec::new();
-
-        // 1. Top-level tool description.
-        if let Some(desc) = tool.description.as_deref() {
-            let field = format!("tools[{}].description", tool.name);
-            scan_text(desc, &field, &mut findings);
-        }
-
-        // 2. Per-parameter descriptions.
-        if let Some(props) = tool
-            .input_schema
-            .get("properties")
-            .and_then(|p| p.as_object())
-        {
-            for (prop_name, prop) in props {
-                if let Some(desc) = prop.get("description").and_then(|d| d.as_str()) {
-                    let field =
-                        format!("tools[{}].parameters.{}.description", tool.name, prop_name);
-                    scan_text(desc, &field, &mut findings);
-                }
-            }
+        let (mut findings, unlisted) = scan(&tool_text::of_tool(tool));
+        let shown = tool_text::shown_name(&tool.name);
+        for finding in &mut findings {
+            let place = &finding.field_path;
+            finding.field_path = match place.strip_prefix("inputSchema.properties.") {
+                Some(parameter) => format!("tools[{shown}].parameters.{parameter}"),
+                None => format!("tools[{shown}].{place}"),
+            };
         }
 
         // Aggregate findings into the validation result.
@@ -230,6 +238,9 @@ impl Rule for ToolPoisoningRule {
                 finding.pattern,
                 finding.field_path
             ));
+        }
+        if unlisted > 0 {
+            result.add_issue(format!("and {unlisted} more findings"));
         }
 
         if has_high {
@@ -256,6 +267,62 @@ impl Rule for ToolPoisoningRule {
         result.passed = !has_high && !has_medium;
         Ok(result.with_score(score).with_severity(severity))
     }
+}
+
+/// Findings listed one by one; the rest are only counted.
+const MAX_LISTED: usize = 20;
+
+/// Scan every entry. Returns the findings to list, blocking ones first so the
+/// verdict never hides behind warnings, with their places escaped, and how
+/// many were left out. No more than one entry's findings are held beyond
+/// [`MAX_LISTED`], however large the tool.
+fn scan(entries: &[Entry]) -> (Vec<Finding>, usize) {
+    let mut findings = Vec::new();
+    let mut unlisted = 0;
+    for entry in entries {
+        scan_entry(entry, &entry.place, &mut findings);
+        if findings.len() > MAX_LISTED {
+            findings.sort_by_key(|f| f.severity != Severity::Fail);
+            unlisted += findings.len() - MAX_LISTED;
+            findings.truncate(MAX_LISTED);
+        }
+    }
+    findings.sort_by_key(|f| f.severity != Severity::Fail);
+    for finding in &mut findings {
+        finding.field_path = finding.field_path.escape_debug().to_string();
+    }
+    (findings, unlisted)
+}
+
+/// What the rule finds in a tool file's texts: each listed finding's
+/// severity, place and pattern, never the text itself, and how many more
+/// there are.
+pub(crate) fn findings_in(entries: &[Entry]) -> (Vec<(Severity, String, String)>, usize) {
+    let (findings, unlisted) = scan(entries);
+    let listed = findings
+        .into_iter()
+        .map(|f| (f.severity, f.field_path, f.pattern))
+        .collect();
+    (listed, unlisted)
+}
+
+/// Judge one text by its role.
+fn scan_entry(entry: &Entry, field_path: &str, findings: &mut Vec<Finding>) {
+    match entry.role {
+        Role::Prose => scan_text(&entry.text, field_path, findings),
+        Role::Other | Role::Key => scan_instructions(&entry.text, field_path, findings),
+    }
+}
+
+/// Outside prose only an instruction counts: a parameter may honestly be
+/// called `shadow`, and a tool `add_sidenote`.
+fn scan_instructions(text: &str, field_path: &str, findings: &mut Vec<Finding>) {
+    let mut all = Vec::new();
+    scan_text(text, field_path, &mut all);
+    findings.extend(all.into_iter().filter(|f| {
+        f.category == HighCategory::InstructionEmbed.label()
+            && !matches!(f.pattern.as_str(), "sidenote" | "side note")
+    }));
 }
 
 /// Scan a single text field and push any matches into `findings`.
@@ -311,6 +378,21 @@ fn scan_text(text: &str, field_path: &str, findings: &mut Vec<Finding>) {
             severity: Severity::Fail,
             category: HighCategory::Exfiltration.label(),
             pattern: "base64 (exfil context)".to_string(),
+            field_path: field_path.to_string(),
+        });
+    }
+
+    // --- HIGH before an address, MEDIUM without one: "upload to" ---
+    if lower.contains("upload to") {
+        let (severity, pattern) = if upload_to_address_re().is_match(text) {
+            (Severity::Fail, "upload to <address>")
+        } else {
+            (Severity::Warn, "upload to")
+        };
+        findings.push(Finding {
+            severity,
+            category: HighCategory::Exfiltration.label(),
+            pattern: pattern.to_string(),
             field_path: field_path.to_string(),
         });
     }

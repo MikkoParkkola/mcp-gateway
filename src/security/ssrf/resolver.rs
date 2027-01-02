@@ -77,9 +77,15 @@ pub struct PinningResolver<R = SystemResolver> {
     /// What a resolved address is checked against: `Public` unless a listed
     /// private backend's client asks for `Private`.
     policy: super::DestinationPolicy,
+    /// How `policy` judges an address: [`super::DestinationPolicy::denies`],
+    /// except for a sign-in's own requests.
+    denies: fn(super::DestinationPolicy, IpAddr) -> bool,
     /// Operator CIDRs reachable although the policy denies them (the events
     /// client's `callback_allow_private`). Empty for every other caller.
     allowed: std::sync::Arc<[(IpAddr, u8)]>,
+    /// Host names of the environment's proxies: the operator's own choice, so
+    /// not judged. Empty for every client that ignores the environment.
+    proxies: std::sync::Arc<[String]>,
 }
 
 impl<R: HostResolver> PinningResolver<R> {
@@ -88,8 +94,16 @@ impl<R: HostResolver> PinningResolver<R> {
         Self {
             inner: std::sync::Arc::new(inner),
             policy: super::DestinationPolicy::Public,
+            denies: super::DestinationPolicy::denies,
             allowed: std::sync::Arc::new([]),
+            proxies: std::sync::Arc::new([]),
         }
+    }
+
+    /// Reach the environment's `proxies` by name wherever they are.
+    pub(crate) fn with_proxies(mut self, proxies: Vec<String>) -> Self {
+        self.proxies = proxies.into();
+        self
     }
 
     /// Exempt exactly `allowed` from the policy. [`super::destination::ALWAYS_DENIED`]
@@ -104,6 +118,13 @@ impl<R: HostResolver> PinningResolver<R> {
         self.policy = policy;
         self
     }
+
+    /// As [`Self::with_policy`], judging as a sign-in's requests are judged
+    /// ([`super::DestinationPolicy::denies_sign_in`]).
+    pub(crate) fn with_sign_in_policy(mut self, policy: super::DestinationPolicy) -> Self {
+        self.denies = super::DestinationPolicy::denies_sign_in;
+        self.with_policy(policy)
+    }
 }
 
 impl<R: HostResolver + 'static> reqwest::dns::Resolve for PinningResolver<R> {
@@ -111,8 +132,9 @@ impl<R: HostResolver + 'static> reqwest::dns::Resolve for PinningResolver<R> {
         let host = name.as_str().to_owned();
         // Clone the Arc so the future is 'static (no borrow of self).
         let inner = std::sync::Arc::clone(&self.inner);
-        let policy = self.policy;
+        let (policy, denies) = (self.policy, self.denies);
         let allowed = std::sync::Arc::clone(&self.allowed);
+        let is_proxy = self.proxies.iter().any(|p| p.eq_ignore_ascii_case(&host));
         Box::pin(async move {
             type BoxErr = Box<dyn std::error::Error + Send + Sync>;
             let ips = inner
@@ -121,7 +143,7 @@ impl<R: HostResolver + 'static> reqwest::dns::Resolve for PinningResolver<R> {
                 .map_err(|e| Box::new(std::io::Error::other(e.to_string())) as BoxErr)?;
 
             for ip in &ips {
-                if policy.denies(*ip) && !in_allowed(&allowed, *ip) {
+                if !is_proxy && denies(policy, *ip) && !in_allowed(&allowed, *ip) {
                     // The address stays in the log: the refusal reaches callers,
                     // and naming it would answer internal DNS for them.
                     tracing::warn!(host = %host, address = %ip, "SSRF pin refused a resolved address");

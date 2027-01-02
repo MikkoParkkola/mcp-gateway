@@ -15,8 +15,9 @@ than the workflow lacks it, and the push trigger needs it):
   exact     pass --exact to libtest when true
 
 Modes: `plan` (refuse a bad branch, print the spec, write valid=true),
-`fetch --out DIR` (download that sha's linux-lib-tests artifact from the
-newest finished CI run for the sha; the binary is kept 1 day), `run
+`fetch --out DIR` (download that sha's lib test part binaries from the
+newest finished CI run for the sha and keep the one part whose tests the
+filter selects; the binaries are kept 1 day), `run
 --binary BIN --out DIR` (repeat the filter; compiles nothing),
 `--self-test`. Standard library only.
 
@@ -62,7 +63,8 @@ COPY_TIMEOUT = 1200
 # After a timeout kill, the second read. A setsid grandchild can hold the pipes.
 POST_KILL_READ = 10
 RUN_BUDGET = 300 * 60
-ARTIFACT = "linux-lib-tests"
+ARTIFACT = "linux-lib-tests-p*"  # one artifact per lib test part, as ci.yml uploads them
+PART_BUILD = "scripts/dev/test-parts-build.rs"  # declares how many parts the commit under test makes
 RUNS_MAX = 50
 PARALLEL_MAX = 4
 
@@ -81,19 +83,10 @@ def git(*args: str) -> str:
 def prebuilt_shape() -> tuple[list[str], str, str]:
     """Linux lib tail of shard_tests.run_prebuilt: skips, BY_BINARY, LIB_TARGET.
 
-    The checkout under test is never searched. shard_tests.py beside this file
-    is tried first: the workflow copies both reviewed files into one directory.
-    The repo-layout path, scripts/ci/shard_tests.py two directories up, is used
-    only when that sibling is absent (local tests).
+    The checkout under test is never searched: the workflow runs this file from
+    a copy of the release line's scripts/ci, and the module is taken from there.
     """
-    here = Path(__file__).resolve()
-    candidates = [
-        here.parent / "shard_tests.py",
-        here.parent.parent / "shard_tests.py",
-    ]
-    path = next((c for c in candidates if c.is_file()), None)
-    if path is None:
-        raise RuntimeError("shard_tests.py is absent")
+    path = Path(__file__).resolve().parents[1] / "shard_tests.py"
     spec = importlib.util.spec_from_file_location("shard_tests_repeat", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {path}")
@@ -285,6 +278,34 @@ def _env_int(name: str, default: int) -> int:
     return int(raw)
 
 
+def _parts_wrong(folder: Path) -> str | None:
+    """Why the parts stored under FOLDER are not p1 to pN, one each, with list and binary. A red CI run may store only
+    some, and the filter could also match in one that is absent."""
+    counts = re.findall(r"const N: u32 = (\d+);", git("show", f"HEAD:{PART_BUILD}"))
+    if len(counts) != 1:
+        raise PlanError(f"{PART_BUILD} must declare `const N: u32` exactly once")
+    want = {f"p{k}" for k in range(1, int(counts[0]) + 1)}
+    stored = list(folder.glob("*/p*"))
+    names = [p.name for p in stored]
+    half = {p.name for p in stored if not ((p / "list.txt").is_file() and (p / f"lib-tests-{p.name}").is_file())}
+    wrong = {"lacks": want - set(names), "has unknown": set(names) - want,
+             "has double": {n for n in names if names.count(n) > 1}, "has incomplete": half}
+    said = [f"{what} {', '.join(sorted(bad, key=lambda n: (len(n), n)))}" for what, bad in wrong.items() if bad]
+    return f"the CI run's set of lib test parts {' and '.join(said)}" if said else None
+
+
+def _parts_selected(folder: Path, spec: dict) -> dict[int, Path]:
+    """The part binaries under FOLDER whose list.txt holds a test the filter selects, by libtest's own rule."""
+    found: dict[int, Path] = {}
+    for listing in folder.glob("*/p*/list.txt"):
+        names = [line[:-len(": test")] for line in listing.read_text(encoding="utf-8").splitlines()
+                 if line.endswith(": test")]
+        if any(name == spec["filter"] if spec["exact"] else spec["filter"] in name for name in names):
+            k = int(listing.parent.name[1:])
+            found[k] = listing.with_name(f"lib-tests-p{k}")
+    return found
+
+
 def cmd_fetch(out: Path) -> int:
     try:
         spec = load_spec()
@@ -314,13 +335,26 @@ def cmd_fetch(out: Path) -> int:
     # failed download cannot leave that stale binary looking new.
     binary = out / "lib-tests"
     binary.unlink(missing_ok=True)
-    downloaded = subprocess.run(
-        ["gh", "run", "download", str(newest["id"]), "--dir", str(out), "--name", ARTIFACT],
-        capture_output=True, text=True)
-    # Both: gh must exit 0, and lib-tests must be on disk. Either miss is the 1-day window.
-    if downloaded.returncode != 0 or not binary.is_file():
-        binary.unlink(missing_ok=True)
-        return _fetch_die("the lib test binary is kept 1 day and the download failed")
+    with tempfile.TemporaryDirectory(dir=out) as raw:
+        parts = Path(raw)
+        downloaded = subprocess.run(
+            ["gh", "run", "download", str(newest["id"]), "--dir", raw, "--pattern", ARTIFACT],
+            capture_output=True, text=True)
+        if downloaded.returncode != 0:
+            return _fetch_die("the lib test binaries are kept 1 day and the download failed")
+        try:
+            wrong = _parts_wrong(parts)
+        except PlanError as exc:
+            return _fetch_die(str(exc))
+        if wrong:
+            return _fetch_die(wrong)
+        selected = _parts_selected(parts, spec)
+        if not selected:
+            return _fetch_die("no lib test matches the filter")
+        if len(selected) > 1:
+            return _fetch_die(f"the filter selects tests in parts {', '.join(map(str, sorted(selected)))}; "
+                              "narrow it to one part")
+        next(iter(selected.values())).replace(binary)
     binary.chmod(0o755)  # an artifact round trip drops the exec bit, as run_prebuilt restores
     (out / "source-run-id.txt").write_text(f"{newest['id']}\n", encoding="utf-8")
     return 0

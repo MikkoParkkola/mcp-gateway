@@ -57,6 +57,23 @@ impl StdioAnswer {
         }))
     }
 
+    /// This answer with its message put through `change`, which may turn an
+    /// error into a result. It is recorded and settled as before.
+    pub(super) fn changed(self, change: impl FnOnce(Value) -> Value) -> Self {
+        match self {
+            Self::Built(message) => Self::Built(change(message)),
+            Self::Finalized(mut answer) => {
+                if let Ok(message) = serde_json::to_value(&answer.response)
+                    && let Some(result) = change(message).get_mut("result")
+                {
+                    answer.response.result = Some(result.take());
+                    answer.response.error = None;
+                }
+                Self::Finalized(answer)
+            }
+        }
+    }
+
     /// The tail of `Gateway::judge_and_commit` with no judge, for a
     /// caller that judges no frame (a test): recorded and settled the same.
     #[cfg(test)]

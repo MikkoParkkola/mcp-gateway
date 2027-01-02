@@ -64,6 +64,16 @@ impl LockState {
         self.observed = observed;
     }
 
+    /// Put `written`, the lock this process just wrote, in force while the
+    /// disk shows no lock: never the lock from before that write. The next
+    /// good read replaces it, as any refresh does.
+    #[cfg(feature = "webui")]
+    pub(crate) fn hold_written(&mut self, written: Lock) {
+        if !matches!(self.observed, Observed::Present(_)) {
+            self.effective = Some(Arc::new(written));
+        }
+    }
+
     pub(crate) fn mode(&self) -> LockMode {
         self.effective
             .clone()

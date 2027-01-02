@@ -34,5 +34,8 @@ DELETE /ui/api/capabilities/{name} — Remove a capability, against its ETag in 
 POST /ui/api/capabilities/{name}/validate — Check capability YAML without saving it.
 POST /ui/api/import/openapi/preview — List the tools an OpenAPI spec would import, with a digest.
 POST /ui/api/import/openapi — Import an OpenAPI spec's tools as capabilities.
+GET /ui/api/imports — List the imported APIs, each with its setting: read only, or read and write.
+POST /ui/api/imports — Import an OpenAPI spec's tools with the setting `access`.
+POST /ui/api/imports/{name}/access — Change the setting of one imported API.
 POST /ui/api/previews — Describe, then run, a one-time start of a server before it is added.
 ```

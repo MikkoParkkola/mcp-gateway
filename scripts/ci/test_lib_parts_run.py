@@ -358,18 +358,23 @@ class PackagedRun(unittest.TestCase):
         calls = [json.loads(line) for line in (t / "log").read_text().splitlines()] if (t / "log").exists() else []
         return done, [c for c in calls if c["argv"][:1] == ["test"]]
 
-    def test_r8_the_packaged_run_goes_through_the_helper_from_the_unpacked_crate(self):
+    def test_r8_the_packaged_run_goes_through_the_helper_from_the_checkout(self):
+        # The crate ships no tests, so the suite after a merge runs where they are: this checkout, with its N parts.
         done, calls = self.run_packaged()
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual([{"argv": c["argv"], "part": c["part"]} for c in calls],
-                         expected(2, ["--all-features", "--locked"], SKIPS))
-        self.assertTrue(all(c["cwd"].endswith("/mcp-gateway-1.2.3") for c in calls), [c["cwd"] for c in calls])
+                         expected(self.checkout_parts(), ["--all-features", "--locked"], SKIPS))
+        self.assertEqual({Path(c["cwd"]).resolve() for c in calls}, {ROOT.resolve()})
+
+    def checkout_parts(self) -> int:
+        done = subprocess.run(["bash", str(HELPER), "count"], cwd=ROOT, capture_output=True, text=True, check=True)
+        return int(done.stdout)
 
     def test_r8b_a_failed_packaged_part_runs_every_later_phase_and_fails_the_job(self):
         done, calls = self.run_packaged(fail="part:1")
         self.assertNotEqual(done.returncode, 0, done.stderr)
         self.assertEqual([{"argv": c["argv"], "part": c["part"]} for c in calls],
-                         expected(2, ["--all-features", "--locked"], SKIPS))
+                         expected(self.checkout_parts(), ["--all-features", "--locked"], SKIPS))
 
 
 if __name__ == "__main__":

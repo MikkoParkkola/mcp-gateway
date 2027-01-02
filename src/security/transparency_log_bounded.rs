@@ -316,9 +316,8 @@ impl TransparencyLogger {
 
     /// Bound every append at `limit` on a log that is not stalled: a fixture
     /// on a loaded runner lifts the production bound so a slow rotation is
-    /// not reported as a stall. Its only caller is the key lookup fixture;
-    /// a build of only some test parts allows it unused (`tp_partial`).
-    #[cfg(feature = "webui")]
+    /// not reported as a stall. A build of only some test parts allows it
+    /// unused (`tp_partial`).
     pub(crate) fn set_append_limit_for_test(&self, limit: Duration) {
         *self.bound.limit.lock().expect("limit lock") = limit;
     }

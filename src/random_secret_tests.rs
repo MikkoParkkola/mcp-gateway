@@ -123,6 +123,8 @@ const CALLERS: &[(&str, usize)] = &[
     ("src/key_server/store.rs", 2),
     ("src/lib.rs", 1),
     ("src/oauth/client/mod.rs", 2),
+    // The key that encrypts saved sign-ins, through `random_key`.
+    ("src/oauth/storage/system_keys.rs", 1),
     ("src/personal_accounts/journey/ops.rs", 6),
 ];
 
@@ -194,8 +196,11 @@ const ID_CALLERS: &[(&str, usize)] = &[
     ("src/capability/executor/cli_run.rs", 1),
     ("src/capability/executor/jsonrpc.rs", 1),
     ("src/capability/executor/mod.rs", 2),
+    ("src/capability/executor/upload.rs", 1),
     ("src/config_persistence_journal_v2_drain.rs", 1),
     ("src/config_reload/grant_audit.rs", 1),
+    // The demo's state folder name (an owner-only temp folder, not a secret).
+    ("src/demo/run.rs", 1),
     ("src/events/backend_source.rs", 1),
     ("src/events/lease.rs", 1),
     ("src/events/upstream_session_notes.rs", 2),
@@ -214,6 +219,12 @@ const ID_CALLERS: &[(&str, usize)] = &[
     ("src/identity_propagation/mod.rs", 1),
     ("src/identity_propagation/token_exchange.rs", 1),
     ("src/key_server/store.rs", 1),
+    // A gateway run's folder name in the user's own 0700 preview root (not a secret).
+    ("src/preview_sandbox/macos/home_leftovers.rs", 1),
+    // The macOS preview's id: its folder's name and its processes' marker (not a secret).
+    ("src/preview_sandbox/macos/launch.rs", 1),
+    // The macOS probe's folder suffix (a temp folder name, not a secret).
+    ("src/preview_sandbox/macos/probe_run.rs", 1),
     ("src/protocol/continuation/ledger.rs", 2),
     ("src/protocol/continuation/payload.rs", 1),
     ("src/protocol/tasks.rs", 1),

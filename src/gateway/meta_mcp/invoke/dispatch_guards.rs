@@ -310,9 +310,7 @@ impl MetaMcp {
                     -32000,
                     format!(
                         "Capability '{tool}' on server '{server}' is temporarily disabled due \
-                         to a high error rate. It will auto-recover after the cooldown period. \
-                         Use gateway_list_disabled_capabilities to see all disabled \
-                         capabilities."
+                         to a high error rate. It will auto-recover after the cooldown period."
                     ),
                 ),
                 (

@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use super::{CapabilityBackend, CapabilityDefinition, Tool};
 use crate::backend::BackendRegistry;
+use crate::capability::executor::SeenLogins;
+use crate::demo::check::{Stage, Subject};
 
 /// A stored token can change on disk without a notice: the watch looks again
 /// at least this often.
@@ -21,15 +23,26 @@ impl CapabilityBackend {
     /// supplied: the catalogue is a library, and a tool that can only fail is
     /// noise in every listing.
     pub fn get_tools(&self) -> Vec<Tool> {
+        self.of_each_shown(Tool::clone)
+    }
+
+    /// How many tools [`Self::get_tools`] has, and the bytes of that list as
+    /// JSON. Each is written on its own, so a large one is not held twice.
+    pub(crate) fn tools_size(&self) -> (usize, usize) {
+        let sizes =
+            self.of_each_shown(|tool| serde_json::to_vec(tool).map_or(0, |text| text.len()));
+        // Two brackets, and a comma between each two tools.
+        let marks = 2 + sizes.len().saturating_sub(1);
+        (sizes.len(), marks + sizes.iter().sum::<usize>())
+    }
+
+    /// What `read` makes of each tool clients are shown.
+    fn of_each_shown<T>(&self, read: impl Fn(&Tool) -> T) -> Vec<T> {
         let caps = self.capabilities.read();
         let mut oauth_seen = HashMap::new();
         caps.winners()
-            .filter(|(entry, _tool)| {
-                self.executor
-                    .missing_credential(&entry.auth, &mut oauth_seen)
-                    .is_none()
-            })
-            .map(|(_entry, tool)| tool.clone())
+            .filter(|(entry, _tool)| self.executor.missing_key(entry, &mut oauth_seen).is_none())
+            .map(|(_entry, tool)| read(tool))
             .collect()
     }
 
@@ -47,10 +60,7 @@ impl CapabilityBackend {
             .filter(|(entry, _tool)| {
                 (entry.visible_in_states.is_empty()
                     || entry.visible_in_states.iter().any(|s| s == current_state))
-                    && self
-                        .executor
-                        .missing_credential(&entry.auth, &mut oauth_seen)
-                        .is_none()
+                    && self.executor.missing_key(entry, &mut oauth_seen).is_none()
             })
             .map(|(_entry, tool)| tool.clone())
             .collect()
@@ -64,19 +74,30 @@ impl CapabilityBackend {
     }
 
     /// [`Self::is_listed`] for a pass over many names: `seen` memoises the
-    /// per-provider OAuth lookups, so one listing or search reads each
-    /// provider's token once however many capabilities use it.
-    pub fn is_listed_in(&self, name: &str, seen: &mut HashMap<String, bool>) -> bool {
-        self.capabilities.read().get(name).is_none_or(|entry| {
-            self.executor
-                .missing_credential(&entry.auth, seen)
-                .is_none()
-        })
+    /// lookups, so one listing or search reads each variable once, and a token
+    /// once per provider, with and without a refresh endpoint, however many
+    /// capabilities use it.
+    pub(crate) fn is_listed_in(&self, name: &str, seen: &mut SeenLogins) -> bool {
+        self.capabilities
+            .read()
+            .get(name)
+            .is_none_or(|entry| self.executor.missing_key(entry, seen).is_none())
     }
 
     /// Get a specific capability by name — O(1) via the name index.
     pub fn get(&self, name: &str) -> Option<CapabilityDefinition> {
         self.capabilities.read().get(name).cloned()
+    }
+
+    /// The demo's check on calling `name`, asked before anything stored can be
+    /// returned. Outside the demo, and for a name not served, it asks nothing.
+    pub(crate) fn demo_admits(&self, name: &str) -> crate::Result<()> {
+        let Some(demo) = &self.executor.demo else {
+            return Ok(());
+        };
+        self.get(name).map_or(Ok(()), |tool| {
+            demo.admits(Stage::BeforeCache, name, &Subject::Definition(&tool))
+        })
     }
 
     /// List the served capability names in insertion order.
@@ -90,6 +111,8 @@ impl CapabilityBackend {
 
     /// List the served capability definitions (cloned, insertion order).
     pub fn list_capabilities(&self) -> Vec<CapabilityDefinition> {
+        #[cfg(all(test, feature = "webui"))]
+        CATALOGUE_COPIES.with(|n| n.set(n.get() + 1));
         self.capabilities
             .read()
             .winners()
@@ -104,7 +127,7 @@ impl CapabilityBackend {
     pub(crate) fn listed_capabilities(
         &self,
         current_state: &str,
-        seen: &mut HashMap<String, bool>,
+        seen: &mut SeenLogins,
     ) -> Vec<CapabilityDefinition> {
         self.capabilities
             .read()
@@ -115,11 +138,7 @@ impl CapabilityBackend {
                         .visible_in_states
                         .iter()
                         .any(|state| state == current_state);
-                shown
-                    && self
-                        .executor
-                        .missing_credential(&entry.auth, seen)
-                        .is_none()
+                shown && self.executor.missing_key(entry, seen).is_none()
             })
             .map(|(entry, _)| entry.clone())
             .collect()
@@ -133,11 +152,7 @@ impl CapabilityBackend {
             .capabilities
             .read()
             .winners()
-            .filter(|(entry, _)| {
-                self.executor
-                    .missing_credential(&entry.auth, &mut seen)
-                    .is_none()
-            })
+            .filter(|(entry, _)| self.executor.missing_key(entry, &mut seen).is_none())
             .map(|(entry, _)| entry.name.clone())
             .collect();
         names.sort();
@@ -244,12 +259,26 @@ impl CapabilityBackend {
 thread_local! {
     /// Listing watches started on this thread (MIK-8278 T3 wiring row).
     static LISTING_WATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Capability file watchers started on this thread.
+    pub(crate) static FILE_WATCHERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Listing watches started on this thread so far.
 #[cfg(test)]
 pub(crate) fn listing_watches_started() -> usize {
     LISTING_WATCHES.with(std::cell::Cell::get)
+}
+
+#[cfg(all(test, feature = "webui"))]
+thread_local! {
+    /// Times this thread copied the whole catalogue's definitions.
+    static CATALOGUE_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Times this thread copied the whole catalogue's definitions so far.
+#[cfg(all(test, feature = "webui"))]
+pub(crate) fn catalogue_copies() -> usize {
+    CATALOGUE_COPIES.with(std::cell::Cell::get)
 }
 
 #[cfg(tp1)]

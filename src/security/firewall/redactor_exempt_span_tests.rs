@@ -7,7 +7,7 @@
 //! was delivered intact. A pattern still counts only where what is left of
 //! its spans redacts something.
 
-use super::*;
+use super::awssk_fixtures::redactor;
 use serde_json::json;
 
 const MARK: &str = "[REDACTED:credential]";
@@ -38,7 +38,7 @@ fn exempt(s: &str) -> bool {
 
 fn deliver(text: &str) -> (String, Vec<String>) {
     let mut value = json!({ "content": [{ "type": "text", "text": text }] });
-    let findings = Redactor::new().scan_and_redact_unless(&mut value, &exempt);
+    let findings = redactor().scan_and_redact_unless(&mut value, &exempt);
     let out = value["content"][0]["text"]
         .as_str()
         .expect("text")

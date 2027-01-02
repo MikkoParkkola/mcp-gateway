@@ -6,6 +6,8 @@
     "docs/release/4.0.0-beta.2-notes.md",
     "docs/release/4.0.0-beta.3-notes.md",
     "docs/release/4.0.0-beta.4-notes.md",
+    "docs/release/4.0.0-beta.5-notes.md",
+    "docs/release/4.0.0-beta.6-notes.md",
     "docs/release/demo/3-personal-accounts-transcript.txt",
     "docs/release/nfr-demo-1-recordings.json",
     "docs/release/nfr-demo-1-recordings.md",
@@ -35,26 +37,8 @@
   ],
   "quoted_lines": [
     {
-      "path": "Cargo.toml",
-      "line": 93,
-      "token": "4.0.0-beta.2",
-      "digest": "b095930dbc3be1a4"
-    },
-    {
-      "path": "Cargo.toml",
-      "line": 94,
-      "token": "4.0.0-beta.3",
-      "digest": "96b8779216df030b"
-    },
-    {
-      "path": "Cargo.toml",
-      "line": 95,
-      "token": "4.0.0-beta.4",
-      "digest": "84ae543d2bfff3f0"
-    },
-    {
       "path": "docs/release/v4.0.0-release-notes-DRAFT.md",
-      "line": 285,
+      "line": 322,
       "token": "4.0.0-beta.2",
       "digest": "3577a3daf6359007"
     },

@@ -104,8 +104,8 @@ fn loopback_https_templated_and_credential_free_urls_still_load() {
         ("base_url: http://localhost:8000", true),
         ("base_url: http://[::1]:8000", true),
         ("base_url: https://api.example.com", true),
-        // No credential is injected: number_facts and its like keep working.
-        ("base_url: http://numbersapi.com", false),
+        // No credential is injected, so plain `http://` leaks none.
+        ("base_url: http://api.example.com", false),
         // Not a URL until a caller fills it: the send-time check owns it.
         ("base_url: \"{base}\"", true),
     ] {
@@ -232,9 +232,45 @@ async fn a_redirect_from_loopback_to_cleartext_off_machine_is_refused() {
     .await
     .expect("refused before any connection off the machine");
     let error = sent.expect_err("the cleartext hop is refused");
+    // By the origin rule, whose message names where the service went.
     assert!(
-        format!("{error:?}").contains("capability redirect to cleartext"),
+        format!("{error:?}")
+            .contains("refusing a redirect to another origin, http://93.184.215.14:"),
         "{error:?}"
+    );
+}
+
+/// The same from `https://`: the key would go out readable. Nothing resolves
+/// the target, so a hop that got through would fail another way.
+#[tokio::test]
+async fn a_redirect_from_https_to_http_is_refused() {
+    use crate::outgoing_tls::{OutgoingTls, client_builder};
+    use axum::http::{StatusCode, header::LOCATION};
+    let app = axum::Router::new().route(
+        "/v1",
+        axum::routing::get(|| async {
+            (
+                StatusCode::TEMPORARY_REDIRECT,
+                [(LOCATION, "http://second.test:9/v1")],
+            )
+        }),
+    );
+    let (base, ca) = crate::test_tls::https_server(app).await;
+    let client = super::super::client::build_over(|| {
+        client_builder(OutgoingTls::system_plus_pem(&ca))
+            .expect("TLS")
+            .no_proxy()
+    });
+    let sent = tokio::time::timeout(
+        crate::test_wait::HANG_BOUND,
+        client.get(format!("{base}/v1")).send(),
+    )
+    .await
+    .expect("bounded");
+    let error = format!("{:?}", sent.expect_err("refused"));
+    assert!(
+        error.contains("refusing a redirect to another origin, http://second.test:9:"),
+        "{error}"
     );
 }
 
@@ -438,8 +474,7 @@ providers:
     }
 }
 
-/// No shipped capability is refused by either cleartext rule, and
-/// `number_facts` (plain `http://`, no secret) still loads.
+/// No shipped capability is refused by either cleartext rule.
 #[test]
 fn every_shipped_capability_still_passes_the_cleartext_rules() {
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -471,7 +506,4 @@ fn every_shipped_capability_still_passes_the_cleartext_rules() {
         }
     }
     assert!(checked > 50, "only {checked} capabilities parsed");
-    let facts = std::fs::read_to_string(root.join("knowledge/number_facts.yaml"))
-        .expect("number_facts ships");
-    validate_capability(&parse_capability(&facts).expect("parses")).expect("number_facts loads");
 }

@@ -253,6 +253,7 @@ fn refusal_fix_names_secret_volume_for_new_nouns() {
         super::SecretFile::TlsCrl,
         super::SecretFile::IdentityGrants,
         super::SecretFile::ControlPlaneCollection,
+        super::SecretFile::SignInRecord,
     ] {
         let own = super::refusal_fix(path, true, what);
         assert!(

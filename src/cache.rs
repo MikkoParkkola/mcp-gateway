@@ -12,7 +12,7 @@
 //! stores through `set_payload` (MIK-8661). Both instances insert through the
 //! same code, so expiry and eviction behave the same in each.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
@@ -23,6 +23,11 @@ use crate::gateway::gateway_writes::WriteRecord;
 use crate::hashing::canonical_json_sha256;
 use crate::security::tenant_reads::ReadAttribution;
 
+mod limits;
+#[cfg(tp3)]
+#[cfg(test)]
+mod limits_tests;
+
 /// Thread-safe response cache with TTL expiry and max-size eviction
 pub struct ResponseCache {
     /// Cache entries keyed by `server:tool:args_hash`
@@ -31,6 +36,10 @@ pub struct ResponseCache {
     stats: CacheStats,
     /// Maximum number of entries before eviction (0 = unlimited)
     max_entries: usize,
+    /// About how many bytes the entries hold, those being stored included, and
+    /// the most they may.
+    bytes: AtomicUsize,
+    max_bytes: usize,
     /// Writes seen per scope (a backend name). Every key mixes in its
     /// scope's count, so a write strands that scope's entries; kept here so
     /// the count cannot reset while old entries survive.
@@ -113,6 +122,8 @@ struct CachedResponse {
     cached_at: Instant,
     /// Time-to-live duration
     ttl: Duration,
+    /// About how many bytes this entry holds, weighed once when stored.
+    bytes: usize,
 }
 
 impl CachedResponse {
@@ -210,14 +221,21 @@ impl ResponseCache {
 
     /// Create a new cache with a maximum entry count.
     ///
-    /// When the cache exceeds `max_entries`, the oldest expired entries
-    /// are evicted first, then the oldest entries by insertion time.
+    /// Whatever the count, the entries hold at most 64 MiB together. A store
+    /// that would pass either limit evicts the expired entries first, then the
+    /// oldest eighth.
     #[must_use]
     pub fn with_max_entries(max_entries: usize) -> Self {
+        Self::with_limits(max_entries, limits::MAX_BYTES)
+    }
+
+    pub(crate) fn with_limits(max_entries: usize, max_bytes: usize) -> Self {
         Self {
             entries: DashMap::new(),
             stats: CacheStats::new(),
             max_entries,
+            bytes: AtomicUsize::new(0),
+            max_bytes,
             writes: DashMap::new(),
         }
     }
@@ -256,8 +274,7 @@ impl ResponseCache {
             if entry.is_expired() {
                 // Entry expired - evict it
                 drop(entry);
-                self.entries.remove(key);
-                self.stats.evictions.fetch_add(1, Ordering::Relaxed);
+                self.evict_if(key, CachedResponse::is_expired);
                 self.stats.misses.fetch_add(1, Ordering::Relaxed);
                 None
             } else {
@@ -304,9 +321,9 @@ impl ResponseCache {
 
     /// Store a value in the cache with the given TTL.
     ///
-    /// When `max_entries` is set and the cache is full, expired entries
-    /// are evicted first. If still over capacity, the oldest entry
-    /// (by insertion time) is evicted.
+    /// When the cache is full, by count or by bytes, expired entries are
+    /// evicted first, then the oldest eighth. An answer larger than the whole
+    /// cache is refused.
     ///
     /// # Arguments
     ///
@@ -367,12 +384,14 @@ impl ResponseCache {
             return false;
         }
 
-        // ponytail: check, evict and insert are not one atomic step, so
-        // concurrent writers can hold up to `max_entries` + (writers - 1)
-        // entries; the next store evicts back (lead ruling MIK-8661 D4). Put one
-        // admission mutex over these three steps if an exact cap is ever needed.
-        if self.max_entries > 0 && self.entries.len() >= self.max_entries {
-            self.enforce_max_entries();
+        let bytes = limits::weight(key, &value, read.as_ref(), &writes);
+        // ponytail: the bytes are exact, the count is not: concurrent writers
+        // can hold up to `max_entries` + (writers - 1) entries, and the next
+        // store evicts back (lead ruling MIK-8661 D4). Put one admission mutex
+        // over room and insert if an exact count is ever needed.
+        if bytes > self.max_bytes || !self.claim_room(bytes) {
+            debug!(bytes, "Did not cache an answer there is no room for");
+            return false;
         }
 
         let entry = CachedResponse {
@@ -386,31 +405,13 @@ impl ResponseCache {
             },
             cached_at: Instant::now(),
             ttl,
+            bytes,
         };
-        self.entries.insert(key.to_string(), entry);
-        true
-    }
-
-    /// Enforce the maximum entry limit by evicting expired then oldest entries.
-    fn enforce_max_entries(&self) {
-        // First pass: evict expired entries
-        self.evict_expired();
-
-        // If still over limit, evict oldest by insertion time
-        while self.entries.len() >= self.max_entries {
-            let oldest_key = self
-                .entries
-                .iter()
-                .min_by_key(|entry| entry.value().cached_at)
-                .map(|entry| entry.key().clone());
-
-            if let Some(key) = oldest_key {
-                self.entries.remove(&key);
-                self.stats.evictions.fetch_add(1, Ordering::Relaxed);
-            } else {
-                break;
-            }
+        // Counted by `claim_room`; what it replaces no longer is.
+        if let Some(replaced) = self.entries.insert(key.to_string(), entry) {
+            self.bytes.fetch_sub(replaced.bytes, Ordering::Relaxed);
         }
+        true
     }
 
     /// Get cache statistics
@@ -479,32 +480,8 @@ impl ResponseCache {
 
     /// Clear all cached entries
     pub fn clear(&self) {
-        self.entries.clear();
-    }
-
-    /// Evict expired entries (background maintenance)
-    pub fn evict_expired(&self) {
-        let keys_to_remove: Vec<String> = self
-            .entries
-            .iter()
-            .filter_map(|entry| {
-                if entry.value().is_expired() {
-                    Some(entry.key().clone())
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        let count = keys_to_remove.len();
-        for key in keys_to_remove {
-            self.entries.remove(&key);
-        }
-
-        if count > 0 {
-            self.stats
-                .evictions
-                .fetch_add(count as u64, Ordering::Relaxed);
+        for (_, key) in self.by_age() {
+            self.take_if(&key, |_| true);
         }
     }
 }

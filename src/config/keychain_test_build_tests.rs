@@ -75,7 +75,7 @@ const PLATFORM: [(&str, &str); 3] = [
 const BUILDERS: [&str; 2] = ["fn os_keychain(", "fn os_secret_store("];
 
 /// Test files that may name a platform type, each with why.
-const TEST_SITES: [(&str, &str); 4] = [
+const TEST_SITES: [(&str, &str); 6] = [
     (
         "config/keychain_linux_tests.rs",
         "the Linux client's own rows",
@@ -87,6 +87,14 @@ const TEST_SITES: [(&str, &str); 4] = [
     (
         "config/keychain_macos_tests.rs",
         "the macOS client's own rows",
+    ),
+    (
+        "config/keychain_security_tests.rs",
+        "the macOS client's rows on temporary keychains and a stand-in for `security`",
+    ),
+    (
+        "config/keychain_update_tests.rs",
+        "the macOS client's rows on a hosted runner's login keychain, refused anywhere else",
     ),
     (
         "config/keychain_windows_tests.rs",

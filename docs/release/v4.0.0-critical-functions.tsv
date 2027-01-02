@@ -174,11 +174,11 @@ src/gateway/router/judged_answer.rs	record_delivery	1	critical	d	record_delivery
 src/gateway/router/meta_refusal_audit.rs	record	1	critical	borderline	Refused::record	Answers 503 when the refusal's audit write fails under FailClosed.
 src/gateway/router/meta_refusal_audit.rs	answer	1	standard	borderline	Refused::answer	Builds the Denied record and its tenants; a mistake would record a refusal as another outcome
 src/gateway/router/meta_refusal_audit.rs	answer_malformed	1	standard	borderline	Refused::answer_malformed	Records a malformed-retry refusal as invalid before answering -32602; a mistake would skip the record
-src/gateway/router/mod.rs	authenticate	1	standard	borderline	authenticate	Layer order (agent auth, adapter, auth); swapping it lets unauthenticated callers assert identity.
+src/gateway/router/assemble.rs	authenticate	1	standard	borderline	authenticate	Layer order (agent auth, adapter, auth); swapping it lets unauthenticated callers assert identity.
 src/gateway/router/mod.rs	build_auth_state	1	standard	borderline	build_auth_state	Builds the AuthState used by the auth middleware and webhook re-validation.
-src/gateway/router/mod.rs	create_router_with_accounts	1	standard	borderline	create_router_with_accounts	Installs the body limit and origin guard over the fully merged router.
-src/gateway/router/mod.rs	metrics_route	1	standard	borderline	metrics_route	Resolves the metrics scrape token; None admits nobody.
-src/gateway/router/mod.rs	bind_multiplexer	1	standard	borderline	bind_multiplexer	Installs the session-stream authorizer and read judge
+src/gateway/router/assemble.rs	create_router_with_accounts	1	standard	borderline	create_router_with_accounts	Installs the body limit and origin guard over the fully merged router.
+src/gateway/router/assemble.rs	metrics_route	1	standard	borderline	metrics_route	Resolves the metrics scrape token; None admits nobody.
+src/gateway/router/assemble.rs	bind_multiplexer	1	standard	borderline	bind_multiplexer	Installs the session-stream authorizer and read judge
 src/gateway/router/origin_guard.rs	fetch_site_allowed	1	critical	b,d	OriginPolicy::fetch_site_allowed	Admits only same-origin or none Sec-Fetch-Site.
 src/gateway/router/origin_guard.rs	host_allowed	1	critical	b	OriginPolicy::host_allowed	Host check against DNS rebinding.
 src/gateway/router/origin_guard.rs	origin_allowed	1	critical	b	OriginPolicy::origin_allowed	Origin allow-list and numeric-self-origin check.
@@ -376,9 +376,7 @@ src/oauth/client/destination.rs	hop	1	critical	d	hop	Redirect hop SSRF literal c
 src/oauth/client/destination.rs	http_client	1	standard	borderline	http_client	Installs the redirect policy enforcing hop()
 src/oauth/client/destination.rs	client_for	1	critical	b,d	OAuthClient::client_for	Refuses a cleartext http:// OAuth endpoint off this machine; uses the unproxied client only for configured loopback.
 src/oauth/client/destination.rs	finish	1	critical	b,d	finish	Installs the OAuth redirect policy: refuses a cleartext loopback hop through the environment proxy and an over-long chain.
-src/oauth/client/destination.rs	loopback_client	1	standard	borderline	loopback_client	Builds the unproxied loopback OAuth client; a wrong builder would skip the redirect policy.
-src/oauth/client/destination.rs	refresh_client_for	1	critical	b,d	OAuthClient::refresh_client_for	Refuses a cleartext token endpoint off this machine; the owned refresh client follows no redirect and pins the destination policy, a supplied client is used as configured
-src/oauth/client/destination.rs	loopback_cleartext	1	critical	b,d	OAuthClient::loopback_cleartext	Decides the cleartext loopback exception client_for and refresh_client_for rest on
+src/oauth/client/destination.rs	refresh_client_for	1	critical	b,d	OAuthClient::refresh_client_for	Refuses a cleartext token endpoint off this machine; the client of every token request follows no redirect and pins the destination policy
 src/oauth/client/grants/authorize.rs	authorize_until	1	critical	b	OAuthClient::authorize_until	Issuer check enforced before redeeming the authorization code
 src/oauth/client/grants/authorize.rs	authorize	1	standard	borderline	OAuthClient::authorize	Forwards to authorize_until; a mistake would skip its issuer check
 src/oauth/client/grants/authorize.rs	authorize_shared	1	critical	a,d	OAuthClient::authorize_shared	Refuses a non-interactive caller and a cancelled login attempt before the interactive authorization runs.
@@ -400,8 +398,8 @@ src/oauth/client/mod.rs	initialize	1	critical	d	OAuthClient::initialize	Stops di
 src/oauth/client/identity.rs	storage_key	1	standard	borderline	storage_key	Issuer-keyed credential storage
 src/oauth/client/refresh_flight.rs	is_spent	1	critical	d	Flight::is_spent	Decides whether a refresh token may be sent again
 src/oauth/client/refresh_flight.rs	spend	3	critical	d	spend	Marks a possibly consumed refresh token spent and compare-and-clears it from storage
-src/oauth/client/refresh_flight.rs	run	1	critical	d	Exchange::run	Decides a refresh token is possibly consumed (no settled answer, or a supplied client's refusal) and spends it
-src/oauth/client/refresh_flight.rs	send	1	critical	d	Exchange::send	Classifies the exchange: not sent only on the owned client (redirects off); through a supplied client a connect error is unsettled; a redirect answer is never followed
+src/oauth/client/refresh_flight.rs	run	1	critical	d	Exchange::run	Decides a refresh token is possibly consumed (no settled answer) and spends it
+src/oauth/client/refresh_flight.rs	send	1	critical	d	Exchange::send	Classifies the exchange: a connect error or a refused address means not sent (redirects are off); a redirect answer is never followed
 src/oauth/client/refresh_flight.rs	refused_target	1	critical	d	refused_target	Refuses a redirect target by literal or by what its name resolves to (SSRF)
 src/oauth/client/refresh_flight.rs	retire_unsettled	1	critical	d	retire_unsettled	Retires a token whose exchange never settled before a restart; clears its marker only when storage no longer holds the token
 src/oauth/client/refresh_flight.rs	redirect_error	1	critical	d	Exchange::redirect_error	Keeps a refused redirect target typed as an SSRF refusal, so callers stop instead of falling through to a login or another grant
@@ -412,10 +410,8 @@ src/oauth/client/refresh_flight.rs	redirect_target	1	standard	borderline	Exchang
 src/oauth/client/refresh_flight.rs	limit	1	standard	borderline	Flight::limit	The bound on one exchange; a wrong value lets a supplied client hold the credential indefinitely
 src/oauth/client/refresh_flight.rs	refresh_stored	1	critical	d	refresh_stored	Refuses to resend a spent refresh token; retires one an unsettled exchange may have consumed, or whose sidecar is damaged (MIK-8091); marks the token in flight before sending
 src/oauth/client/mod.rs	refuse_oversized_expires_in	1	critical	d	refuse_oversized_expires_in	Refuses a token answer whose expires_in is above the 100-year bound (MIK-8207)
-src/oauth/metadata.rs	discover	1	critical	b	AuthorizationServerMetadata::discover	RFC 8414 issuer must match the discovery base
 src/oauth/storage.rs	is_expired	1	critical	d	TokenInfo::is_expired	Expiry decision (60s buffer) gating reuse of a cached token
-src/oauth/storage.rs	create_secret_tmp	1	standard	borderline	TokenStorage::create_secret_tmp	Creates a private (0600/DACL) temp file via create_new_private
-src/oauth/storage.rs	save	1	standard	borderline	TokenStorage::save	Atomic 0600 write of the token file
+src/oauth/storage/sealed_file.rs	save	1	standard	borderline	TokenStorage::save	Atomic 0600 write of the token file, encrypted when there is a key and never unencrypted over an encrypted one
 src/oauth/storage.rs	load_refresh_state	1	critical	d	TokenStorage::load_refresh_state	A refresh state that cannot be read or parsed reads as rotating, so an unsettled exchange retires the token instead of resending it
 src/oauth/storage.rs	save_refresh_state	1	standard	borderline	TokenStorage::save_refresh_state	Atomic 0600 write of the refresh state
 src/oauth/storage.rs	unreadable	1	critical	d	RefreshState::unreadable	The fail-closed reading of a refresh state that cannot be read: rotating and damaged, so the stored token is retired rather than resent
@@ -544,7 +540,7 @@ src/personal_accounts/storage.rs	entry_version	1	critical	d	entry_version	Valida
 src/personal_accounts/storage.rs	lookup	1	critical	c/d	lookup	Exact-account resolution; tombstones authoritative
 src/private_read.rs	not_private	1	critical	d	not_private	Unix: non-regular or group/other-accessible file
 src/personal_accounts/storage.rs	open	1	critical	b/d	open	Private authority file; AEAD-verified; instance_id must match
-src/personal_accounts/storage.rs	open_bytes	1	critical	b	open_bytes	AES-GCM open with size and schema bounds
+src/sealed.rs	open_bytes	1	critical	b	open_bytes	AES-GCM open with size and schema bounds
 src/personal_accounts/storage.rs	open_token	1	critical	b	open_token	AEAD-authenticates a record and validates it
 src/personal_accounts/storage.rs	private_directory	1	critical	d	private_directory	Unix: refuses symlinked or group/other-accessible directories
 src/personal_accounts/storage.rs	read_bounded	1	critical	d	read_bounded	Refuses non-private, oversized or unsafe files (nofollow)
@@ -556,7 +552,7 @@ src/personal_accounts/storage.rs	validate_record	1	critical	d	validate_record	Re
 src/personal_accounts/storage.rs	claim_store	1	standard	borderline	claim_store	Exclusive locks on both store roots
 src/personal_accounts/storage.rs	initialize	1	standard	borderline	initialize	Orchestrates validation, private dirs, empty roots, seal
 src/private_read.rs	open_nofollow	1	standard	borderline	open_nofollow	O_NOFOLLOW open for store files
-src/personal_accounts/storage.rs	seal_bytes	1	standard	borderline	seal_bytes	Fresh random nonce per AES-GCM seal
+src/sealed.rs	seal_bytes	1	standard	borderline	seal_bytes	Fresh random nonce per AES-GCM seal
 src/personal_accounts/storage.rs	seal_token	1	standard	borderline	seal_token	Seals with a header check and record validation
 src/personal_accounts/storage.rs	token_aad	1	standard	borderline	token_aad	Binds the account and store epoch into the record AAD
 src/personal_accounts/storage_windows.rs	create_directory	1	critical	d	create_directory	Windows: refuses symlink/non-dir; creates private
@@ -615,7 +611,7 @@ src/oauth/client/grants.rs	exchange_code	1	critical	a	OAuthClient::exchange_code
 src/oauth/client/grants/authorize.rs	with_login_gate	1	standard	borderline	OAuthClient::with_login_gate	Installs the backend's shared login gate; a missing gate skips LoginGate::begin's refusal after a stop or cancel.
 src/oauth/client/grants/authorize.rs	reload_registered_client_id	1	critical	d	OAuthClient::reload_registered_client_id	Provenance rule: replaces only a Registered client_id from the disk record and never overrides an operator-configured one (same call as purge_client_id_if_invalid).
 src/oauth/client/identity.rs	registration_body	1	standard	borderline	registration_body	Builds the DCR body that registers the redirect_uri, native application_type and auth method the authorization server binds codes to.
-src/oauth/client/mod.rs	new	1	standard	borderline	OAuthClient::new	Builds the client with the Configured destination policy, loopback client and Configured client_id provenance that purge relies on; a wrong default silently disables those checks.
+src/oauth/client/mod.rs	new	1	standard	borderline	OAuthClient::new	Builds the client with the Configured destination policy and Configured client_id provenance that purge relies on; a wrong default silently disables those checks.
 src/oauth/client/mod.rs	restore_persisted_client_id	1	critical	a	OAuthClient::restore_persisted_client_id	Binds the persisted registered client id only when no operator-configured identity exists; never overwrites it.
 src/oauth/client/refresh_flight.rs	of	1	standard	borderline	Flight::of	Selects the per-token-path flight whose lock and spent set is_spent reads; a wrong key would let a spent token be resent.
 src/oauth/client/refresh_flight.rs	fingerprint	1	standard	borderline	fingerprint	SHA-256 key of the spent set Flight::is_spent decides on; a nondeterministic or colliding value silently disables the spent check.
@@ -627,8 +623,8 @@ src/oauth/client/registration.rs	purge_client_id_if_invalid	1	critical	d	OAuthCl
 src/oauth/client/registration.rs	register_client	1	critical	a	OAuthClient::register_client	Performs dynamic client registration and accepts the issued client identity.
 src/oauth/client/renewal.rs	attempt_background_renewal	1	critical	d	OAuthClient::attempt_background_renewal	Stops at a destination-policy (SSRF) refusal instead of falling through to the next grant.
 src/oauth/client/renewal.rs	refresh_loop	1	critical	d	OAuthClient::refresh_loop	Ends background renewal for good on Renewal::Refused, so a policy-denied endpoint is not retried; gates later backend calls.
-src/oauth/login_gate.rs	of	1	standard	borderline	LoginOutcome::of	Keeps a Protocol (destination-policy) refusal typed as Refused so joiners get it back as Protocol; a wrong mapping would let callers walk past an SSRF refusal.
-src/oauth/login_gate.rs	to_error	1	standard	borderline	LoginOutcome::to_error	Restores a Refused outcome as Error::Protocol for each joiner, preserving the SSRF typing is_ssrf_refusal reads.
+src/oauth/login_gate.rs	of	1	standard	borderline	LoginOutcome::of	Keeps a destination-policy refusal and a moved sign-in typed (Refused, Moved) so joiners get the same variant back; a wrong mapping would let callers walk past the refusal.
+src/oauth/login_gate.rs	to_error	1	standard	borderline	LoginOutcome::to_error	Restores Refused as Error::Protocol and Moved as Error::SignInMoved for each joiner, preserving the typing is_sign_in_refusal reads.
 src/oauth/login_gate.rs	epoch	1	standard	borderline	LoginGate::epoch	Supplies the cancel epoch captured as since; LoginGate::begin refuses a login whose epoch is stale, and a wrong value skips that refusal.
 src/oauth/login_gate.rs	begin	1	critical	a,d	LoginGate::begin	Decides whether a caller may lead, join or must not begin an interactive login: refuses after close or a cancel epoch the caller predates.
 src/oauth/login_gate.rs	cancel_and_join	1	standard	borderline	LoginGate::cancel_and_join	Bumps the epoch and cancels the login in flight; installs the condition LoginGate::begin refuses on.
@@ -692,7 +688,7 @@ src/gateway/router/accounts/offer.rs	direct_refusal	1	standard	borderline	MetaMc
 src/gateway/router/accounts/offer.rs	offer	1	standard	borderline	ConnectOffers::offer	Passes the caller's verified identity to the bridged-owner gate that decides whether an account refusal carries a connect offer, and unmarks it otherwise; a mistake would mint offers for the wrong caller or leak the marker.
 src/gateway/router/accounts/offer.rs	with_connect_offer	1	standard	borderline	MetaMcp::with_connect_offer	Passes identity through to the offer gate on the meta and capability routes and must keep every refusal a refusal; a mistake would turn a refused dispatch into a different answer.
 src/gateway/router/accounts/start.rs	bridged	1	standard	borderline	bridged	Selects the one session bridge and the journey limits the start handler authenticates and rate-limits with, so a mistake would silently disable the owner check or the limits.
-src/gateway/router/accounts/start.rs	into_response	1	standard	borderline	Page::into_response	Builds the 403, 404, 429 and 503 refusal pages the journey start relies on, so a mistake would silently turn a refusal into a different status.
+src/gateway/router/accounts/start.rs	into_response	1	standard	borderline	Page::into_response	Builds the 403, 404, 429, 502 and 503 refusal pages the journey start relies on, so a mistake would silently turn a refusal into a different status.
 src/gateway/router/accounts/start.rs	page_for	1	standard	borderline	page_for	Maps journey refusals (owner mismatch, rate limit, other) to their refusal pages, so a mistake would silently change how an owner mismatch or rate limit is answered.
 src/gateway/router/accounts/start.rs	redirect	1	standard	borderline	redirect	Sets the journey's binding cookie and the provider redirect after start, so a mistake would silently drop the browser binding the callback verifies.
 src/gateway/router/authorization.rs	backend_tool_names	1	critical	a	backend_tool_names	Supplies the cache-only tool set over which backend admission is decided, so a cold backend fails closed and the admission read never sends traffic to a backend.
@@ -772,10 +768,10 @@ src/gateway/router/identity.rs	trimmed_non_empty	1	critical	d	trimmed_non_empty	
 src/gateway/router/meta_refusal_audit.rs	of	2	standard	borderline	Refused::of	Captures the caller identity a router-level refusal is audited under; a mistake silently records the refusal against the wrong principal.
 src/gateway/router/app_state_announce.rs	announce_tools_changed	1	standard	borderline	AppState::announce_tools_changed	Broadcasts a tools-changed event through the backend-scoped publishers only; a mistake silently tells callers without access that the backend exists [standard vs unenforcing].
 src/gateway/router/mod.rs	create_router	1	standard	borderline	create_router	Builds the gateway router through the guarded constructor; a mistake silently drops the auth and origin layers.
-src/gateway/router/mod.rs	create_router_with	1	standard	borderline	create_router_with	Merges extra routes before the origin gate and auth chain are layered on; a mistake silently leaves merged routes outside the gate.
+src/gateway/router/mod.rs	create_router_with	1	standard	borderline	create_router_with	Merges extra routes after the auth chain and before the origin gate: they are outside authentication and covered by the origin gate; a mistake silently leaves merged routes outside the gate.
 src/gateway/router/mod.rs	is_loopback_bind	1	critical	d	is_loopback_bind	Decides whether the bind host is loopback, which gates refusing a network bind, printing the admin dashboard link and issuing the dashboard bootstrap link [critical vs standard].
-src/gateway/router/mod.rs	readyz	1	standard	borderline	readyz	Reports the pod unready while the audit log refuses appends, keeping traffic off a gateway whose fail-closed audit would refuse calls; decides no request [standard vs unenforcing].
-src/gateway/router/mod.rs	unauthenticated_routes	1	standard	borderline	unauthenticated_routes	Selects the routes mounted outside authentication and the audit layer; a mistake silently exposes a route unauthenticated.
+src/gateway/router/assemble.rs	readyz	1	standard	borderline	readyz	Reports the pod unready while the audit log refuses appends, keeping traffic off a gateway whose fail-closed audit would refuse calls; decides no request [standard vs unenforcing].
+src/gateway/router/assemble.rs	unauthenticated_routes	1	standard	borderline	unauthenticated_routes	Selects the routes mounted outside authentication and the audit layer; a mistake silently exposes a route unauthenticated.
 src/gateway/router/origin_guard.rs	canonical_authority	1	critical	d	canonical_authority	Normalises an Origin or Host authority to a canonical host and port, the comparison that decides whether a numeric Origin names this gateway.
 src/gateway/router/origin_guard.rs	forbidden	1	standard	borderline	forbidden	Builds the 403 JSON-RPC refusal the origin guard returns; a mistake silently turns an origin or host refusal into a non-refusal answer.
 src/gateway/router/origin_guard.rs	is_numeric_host	1	critical	d	is_numeric_host	Decides whether a Host or Origin is a bare IP address, the test that admits numeric hosts and refuses rebindable names on a network bind.
@@ -832,3 +828,4 @@ src/gateway/task_service/store_expiry.rs	expire_blocking	1	critical	c,d	Shared::
 src/gateway/task_service/store_expiry.rs	interrupted_of	1	critical	b	interrupted_of	Offers an upstream descriptor to recovery only on a v3+ row whose descriptor matches the record's admitted operation
 src/gateway/task_service/store_input.rs	expired_input_rounds	1	standard	borderline	TaskStore::expired_input_rounds	Selects rounds closed_at says are past their continuation deadline or TTL for the sweep to close
 src/gateway/task_service/store_targets.rs	settle_durable	1	critical	d	Shared::settle_durable	Falls back to the output-free bounded failure when the outcome exceeds the record budget, and strips unrecorded gateway members so they are never receipted as peer text
+src/oauth/client/destination.rs	refusal	1	critical	d	OAuthClient::refusal	Keeps a grant redirected to a refused address an SSRF refusal.

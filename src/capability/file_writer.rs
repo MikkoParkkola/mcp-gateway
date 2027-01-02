@@ -381,6 +381,21 @@ pub(crate) fn validate(
     validate_capability_account_binding(&capability, accounts).map_err(|e| vec![message(e)])
 }
 
+/// Why the loader refuses `text` as the content of `path`, for the editor's
+/// list: it does not parse, its pin does not match, or a check fails.
+pub(crate) fn not_served_because(text: &str, path: &Path) -> Option<String> {
+    let issues = parse_capability_text(text, path)
+        .and_then(|capability| unloadable_issues(&capability, path));
+    match issues {
+        Ok(issues) if issues.is_empty() => None,
+        Ok(issues) => {
+            let lines: Vec<String> = issues.iter().map(ToString::to_string).collect();
+            Some(lines.join("; "))
+        }
+        Err(error) => Some(error.to_string()),
+    }
+}
+
 /// The bytes a change writes, and what happens to the pin (D2).
 fn final_bytes(
     sent: &str,

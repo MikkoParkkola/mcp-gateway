@@ -6,12 +6,13 @@
 //! RFC 9728 (OAuth Protected Resource Metadata). The related resource
 //! indicator this metadata feeds (RFC 8707) is applied in the OAuth client.
 
+#[cfg(test)]
 use reqwest::Client;
 use serde::{Deserialize, Deserializer, Serialize};
 use tracing::info;
 use url::Url;
 
-use crate::security::safe_reqwest_message;
+use crate::security::sanitize::{redact_url_for_diagnostics, redact_url_or_hide};
 use crate::{Error, Result};
 
 /// OAuth Authorization Server Metadata (RFC 8414)
@@ -104,7 +105,7 @@ where
     }
 }
 
-/// Where the issuer string handed to [`AuthorizationServerMetadata::discover`]
+/// Where the issuer string handed to [`AuthorizationServerMetadata::read`]
 /// came from, which decides how exactly the response is held to it.
 ///
 /// The distinction is the whole point: one of these strings is the server's
@@ -125,22 +126,38 @@ pub enum IssuerSource {
 }
 
 impl AuthorizationServerMetadata {
-    /// Discover authorization server metadata from a base URL
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the metadata endpoint is unreachable or returns invalid data.
-    pub async fn discover(client: &Client, base_url: &str, source: IssuerSource) -> Result<Self> {
-        let url = well_known_url(base_url, "oauth-authorization-server")?;
-        info!(url = %url, "Discovering OAuth authorization server metadata");
-
+    /// Discovery through one plain client, for the tests of [`Self::read`].
+    /// The OAuth client judges where each answer came from as well.
+    #[cfg(test)]
+    pub(crate) async fn discover(
+        client: &Client,
+        base_url: &str,
+        source: IssuerSource,
+    ) -> Result<Self> {
+        let url = Self::url(base_url)?;
         let response = client.get(&url).send().await.map_err(|e| {
             crate::security::http_diagnostics::oauth_request_error(
                 "Failed to fetch OAuth metadata",
                 &e,
             )
         })?;
+        Self::read(response, base_url, source).await
+    }
 
+    /// The document's address for the server at `base_url`.
+    pub(crate) fn url(base_url: &str) -> Result<String> {
+        let url = well_known_url(base_url, "oauth-authorization-server")?;
+        let host = redact_url_for_diagnostics(&url);
+        info!(url = %host, "Discovering OAuth authorization server metadata");
+        Ok(url)
+    }
+
+    /// The document in `response`, held to the issuer `base_url`.
+    pub(crate) async fn read(
+        response: reqwest::Response,
+        base_url: &str,
+        source: IssuerSource,
+    ) -> Result<Self> {
         if !response.status().is_success() {
             return Err(Error::OAuth(format!(
                 "OAuth metadata discovery failed: HTTP {}",
@@ -148,9 +165,8 @@ impl AuthorizationServerMetadata {
             )));
         }
 
-        let metadata: Self = response.json().await.map_err(|e| {
-            Error::OAuth(safe_reqwest_message("Failed to parse OAuth metadata", &e))
-        })?;
+        let metadata: Self =
+            super::answer::json("Failed to parse OAuth metadata", response).await?;
 
         // RFC 8414 s3.3: the issuer in the response must match the one the
         // well-known URI was built from. Without this the response body
@@ -185,13 +201,15 @@ impl AuthorizationServerMetadata {
             IssuerSource::Origin => metadata.issuer.trim_end_matches('/') == base_url,
         };
         if !issuer_matches {
+            // The paths stay: they can be all that differs.
+            let expected = redact_url_or_hide(base_url);
+            let claimed = redact_url_or_hide(&metadata.issuer);
             return Err(Error::OAuth(format!(
-                "OAuth metadata issuer mismatch: discovered at {base_url}, metadata claims {}",
-                metadata.issuer
+                "OAuth metadata issuer mismatch: discovered at {expected}, metadata claims {claimed}"
             )));
         }
 
-        let issuer = &metadata.issuer;
+        let issuer = redact_url_for_diagnostics(&metadata.issuer);
         info!(issuer = %issuer, "Discovered authorization server");
         Ok(metadata)
     }
@@ -202,43 +220,24 @@ impl AuthorizationServerMetadata {
         self.code_challenge_methods_supported
             .contains(&"S256".to_string())
     }
+
+    /// This document, or a refusal when it does not announce S256, as MCP
+    /// 2025-11-25 (basic/authorization) requires of a client. `name` is the
+    /// backend or account signing in. For a new sign-in only: a renewal
+    /// carries no challenge and must not ask.
+    pub(crate) fn require_s256(&self, name: &str) -> Result<&Self> {
+        if self.supports_pkce() {
+            return Ok(self);
+        }
+        Err(Error::OAuth(format!(
+            "'{name}' cannot sign in: its sign-in server does not announce S256 (PKCE). \
+             Ask that server's operator to support S256, then list it in \
+             code_challenge_methods_supported in its OAuth metadata"
+        )))
+    }
 }
 
 impl ProtectedResourceMetadata {
-    /// Discover protected resource metadata from a base URL
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the metadata endpoint is unreachable or returns invalid data.
-    pub async fn discover(client: &Client, base_url: &str) -> Result<Self> {
-        let url = well_known_url(base_url, "oauth-protected-resource")?;
-        info!(url = %url, "Discovering OAuth protected resource metadata");
-
-        let response = client.get(&url).send().await.map_err(|e| {
-            crate::security::http_diagnostics::oauth_request_error(
-                "Failed to fetch protected resource metadata",
-                &e,
-            )
-        })?;
-
-        if !response.status().is_success() {
-            return Err(Error::OAuth(format!(
-                "Protected resource metadata discovery failed: HTTP {}",
-                response.status()
-            )));
-        }
-
-        let metadata: Self = response.json().await.map_err(|e| {
-            Error::OAuth(safe_reqwest_message(
-                "Failed to parse protected resource metadata",
-                &e,
-            ))
-        })?;
-
-        info!(resource = %metadata.resource, "Discovered protected resource");
-        Ok(metadata)
-    }
-
     /// Get the first authorization server URL
     pub fn authorization_server(&self) -> Option<&str> {
         self.authorization_servers
@@ -256,7 +255,7 @@ impl ProtectedResourceMetadata {
 /// control character anywhere, and a scheme in RFC 3986's grammar; the two must
 /// then be byte-identical. No case folding, default-port folding or
 /// percent-decoding: any other difference is a mismatch.
-fn same_origin_issuer(a: &str, b: &str) -> bool {
+pub(super) fn same_origin_issuer(a: &str, b: &str) -> bool {
     fn origin_only(s: &str) -> Option<&str> {
         let s = s.strip_suffix('/').unwrap_or(s);
         let (scheme, authority) = s.split_once("://")?;
@@ -396,23 +395,18 @@ mod tests {
         closed.bind("127.0.0.1:0".parse().unwrap()).unwrap();
         let base = format!("http://{}", closed.local_addr().unwrap());
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let server = AuthorizationServerMetadata::discover(&client, &base, IssuerSource::Origin)
+        let text = AuthorizationServerMetadata::discover(&client, &base, IssuerSource::Origin)
             .await
-            .expect_err("nothing listens");
-        let resource = ProtectedResourceMetadata::discover(&client, &base)
-            .await
-            .expect_err("nothing listens");
+            .expect_err("nothing listens")
+            .to_string();
         let authority = base.trim_start_matches("http://");
-        for error in [server, resource] {
-            let text = error.to_string();
-            assert!(!text.contains(authority), "the URL is echoed: {text}");
-            let category = if cfg!(target_os = "macos") {
-                ": timeout"
-            } else {
-                ": connection failed"
-            };
-            assert!(text.ends_with(category), "{text}");
-        }
+        assert!(!text.contains(authority), "the URL is echoed: {text}");
+        let category = if cfg!(target_os = "macos") {
+            ": timeout"
+        } else {
+            ": connection failed"
+        };
+        assert!(text.ends_with(category), "{text}");
     }
 
     /// A discovery document that is not JSON names the category too: reqwest
@@ -426,17 +420,12 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let base = format!("http://{authority}");
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let server = AuthorizationServerMetadata::discover(&client, &base, IssuerSource::Origin)
+        let text = AuthorizationServerMetadata::discover(&client, &base, IssuerSource::Origin)
             .await
-            .expect_err("the body is not JSON");
-        let resource = ProtectedResourceMetadata::discover(&client, &base)
-            .await
-            .expect_err("the body is not JSON");
-        for error in [server, resource] {
-            let text = error.to_string();
-            assert!(!text.contains(&authority), "the URL is echoed: {text}");
-            assert!(text.ends_with(": response parse failed"), "{text}");
-        }
+            .expect_err("the body is not JSON")
+            .to_string();
+        assert!(!text.contains(&authority), "the URL is echoed: {text}");
+        assert!(text.ends_with(": response parse failed"), "{text}");
     }
 
     #[tokio::test]
@@ -773,4 +762,6 @@ mod tests {
             .expect_err("an error status is not metadata");
         assert!(error.to_string().contains("HTTP 500"), "{error}");
     }
+
+    mod hidden_login_tests;
 }

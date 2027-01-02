@@ -180,6 +180,19 @@ revision. A delete takes `--if-match` the same way: load the file, check it is t
 `api DELETE /ui/api/capabilities/NAME --if-match '"<sha256>"'`. If the delete is refused because the file changed,
 load it again and check the new version before deleting with the new revision.
 
+## What an imported API may do: cap access
+
+A new import is read only: tools that only read work at once, and tools that can change data are saved but off.
+
+- `mcp-gateway cap access` shows your imports and what each may do.
+- `mcp-gateway cap access NAME read-write` switches on all tools of that API; `read-only` switches those that can
+  change data off again.
+- `--access read-write` at the import, for example with `cap import`, switches them on from the start.
+
+Files from imports made before this setting existed stay on, and `cap access` counts them but cannot switch them. To
+make such an API read only, delete its files and import the document again. Keep a copy of files you edited; the import
+does not know your changes. To switch off one tool, rename its file to `NAME.yaml.off`.
+
 ## Command classes
 
 Every command is in one class:
@@ -206,6 +219,7 @@ Every command is in one class:
 | `backends preview` | `JSON_DEFAULT` |
 | `backends revive` | `JSON_DEFAULT` |
 | `backends update` | `JSON_DEFAULT` |
+| `cap access` | `ACTION` |
 | `cap discover` | `JSON_CAPABLE` |
 | `cap import` | `ACTION` |
 | `cap import-url` | `ACTION` |
@@ -225,6 +239,7 @@ Every command is in one class:
 | `config reload` | `JSON_DEFAULT` |
 | `config show` | `JSON_DEFAULT` |
 | `dashboard-link` | `JSON_CAPABLE` |
+| `demo` | `ACTION` |
 | `discovery adopt` | `JSON_DEFAULT` |
 | `discovery list` | `JSON_DEFAULT` |
 | `doctor` | `JSON_CAPABLE` |
@@ -285,7 +300,7 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `audit lookup-email` | (none) | the gateway's lookup page, passed through |
 | `audit show` | (none) | array of log entries |
 | `audit verify` | `--json` | schema_version, ok, hmac_checked, signed_entry_seen, scope, entries_checked, segments_checked, segments_expired, failed_check, failed_at_counter, error, warnings, notes |
-| `audit verify --export` | `--json` | schema_version, valid, reason, rows, truncated, integrity_failed, kid |
+| `audit verify --export` | `--json` | schema_version, valid, reason, rows, truncated, integrity_failed, kid, suite |
 | `auth status` | `--json` | schema_version, gateway, credential, verdict, reason |
 | `backends preview` | (none) | the gateway's answer, passed through |
 | `backends revive` | (none) | the gateway's answer, passed through |
@@ -319,8 +334,8 @@ always present (`null` or `[]` when there is nothing to say), so a script can re
 | `kubernetes controller` | `--format json` | one report per reconcile cycle |
 | `kubernetes plan` | `--format json` | the plan |
 | `list` | `--json` | array of backend objects |
-| `provenance public-key` | (none) | jwk, thumbprint |
-| `provenance verify` | `--json` | schema_version, status, accepted, kid, reason |
+| `provenance public-key` | (none) | jwk, thumbprint, and ml_dsa_65_sha256 when the seed has 64 bytes; with `--trust <FILE>` instead keys, a list of kid, thumbprint and ml_dsa_65_sha256 (or null) |
+| `provenance verify` | `--json` | schema_version, status, accepted, kid, reason, suite |
 | `ranking eval` | `--format json` | the evaluation report |
 | `registry search` | (none) | the gateway's answer, passed through |
 | `runtime compile` | (none) | the compiled plan |

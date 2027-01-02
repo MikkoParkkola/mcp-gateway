@@ -18,6 +18,8 @@ use crate::cli::stdout::println;
 
 #[path = "skills_json.rs"]
 mod json;
+#[path = "skills_refused.rs"]
+mod refused;
 #[path = "skills_write.rs"]
 mod write;
 
@@ -32,6 +34,8 @@ use std::process::ExitCode;
 use super::confirm::{Consent, confirm};
 use super::{CliExit, fail};
 
+use mcp_gateway::capability::CapabilityDefinition;
+use mcp_gateway::cli_support::shown;
 use mcp_gateway::config_persistence::CLI_LOCK_WAIT;
 
 use mcp_gateway::skills::{
@@ -55,24 +59,27 @@ pub async fn run_skills_generate(
         Ok(dirs) => dirs,
         Err(e) => return e.exit(),
     };
-    let mut caps = match super::capability_dirs::load(&dirs).await {
-        Ok(c) => c.all().to_vec(),
+    let catalogue = match super::capability_dirs::load(&dirs).await {
+        Ok(c) => c,
         Err(e) => return e.exit(),
     };
+    let category = category.map(|c| c.to_lowercase());
+    let wanted = |c: &CapabilityDefinition| {
+        server.as_deref().is_none_or(|s| c.name.starts_with(s))
+            && category
+                .as_deref()
+                .is_none_or(|k| c.metadata.category.to_lowercase() == k)
+    };
+    let refused = refused::names(&dirs, &catalogue, wanted).await;
+    let mut caps = catalogue.all().to_vec();
     if caps.is_empty() && matches!(dirs, super::capability_dirs::CapabilityDirs::Configured(_)) {
+        refused::print_old_pages(&refused, &out_dir, &[]);
         return super::capability_dirs::none_found_failure();
     }
 
-    // Apply optional filters
-    if let Some(ref prefix) = server {
-        caps.retain(|c| c.name.starts_with(prefix.as_str()));
-    }
-    if let Some(ref cat) = category {
-        let cat_lower = cat.to_lowercase();
-        caps.retain(|c| c.metadata.category.to_lowercase() == cat_lower);
-    }
-
+    caps.retain(wanted);
     if caps.is_empty() {
+        refused::print_old_pages(&refused, &out_dir, &[]);
         return fail(
             CliExit::LocalFailure,
             "No capabilities matched the given filters",
@@ -107,12 +114,18 @@ pub async fn run_skills_generate(
         Ok(results) => {
             for r in &results {
                 println!("  mcp-gateway-{} -> {}", r.category, r.paths[0].display());
-                if r.paths.len() > 1 {
-                    for link in r.paths.iter().skip(1) {
-                        println!("    linked: {}", link.display());
+                for agent_root in &agent_paths {
+                    let link = agent_root.join(format!("mcp-gateway-{}", r.category));
+                    let shown = shown(&link.to_string_lossy());
+                    if r.paths.contains(&link) {
+                        println!("    linked: {shown}");
+                    } else {
+                        println!("    not linked, see the log: {shown}");
                     }
                 }
             }
+            let written: Vec<PathBuf> = results.iter().flat_map(|r| r.paths.clone()).collect();
+            refused::print_old_pages(&refused, &out_dir, &written);
             println!("\nDone. {} bundle(s) generated.", results.len());
             ExitCode::SUCCESS
         }
@@ -368,7 +381,8 @@ fn print_skill_summary(skill: &ImportedSkill) {
 
 /// Plain HTTP client for skill URL fetches.
 fn skill_fetch_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    crate::outgoing_tls::client_builder(crate::outgoing_tls::OutgoingTls::system())
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))?
         .timeout(std::time::Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -416,12 +430,21 @@ async fn fetch_skill_from_url(
             response.status()
         ));
     }
-    let content = response.text().await.map_err(|e| {
-        mcp_gateway::security::http_diagnostics::safe_reqwest_message(
-            &format!("Failed to read body from '{shown_url}'"),
-            &e,
-        )
-    })?;
+    let unread = format!("Failed to read body from '{shown_url}'");
+    let host = crate::security::http_diagnostics::answering_host(&response);
+    let whole = crate::transport::read_within(response, crate::transport::FILE_LIMIT)
+        .await
+        .map_err(|e| match e {
+            // The host alone, not the address.
+            crate::transport::ReadFailure::TooLarge(_) => {
+                e.message("Failed to read the skill file", &host)
+            }
+            crate::transport::ReadFailure::Broken(_) => e.message(&unread, &host),
+        })?;
+    let content = whole
+        .text()
+        .await
+        .map_err(|e| mcp_gateway::security::http_diagnostics::safe_reqwest_message(&unread, &e))?;
     mcp_gateway::skills::parse_skill_md(&content).map_err(|e| e.to_string())
 }
 
@@ -500,6 +523,18 @@ mod redirect_tests {
         }))
         .await;
         (base, hits)
+    }
+
+    #[tokio::test]
+    async fn a_skill_file_over_16_mib_is_refused() {
+        let skill = "---\nname: big\ndescription: big\n---\nbody\n";
+        let over = 16 * 1024 * 1024 + 1;
+        let base = crate::test_big_answer::serve(200, over, |_| skill.to_string()).await;
+        let client = skill_fetch_client().expect("client");
+        let refused = fetch_skill_from_url(&client, &format!("{base}/SKILL.md"))
+            .await
+            .expect_err("over the limit");
+        crate::test_big_answer::assert_refusal(&refused, "16 MiB");
     }
 
     /// T16 (RED): a 302 on the skill URL is reported, not followed.

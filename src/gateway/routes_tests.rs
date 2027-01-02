@@ -13,6 +13,7 @@
 /// gateway HTTP listener.
 const LISTENER_FILES: &[&str] = &[
     "src/gateway/router/mod.rs",
+    "src/gateway/router/assemble.rs",
     "src/gateway/router/accounts.rs",
     "src/gateway/router/accounts/complete.rs",
     "src/gateway/router/accounts/connections.rs",
@@ -44,43 +45,43 @@ const REGISTRATIONS: &[&str] = &[".route(", ".route_service(", ".nest(", ".nest_
 /// is checked against.
 const REVIEWED_MERGES: &[(&str, &str, Option<&str>)] = &[
     (
-        "src/gateway/router/mod.rs",
-        "super::ui::admin_audit::audited_api_router(",
+        "src/gateway/router/assemble.rs",
+        "crate::gateway::ui::admin_audit::audited_api_router(",
         Some("src/gateway/ui/mod.rs"),
     ),
     (
-        "src/gateway/router/mod.rs",
+        "src/gateway/router/assemble.rs",
         "unauthenticated_routes()",
-        Some("src/gateway/router/mod.rs"),
+        Some("src/gateway/router/assemble.rs"),
     ),
     (
-        "src/gateway/router/mod.rs",
+        "src/gateway/router/assemble.rs",
         "ks_routes",
         Some("src/key_server/handler.rs"),
     ),
     (
-        "src/gateway/router/mod.rs",
+        "src/gateway/router/assemble.rs",
         "jwks_route",
-        Some("src/gateway/router/mod.rs"),
+        Some("src/gateway/router/assemble.rs"),
     ),
     (
-        "src/gateway/router/mod.rs",
+        "src/gateway/router/assemble.rs",
         "protected_resource_route",
-        Some("src/gateway/router/mod.rs"),
+        Some("src/gateway/router/assemble.rs"),
     ),
     (
-        "src/gateway/router/mod.rs",
+        "src/gateway/router/assemble.rs",
         "metrics_route(",
-        Some("src/gateway/router/mod.rs"),
+        Some("src/gateway/router/assemble.rs"),
     ),
     (
-        "src/gateway/router/mod.rs",
-        "super::ui::html_router()",
+        "src/gateway/router/assemble.rs",
+        "crate::gateway::ui::html_router()",
         Some("src/gateway/ui/mod.rs"),
     ),
-    ("src/gateway/router/mod.rs", "extra", None),
+    ("src/gateway/router/assemble.rs", "extra", None),
     (
-        "src/gateway/router/mod.rs",
+        "src/gateway/router/assemble.rs",
         "accounts_router",
         Some("src/gateway/router/accounts.rs"),
     ),

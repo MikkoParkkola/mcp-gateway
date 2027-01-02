@@ -15,14 +15,27 @@ use axum::response::IntoResponse;
 
 use super::HttpTransport;
 use crate::oauth::client::sign_in::{SignIn, SignInStatus};
+use crate::oauth::client::storage_key;
 use crate::oauth::{OAuthClient, OAuthClientConfig, TokenStorage};
 use crate::security::ssrf::DestinationPolicy;
 
 pub(super) const BACKEND_NAME: &str = "issuer-change";
+pub(super) const CONFIGURED_ID: &str = "issuer-change-client";
+
+/// Where the client id comes from.
+#[derive(Clone, Copy)]
+pub(super) enum ClientId {
+    /// Registered by the gateway, one at each issuer: may follow a provider
+    /// that changes its issuer.
+    Registered,
+    /// Set in the config: stays with the first issuer it was used with.
+    Configured,
+}
 
 /// The three servers and the switch.
 pub(super) struct Disco {
     pub(super) resource: String,
+    issuer_a: String,
     pub(super) issuer_b: String,
     names_b: Arc<AtomicBool>,
 }
@@ -58,6 +71,7 @@ async fn authorization_server() -> String {
                     "issuer": base,
                     "authorization_endpoint": format!("{base}/authorize"),
                     "token_endpoint": format!("{base}/token"),
+                    "code_challenge_methods_supported": ["S256"],
                 }))
             }
         }),
@@ -100,26 +114,42 @@ pub(super) async fn disco() -> Disco {
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     Disco {
         resource,
+        issuer_a,
         issuer_b,
         names_b,
     }
 }
 
-/// A gateway-owned client of the double's resource, sharing `dir` and `cell`.
+/// A gateway-owned client of the double's resource, sharing `dir` and `cell`,
+/// with its client id from `id`.
 pub(super) fn client_of(
     disco: &Disco,
     dir: &std::path::Path,
     cell: &Arc<SignInStatus>,
+    id: ClientId,
 ) -> OAuthClient {
+    let resource = format!("{}/mcp", disco.resource);
+    let storage = Arc::new(TokenStorage::new(dir.to_path_buf()).unwrap());
+    let client_id = match id {
+        ClientId::Configured => Some(CONFIGURED_ID.to_owned()),
+        // What a registration leaves in the store; discovery loads it.
+        ClientId::Registered => {
+            for (issuer, id) in [(&disco.issuer_a, "at-a"), (&disco.issuer_b, "at-b")] {
+                let key = storage_key(BACKEND_NAME, issuer);
+                storage.save_client_id(&key, &resource, id).unwrap();
+            }
+            None
+        }
+    };
     OAuthClient::with_destination(
         DestinationPolicy::Private,
         reqwest::Client::new(),
         BACKEND_NAME.to_owned(),
-        format!("{}/mcp", disco.resource),
+        resource,
         vec![],
-        Arc::new(TokenStorage::new(dir.to_path_buf()).unwrap()),
+        storage,
         OAuthClientConfig {
-            client_id: Some("issuer-change-client".to_owned()),
+            client_id,
             ..OAuthClientConfig::default()
         },
     )

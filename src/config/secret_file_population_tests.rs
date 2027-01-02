@@ -36,6 +36,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "Windows: opens the config file only to read its file identity, never its content; the lock itself is read through the confined reader",
     ),
     (
+        "src/capability/openapi/access.rs",
+        "imported tool files, for their access setting; public definitions",
+    ),
+    (
         "src/capability/openapi/convert.rs",
         "OpenAPI spec input; public",
     ),
@@ -211,6 +215,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "src/discovery/config_scanner_codex.rs",
         "Codex's config.toml, another MCP client's config; not the gateway's files",
     ),
+    (
+        "src/discovery/config_scanner_continue.rs",
+        "Continue's config.yaml and JSON drop-ins, another MCP client's config; not the gateway's files",
+    ),
     ("src/fs_lock.rs", "lock files; empty"),
     ("src/fs_lock_windows.rs", "lock files; empty"),
     (
@@ -272,10 +280,6 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     (
         "src/gateway/meta_mcp/boundary_pins/plain_reads.rs",
         "cfg(test) plain-read inventory: walks the crate's own sources and writes one fixture crate in a temp dir; its fixture text names plain reads; no secret",
-    ),
-    (
-        "src/gateway/meta_mcp/boundary_pins/shipped_reads.rs",
-        "cfg(test) source scanner reading Cargo.toml and the crate's own sources for the MIK-8481 unshipped-read guard; no secret",
     ),
     (
         "src/gateway/meta_mcp/boundary_pins/email_sinks.rs",
@@ -356,7 +360,15 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     ),
     (
         "src/oauth/storage.rs",
-        "tokens read through token_file (R2) and written 0600 (W2); client_id is public",
+        "refresh states and records, no token, written 0600 (W2); client_id is public",
+    ),
+    (
+        "src/oauth/storage/sealed_file.rs",
+        "encrypted tokens read as they are, opened only with their key; unencrypted ones read through token_file (R2); both written 0600 (W2)",
+    ),
+    (
+        "src/oauth/storage/system_keys.rs",
+        "sign_in_key.json in the user's own sign-in folder: the id of the active key, never the key; written 0600",
     ),
     (
         "src/open_nonblocking.rs",
@@ -379,7 +391,11 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "the owner-only reader the personal-account and CLI credential stores share: O_NOFOLLOW, fstat, no group or world bits, bounded",
     ),
     (
-        "src/preview_sandbox/linux/ca_bundle.rs",
+        "src/preview_sandbox/macos/home_leftovers.rs",
+        "the macOS preview root's per-run lock files: an empty one made 0600 with no link followed, and existing ones opened read-only with no link followed, only to be locked; no content is read or written, no secret",
+    ),
+    (
+        "src/preview_sandbox/ca_bundle.rs",
         "the preview fetch's CA bundle: public CA certificates read from one descriptor, and their snapshot written 0444; no secret",
     ),
     (
@@ -393,10 +409,6 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     (
         "src/preview_sandbox/linux/mounts.rs",
         "inside the sandbox's own mount namespace: empty mountpoint files and /proc/self/mountinfo; no secret",
-    ),
-    (
-        "src/preview_sandbox/linux/fetch_step.rs",
-        "the npm fetch inside the sandbox: the package-lock.json npm wrote (capped at 4 MiB) and /proc's pid list for the sweep; no secret",
     ),
     (
         "src/preview_sandbox/linux/fetch_uv.rs",
@@ -425,6 +437,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
     (
         "src/preview_sandbox/linux/helper.rs",
         "debug builds only, at a row's request: /dev/null opened and kept as a stray descriptor the helper's own checks must catch; reads nothing, no secret",
+    ),
+    (
+        "src/preview_sandbox/macos/probe_run.rs",
+        "the macOS probe's own canary: a fixed line written into a fresh owner-only folder the probe made, then read back once outside the sandbox as the control; no user file, no secret",
     ),
     (
         "src/preview_sandbox/linux/status_rows.rs",

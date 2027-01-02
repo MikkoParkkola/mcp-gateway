@@ -121,7 +121,7 @@ src/gateway/router/helpers.rs	merge_client_meta	1	Copies the client's self-asser
 src/gateway/router/helpers.rs	merge_client_meta_ref	1	Borrowed form of the metadata merge that copies only when an insertion is needed.
 src/gateway/router/identity.rs	ignored	1	Increments the ignored-identity-header counter.
 src/gateway/router/identity.rs	reason	1	Names the refusal rule as a fixed string for metrics, logs and the refusal text.
-src/gateway/router/mod.rs	probe_ok	1	Answers the liveness probe with a constant ok.
+src/gateway/router/assemble.rs	probe_ok	1	Answers the liveness probe with a constant ok.
 src/gateway/router/trace_span.rs	span_for	1	Builds a debug tracing span from the method and matched route only.
 src/gateway/router/watch_poll.rs	application_value	1	Extracts the structured content or first text item from an already-gated tool result.
 src/gateway/router/watch_poll.rs	new	1	Stores a weak handle to the gateway state for the watch host.

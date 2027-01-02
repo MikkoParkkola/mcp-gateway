@@ -20,6 +20,7 @@ use crate::gateway::meta_mcp::support::{
 };
 use crate::idempotency::{GuardOutcome, IdempotencyReservation, enforce};
 use crate::protocol::LoggingLevel;
+use crate::transport::form_approval::FormApproval;
 use crate::transport::notification_sink::emit_log;
 use crate::{Error, Result};
 
@@ -146,10 +147,12 @@ impl MetaMcp {
                 format!(
                     "Backend '{server}' uses a gateway-held OAuth login that is not \
                      isolated per user. On a multi-user gateway this call is refused so \
-                     one user's token is never served to another. Fix: supply a per-user \
-                     credential (enable identity propagation for this backend), or set \
-                     `oauth.shared_account = true` if this is a genuinely shared service \
-                     account."
+                     one user's token is never served to another. Fix: {} If several \
+                     people use it, supply a per-user credential (enable identity \
+                     propagation for this backend), \
+                     or set `oauth.shared_account = true` if this is a genuinely shared \
+                     service account.",
+                    crate::config::AuthConfig::SOLE_USER_REMEDY
                 ),
             ));
         }
@@ -458,7 +461,12 @@ impl MetaMcp {
         (want_full, chained): (bool, bool),
         protocol_revision: Option<&'static str>,
         arguments: &Value,
-        (projection_key_suffix, caller_principal, writes): (&str, &CachePrincipal, u64),
+        (projection_key_suffix, caller_principal, writes, form): (
+            &str,
+            &CachePrincipal,
+            u64,
+            FormApproval,
+        ),
         (routing_profile, policy_epoch): (&str, u64),
         (arm_key, tool_key): (Option<&str>, &str),
         api_key_name: Option<&str>,
@@ -475,7 +483,7 @@ impl MetaMcp {
                 tool,
                 arguments,
                 projection_key_suffix,
-                (caller_principal, writes),
+                (caller_principal, writes, form),
                 caller.retry,
                 crate::cache::KeyContext {
                     routing_profile,

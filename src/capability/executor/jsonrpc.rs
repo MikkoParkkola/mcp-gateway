@@ -16,10 +16,12 @@ use std::time::Duration;
 use super::CapabilityExecutor;
 use super::params::status_error;
 use super::rest::{ExecutionContext, ProtocolExecutor};
+use super::sent_keys::{keys_in, without_keys};
 use crate::capability::definition::ProtocolConfig;
 use crate::capability::execution_context::{RefusalTest, record_refusal};
 use crate::capability::validate_personal_capability_identity;
 use crate::security::validate_url_not_ssrf;
+use crate::validator::schema_helpers::input_property_names;
 use crate::{Error, Result};
 
 /// JSON-RPC 2.0 protocol executor.
@@ -164,9 +166,18 @@ impl ProtocolExecutor for JsonRpcExecutor<'_> {
         .inspect_err(|_| crate::gateway::delivery_facts::refused_while_vouched())?;
 
         // Build the JSON-RPC 2.0 request body
-        let body = Self::build_request(jsonrpc_config, &params)?;
+        let mut body = Self::build_request(jsonrpc_config, &params)?;
+        // Some servers refuse an empty `params` object for a method without
+        // parameters. A tool that declares inputs keeps sending it.
+        if input_property_names(&ctx.capability.schema.input).is_empty()
+            && let Some(request) = body.as_object_mut()
+            && matches!(request.get("params"), Some(p) if p.is_null() || p == &serde_json::json!({}))
+        {
+            request.remove("params");
+        }
 
         // Build headers with secret/env substitution
+        super::request::refuse_open_host(&jsonrpc_config.headers)?;
         let mut headers = reqwest::header::HeaderMap::new();
         for (name, value_template) in &jsonrpc_config.headers {
             let value = self.executor.substitute_string(value_template, &params)?;
@@ -197,6 +208,7 @@ impl ProtocolExecutor for JsonRpcExecutor<'_> {
         crate::capability::pacing::refuse_unpaced_protocol(&jsonrpc_config.endpoint, "JSON-RPC")
             .inspect_err(|_| crate::gateway::delivery_facts::refused_while_vouched())?;
         let timeout = Duration::from_secs(ctx.timeout_secs);
+        let keys = keys_in(&headers);
         let response = super::send_with_retry(
             self.executor
                 .client
@@ -211,17 +223,21 @@ impl ProtocolExecutor for JsonRpcExecutor<'_> {
         )
         .await?;
 
+        let every_key = || {
+            let templates = jsonrpc_config.headers.values().map(String::as_str);
+            self.executor.every_key(keys, templates)
+        };
         let status = response.status();
         if !status.is_success() {
-            return Err(status_error(response, "JSON-RPC endpoint").await);
+            return Err(status_error(response, "JSON-RPC endpoint", &every_key()).await);
         }
 
-        let response_body: Value = response
-            .json()
-            .await
-            .map_err(|e| Error::Protocol(format!("Failed to parse JSON-RPC response: {e}")))?;
+        let response_body: Value = response.json().await.map_err(|e| {
+            let e = super::client::redact_url(e);
+            Error::Protocol(format!("Failed to parse JSON-RPC response: {e}"))
+        })?;
 
-        Self::parse_response(response_body)
+        Self::parse_response(response_body).map_err(|error| without_keys(error, &every_key()))
     }
 }
 

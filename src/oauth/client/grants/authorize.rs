@@ -223,7 +223,7 @@ impl OAuthClient {
                     let stored = self
                         .credential_key()
                         .ok()
-                        .and_then(|key| self.storage.load(&key, &self.resource_url));
+                        .and_then(|key| self.storage.stored(&key, &self.resource_url).token());
                     let read_nothing = stored.is_none();
                     match stored {
                         // Inside the expiry buffer: cached for a refresh, if the
@@ -275,7 +275,8 @@ impl OAuthClient {
         };
         let stored = self
             .storage
-            .load(&key, &self.resource_url)
+            .stored(&key, &self.resource_url)
+            .token()
             .filter(|token| !token.is_expired());
         #[cfg(all(test, feature = "webui"))]
         self.stored_read_pause.pause_blocking();

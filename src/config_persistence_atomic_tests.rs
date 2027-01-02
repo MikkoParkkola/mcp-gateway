@@ -41,6 +41,20 @@ fn inherit_mode_never_widens() {
     assert_eq!(inherit_mode(0o640, Unmatched, PresentOrUnknown), 0o600);
 }
 
+/// A first private save too: nobody can open the scratch while it is written.
+#[test]
+fn private_observes_a_closed_scratch() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("secret");
+    let seen = std::cell::Cell::new(0o777);
+    let look = |scratch: &std::fs::File| {
+        seen.set(scratch.metadata().unwrap().permissions().mode() & 0o777);
+    };
+    let (mode, link) = (FileMode::Private, Symlink::Replace);
+    write_atomic_observed(&path, b"shh", mode, link, look, || Ok(())).unwrap();
+    assert_eq!(seen.get(), 0o000);
+}
+
 #[test]
 fn inherit_observes_a_private_scratch() {
     let dir = tempfile::tempdir().unwrap();

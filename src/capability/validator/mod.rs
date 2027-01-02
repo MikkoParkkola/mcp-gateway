@@ -48,8 +48,11 @@ use std::collections::HashMap;
 use super::CapabilityDefinition;
 
 mod checks;
+mod hidden_text;
+mod input_use;
 #[cfg(feature = "webui")]
 pub(crate) use checks::is_known_placeholder;
+pub(crate) use hidden_text::HIDDEN_TEXT;
 
 #[cfg(tp1)]
 #[cfg(test)]
@@ -148,6 +151,8 @@ pub fn validate_capability_definition(
     checks::check_schema_input(&cap.schema.input, &mut issues);
     checks::check_schema_output(&cap.schema.output, &mut issues);
     checks::check_providers(cap, &mut issues);
+    input_use::check_input_use(cap, &mut issues);
+    hidden_text::check_hidden_text(cap, &mut issues);
 
     if let Some(path) = file_path {
         checks::check_path_label(path, &cap.name, &mut issues);

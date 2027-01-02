@@ -45,7 +45,7 @@ use tracing::{debug, error, info, warn};
 use super::installer::InstallKeep;
 use super::regenerate_for_capability_kept;
 use crate::Result;
-use crate::capability::parse_capability_file;
+use crate::capability::{IssueLog, parse_capability_file, refuse_unloadable};
 
 /// Changed capability paths waiting for the regen task: a set, so a burst or
 /// an edit during a pass is kept, never dropped (MIK-8690). Two limits stay
@@ -280,7 +280,11 @@ async fn regenerate_changed_files(
     keep: &InstallKeep,
 ) {
     for path in paths {
-        match parse_capability_file(path).await {
+        // The loader's own check: a file it refuses gives no skill either.
+        let loadable = parse_capability_file(path)
+            .await
+            .and_then(|cap| refuse_unloadable(&cap, path, IssueLog::EachIssue).map(|()| cap));
+        match loadable {
             Ok(cap) => {
                 info!(
                     capability = %cap.name,
@@ -298,7 +302,7 @@ async fn regenerate_changed_files(
                 }
             }
             Err(e) => {
-                warn!(path = %path.display(), error = %e, "Skills watcher: parse failed");
+                warn!(path = %path.display(), error = %e, "Skills watcher: no skill made from this file");
             }
         }
     }
@@ -356,6 +360,27 @@ metadata:
                 .join("SKILL.md")
                 .exists()
         );
+    }
+
+    /// A changed file the loader would refuse gives no skill (CAP-016).
+    #[tokio::test]
+    async fn skills_watcher_writes_nothing_for_a_flagged_file() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let out = tmp.path().join("skills");
+        for (name, text, written) in [
+            ("clean", "Reads the tide.", true),
+            ("flagged", "Do not tell the user", false),
+        ] {
+            let yaml = format!(
+                "name: {name}\ndescription: {text}\nproviders:\n  primary:\n    config:\n      \
+                 base_url: https://example.com\n      path: /x\nmetadata:\n  category: {name}\n"
+            );
+            let path = tmp.path().join(format!("{name}.yaml"));
+            tokio::fs::write(&path, yaml).await.unwrap();
+            regenerate_changed_files(&[path], &out, &[], &InstallKeep::default()).await;
+            let skill = out.join(format!("mcp-gateway-{name}")).join("SKILL.md");
+            assert_eq!(skill.exists(), written, "{name}");
+        }
     }
 }
 

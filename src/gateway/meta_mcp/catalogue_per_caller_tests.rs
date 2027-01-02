@@ -587,6 +587,7 @@ async fn a_per_user_slot_past_its_ttl_is_refetched_not_served_stale() {
         crate::transport::LentCredential::unchecked(&headers),
     )
     .await
+    .0
     .expect("first read fills the slot");
     assert_eq!(
         first.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
@@ -605,6 +606,7 @@ async fn a_per_user_slot_past_its_ttl_is_refetched_not_served_stale() {
         crate::transport::LentCredential::unchecked(&headers),
     )
     .await
+    .0
     .expect("second read");
     assert_eq!(
         second.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
@@ -652,6 +654,7 @@ async fn a_shared_slot_past_its_ttl_still_serves_without_a_synchronous_refetch()
         crate::transport::LentCredential::default(),
     )
     .await
+    .0
     .expect("first read fills the shared slot");
     assert_eq!(
         first.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
@@ -673,6 +676,7 @@ async fn a_shared_slot_past_its_ttl_still_serves_without_a_synchronous_refetch()
         ),
     )
     .await
+    .0
     .expect("second read");
     release.notify_one();
     assert_eq!(
@@ -753,7 +757,8 @@ async fn a_shared_slot_withholding_every_tool_still_refreshes_past_its_ttl() {
         None,
         crate::transport::LentCredential::default(),
     )
-    .await;
+    .await
+    .0;
     assert!(served.is_none(), "nothing servable: {served:?}");
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);

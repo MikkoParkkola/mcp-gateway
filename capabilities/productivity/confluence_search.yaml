@@ -1,4 +1,4 @@
-sha256: 135cf3d3b4baadd9c0c8f967d43ecdb1f5edabe68bb4363510d6fb594f2b79cf
+sha256: a5fc901388740e76a3fd7a823f9c57c5fb76791b52dcfa9c76182fd93e505058
 fulcrum: "1.0"
 name: confluence_search
 description: Search Confluence pages and spaces using CQL (Confluence Query Language)
@@ -20,10 +20,9 @@ schema:
         default: 25
         minimum: 1
         maximum: 100
-      start:
-        type: integer
-        description: "Index of first result for pagination (0-based)"
-        default: 0
+      cursor:
+        type: string
+        description: "Next page: the decoded cursor value in _links.next of the previous answer"
       expand:
         type: string
         description: "Comma-separated list of fields to expand (e.g. 'body.view,version,space')"
@@ -65,16 +64,11 @@ schema:
                   type: integer
                 when:
                   type: string
-      start:
-        type: integer
       limit:
         type: integer
       size:
         type: integer
         description: Number of results in this response
-      totalSize:
-        type: integer
-        description: Total results matching the query
       _links:
         type: object
         properties:
@@ -97,7 +91,7 @@ providers:
       params:
         cql: "{cql}"
         limit: "{limit}"
-        start: "{start}"
+        cursor: "{cursor}"
         expand: "{expand}"
 
 cache:
@@ -108,7 +102,7 @@ auth:
   required: true
   type: basic
   key: env:CONFLUENCE_BASIC_AUTH
-  description: "Set CONFLUENCE_BASIC_AUTH to base64(email:api_token). Get your API token at https://id.atlassian.com/manage-profile/security/api-tokens. Also set your Atlassian domain in the base_url."
+  description: "Set CONFLUENCE_BASIC_AUTH to base64(email:api_token). Get your API token at https://id.atlassian.com/manage-profile/security/api-tokens. Set base_url in this file to your Atlassian address, then run `mcp-gateway cap pin` on the file."
   header: Authorization
   prefix: Basic
 

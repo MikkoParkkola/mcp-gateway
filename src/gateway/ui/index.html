@@ -310,6 +310,8 @@ tr:hover td { background: var(--bg3); }
     <a href="#config" class="nav-link" data-page="config">Config</a>
     <a href="#costs" class="nav-link" data-page="costs">Costs</a>
     <a href="#key-audit" class="nav-link" data-page="key-audit" id="nav-key-audit" style="display:none">Key audit</a>
+    <!-- The new web UI, still a preview: not every page is built there yet. -->
+    <a href="/ui/overview" id="new-ui-link">New web UI (preview)</a>
   </nav>
 
   <main>
@@ -369,7 +371,7 @@ tr:hover td { background: var(--bg3); }
           <div class="form-group" style="margin-bottom:0.75rem">
             <label for="reg-search-input">Search Registry</label>
             <div class="reg-search-wrap">
-              <input type="text" id="reg-search-input" placeholder="Search 48+ built-in servers..."
+              <input type="text" id="reg-search-input" placeholder="Search built-in servers..."
                 role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="reg-dropdown" spellcheck="false"
                 autocomplete="off" oninput="onRegSearch(this.value)" onfocus="onRegSearch(this.value)">
               <div id="reg-dropdown" class="reg-dropdown" role="listbox" aria-label="Registry servers" style="display:none"></div>
@@ -538,6 +540,8 @@ tr:hover td { background: var(--bg3); }
           <button class="btn btn-sm btn-secondary" onclick="refreshCapabilities()">Refresh</button>
         </div>
       </div>
+      <p id="cap-status" role="status" aria-live="polite"></p>
+      <div id="cap-imports"></div>
       <div id="cap-list" class="cap-list">
         <div style="color:var(--fg2);font-size:0.9rem">Loading...</div>
       </div>
@@ -616,6 +620,11 @@ tr:hover td { background: var(--bg3); }
       <a onclick="setAllChecks(true)">Select all</a>
       <a onclick="setAllChecks(false)">Deselect all</a>
       <span id="import-count"></span>
+      <label for="import-access">Tools that can change data:</label>
+      <select id="import-access">
+        <option value="read-only" selected>Off (read only)</option>
+        <option value="read-write">On (read and write)</option>
+      </select>
     </div>
     <div class="modal-footer">
       <span class="modal-msg" id="import-msg"></span>
@@ -1715,7 +1724,24 @@ function appliedSandboxText(isolation) {
   const net = isolation.network || {};
   if (net.run) parts.push('network (run): ' + net.run);
   if (net.fetch) parts.push('network (fetch): ' + net.fetch);
+  const listedOnly = isolation.listed_only || [];
+  if (listedOnly.length) parts.push('folders whose entry names can be listed, which opens nothing in them: ' + listedOnly.join(', '));
+  const statOnly = isolation.stat_only || [];
+  if (statOnly.length) parts.push('folders whose metadata alone can be read, not their contents: ' + statOnly.join(', '));
+  if (isolation.os === 'macos' && isolation.cleanup) parts.push('cleanup: ' + isolation.cleanup);
   return parts.length ? 'Isolation applied: ' + parts.join('; ') + '.' : '';
+}
+
+// What the preview's end killed: the preview itself, with the reason, its
+// process group, and the processes outside that group, by pid. One line each,
+// none when the answer names none of them.
+function killedText(teardown) {
+  const { cause, group, killed = [] } = teardown || {};
+  const lines = [];
+  if (cause) lines.push(`The preview was killed after it listed its tools: ${cause}.`);
+  if (group) lines.push(`Process group ${group} killed.`);
+  if (killed.length) lines.push(`Killed outside the preview's process group: ${killed.join(', ')}.`);
+  return lines;
 }
 
 // A failed start leaves no claim about isolation on the panel.
@@ -1727,7 +1753,7 @@ function renderDescribed(described, body, confirm, gen) {
   const panel = addPreviewPanel();
   panel.replaceChildren();
   const where = described.url ? `${described.transport || 'server'} at ${described.url}` : (described.transport || 'the server');
-  panel.appendChild(previewEl('p', '', `The preview starts ${where} once, lists its tools, then stops it. Nothing is saved.`));
+  panel.appendChild(previewEl('p', '', `The preview starts ${where} once, lists its tools, then ends. Nothing is saved.`));
   const withheld = withheldText(described.withheld);
   if (withheld) panel.appendChild(previewEl('p', '', withheld));
   const plan = plannedSandboxText(described.sandbox_plan);
@@ -1769,6 +1795,8 @@ async function startServerPreview(body, confirm, gen, start) {
     truncated: !!(listing.preview && listing.preview.truncated),
   };
   renderPreviewTools(mergeTools(listing.tools || []), listing.withheld_tools || []);
+  const killed = killedText(listing.preview && listing.preview.teardown);
+  for (const line of killed.reverse()) addPreviewPanel().prepend(previewEl('p', '', line));
   const applied = appliedSandboxText(listing.preview && listing.preview.isolation);
   if (applied) addPreviewPanel().prepend(previewEl('p', 'sandbox-text', applied));
 }
@@ -2012,7 +2040,47 @@ async function refreshCosts() {
 // Capabilities
 let capabilitiesData = [];
 
+// The imported APIs, each with its setting, and what that list leaves open.
+async function refreshImports() {
+  const box = document.getElementById('cap-imports');
+  try {
+    const d = await apiFetch('/ui/api/imports');
+    box.innerHTML = (d.imports || []).map(i => {
+      // Neither setting is chosen then, so that both can be.
+      const partly = i.access === 'read-write' && i.off > 0;
+      const option = (value, text) =>
+        `<option value="${esc(value)}"${!partly && i.access === value ? ' selected' : ''}>${esc(text)}</option>`;
+      return `<div><label>${esc(i.name)} (${esc(i.address)}), ${esc(i.on)} on, ${esc(i.off)} off
+        <select data-import="${esc(i.name)}" onchange="setImportAccess(this)">
+          ${partly ? '<option value="" selected disabled>Partly on</option>' : ''}${option('read-only', 'Read only')}${option('read-write', 'Read and write')}
+        </select></label></div>`;
+    }).join('') + (d.notes || []).map(note => `<p>${esc(note)}</p>`).join('');
+  } catch (e) {
+    box.textContent = 'The imports are not shown: ' + e.message;
+  }
+}
+
+async function setImportAccess(select) {
+  const statusEl = document.getElementById('cap-status');
+  select.disabled = true;
+  try {
+    const r = await uiFetch(`/ui/api/imports/${encodeURIComponent(select.dataset.import)}/access`, {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ access: select.value })
+    });
+    const data = await r.json();
+    // `text` also tells of a change that only some files took.
+    if (!r.ok && !data.text) throw new Error(data.error || r.statusText);
+    statusEl.textContent = data.text;
+  } catch (e) {
+    statusEl.textContent = 'Not changed: ' + e.message;
+  }
+  refreshCapabilities();
+}
+
 async function refreshCapabilities() {
+  refreshImports();
   const list = document.getElementById('cap-list');
   list.innerHTML = '<div style="color:var(--fg2);font-size:0.9rem">Loading...</div>';
   try {
@@ -2038,10 +2106,12 @@ function renderCapabilities() {
         <div class="cap-title">
           <span>${esc(name)}</span>
           ${toolCount !== '' ? `<span class="badge badge-running">${toolCount} tool${toolCount !== 1 ? 's' : ''}</span>` : ''}
+          ${cap.not_served ? '<span class="badge badge-down">not served</span>' : ''}
         </div>
         <span class="cap-meta" id="cap-chevron-${esc(name)}">&#9660;</span>
       </div>
       <div class="cap-body" id="cap-body-${esc(name)}">
+        ${cap.not_served ? `<p style="color:var(--red-text);font-size:0.9rem">Not served: ${esc(cap.not_served)}</p>` : ''}
         <textarea id="cap-editor-${esc(name)}" spellcheck="false" aria-label="YAML for ${esc(name)}" placeholder="Loading YAML..."
           onkeydown="capTabIndent(event)"></textarea>
         <div class="cap-body-actions">
@@ -2268,6 +2338,7 @@ async function validateCapBlur(ta) {
 
 // ── OpenAPI import modal ──
 function showImportModal() {
+  document.getElementById('import-access').value = 'read-only';
   document.getElementById('import-modal').classList.add('open');
   document.getElementById('import-url').focus();
 }
@@ -2345,7 +2416,7 @@ async function previewOpenAPI() {
     importKept = { url, digest: data.digest };
     const tools = data.tools || [];
     if (tools.length === 0) {
-      preview.innerHTML = '<span class="preview-hint">No tools found in this spec.</span>';
+      preview.innerHTML = '<span class="preview-hint">No tools found in this spec.</span>' + serverLines(data.servers) + signInLines(data.sign_in) + notImported(data.not_imported);
     } else {
       preview.innerHTML = tools.map(t => `<div class="tool-check-item">
         <input type="checkbox" class="import-check" value="${esc(t.name)}" aria-label="${esc(t.name)}" checked>
@@ -2353,7 +2424,7 @@ async function previewOpenAPI() {
           <div class="tool-check-name">${esc(t.name)}</div>
           <div class="tool-check-desc">${esc(t.description || '')}</div>
         </div>
-      </div>`).join('');
+      </div>`).join('') + serverLines(data.servers) + signInLines(data.sign_in) + notImported(data.not_imported);
       importBtn.disabled = false;
       selectRow.style.display = 'flex';
       updateImportCount();
@@ -2369,6 +2440,34 @@ async function previewOpenAPI() {
   } finally {
     btn.disabled = false;
   }
+}
+
+// The servers the importer had to fill in, choose or join, as the command
+// line shows them. The text comes from the document.
+function serverLines(servers) {
+  if (!servers) return '';
+  return `<div class="tool-check-desc" id="import-servers">${servers.map(s => `<div>${esc('Server: ' + s)}</div>`).join('')}</div>`;
+}
+
+// What to know about the sign-ins, in the command line's words.
+function signInLines(lines) {
+  if (!lines) return '';
+  return `<div class="tool-check-desc" id="import-sign-in">${lines.map(l => `<div>${esc(l)}</div>`).join('')}</div>`;
+}
+
+// What gave no tool, and why, in the command line's words. The names come
+// from the document.
+const counted = (count, thing) => `${count} ${thing}${count === 1 ? '' : 's'}`;
+
+function notImported(report) {
+  if (!report) return '';
+  const shown = (names, count) =>
+    names.join(', ') + (count > names.length ? ` and ${count - names.length} more` : '');
+  const lines = report.reasons.map(r => `${r.count}: ${r.reason} (${shown(r.operations, r.count)})`);
+  if (report.total) lines.unshift(`Skipped ${counted(report.total, 'operation')}:`);
+  const unread = report.unread_paths;
+  if (unread) lines.push(`Could not read ${counted(unread.count, 'path')}: ${shown(unread.paths, unread.count)}`);
+  return `<div class="tool-check-desc" id="import-not-imported">${lines.map(l => `<div>${esc(l)}</div>`).join('')}</div>`;
 }
 
 function updateImportCount() {
@@ -2395,10 +2494,11 @@ async function doImport() {
   msgEl.className = 'modal-msg';
 
   try {
-    const r = await uiFetch('/ui/api/import/openapi', {
+    const access = document.getElementById('import-access').value;
+    const r = await uiFetch('/ui/api/imports', {
       method: 'POST',
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: kept.url, digest: kept.digest, selected_tools: checked })
+      body: JSON.stringify({ url: kept.url, digest: kept.digest, selected_tools: checked, access })
     });
     const data = await r.json();
     if (!r.ok) {
@@ -2412,7 +2512,12 @@ async function doImport() {
     const statusEl = document.getElementById('cap-status');
     if (statusEl) {
       statusEl.style.color = 'var(--green)';
-      statusEl.textContent = 'Imported ' + (data.imported || checked.length) + ' tools.';
+      const failed = (data.errors || []).length;
+      const off = (data.off || []).length;
+      statusEl.textContent = `Imported ${counted(data.imported.length, 'tool')}.`
+        + (off ? ` ${counted(off, 'tool')} can change data and ${off === 1 ? 'is' : 'are'} off.` : '')
+        + (data.earlier ? ` ${data.earlier}` : '')
+        + (failed ? ` ${failed} could not be written.` : '');
       setTimeout(() => { statusEl.style.color = ''; }, 3000);
     }
     refreshCapabilities();

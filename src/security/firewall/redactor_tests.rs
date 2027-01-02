@@ -1,13 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
+use super::awssk_fixtures::redactor;
 use super::*;
 use crate::security::Severity;
 use serde_json::json;
-
-fn redactor() -> Redactor {
-    Redactor::new()
-}
 
 // ── Detection ─────────────────────────────────────────────────────────────
 
@@ -205,6 +202,53 @@ fn credential_in_array_redacted() {
     assert!(!findings.is_empty());
     let second = v["tokens"][1].as_str().unwrap();
     assert!(second.contains("[REDACTED:credential]"));
+}
+
+/// Links as travel tools return them, every host, place and id invented: long
+/// parameters, encoded JSON, hex and signed values. The second one's value is
+/// base64 JSON, so it starts like a web token (`eyJ`) but has no second part.
+fn travel_links() -> Vec<String> {
+    use base64::Engine as _;
+
+    let hop =
+        "%7B%22to%22%3A%22Mossby%22%2C%22day%22%3A%222031-11-18%22%2C%22by%22%3A%22Heron+Air%22%7D";
+    let legs = [hop; 12].join("%2C");
+    let towns = ["Mossby", "Fernholm", "Old Quay"].repeat(9);
+    let trip = json!({ "towns": towns, "seats": 2 });
+    let plan = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(trip.to_string());
+    let hex = "0123456789abcdef";
+    vec![
+        format!("https://air.test/open?plan=0a1b2c3%7C%7B%22legs%22%3A%5B{legs}%5D%7D"),
+        format!("https://fares.test/find?q={plan}"),
+        format!("https://air.test/s?lang=en&f={}", "Q0RFMTIzNDU2Nzg5".repeat(7)),
+        "https://go.test/x/demo2030ab".to_owned(),
+        "https://rooms.test/xa/sample-house.html?in=2030-01-02&out=2030-01-04&adults=2".to_owned(),
+        "https://stay.test/xx/sample-house?find=1-2;from-20300102-20300104;r-1&n=1234567".to_owned(),
+        "https://rail.test/buy?from=1000001&to=1000002&day=2030-01-02".to_owned(),
+        "https://bus.test/buy?a=00000000-1111-2222-3333-444444444444&b=55555555-6666-7777-8888-999999999999".to_owned(),
+        "https://ferry.test/buy?trip=XAAXBBDEMO203001020304203001020506-00001&way=XAA,XBB".to_owned(),
+        format!("https://tours.test/buy?session={}&token={}", hex.repeat(4), "demo2030".repeat(4)),
+        format!("https://ads.test/click?ai={}&sig=DEMO_{}&to=https%3A%2F%2Frooms.test%2F1", "Demo-2030_".repeat(12), hex.repeat(6)),
+    ]
+}
+
+/// A travel tool's links reach the client as they came: as a member's value,
+/// inside a sentence, and inside an answer that is itself JSON text.
+#[test]
+fn travel_links_pass_unchanged() {
+    for link in travel_links() {
+        let before = json!({
+            "url": link,
+            "content": [
+                { "type": "text", "text": format!("Open {link} to book.") },
+                { "type": "text", "text": json!({ "offers": [{ "url": link }] }).to_string() },
+            ],
+        });
+        let mut after = before.clone();
+        let findings = redactor().scan_and_redact(&mut after);
+        assert_eq!(after, before, "changed: {link}");
+        assert!(findings.is_empty(), "a finding on {link}: {findings:?}");
+    }
 }
 
 // ── Severity ──────────────────────────────────────────────────────────────
@@ -451,7 +495,8 @@ fn a_repeated_token_prefix_is_redacted_in_linear_time() {
     let text = concat!("xo", "xb-").repeat(100_000);
     let started = std::time::Instant::now();
     let mut v = json!({ "t": text });
-    let findings = redactor().scan_and_redact(&mut v);
+    // Timed: its own redactor, which no other test thread uses meanwhile.
+    let findings = Redactor::new().scan_and_redact(&mut v);
     assert!(
         started.elapsed() < std::time::Duration::from_secs(10),
         "{:?}",
