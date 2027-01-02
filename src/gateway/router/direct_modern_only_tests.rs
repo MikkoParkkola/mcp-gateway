@@ -472,6 +472,29 @@ async fn method_not_found_counts_by_what_carries_it() {
     }
 }
 
+/// "Method not found" under a 404 is an answer, so it clears what any other
+/// answer clears: nobody has to sign in, and no request has failed since.
+/// Mutant: tell only the breaker.
+#[tokio::test]
+async fn method_not_found_clears_the_slot_as_any_answer_does() {
+    let (fx, backend, stub) = gateway(usual(), |_| {}).await;
+    let slot = backend.shared_entry_for_test();
+    stub.refuse_under(StatusCode::INTERNAL_SERVER_ERROR);
+    old(&fx, "prompts/list", json!({})).await;
+    assert!(*slot.request_failed_since_close.lock(), "a request failed");
+    slot.set_auth_wait();
+
+    stub.refuse_under(StatusCode::NOT_FOUND);
+    let refused = old(&fx, "prompts/list", json!({})).await.json();
+
+    assert_eq!(refused["error"]["code"], -32601, "{refused}");
+    let left = (
+        slot.auth_wait.get(),
+        *slot.request_failed_since_close.lock(),
+    );
+    assert_eq!(left, (false, false), "(sign-in wait, failed request)");
+}
+
 #[tokio::test]
 async fn control_an_old_server_still_gets_initialize_and_ping() {
     let mut stub = usual();
