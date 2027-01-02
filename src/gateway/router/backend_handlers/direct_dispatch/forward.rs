@@ -160,9 +160,11 @@ pub(super) async fn forward_plain(
             key,
             name,
         );
-        let drained = crate::gateway::router::inflight_calls::explicitly_cancellable(
-            admitted.cancel_on.take(),
-            drain,
+        let drained = Box::pin(
+            crate::gateway::router::inflight_calls::explicitly_cancellable(
+                admitted.cancel_on.take(),
+                drain,
+            ),
         )
         .await;
         // Index the slot a complete drain stored.

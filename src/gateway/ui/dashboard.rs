@@ -175,7 +175,7 @@ tr:hover td{{background:var(--bg3);}}
 </head>
 <body>
 <h1>MCP Gateway — Operator Dashboard</h1>
-<div class="sub">v{version} &nbsp;|&nbsp; uptime: {uptime} &nbsp;|&nbsp; auto-refresh every 5 s &nbsp;|&nbsp; <form method="post" action="/dashboard/logout" style="display:inline"><button type="submit">Log out</button></form></div>
+<div class="sub">v{version} &nbsp;|&nbsp; uptime: {uptime} &nbsp;|&nbsp; auto-refresh every 5 s &nbsp;|&nbsp; <a href="/ui#servers" style="color:var(--accent)">Servers</a> &nbsp;|&nbsp; <form method="post" action="/dashboard/logout" style="display:inline"><button type="submit">Log out</button></form></div>
 
 <div class="cards">
   <div class="card"><div class="lbl">Backends</div><div class="val">{backend_count}</div></div>

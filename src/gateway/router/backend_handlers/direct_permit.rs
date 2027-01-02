@@ -16,6 +16,7 @@ use super::direct_dispatch::{Admitted, Scope};
 use super::direct_preflight::Propagation;
 use crate::gateway::meta_mcp::invoke::dispatch_guards::Admission;
 use crate::gateway::meta_mcp::invoke::egress::Egressed;
+use crate::protocol::meta::Era;
 use crate::protocol::{JsonRpcResponse, RequestId};
 
 /// MIK-8351 (MIK-8154 SAN.3): pass the dispatch chokepoint on the bytes this
@@ -168,6 +169,13 @@ pub(super) fn plain_send<'a>(
             // The caller (`forward_plain`) owns the admission and drops it after.
             Err(e) => Err(refused_send(scope.state, (admitted, None), id, &e)),
         };
+    }
+    if envelope.era == Era::Legacy
+        && let Some(handshake) = crate::backend::OldClientMethod::of(method)
+    {
+        return Ok(Box::pin(super::direct_send::dispatch_handshake(
+            handshake, backend, params, headers,
+        )));
     }
     let Some(other) = super::direct_send::NonToolMethod::new(method) else {
         return Err(build_http_error_response(

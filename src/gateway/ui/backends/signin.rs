@@ -28,9 +28,14 @@ use crate::gateway::record_principal::sign_in_owner;
 use crate::gateway::router::AppState;
 use crate::gateway::ui::errors::{flat_error, structured_error};
 use crate::gateway::ui::guard::Guard;
+use crate::oauth::PortHolder;
 
 /// What A12 tells a person whose dashboard is not on the gateway host.
 const GATEWAY_HOST_REASON: &str = "open the dashboard at localhost or 127.0.0.1 on the gateway host to sign in (through a tunnel, forward the callback port too)";
+
+/// What an admin without a dashboard session is told: an API key opens the page
+/// but owns no sign-in. It names where a link comes from, never a link.
+const DASHBOARD_SESSION_REASON: &str = "an API key alone cannot sign in to a server; open the dashboard with the single-use link that `mcp-gateway serve` prints at its start, or get a new link with `mcp-gateway dashboard-link`";
 
 /// Whether `authority` (the request's URI authority, else its `Host`) names
 /// the gateway host itself: a loopback name or address, with any port. No name
@@ -129,7 +134,7 @@ fn session_owner(
             structured_error(
                 StatusCode::FORBIDDEN,
                 "dashboard_session_required",
-                "sign in from a dashboard session",
+                DASHBOARD_SESSION_REASON,
             )
             .into_response(),
         )
@@ -245,6 +250,16 @@ pub(super) async fn start_sign_in(
             .into_response(),
             "refused",
         ),
+        Ok(Started::PortBusy {
+            port,
+            holder,
+            error,
+        }) => {
+            log_reason(&state, &name, error.to_string());
+            let message = port_busy(port, &holder);
+            let refused = structured_error(StatusCode::CONFLICT, "sign_in_port_busy", message);
+            (refused.into_response(), "refused")
+        }
         Err(error) => (not_started(&state, &name, error), "refused"),
     };
     audited(response, &name, outcome)
@@ -255,7 +270,7 @@ pub(super) async fn start_sign_in(
 /// missing key with how to set one; any other reason goes to the log, without
 /// configured secrets.
 fn not_started(state: &AppState, name: &str, error: Error) -> Response {
-    let mut reason = match error {
+    let reason = match error {
         Error::SignInMoved(repair) => {
             return structured_error(StatusCode::CONFLICT, "sign_in_moved", repair).into_response();
         }
@@ -265,17 +280,47 @@ fn not_started(state: &AppState, name: &str, error: Error) -> Response {
         }
         other => other.to_string(),
     };
-    if state.backends.scrub_stored_text(&mut reason).is_err() {
-        "withheld: it may repeat a configured secret".clone_into(&mut reason);
-    }
-    // Quoted, so a server's text cannot forge a log line.
-    tracing::warn!(backend = %name, ?reason, "The sign-in could not be started");
+    log_reason(state, name, reason);
     structured_error(
         StatusCode::BAD_GATEWAY,
         "sign_in_unavailable",
         "the sign-in could not be started",
     )
     .into_response()
+}
+
+/// Why a start failed, for the log: without configured secrets.
+fn log_reason(state: &AppState, name: &str, mut reason: String) {
+    if state.backends.scrub_stored_text(&mut reason).is_err() {
+        "withheld: it may repeat a configured secret".clone_into(&mut reason);
+    }
+    // Quoted, so a server's text cannot forge a log line.
+    tracing::warn!(backend = %name, ?reason, "The sign-in could not be started");
+}
+
+/// What an administrator reads when the callback port is taken: by whom, as
+/// far as that is known, and what ends it.
+fn port_busy(port: u16, holder: &PortHolder) -> String {
+    let (backend, until) = match holder {
+        PortHolder::SignIn { backend, until } => (backend, *until),
+        PortHolder::OtherProgram => {
+            return format!(
+                "Port {port} is taken by another program on the gateway's machine. \
+                 Stop that program, then try again."
+            );
+        }
+        PortHolder::Nobody => {
+            return format!("Port {port} was taken a moment ago. Try again.");
+        }
+    };
+    let until = until.map_or_else(String::new, |at| {
+        let at = chrono::DateTime::<chrono::Utc>::from(at);
+        format!(" until {}", at.format("%Y-%m-%d %H:%M UTC"))
+    });
+    format!(
+        "Port {port} is taken: the sign-in to {backend} is still waiting{until}. Finish it where \
+         it was started, or Restart {backend} to end it."
+    )
 }
 
 fn in_progress(
@@ -415,6 +460,10 @@ mod outcome_tests;
 #[cfg(test)]
 #[path = "signin_owner_tests.rs"]
 mod owner_tests;
+#[cfg(tp2)]
+#[cfg(test)]
+#[path = "signin_port_tests.rs"]
+mod port_tests;
 #[cfg(tp2)]
 #[cfg(test)]
 #[path = "signin_read_tests.rs"]
