@@ -69,6 +69,9 @@ DASHBOARD (opens once, then remembered in this browser):
   http://127.0.0.1:39400/dashboard?bootstrap=...
 ```
 
+The link opens the web UI's Overview, which lists the servers that wait for a
+sign-in. The operator dashboard is behind **Live statistics** at its foot.
+
 #### Read the admin token for a client
 
 Run `mcp-gateway doctor --no-registry-check` against this config and read its

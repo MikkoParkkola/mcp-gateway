@@ -405,6 +405,8 @@ export function state(kind, { title, body, action } = {}) {
 // ---------------------------------------------------------------- api
 
 let bearer = null;
+/** Whether this tab signs its reads with a typed key. A click on a link carries the cookie only, never the key. */
+export const usesTypedKey = () => bearer !== null;
 /** Counts sign-ins; an answer to a request started before the latest one is stale. */
 let authEpoch = 0;
 

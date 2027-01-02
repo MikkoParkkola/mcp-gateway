@@ -1575,8 +1575,9 @@ DASHBOARD (opens once, then remembered in this browser):
   http://127.0.0.1:39400/dashboard?bootstrap=...
 ```
 
-Opening it exchanges a single-use value for a session cookie and redirects, so
-nothing stays in the address bar. The value in the link is **not** the admin
+Opening it exchanges a single-use value for a session cookie and redirects to the
+web UI's Overview, so nothing stays in the address bar. `/dashboard` is behind
+**Live statistics** at the foot of that page. The value in the link is **not** the admin
 credential — a query string reaches this gateway's own request log, which
 outlives the browser tab. It works once and dies with the process, so a link
 left in a shell history is spent.
@@ -1594,7 +1595,7 @@ because the `Secure` cookie belongs to the public origin, not to the loopback
 URL. Opening the link at the loopback URL spends it and shows a one-time code.
 Type `<public_url>/dashboard/handoff` into the browser and enter the code within
 60 seconds: the form posts it on the public origin, which sets the cookie there
-and redirects to `/dashboard`. The code works once, never appears in a URL, and
+and redirects to the Overview. The code works once, never appears in a URL, and
 is refused, without being spent, when it is posted anywhere but the public
 origin. Keep request bodies for that path out of the proxy's logs.
 

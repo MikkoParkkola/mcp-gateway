@@ -172,17 +172,31 @@ function providerUrl(raw) {
   }
 }
 
+/** What the sign-in button and its card say, per `sign_in` status. */
+const SIGN_IN_LABEL = {
+  never_signed_in: 'Sign in',
+  not_yet_checked: 'Sign in',
+  waiting_elsewhere: 'Sign in',
+  signed_in: 'Sign in again',
+  expired: 'Sign in again',
+  re_sign_in_after_upgrade: 'Sign in again',
+  provider_changed: 'Sign in again',
+};
+/** A status this page does not know claims no earlier sign-in. */
+const signInLabel = (status) => SIGN_IN_LABEL[status] ?? 'Sign in';
+
 /**
- * Sign in again. The start posts `{}`; its answer gives a new-tab link, the expiry,
+ * Sign in. The start posts `{}`; its answer gives a new-tab link, the expiry,
  * and Finish or Cancel, which post the decision with that answer's attempt id,
  * again on a retry. A refusal shows the gateway's sentence; only a final refusal clears
  * the buttons so the start can be pressed again, and one decision runs at a time.
  * Any decision the gateway takes draws the tab again, which reads the status.
  */
 function signInCard(s, ctx, again) {
-  const start = el('button', { type: 'button', class: 'btn' }, 'Sign in again');
+  const label = signInLabel(s.sign_in.status);
+  const start = el('button', { type: 'button', class: 'btn' }, label);
   const flow = el('div', { class: 'sp-flow' });
-  const node = card('Sign in again', `${s.name} signs in with its provider.`, start, flow);
+  const node = card(label,`${s.name} signs in with its provider.`, start, flow);
   const error = (err) => {
     node.querySelector('.sp-error')?.remove();
     if (err) {
@@ -246,7 +260,7 @@ function signInCard(s, ctx, again) {
 }
 
 /**
- * Servers › <name> › Actions: Restart (Retry now while paused), Sign in again
+ * Servers › <name> › Actions: Restart (Retry now while paused), Sign in
  * when the entry has `sign_in`, and Remove. Restart and Remove go through the
  * shell's one confirm. The keys read starts with the tab; Remove waits for it.
  */

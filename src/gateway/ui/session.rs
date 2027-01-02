@@ -23,9 +23,9 @@ use super::guard::Guard;
 use crate::gateway::auth::failure_limit::limited_response;
 use crate::gateway::auth::judge::{FormLogin, form_address, judge_form};
 use crate::gateway::auth::{
-    AuthenticatedClient, Bound, MintingKey, NamedApiKey, Navigation, Now, SessionLimits,
-    cookies_are_secure, dashboard_session_who, is_gateway_admin, refused_sign_in, session_cookie,
-    session_cookie_value, signed_in,
+    AuthenticatedClient, Bound, Landing, MintingKey, NamedApiKey, Navigation, Now, SessionLimits,
+    cookies_are_secure, dashboard_session_who, is_gateway_admin, overview_page, refused_sign_in,
+    session_cookie, session_cookie_value, signed_in,
 };
 use crate::gateway::router::AppState;
 use crate::security::audit::AuditEnvelope;
@@ -35,10 +35,10 @@ pub const LOGOUT_PATH: &str = routes::DASHBOARD_LOGOUT;
 
 /// Where a refused sign-in form returns a browser. Fixed: nothing in the
 /// request chooses it.
-const SIGNIN_REFUSED_TARGET: &str = "/ui/overview/status#signin-refused";
+const SIGNIN_REFUSED_TARGET: &str = overview_page!("#signin-refused");
 
 /// The same for a key that was not checked: its address has to wait.
-const SIGNIN_WAIT_TARGET: &str = "/ui/overview/status#signin-wait";
+const SIGNIN_WAIT_TARGET: &str = overview_page!("#signin-wait");
 
 /// Audit surface of `POST /ui/signin`. This router is outside the E1-f layer,
 /// so the route writes the record itself.
@@ -205,6 +205,8 @@ async fn signin(
         bound,
         now,
         cookies_are_secure(&state.live_config),
+        // A browser posts this form itself only with script off.
+        Landing::Statistics,
     )
 }
 

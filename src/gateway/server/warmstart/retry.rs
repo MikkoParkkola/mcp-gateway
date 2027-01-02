@@ -89,9 +89,31 @@ pub(super) fn gap_before_attempt(
 pub(super) fn log_sign_in_needed(name: &str) {
     warn!(
         backend = %name,
-        "Warm start needs an OAuth sign-in for this backend; no login was started. To sign in, open this backend's \
-         Actions tab under Servers in the dashboard, or have an MCP client call one of its tools, which opens the login"
+        "Warm start needs an OAuth sign-in for this backend; no login was started. To sign in, open {} on this \
+         gateway, or have an MCP client call one of its tools, which opens the login",
+        sign_in_page(name)
     );
+}
+
+/// The web UI's page for signing in to `name`, as `signInPath` in `overview.js` builds it: the list of servers when
+/// no address can carry the name.
+fn sign_in_page(name: &str) -> String {
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+    // What `encodeURIComponent` leaves as it is.
+    const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'!')
+        .remove(b'~')
+        .remove(b'*')
+        .remove(b'\'')
+        .remove(b'(')
+        .remove(b')');
+    if matches!(name, "." | "..") || name.len() >= 253 {
+        return "/ui/servers/status".to_string();
+    }
+    format!("/ui/servers/{}/actions", utf8_percent_encode(name, SEGMENT))
 }
 
 /// Whether an error can mean "this backend is not ready yet".

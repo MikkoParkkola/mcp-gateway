@@ -31,6 +31,7 @@ a.ov-go:hover .ov-label { color: var(--color-text-primary); }
   .ov { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .ov > [data-panel="kpis"], .ov > [data-panel="checklist"] { grid-column: 1 / -1; }
 }
+.ov-foot { margin: var(--space-4) 0 0; }
 .ov-panel { display: grid; gap: var(--space-2); padding: var(--space-4); }
 .ov-panel-h { font: var(--type-body); font-weight: var(--font-weight-bold); color: var(--color-text-primary); margin: 0; }
 .ny-count, .ck-count { color: var(--color-text-secondary); font-weight: normal; }

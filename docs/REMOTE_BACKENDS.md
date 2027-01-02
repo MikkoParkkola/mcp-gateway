@@ -256,8 +256,9 @@ Google does not register the gateway by itself, so you make one OAuth client. It
    switch the entry on: an enabled entry without its two names stops the next start of the gateway.
    `mcp-gateway doctor --config <path>`, run with the service's own environment, shows which name is
    missing.
-5. Restart the gateway, then sign in to each server from its Actions tab on the dashboard. Each
-   server asks for its own scopes only.
+5. Restart the gateway and open the one-time link it prints. The Overview lists each server that
+   waits for a sign-in: follow its row and press **Sign in**. The address of that page is
+   `/ui/servers/<name>/actions`. Each server asks for its own scopes only.
 
 ### If something does not work
 
@@ -388,8 +389,8 @@ task that survives MCP-client request cancellation — the token persists to
 times out. The second call from the client then proceeds with the cached
 token.
 
-To sign in before any client needs the backend, open it on the dashboard's
-Servers screen and sign in from its Actions tab. A warm start never begins an OAuth login, since
+To sign in before any client needs the backend, open
+`/ui/servers/<name>/actions` on the gateway and press **Sign in**. A warm start never begins an OAuth login, since
 nobody is at the browser to finish it: for a backend that needs one, it
 refreshes a refreshable grant if it can, and otherwise logs one line naming
 the backend and how to sign in. The next tool call from an MCP client also

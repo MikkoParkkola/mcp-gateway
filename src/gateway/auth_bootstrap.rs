@@ -187,6 +187,7 @@ pub(super) fn try_dashboard_bootstrap(
             bound,
             now,
             secure,
+            Landing::Overview,
         ))
     }
 }
@@ -213,10 +214,39 @@ impl Navigation {
     }
 }
 
+/// The address of the web UI's Overview, with a fixed hint behind it.
+macro_rules! overview_page {
+    ($hint:literal) => {
+        concat!("/ui/overview/status", $hint)
+    };
+}
+#[cfg(feature = "webui")]
+pub(crate) use overview_page;
+
+/// Where a browser goes once it is signed in. Nothing in the request chooses it.
+#[derive(Clone, Copy)]
+pub(crate) enum Landing {
+    /// The web UI's first page, which lists the servers that wait for a sign-in.
+    Overview,
+    /// The statistics page: the one that works without script.
+    #[cfg(feature = "webui")]
+    Statistics,
+}
+
+impl Landing {
+    const fn path(self) -> &'static str {
+        match self {
+            Self::Overview => overview_page!(""),
+            #[cfg(feature = "webui")]
+            Self::Statistics => "/dashboard",
+        }
+    }
+}
+
 /// Where a refused browser is sent: one fixed shell address and hint word.
 /// Nothing in the request feeds it, so it cannot be turned into a redirect
 /// elsewhere, and it reads the same whichever value was refused.
-pub(crate) const REFUSED_SIGN_IN_TARGET: &str = "/ui/overview/status?signin=link-refused";
+pub(crate) const REFUSED_SIGN_IN_TARGET: &str = overview_page!("?signin=link-refused");
 
 /// A refused link or code: a browser navigation goes back to the shell,
 /// which says so in plain words; anything else gets `refusal` unchanged.
@@ -258,7 +288,7 @@ fn refused_value() -> Response {
 }
 
 /// A fresh session for a redeemed link or handoff code: an opaque handle in a
-/// cookie and a 303 to `/dashboard`. The session ends at `bound`'s cap, the
+/// cookie and a 303 to `landing`. The session ends at `bound`'s cap, the
 /// minting credential's expiry, when that comes before the absolute limit,
 /// and with its minting key.
 pub(crate) fn signed_in(
@@ -267,6 +297,7 @@ pub(crate) fn signed_in(
     bound: super::Bound,
     now: Now,
     secure: bool,
+    landing: Landing,
 ) -> Response {
     let not_after = bound.not_after;
     let limits = SessionLimits::from(&live.get().auth.dashboard_session);
@@ -281,7 +312,7 @@ pub(crate) fn signed_in(
     axum::response::IntoResponse::into_response((
         axum::http::StatusCode::SEE_OTHER,
         [
-            (axum::http::header::LOCATION, "/dashboard".to_string()),
+            (axum::http::header::LOCATION, landing.path().to_string()),
             (
                 axum::http::header::SET_COOKIE,
                 session_cookie(&handle, max_age, secure),

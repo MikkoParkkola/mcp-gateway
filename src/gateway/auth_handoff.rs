@@ -152,7 +152,12 @@ pub(crate) fn redeem_handoff(
     // Always `Secure`: a code exists only because this origin is HTTPS, and a
     // reload since it was minted must not downgrade the cookie it sets.
     private(super::bootstrap::signed_in(
-        bootstrap, live, bound, now, true,
+        bootstrap,
+        live,
+        bound,
+        now,
+        true,
+        super::bootstrap::Landing::Overview,
     ))
 }
 

@@ -16,8 +16,9 @@ const DASHBOARD_ADMIN_REQUIRED_HTML: &str = "<!doctype html><meta charset=utf-8>
 <p>This dashboard shows backend names, tool names and call counts, so it needs \
 an admin credential.</p>\
 <p>On a config <code>mcp-gateway init</code> wrote, the credential already \
-exists and <code>serve</code> prints a single-use link to open this page with. \
-Look for DASHBOARD in its startup output.</p>\
+exists and <code>serve</code> prints a single-use link that signs this \
+browser in. Look for DASHBOARD in its startup output. The link opens the \
+Overview; this page is behind Live statistics at its foot.</p>\
 <p>That link is printed only when the gateway binds loopback. A gateway on a \
 network address prints none, so there is nothing to redeem and a port-forward \
 does not produce one: manage it through <a href=\"/ui\">/ui</a>, which can \
@@ -175,7 +176,7 @@ tr:hover td{{background:var(--bg3);}}
 </head>
 <body>
 <h1>MCP Gateway — Operator Dashboard</h1>
-<div class="sub">v{version} &nbsp;|&nbsp; uptime: {uptime} &nbsp;|&nbsp; auto-refresh every 5 s &nbsp;|&nbsp; <form method="post" action="/dashboard/logout" style="display:inline"><button type="submit">Log out</button></form></div>
+<div class="sub">v{version} &nbsp;|&nbsp; uptime: {uptime} &nbsp;|&nbsp; auto-refresh every 5 s &nbsp;|&nbsp; <a href="/ui/overview/status">Overview</a> &nbsp;|&nbsp; <form method="post" action="/dashboard/logout" style="display:inline"><button type="submit">Log out</button></form></div>
 
 <div class="cards">
   <div class="card"><div class="lbl">Backends</div><div class="val">{backend_count}</div></div>

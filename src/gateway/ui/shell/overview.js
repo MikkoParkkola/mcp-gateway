@@ -11,7 +11,7 @@
 // read: the first-run checklist, Needs you and Last actions. The 24 h calls chart
 // draws from the calls series and the markers with the shared chart module. The
 // flow map is its own slice; every panel takes its place through place().
-import { register, go, el as h } from '/ui/assets/shell.js';
+import { register, go, usesTypedKey, el as h } from '/ui/assets/shell.js';
 import { chart, spark, isCount, localTime } from '/ui/assets/chart.js';
 
 const NOT_YET = 'Not available yet';
@@ -470,6 +470,8 @@ async function statusTab(body, ctx) {
   for (const p of [checklistPanel(data), needsYouPanel(data), callsChart, lastActionsPanel(data)]) if (p) place(root, p);
   root.setAttribute('data-overview-painted', '');
   body.append(root);
+  // /dashboard admits whom the overview read admits, when the browser's own cookie carried that read.
+  if (!usesTypedKey()) body.append(h('p', { class: 'ov-foot' }, h('a', { class: 'lnk', href: '/dashboard' }, 'Live statistics')));
   arrange(strip, more, t, phone.matches);
   // One breakpoint listener at a time: a new render takes the last one's place.
   watching?.mql.removeEventListener('change', watching.fn);
