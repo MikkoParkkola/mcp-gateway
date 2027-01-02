@@ -44,6 +44,10 @@ NO_AUTH = {"required": False, "type": "none"}
 AUTH_DROPPED = {
     "nws": "it takes a User-Agent header as its key, and the list of services has one; its other key is a trial",
 }
+# The inputs that pick the form of an answer, the forms that the demo reads, best first, and some that it does not.
+FORM_INPUTS = {"f", "format", "mimetype"}
+JSON_FORMS = ("json", "application/json", "geojson")
+OTHER_FORMS = {"csv", "decoded", "html", "iwxxm", "jsonld", "kml", "md", "raw", "text", "text/csv", "text/html", "tsv", "xml"}
 # Optional inputs that the importer cannot send, so that it would leave out the whole tool: path, input, reason.
 LEFT_OUT = {
     "ca-geomet": [("/collections/*/items", "vendorSpecificParameters", "any extra input, with no names given")],
@@ -166,16 +170,35 @@ def loadable(file):
         raise Refused(f"{name}: its answer has no place for the credit")
 
 
+def only_json(params, inputs, name):
+    """The query with the JSON form as a fixed value. The input for the form goes out of `inputs`: the demo reads JSON,
+    so another form would only fail."""
+    for key, value in params.items():
+        schema = inputs["properties"].get(value[1:-1], {}) if "{" in value else {}
+        forms = [str(form) for form in schema.get("enum") or schema.get("items", {}).get("enum") or []]
+        if "{" in value and key.lower() in FORM_INPUTS:
+            fixed = next((form for form in JSON_FORMS if form in (forms or JSON_FORMS)), None)
+            if not fixed:
+                raise Refused(f"{name}: {key} offers no JSON")
+            params[key] = fixed
+            inputs["properties"].pop(value[1:-1])
+            if "required" in inputs:
+                inputs["required"] = [one for one in inputs["required"] if one != value[1:-1]]
+        elif other := sorted(form for form in forms if form.lower() in OTHER_FORMS):
+            raise Refused(f"{name}: {key} offers an answer that is not JSON: {other[0]}")
+    return params
+
+
 def finished(tool, inputs, name, address, service):
     """The tool as the pack holds it, and its reviewed entry without a hash."""
     origin = "/".join(address.split("/")[:3])
     path = address[len(origin):]
     old = tool["providers"]["primary"]["config"]
     headers, reviewed = pairs(service["headers"]), pairs(service["fixed_query"])
-    params = {key: str(value) for key, value in old.get("params", {}).items()}
+    params = only_json({key: str(value) for key, value in old.get("params", {}).items()}, inputs, name)
     for key, value in params.items():
         # The value stays out of the message: it may be a credential.
-        if "{" not in value and reviewed.get(key) != value:
+        if "{" not in value and reviewed.get(key) != value and not (key.lower() in FORM_INPUTS and value in JSON_FORMS):
             raise Refused(f"{name}: the fixed value of {key} is not on the list of services")
     # A file's own headers are gone here, so an input meant for one would never be sent.
     sent = set(re.findall(r"\{([^}]+)\}", " ".join([path, *params.values()])))

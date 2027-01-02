@@ -1,9 +1,7 @@
 service	method	path	name
 aviation-weather	GET	/api/data/airmet	aviation_weather_api_data_airmet
 aviation-weather	GET	/api/data/airport	aviation_weather_api_data_airport
-aviation-weather	GET	/api/data/areafcst	aviation_weather_api_data_areafcst
 aviation-weather	GET	/api/data/cwa	aviation_weather_api_data_cwa
-aviation-weather	GET	/api/data/fcstdisc	aviation_weather_api_data_fcstdisc
 aviation-weather	GET	/api/data/feature	aviation_weather_api_data_feature
 aviation-weather	GET	/api/data/fix	aviation_weather_api_data_fix
 aviation-weather	GET	/api/data/gairmet	aviation_weather_api_data_gairmet
@@ -16,7 +14,6 @@ aviation-weather	GET	/api/data/sigmet	aviation_weather_api_data_sigmet
 aviation-weather	GET	/api/data/stationinfo	aviation_weather_api_data_stationinfo
 aviation-weather	GET	/api/data/taf	aviation_weather_api_data_taf
 aviation-weather	GET	/api/data/tcf	aviation_weather_api_data_tcf
-aviation-weather	GET	/api/data/windtemp	aviation_weather_api_data_windtemp
 ca-geomet	GET	/collections/ahccd-annual/items	ca_geomet_collections_ahccd_annual_items
 ca-geomet	GET	/collections/ahccd-annual/items/{featureId}	ca_geomet_collections_ahccd_annual_items_by_featureid
 ca-geomet	GET	/collections/ahccd-monthly/items	ca_geomet_collections_ahccd_monthly_items
@@ -419,7 +416,6 @@ github	GET	/gitignore/templates/{name}	github_gitignore_templates_by_name
 github	GET	/licenses	github_licenses
 github	GET	/licenses/{license}	github_licenses_by_license
 github	GET	/meta	github_meta
-github	GET	/octocat	github_octocat
 github	GET	/organizations	github_organizations
 github	GET	/orgs/{org}	github_orgs_by_org
 github	GET	/orgs/{org}/attestations/{subject_digest}	github_orgs_by_org_attestations_by_subject_digest
@@ -580,7 +576,6 @@ github	GET	/repos/{owner}/{repo}/subscribers	github_repos_by_owner_by_repo_subsc
 github	GET	/repos/{owner}/{repo}/tags	github_repos_by_owner_by_repo_tags
 github	GET	/repos/{owner}/{repo}/topics	github_repos_by_owner_by_repo_topics
 github	GET	/repositories	github_repositories
-github	GET	/search/code	github_search_code
 github	GET	/search/commits	github_search_commits
 github	GET	/search/issues	github_search_issues
 github	GET	/search/labels	github_search_labels
@@ -599,7 +594,6 @@ github	GET	/users/{username}/repos	github_users_by_username_repos
 github	GET	/users/{username}/starred	github_users_by_username_starred
 github	GET	/users/{username}/subscriptions	github_users_by_username_subscriptions
 github	GET	/versions	github_versions
-github	GET	/zen	github_zen
 nws	GET	/alerts	nws_alerts
 nws	GET	/alerts/active	nws_alerts_active
 nws	GET	/alerts/active/area/{area}	nws_alerts_active_area_by_area

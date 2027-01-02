@@ -185,6 +185,30 @@ class Script(unittest.TestCase):
             self.assertTrue("birds_list" in told and field in told, told)
             self.assertNotIn("abc123", told)
 
+    def test_p23_the_answer_is_json_and_its_form_is_no_input(self):
+        place = "providers/primary/config/params"
+        for name, values, sent in [
+            ("f", ["json", "html"], "json"), ("mimeType", ["text/csv", "application/json"], "application/json"),
+            ("format", ["raw", "geojson"], "geojson"), ("format", ["geojson", "json"], "json"), ("format", None, "json"),
+        ]:
+            with self.subTest(name=name, values=values):
+                files = changed(place, {"q": "{q}", "size": "10", name: f"{{{name}}}"})
+                inputs = files["a.yaml"]["schema"]["input"]
+                inputs["properties"][name] = {"type": "string", **({"enum": values} if values else {})}
+                inputs["required"] = [name, "q"]
+                pack, _ = make(files)
+                held, entry = yaml.safe_load(pack["files"]["birds_list"]), pack["entries"]["birds_list"]
+                self.assertEqual((list(held["schema"]["input"]["properties"]), held["schema"]["input"]["required"]), (["q"], ["q"]))
+                self.assertEqual(held["providers"]["primary"]["config"]["params"][name], sent)
+                self.assertEqual((entry["query"], dict(entry["fixed_query"])), (["q"], {"size": "10", name: sent}))
+                again = make({**files, "a.yaml": held})[0]["entries"]["birds_list"]
+                self.assertEqual(again["fixed_query"], entry["fixed_query"], "made again from its own text")
+                inputs["properties"][name] = {"type": "string", "enum": ["raw", "xml"]}
+                self.refused(["birds_list", name, "no JSON"], files=files)
+        for schema in [{"type": "string", "enum": ["json", "csv"]}, {"type": "array", "items": {"enum": ["XML"]}}]:
+            with self.subTest("under another name", schema=schema):
+                self.refused(["birds_list", "q", "not JSON"], files=changed("schema/input/properties/q", schema))
+
     def test_p15_only_reading_methods(self):
         files = changed("providers/primary/config/method", "POST")
         listed = [("birds", "POST", "/v1/birds", "birds_list"), OPERATIONS[1]]
