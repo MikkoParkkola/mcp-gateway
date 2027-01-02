@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 
 use super::own_texts::{MODES, told};
 use super::{Auth, Fixture, fixture_planted, post};
-use crate::context_integrity::{ContextIntegrityKernel, ContextIntegrityPolicy};
 use crate::protocol::Tool;
 use crate::security::response_inspect::inspect_response;
 use crate::security::response_scanner::ResponseScanner;
@@ -18,14 +17,11 @@ use crate::trust::project_tool_descriptor_trust_card;
 /// The gateway's list with its surfaced tools, and a backend's own.
 const LISTS: [&str; 2] = ["/mcp", "/mcp/alpha"];
 
-/// A gateway whose checks act, over backends that add `plant` to each tool.
+/// A gateway whose inspection acts, over backends that add `plant` to each tool.
 async fn acting(two_tools: bool, plant: Value) -> Fixture {
     fixture_planted(Auth::Off, plant, |meta| {
         let mut meta = meta.with_code_mode(two_tools);
         meta.enable_response_inspection_action_mode();
-        meta.set_context_integrity_kernel(ContextIntegrityKernel::new(
-            ContextIntegrityPolicy::enforcing_baseline(),
-        ));
         meta
     })
     .await
@@ -61,8 +57,12 @@ fn amiss(answer: &Value) -> Vec<String> {
         }
         digests.insert(card["trustCardDigestSha256"].to_string());
     }
-    if tools.len() < 2 || digests.len() != tools.len() {
-        wrong.push(format!("not several different cards: {digests:?}"));
+    // The direct route shows one tool here, the gateway's own list several.
+    let own = tools
+        .iter()
+        .any(|tool| tool["trustCard"]["serverId"] == "gateway:meta");
+    if tools.len() < 1 + usize::from(own) || digests.len() != tools.len() {
+        wrong.push(format!("not one card for each tool: {digests:?}"));
     }
     wrong
 }
