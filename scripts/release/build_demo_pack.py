@@ -24,7 +24,8 @@ import yaml
 
 LISTS = pathlib.Path(__file__).with_name("demo_pack")
 PACK = pathlib.Path(__file__).parents[2] / "src/demo/pack.json"
-# Two limits: the program on disk grows by the pack as it is, the download by the packed one.
+# Two limits: the program grows by the pack as it is, and so does a direct download; a packed install by the packed
+# size.
 MAX_BYTES = 4 * 1024 * 1024
 MAX_PACKED_BYTES = 256 * 1024
 LONG_TEXT = 2000
