@@ -53,22 +53,40 @@ fn names_the_first(message: &str, remedy: &str) {
 }
 
 /// `POST .../{name}/{action}` with `body`, from the dashboard.
-async fn post(gw: &Gw, name: &str, action: &str, body: &str) -> Reply {
+async fn post(gw: &Gw, who: &Who, name: &str, action: &str, body: &str) -> Reply {
     let path = format!("/ui/api/backends/{name}/{action}");
-    let json = "application/json";
-    gw.send(&gw.session(), "POST", &path, json, body).await
+    gw.send(who, "POST", &path, "application/json", body).await
+}
+
+/// The person approves at the provider the link leads to, which names itself
+/// in the callback: each of the two servers has its own.
+async fn approve(link: &str) {
+    let link = url::Url::parse(link).unwrap();
+    let asked: std::collections::HashMap<String, String> =
+        link.query_pairs().into_owned().collect();
+    let issuer = link.origin().ascii_serialization();
+    let answer = [
+        ("code", "fixture-code"),
+        ("state", asked["state"].as_str()),
+        ("iss", issuer.as_str()),
+    ];
+    let callback = url::Url::parse_with_params(&asked["redirect_uri"], &answer).unwrap();
+    let browser = reqwest::Client::builder().no_proxy().build().unwrap();
+    let page = browser.get(callback).send().await;
+    page.expect("the callback answers");
 }
 
 #[tokio::test]
 async fn a_start_names_the_sign_in_that_holds_the_port() {
     let (gw, port, _browser) = sharing_a_port().await;
-    let (_, attempt) = Gw::link(&gw.start_named(&gw.session(), FIRST).await);
+    let who = gw.session();
+    let (_, attempt) = Gw::link(&gw.start_named(&who, FIRST).await);
 
     let message = busy(&gw.start_named(&gw.session(), SECOND).await, port);
     names_the_first(&message, "Finish or cancel");
 
     let cancel = format!(r#"{{"attempt_id":"{attempt}","decision":"cancel"}}"#);
-    let cancelled = post(&gw, FIRST, "signin/confirm", &cancel).await;
+    let cancelled = post(&gw, &who, FIRST, "signin/confirm", &cancel).await;
     assert_eq!(cancelled.status, StatusCode::OK, "{}", cancelled.body);
     Gw::link(&gw.start_named(&gw.session(), SECOND).await);
 }
@@ -88,7 +106,8 @@ async fn a_restart_frees_the_port_of_a_sign_in_a_call_began() {
         "no cancel reaches it: {message}"
     );
 
-    let restarted = post(&gw, FIRST, "revive", "");
+    let who = gw.session();
+    let restarted = post(&gw, &who, FIRST, "revive", "");
     let restarted = tokio::time::timeout(Duration::from_secs(10), restarted)
         .await
         .expect("the restart waits for nobody at a browser");
@@ -144,7 +163,7 @@ async fn a_sign_in_that_has_no_link_yet_is_named_without_an_end() {
 async fn a_sign_in_past_its_callback_is_not_named_for_the_port() {
     let (gw, port, _browser) = sharing_a_port().await;
     let (url, _) = Gw::link(&gw.start_named(&gw.session(), FIRST).await);
-    gw.approve(&url).await;
+    approve(&url).await;
     let other = async {
         loop {
             if let Ok(held) = std::net::TcpListener::bind(("127.0.0.1", port)) {
@@ -159,6 +178,8 @@ async fn a_sign_in_past_its_callback_is_not_named_for_the_port() {
 
     let message = busy(&gw.start_named(&gw.session(), SECOND).await, port);
 
+    let first = gw.state.backends.get(FIRST).unwrap();
+    assert!(first.login_gate.in_flight(), "the first is still open");
     assert!(!message.contains(FIRST), "{message}");
     assert!(message.contains("another program"), "{message}");
 }
@@ -168,11 +189,16 @@ async fn a_sign_in_past_its_callback_is_not_named_for_the_port() {
 #[tokio::test]
 async fn a_restart_waits_out_a_busy_start() {
     let (gw, _port, browser) = sharing_a_port().await;
-    let (url, attempt) = Gw::link(&gw.start_named(&gw.session(), FIRST).await);
-    gw.approve(&url).await;
+    let who = gw.session();
+    let (url, attempt) = Gw::link(&gw.start_named(&who, FIRST).await);
+    approve(&url).await;
     let confirm = format!(r#"{{"attempt_id":"{attempt}","decision":"confirm"}}"#);
     let confirmed = async {
-        while post(&gw, FIRST, "signin/confirm", &confirm).await.status != StatusCode::OK {
+        while post(&gw, &who, FIRST, "signin/confirm", &confirm)
+            .await
+            .status
+            != StatusCode::OK
+        {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
@@ -191,7 +217,7 @@ async fn a_restart_waits_out_a_busy_start() {
         tokio::time::sleep(Duration::from_millis(200)).await;
         drop(busy_start);
     };
-    let (restarted, ()) = tokio::join!(post(&gw, FIRST, "revive", ""), release);
+    let (restarted, ()) = tokio::join!(post(&gw, &who, FIRST, "revive", ""), release);
 
     let body = restarted.json();
     assert_eq!(body["transport_rebuilt"], true, "{body}");
