@@ -237,6 +237,13 @@ impl Folders {
     }
 }
 
+/// The message in a line of stdout, which holds nothing else: it is the
+/// client's alone.
+fn message(line: &str) -> Value {
+    let message = serde_json::from_str(line).ok().filter(Value::is_object);
+    message.unwrap_or_else(|| panic!("no message on stdout: {line}"))
+}
+
 /// A started child.
 struct Running {
     child: Child,
@@ -258,7 +265,9 @@ impl Running {
         let stdout = BufReader::new(child.stdout.take().expect("piped"));
         let (send, lines) = channel();
         std::thread::spawn(move || {
-            for line in stdout.lines().map_while(Result::ok) {
+            let lines = stdout.lines().map_while(Result::ok);
+            // The child is a test itself: its runner prints this before it.
+            for line in lines.skip_while(|line| ["", "running 1 test"].contains(&line.as_str())) {
                 if send.send(line).is_err() {
                     return;
                 }
@@ -278,9 +287,8 @@ impl Running {
         writeln!(stdin, "{request}").expect("stdin takes the line");
         loop {
             let line = self.lines.recv_timeout(HANG_BOUND).expect("an answer");
-            if let Ok(answer) = serde_json::from_str::<Value>(&line)
-                && answer["id"] == method
-            {
+            let answer = message(&line);
+            if answer["id"] == method {
                 return answer;
             }
         }
@@ -336,14 +344,13 @@ impl Running {
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.lines.recv_timeout(left) {
-                Ok(line) => messages.extend(serde_json::from_str::<Value>(&line).ok()),
+                Ok(line) => messages.push(message(&line)),
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {
                     panic!("the child did not end within {HANG_BOUND:?}")
                 }
             }
         }
-        messages.retain(Value::is_object);
         let well = self.child.wait().expect("the child ends").success();
         let errors = errors.join().expect("the reader ends");
         (well, messages, errors.expect("stderr reads"))

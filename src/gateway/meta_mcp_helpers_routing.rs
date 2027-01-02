@@ -81,7 +81,9 @@ pub(crate) fn build_routing_guide(
     }
 
     if !chains.is_empty() {
-        lines.push("\nComposition chains (tool -> next steps):".to_string());
+        lines.push(format!(
+            "\nComposition chains from {capability_backend_name} (tool -> next steps):"
+        ));
         for (source, targets) in &chains {
             lines.push(format!("  {source} -> {}", targets.join(", ")));
         }
