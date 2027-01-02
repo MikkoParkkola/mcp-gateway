@@ -1,0 +1,46 @@
+name: New tests without the fix
+
+# Throwaway: runs only the named tests on the commit before their fix, to see
+# each of them fail for its own reason. Never merged.
+on:
+  push:
+    branches: ["breaks/importer-6"]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Named tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: Build the two parts
+        timeout-minutes: 50
+        run: scripts/ci/lib-parts.sh export 1,4 "$RUNNER_TEMP/lib-bin"
+      # The first two are expected to fail.
+      - name: Cookies
+        run: >-
+          "$RUNNER_TEMP/lib-bin/p4/lib-tests-p4" --exact
+          capability::executor::sent_keys::tests::a_cookie_counts_without_its_quotes
+          capability::executor::sent_keys::tests::a_refusal_that_repeats_a_quoted_cookie_shows_no_key
+          capability::executor::params::secret_tests::an_answer_that_repeats_the_request_shows_no_key
+      - name: JSON types
+        if: ${{ !cancelled() }}
+        run: >-
+          "$RUNNER_TEMP/lib-bin/p1/lib-tests-p1" --exact
+          capability::execution_context::tests::a_json_type_ends_in_the_word_json
+      # The first is expected to fail.
+      - name: Forced import
+        if: ${{ !cancelled() }}
+        run: >-
+          cargo test --locked --test webui_management_tests -- --exact
+          import_access_kinds::a_forced_write_refuses_a_file_that_is_not_that_tool
+          import_access_kinds::a_forced_write_replaces_every_other_file_of_its_tool
