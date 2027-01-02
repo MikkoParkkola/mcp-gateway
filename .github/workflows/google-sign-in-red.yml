@@ -1,0 +1,66 @@
+name: Google sign-in tests without the change
+
+# Throwaway: exactly the listed tests must fail. Never merged.
+on:
+  push:
+    branches: ["breaks/google-sign-in"]
+
+permissions:
+  contents: read
+
+jobs:
+  red:
+    name: Without the change
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Build the two library test parts
+        timeout-minutes: 75
+        run: scripts/ci/lib-parts.sh export 2,3 "$RUNNER_TEMP/lib-bin"
+      - name: Run the library tests
+        run: |
+          "$RUNNER_TEMP/lib-bin/p2/lib-tests-p2" gateway::ui::backends::signin | tee "$RUNNER_TEMP/lib.log" || true
+          "$RUNNER_TEMP/lib-bin/p3/lib-tests-p3" oauth::client | tee -a "$RUNNER_TEMP/lib.log" || true
+          grep -E '^test .* \.\.\. FAILED$' "$RUNNER_TEMP/lib.log" | sed -E 's/^test (.*::)?([a-z0-9_]+) .*/\2/' > "$RUNNER_TEMP/red.txt" || true
+          grep -cE '^test .* \.\.\. ok$' "$RUNNER_TEMP/lib.log"
+      - name: Run the browser tests of the server page
+        working-directory: ui-tests
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install chromium
+          timeout 300 npx playwright install-deps chromium || echo "::warning::relying on the hosted image's libraries"
+          PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/ui.json" npx playwright test --project=chromium server-page-actions --reporter=list,json || true
+          jq -r '.. | objects | select(has("ok") and has("title")) | select(.ok | not) | .title' "$RUNNER_TEMP/ui.json" >> "$RUNNER_TEMP/red.txt"
+      - name: Compare with the list
+        run: |
+          cat > "$RUNNER_TEMP/listed.txt" <<'LIST'
+          a_google_sign_in_asks_for_one_that_lasts
+          a_google_address_with_its_own_values_names_each_once
+          a_fixed_localhost_port_taken_on_ipv6_is_refused
+          a_sign_in_without_a_refresh_token_reads_as_not_renewing
+          only_a_sign_in_a_person_must_repeat_reads_as_not_renewing
+          a_taken_port_is_logged_once_without_configured_secrets
+          a_start_names_the_sign_in_that_holds_the_port
+          a_restart_frees_the_port_of_a_sign_in_a_call_began
+          a_port_no_sign_in_holds_names_no_server
+          a_sign_in_that_has_no_link_yet_is_named_without_an_end
+          a_sign_in_past_its_callback_is_not_named_for_the_port
+          T5 a restart that finds no sign-in points at the sign-in, not at a shutdown
+          T6 the card says when a sign-in that cannot renew itself ends, and nothing about one that can
+          LIST
+          cd "$RUNNER_TEMP"
+          for list in listed red; do LC_ALL=C sort -u "$list.txt" > "$list.sorted"; done
+          cat red.sorted
+          diff listed.sorted red.sorted
