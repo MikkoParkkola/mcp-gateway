@@ -48,6 +48,7 @@ pub(crate) use list_bounds::ListBounds;
 pub(crate) mod listen;
 mod metadata;
 mod oauth_client;
+mod old_client;
 mod ops;
 mod package_cache;
 mod pool;
@@ -85,6 +86,7 @@ impl Backend {
 
 pub(crate) use catalogue_verdict::CatalogueVerdict;
 pub(crate) use era::removed_method_refusal_message;
+pub(crate) use old_client::{OldClientAnswer, OldClientMethod};
 // The web UI's start-once preview: a slotless HTTP start and a
 // listing that neither caches nor commits verdicts.
 #[cfg(feature = "webui")]

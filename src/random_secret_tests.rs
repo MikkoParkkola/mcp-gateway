@@ -192,6 +192,8 @@ const ID_CALLERS: &[(&str, usize)] = &[
     ("src/a2a/client.rs", 1),
     ("src/a2a/types.rs", 1),
     ("src/attestation/signer.rs", 1),
+    // An old client's handshake: the request id on its trace span, as in `ops.rs`.
+    ("src/backend/old_client.rs", 1),
     ("src/backend/ops.rs", 2),
     ("src/capability/executor/cli_run.rs", 1),
     ("src/capability/executor/jsonrpc.rs", 1),

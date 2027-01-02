@@ -1,0 +1,1 @@
+src/gateway/router/backend_handlers/direct_send.rs	dispatch_handshake	1	standard	c	dispatch_handshake	Notes what the backend sent as read for the tenant-read record before the answer is rebuilt; the handshake counterpart of send_in_scope.

@@ -1,0 +1,2 @@
+src/gateway/router/backend_handlers/direct_handshake.rs	answer	1	Turns a server/discover answer into the answer to an old client's initialize or ping; a malformed document is a protocol error, not an access decision, and the caller's right to the server is judged before the send
+src/gateway/router/backend_handlers/direct_handshake.rs	initialize_result	1	Builds the initialize result from the discovery document; it lists what the route can serve and grants nothing, every later call is judged on its own

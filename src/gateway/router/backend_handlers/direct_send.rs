@@ -2,16 +2,19 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The direct route's one send to a backend (MIK-8351, MIK-8154 SAN.3).
 //!
-//! Two doors and nothing else: a `tools/call` goes through
+//! Three doors and nothing else: a `tools/call` goes through
 //! [`dispatch_tool_call`], which takes the [`DirectPermit`] the dispatch
-//! chokepoint mints on the bytes about to be sent, and every other method
-//! goes through [`dispatch_non_call`], which takes a [`NonToolMethod`] that
-//! cannot name `tools/call`. The raw send is private to this module, so a
-//! sibling cannot reach the backend without one of the two.
+//! chokepoint mints on the bytes about to be sent; an old client's handshake
+//! goes through [`dispatch_handshake`], whose [`OldClientMethod`] names
+//! `initialize` and `ping` alone; and every other method goes through
+//! [`dispatch_non_call`], which takes a [`NonToolMethod`] that cannot name
+//! `tools/call`. The raw send is private to this module, so a sibling cannot
+//! reach the backend without one of them.
 
 use crate::error::rpc_codes::METHOD_NOT_FOUND;
 use serde_json::Value;
 
+use crate::backend::{OldClientAnswer, OldClientMethod};
 use crate::gateway::meta_mcp::invoke::DirectPermit;
 use crate::protocol::{JsonRpcResponse, RequestId};
 use crate::transport::form_approval::{FormApproval, with_form_approval};
@@ -64,6 +67,32 @@ pub(super) async fn dispatch_non_call(
         identity_key,
     )
     .await
+}
+
+/// Send an old client's `initialize` or `ping`. A modern server is asked
+/// `server/discover` in its place, and the answer is built from that.
+///
+/// The notifications are collected and dropped, as in [`send_in_scope`].
+pub(super) async fn dispatch_handshake(
+    method: OldClientMethod,
+    backend: &crate::backend::Backend,
+    params: Option<Value>,
+    (credential, identity_key): (crate::transport::LentCredential, Option<&str>),
+) -> crate::Result<JsonRpcResponse> {
+    let send = backend.request_for_old_client(method, params.clone(), credential, identity_key);
+    let (answer, _discarded) = crate::transport::notification_sink::collect(None, send).await;
+    let answer = answer?;
+    let (OldClientAnswer::AsSent(read) | OldClientAnswer::Discovery(read)) = &answer;
+    // As in `send_in_scope`: what the backend sent counts as read.
+    if let Some(raw) = &read.result {
+        crate::security::tenant_reads::note_read(raw);
+    }
+    match answer {
+        OldClientAnswer::AsSent(response) => Ok(response),
+        OldClientAnswer::Discovery(response) => {
+            super::direct_handshake::answer(method, &backend.name, params.as_ref(), response)
+        }
+    }
 }
 
 /// Dispatch a direct-route request to a backend inside a notification scope.
