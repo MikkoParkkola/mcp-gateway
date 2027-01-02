@@ -152,8 +152,14 @@ async fn the_start_text_shows_how_to_search_and_call_in_each_mode() {
             ["gateway_search_tools(", "gateway_invoke(", "caps/cap_open"]
         };
         let of = gateway(two_tools, &[]).await;
-        let (_, text) = told(&of, uri).await.swap_remove(0);
+        let told = told(&of, uri).await;
         for part in parts {
+            let text = &told[0].1;
+            assert!(text.contains(part), "{uri}: no {part} in {text}");
+        }
+        // The quickstart guide shows the same two steps.
+        for part in &parts[..2] {
+            let text = &told[1].1;
             assert!(text.contains(part), "{uri}: no {part} in {text}");
         }
     }
