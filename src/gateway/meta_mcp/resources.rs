@@ -27,6 +27,7 @@ use tracing::warn;
 
 use crate::gateway::auth::AuthenticatedClient;
 use crate::gateway::authz::authorize_backend;
+use crate::gateway::recovery::SurfaceRequest;
 use crate::gateway::router::CallerStanding;
 use crate::key_server::oidc::VerifiedIdentity;
 use crate::protocol::{
@@ -71,8 +72,7 @@ fn guide_resources() -> [Resource; 2] {
             name: "gateway-quickstart".to_string(),
             title: Some("Gateway Quickstart Guide".to_string()),
             description: Some(
-                "Search-first pattern, gateway_invoke routing, and cost tracking explained."
-                    .to_string(),
+                "Search-first pattern, tool calls, and cost tracking explained.".to_string(),
             ),
             mime_type: Some("text/plain".to_string()),
             size: None,
@@ -368,17 +368,30 @@ impl MetaMcp {
         client: Option<&AuthenticatedClient>,
         verified_identity: Option<&VerifiedIdentity>,
     ) -> JsonRpcResponse {
+        let id = (id, SurfaceRequest::Configured);
+        self.handle_resources_read_on(id, params, standing, client, verified_identity)
+            .await
+    }
+
+    /// [`Self::handle_resources_read`] for a request that may ask for the
+    /// two-tool mode itself.
+    pub(crate) async fn handle_resources_read_on(
+        &self,
+        (id, surface): (RequestId, SurfaceRequest),
+        params: Option<&Value>,
+        standing: CallerStanding,
+        client: Option<&AuthenticatedClient>,
+        verified_identity: Option<&VerifiedIdentity>,
+    ) -> JsonRpcResponse {
         let Some(uri) = extract_nested_optional_str(params, "uri") else {
             return missing_parameter_response(&id, "uri");
         };
 
         // Gateway-owned guides are served inline — no backend round-trip, and
         // projected through the same served set `tools/list` answers from.
-        let served: HashSet<String> = self
-            .meta_tools_for(standing, self.backend_counts())
-            .iter()
-            .map(|tool| tool.name.clone())
-            .collect();
+        let served = self
+            .shown_meta_tools(standing, surface, self.backend_counts())
+            .into_names();
         if let Some(response) = try_serve_guide(id.clone(), uri, &served) {
             return response;
         }

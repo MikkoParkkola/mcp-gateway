@@ -20,7 +20,9 @@ use crate::protocol::{
 };
 
 use super::super::meta_mcp_helpers::{extract_nested_optional_str, missing_parameter_response};
-use super::MetaMcp;
+use super::{CallerStanding, MetaMcp};
+use crate::gateway::meta_mcp_tool_defs::MetaToolExposure;
+use crate::gateway::recovery::SurfaceRequest;
 
 // ============================================================================
 // Gateway-owned meta-prompts (served inline — no backend required)
@@ -65,43 +67,69 @@ fn gateway_prompts() -> [Prompt; 2] {
 /// Prefix used to identify gateway-owned prompts in routing.
 const GATEWAY_PROMPT_PREFIX: &str = "gateway/";
 
-/// Serve the `gateway-discover` prompt for a given task.
-fn discover_prompt_messages(task: &str) -> Vec<PromptMessage> {
+/// One message from the user with `text`.
+fn user_message(text: String) -> Vec<PromptMessage> {
     vec![PromptMessage {
         role: "user".to_string(),
         content: Content::Text {
-            text: format!(
-                "I want to: {task}\n\n\
-                     Please use gateway_search_tools to find relevant tools, \
-                     then call gateway_invoke with the best match.\n\n\
-                     Steps:\n\
-                     1. Call gateway_search_tools(query=\"<keyword from the task>\")\n\
-                     2. Pick the best match from the results\n\
-                     3. Call gateway_invoke(server=\"<server>\", tool=\"<tool>\", arguments={{...}})\n\
-                     4. Report the result"
-            ),
+            text,
             annotations: None,
         },
     }]
 }
 
+/// The steps that are there, one to a line and numbered.
+fn numbered(steps: impl IntoIterator<Item = Option<String>>) -> String {
+    let lines = steps.into_iter().flatten().enumerate();
+    let lines: Vec<String> = lines
+        .map(|(n, step)| format!("{}. {step}", n + 1))
+        .collect();
+    lines.join("\n")
+}
+
+/// Serve the `gateway-discover` prompt for a given task.
+fn discover_prompt_messages(task: &str, shown: &MetaToolExposure) -> Vec<PromptMessage> {
+    let search = shown.search_tool();
+    let intro = search.zip(shown.call_tool()).map(|(search, call)| {
+        format!(
+            "Please use {search} to find relevant tools, then call {call} with the best match.\n\n"
+        )
+    });
+    let steps = numbered([
+        search.map(|search| format!("Call {search}(query=\"<keyword from the task>\")")),
+        search.map(|_| "Pick the best match from the results".to_owned()),
+        shown
+            .call_example("<server>", "<tool>")
+            .map(|call| format!("Call {call}")),
+        Some("Report the result".to_owned()),
+    ]);
+    let intro = intro.unwrap_or_default();
+    user_message(format!("I want to: {task}\n\n{intro}Steps:\n{steps}"))
+}
+
 /// Serve the `gateway-compose` prompt for a given goal.
-fn compose_prompt_messages(goal: &str) -> Vec<PromptMessage> {
-    vec![PromptMessage {
-        role: "user".to_string(),
-        content: Content::Text {
-            text: format!(
-                "Build a multi-step workflow to: {goal}\n\n\
-                     Use gateway tools as building blocks:\n\
-                     1. Call gateway_search_tools to find candidate tools for each step\n\
-                     2. Check \"chains_with\" hints in results to find pre-defined composition paths\n\
-                     3. Execute each step via gateway_invoke, feeding outputs into subsequent steps\n\
-                     4. Use gateway_cost_report() at the end to summarise spend\n\n\
-                     Prefer composition chains over ad-hoc sequences when they are available."
-            ),
-            annotations: None,
-        },
-    }]
+fn compose_prompt_messages(goal: &str, shown: &MetaToolExposure) -> Vec<PromptMessage> {
+    let search = shown.search_tool();
+    let via = shown.call_tool().map(|call| format!(" via {call}"));
+    let steps = numbered([
+        search.map(|search| format!("Call {search} to find candidate tools for each step")),
+        search.map(|_| {
+            "Check \"chains_with\" hints in results to find pre-defined composition paths"
+                .to_owned()
+        }),
+        Some(format!(
+            "Execute each step{}, feeding outputs into subsequent steps",
+            via.unwrap_or_default()
+        )),
+        shown
+            .is_exposed("gateway_cost_report")
+            .then(|| "Use gateway_cost_report() at the end to summarise spend".to_owned()),
+    ]);
+    user_message(format!(
+        "Build a multi-step workflow to: {goal}\n\n\
+         Use gateway tools as building blocks:\n{steps}\n\n\
+         Prefer composition chains over ad-hoc sequences when they are available."
+    ))
 }
 
 /// Try to serve a gateway-owned meta-prompt by name.
@@ -112,17 +140,18 @@ fn try_serve_gateway_prompt(
     id: RequestId,
     name: &str,
     arguments: Option<&Value>,
+    shown: &MetaToolExposure,
 ) -> Option<JsonRpcResponse> {
     let messages = match name {
         "gateway/gateway-discover" => {
             let task =
                 extract_nested_optional_str(arguments, "task").unwrap_or("complete the task");
-            discover_prompt_messages(task)
+            discover_prompt_messages(task, shown)
         }
         "gateway/gateway-compose" => {
             let goal =
                 extract_nested_optional_str(arguments, "goal").unwrap_or("accomplish the goal");
-            compose_prompt_messages(goal)
+            compose_prompt_messages(goal, shown)
         }
         _ => return None,
     };
@@ -226,6 +255,20 @@ impl MetaMcp {
         client: Option<&crate::gateway::auth::AuthenticatedClient>,
         verified_identity: Option<&crate::key_server::oidc::VerifiedIdentity>,
     ) -> JsonRpcResponse {
+        let id = (id, SurfaceRequest::Configured);
+        self.handle_prompts_get_on(id, params, client, verified_identity)
+            .await
+    }
+
+    /// [`Self::handle_prompts_get`] for a request that may ask for the
+    /// two-tool mode itself.
+    pub(crate) async fn handle_prompts_get_on(
+        &self,
+        (id, surface): (RequestId, SurfaceRequest),
+        params: Option<&Value>,
+        client: Option<&crate::gateway::auth::AuthenticatedClient>,
+        verified_identity: Option<&crate::key_server::oidc::VerifiedIdentity>,
+    ) -> JsonRpcResponse {
         let Some(name) = extract_nested_optional_str(params, "name") else {
             return missing_parameter_response(&id, "name");
         };
@@ -233,7 +276,9 @@ impl MetaMcp {
         // Gateway-owned meta-prompts are served inline — no backend round-trip.
         if name.starts_with(GATEWAY_PROMPT_PREFIX) {
             let arguments = params.and_then(|p| p.get("arguments"));
-            if let Some(response) = try_serve_gateway_prompt(id.clone(), name, arguments) {
+            let standing = CallerStanding::of_client(client);
+            let shown = self.shown_meta_tools(standing, surface, self.backend_counts());
+            if let Some(response) = try_serve_gateway_prompt(id.clone(), name, arguments, &shown) {
                 return response;
             }
             return JsonRpcResponse::error(
@@ -446,13 +491,18 @@ mod tests {
         }
     }
 
+    /// A session that is shown every meta-tool.
+    fn all() -> MetaToolExposure {
+        MetaToolExposure::expose_all()
+    }
+
     #[test]
     fn try_serve_gateway_prompt_returns_some_for_discover() {
         // GIVEN: discover prompt name with task argument
         let id = RequestId::Number(1);
         let args = json!({ "task": "search the web" });
         // WHEN: serving the prompt
-        let resp = try_serve_gateway_prompt(id, "gateway/gateway-discover", Some(&args));
+        let resp = try_serve_gateway_prompt(id, "gateway/gateway-discover", Some(&args), &all());
         // THEN: Some response returned
         assert!(resp.is_some());
     }
@@ -463,7 +513,7 @@ mod tests {
         let id = RequestId::Number(2);
         let args = json!({ "goal": "analyse a company" });
         // WHEN: serving the prompt
-        let resp = try_serve_gateway_prompt(id, "gateway/gateway-compose", Some(&args));
+        let resp = try_serve_gateway_prompt(id, "gateway/gateway-compose", Some(&args), &all());
         // THEN: Some response returned
         assert!(resp.is_some());
     }
@@ -474,7 +524,7 @@ mod tests {
         let id = RequestId::Number(3);
         // WHEN: calling try_serve_gateway_prompt
         // THEN: None — falls through to backend routing
-        let resp = try_serve_gateway_prompt(id, "gateway/unknown-prompt", None);
+        let resp = try_serve_gateway_prompt(id, "gateway/unknown-prompt", None, &all());
         assert!(resp.is_none());
     }
 
@@ -484,7 +534,8 @@ mod tests {
         let id = RequestId::Number(4);
         let args = json!({ "task": "find weather data" });
         // WHEN: serving the prompt
-        let resp = try_serve_gateway_prompt(id, "gateway/gateway-discover", Some(&args)).unwrap();
+        let resp =
+            try_serve_gateway_prompt(id, "gateway/gateway-discover", Some(&args), &all()).unwrap();
         // THEN: result contains a non-empty messages array
         assert!(resp.error.is_none());
         let result = resp.result.unwrap();
@@ -497,7 +548,7 @@ mod tests {
         // GIVEN: a specific task string
         // WHEN: generating discover prompt messages
         // THEN: the task appears in the first message text
-        let messages = discover_prompt_messages("debug a Rust compiler error");
+        let messages = discover_prompt_messages("debug a Rust compiler error", &all());
         assert!(!messages.is_empty());
         if let Content::Text { text, .. } = &messages[0].content {
             assert!(text.contains("debug a Rust compiler error"));
@@ -511,7 +562,7 @@ mod tests {
         // GIVEN: a specific goal string
         // WHEN: generating compose prompt messages
         // THEN: the goal appears in the first message text
-        let messages = compose_prompt_messages("publish a release to GitHub");
+        let messages = compose_prompt_messages("publish a release to GitHub", &all());
         assert!(!messages.is_empty());
         if let Content::Text { text, .. } = &messages[0].content {
             assert!(text.contains("publish a release to GitHub"));
@@ -526,7 +577,7 @@ mod tests {
         let id = RequestId::Number(5);
         // WHEN: serving without arguments
         // THEN: response is still Some (uses fallback task text)
-        let resp = try_serve_gateway_prompt(id, "gateway/gateway-discover", None);
+        let resp = try_serve_gateway_prompt(id, "gateway/gateway-discover", None, &all());
         assert!(resp.is_some());
     }
 

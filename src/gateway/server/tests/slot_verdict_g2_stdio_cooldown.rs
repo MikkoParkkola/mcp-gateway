@@ -14,8 +14,7 @@ const MISSING: &str = "no_such";
 fn dispatch_cooldown_text() -> String {
     format!(
         "JSON-RPC error -32000: Capability '{TOOL}' on server '{BACKEND}' is temporarily \
-         disabled due to a high error rate. It will auto-recover after the cooldown period. \
-         Use gateway_list_disabled_capabilities to see all disabled capabilities."
+         disabled due to a high error rate. It will auto-recover after the cooldown period."
     )
 }
 
