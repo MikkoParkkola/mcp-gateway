@@ -1,29 +1,50 @@
 // SPDX-FileCopyrightText: 2026 Mikko Parkkola
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
-// The classic page points to the new web UI, and calls it a preview, so a user
-// on the old page can find the new one. The HTML is the shipped page; every API
-// read is answered empty.
+// The classic page sends nobody to the unfinished new web UI, except to the one
+// thing it cannot do itself: sign in to a server that waits for a person. The
+// HTML is the shipped page; the status read is this file's own.
 import { readFileSync } from 'node:fs';
 import { test, expect } from './base.mjs';
 
 const SHIPPED = readFileSync(new URL('../../src/gateway/ui/index.html', import.meta.url), 'utf8');
 
-test('the classic page links to the new UI and calls it a preview', async ({ page }) => {
+/** Open the classic Servers page with `servers` in an admin's status. */
+async function openServers(page, servers) {
+  const status = { auth: { signed_in: true, admin: true, enabled: true }, servers };
   await page.route(/\/ui\/(classic|api\/)/, (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/ui/classic') {
       return route.fulfill({ contentType: 'text/html', headers: { 'cache-control': 'no-store' }, body: SHIPPED });
     }
-    return route.fulfill({ json: {} });
+    return route.fulfill({ json: path === '/ui/api/status' ? status : {} });
   });
-  await page.goto('/ui/classic');
-  // In the sidebar, so the link is where a user of the classic page looks for pages.
-  const link = page.locator('nav').getByRole('link', { name: /new web UI/i });
-  await expect(link).toHaveCount(1);
-  await expect(link).toContainText(/preview/i);
-  const opened = page.waitForResponse((r) => new URL(r.url()).pathname === '/ui/overview');
-  await link.click();
-  expect((await opened).ok(), 'the new UI answers /ui/overview').toBe(true);
-  await expect(page).toHaveURL(/\/ui\/overview$/);
+  await page.goto('/ui/classic#servers');
+}
+
+const row = (page, name) => page.locator('#servers-tbody tr', { has: page.getByText(name, { exact: true }) });
+
+test('the classic page has no link to the new UI', async ({ page }) => {
+  await openServers(page, [{ name: 'plain', running: true, needs_sign_in: false }]);
+  await expect(row(page, 'plain')).toBeVisible();
+  await expect(page.locator('a[href^="/ui/overview"]')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /new web UI/i })).toHaveCount(0);
+});
+
+test('a server that waits for a sign-in says so and links to it; another does neither', async ({ page }) => {
+  await openServers(page, [
+    { name: 'mail & co/1', running: false, needs_sign_in: true },
+    { name: 'up', running: true, needs_sign_in: false },
+    { name: 'stopped', running: false, needs_sign_in: false },
+  ]);
+  const waiting = row(page, 'mail & co/1');
+  await expect(waiting).toContainText('Needs sign-in');
+  await expect(waiting).not.toContainText('Down');
+  await expect(waiting.getByRole('link', { name: 'Sign in to mail & co/1', exact: true }))
+    .toHaveAttribute('href', '/ui/servers/mail%20%26%20co%2F1/actions');
+  for (const [name, word] of [['up', 'Running'], ['stopped', 'Down']]) {
+    await expect(row(page, name)).toContainText(word);
+    await expect(row(page, name)).not.toContainText(/sign.in/i);
+    await expect(row(page, name).getByRole('link')).toHaveCount(0);
+  }
 });
