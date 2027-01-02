@@ -109,7 +109,7 @@ fn upgrade_with_config(
             ),
             GrantsCheck::ConfigDoesNotLoad(_) if pending => {
                 if !quiet {
-                    println!("Identity grants are checked once the rewrite above is applied.");
+                    println!("Identity grants are checked once the change above is applied.");
                 }
                 code
             }
