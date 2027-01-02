@@ -31,7 +31,7 @@ pub(super) fn keys_in(headers: &HeaderMap) -> Vec<String> {
 
 /// The value of each cookie in `line` that has one. Without its quotes: that
 /// also finds it where an answer repeats it with them.
-fn cookie_values(line: &str) -> impl Iterator<Item = &str> {
+pub(super) fn cookie_values(line: &str) -> impl Iterator<Item = &str> {
     let mut rest = Some(line);
     let cookies = std::iter::from_fn(move || {
         let text = rest?;
