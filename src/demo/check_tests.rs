@@ -479,6 +479,30 @@ async fn a_list_leaves_as_its_tool_says() {
     }
 }
 
+/// An input that may be a text or a list, as five GitHub tools have, takes one
+/// text. Two entries are refused before anything is sent.
+#[tokio::test]
+async fn an_input_that_may_be_a_list_takes_one_text() {
+    let host = "either.demo.test";
+    let either = "q:\n        oneOf:\n          - type: string\n          - type: array\n            items:\n              type: string";
+    let text = changed(host, "q:\n        type: string", either);
+    let (stub, ca) = Stub::start_tls(Reply::json(r#"{"ok":1}"#), &[host]).await;
+    let (backend, _) = running(
+        manifest_of(host, &text),
+        &[&text],
+        &[(host, stub.port)],
+        &ca,
+    );
+    call(&backend, TOOL, "a")
+        .await
+        .expect("one text is answered");
+    let two = json!({ "id": "a", "q": ["a", "b"] });
+    let refused = backend.call_tool(TOOL, two).await.expect_err("two entries");
+    let why = "the request has another query";
+    assert!(refused.to_string().contains(why), "{refused}");
+    assert_eq!(stub.seen().len(), 1);
+}
+
 /// The rule on its own: each text is one piece of the address's path, either
 /// written there as the gateway writes a value, or standing there as it is.
 #[test]
