@@ -210,10 +210,10 @@ machine: sign in again there, or use a key of your own.
 
 To sign in again, open the dashboard's Servers page (`/ui#servers`) and use Sign in
 beside the backend. The link shows only while the gateway knows that the backend
-needs a sign-in; `/ui/servers/NAME/actions` always works. Without the dashboard, copy the server's entry out of the config
-file, run `mcp-gateway remove NAME`, and put the entry back; for a server from the
-built-in list, `mcp-gateway add NAME` writes it again. The next use of the backend
-then starts a new sign-in. If the
+needs a sign-in; `/ui/servers/NAME/actions` always works. Without the dashboard,
+copy the server's entry out of the config file, run `mcp-gateway remove NAME`, and
+put the entry back; for a server from the built-in list, `mcp-gateway add NAME`
+writes it again. The next use of the backend then starts a new sign-in. If the
 key that the gateway made is gone, first set `secrets.sign_in_key` and restart:
 only the dashboard can replace that key.
 
