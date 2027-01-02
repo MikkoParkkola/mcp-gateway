@@ -199,6 +199,23 @@ async fn a_restart_waits_out_a_busy_start() {
     assert_eq!(browser.opens(), 0, "no browser");
 }
 
+/// A port let go between the failed start and the look-up is nobody's: the
+/// answer then asks to try again.
+#[tokio::test]
+async fn a_port_is_another_programs_only_while_it_holds_it() {
+    use crate::oauth::{PortHolder, holder_of};
+    let port = crate::test_ports::reserved_port();
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let other = std::net::TcpListener::bind(addr).unwrap();
+    assert_eq!(holder_of(addr).await, PortHolder::OtherProgram);
+    drop(other);
+    assert_eq!(holder_of(addr).await, PortHolder::Nobody);
+
+    let message = super::port_busy(port, &PortHolder::Nobody);
+    assert!(message.contains("was taken a moment ago"), "{message}");
+    assert!(message.contains("ry again"), "{message}");
+}
+
 #[tokio::test]
 async fn a_caller_without_admin_rights_learns_no_server_that_waits() {
     let (gw, _port, _browser) = sharing_a_port().await;

@@ -644,7 +644,7 @@ impl OAuthClient {
         // A UI sign-in's link goes to its route; nothing else sees it.
         let held_for_ui = ui.is_some();
         let confirm_window = super::sign_in::confirm_window_of(ui.as_ref());
-        let (link_tx, callback_tx) = super::sign_in::split_hook(ui);
+        let (mut link_tx, callback_tx) = super::sign_in::split_hook(ui);
 
         // Generate PKCE parameters
         let (code_verifier, code_challenge) = generate_pkce();
@@ -659,17 +659,9 @@ impl OAuthClient {
         } else {
             callback::SuccessPage::Close
         };
-        let mut callback_server = callback::start_callback_server_with(
-            page,
-            state.clone(),
-            self.callback_host.as_deref(),
-            self.callback_port,
-            self.callback_path.as_deref(),
-        )
-        .await?;
-        if let Some(guard) = listeners {
-            callback_server.hold_until_closed(guard);
-        }
+        let callback_server = self
+            .listen_for_callback(page, &state, listeners, &mut link_tx)
+            .await?;
         let callback_url = callback_server.callback_url.clone();
         let cancelled = || Error::AuthorizationCancelled {
             backend: self.backend_name().to_string(),
@@ -695,24 +687,25 @@ impl OAuthClient {
             &code_challenge,
         )?;
 
+        let window = || {
+            deadline.map_or(OAUTH_AUTHORIZATION_WINDOW, |deadline| {
+                crate::oauth::login_gate::stage_end(OAUTH_AUTHORIZATION_WINDOW, deadline)
+                    .saturating_duration_since(tokio::time::Instant::now())
+            })
+        };
+        callback_server.waits_until(crate::clock::system_time_or_before_epoch() + window());
         let auth_url_str = auth_url.to_string();
         if let Some(link) = link_tx {
             // The route that started this login gets the link, once; no
             // browser opens, nothing is logged and nothing is announced.
-            let _ = link.send(auth_url_str);
+            let _ = link.send(Ok(auth_url_str));
         } else {
             self.show_link_at_terminal(&auth_url_str);
         }
 
         // Wait for callback
         let (actual_callback_url, callback_result) = callback_server
-            .wait_within(
-                deadline.map_or(OAUTH_AUTHORIZATION_WINDOW, |deadline| {
-                    crate::oauth::login_gate::stage_end(OAUTH_AUTHORIZATION_WINDOW, deadline)
-                        .saturating_duration_since(tokio::time::Instant::now())
-                }),
-                cancel,
-            )
+            .wait_within(window(), cancel)
             .await
             .map_err(|unanswered| {
                 let backend = self.backend_name().to_string();

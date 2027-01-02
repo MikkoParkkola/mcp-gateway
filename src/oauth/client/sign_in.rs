@@ -415,12 +415,16 @@ impl PendingGrant {
     }
 }
 
+/// Takes a login's link, or the callback address something else holds.
+pub(crate) type LinkSender =
+    tokio::sync::oneshot::Sender<std::result::Result<String, std::net::SocketAddr>>;
+
 /// What a UI-started login hands the OAuth client: the channels its route and
 /// engine wait on.
 #[cfg(feature = "webui")]
 pub(crate) struct UiSink {
     /// The authorization link goes here, once, and nowhere else.
-    pub(crate) link: tokio::sync::oneshot::Sender<String>,
+    pub(crate) link: LinkSender,
     /// Told when the callback has landed and its code is being redeemed.
     pub(crate) callback: tokio::sync::oneshot::Sender<()>,
     /// How long the redemption of the code may take from the callback: the
@@ -451,10 +455,7 @@ pub(super) fn confirm_window_of(_ui: Option<&Hook>) -> Duration {
 #[cfg(feature = "webui")]
 pub(super) fn split_hook(
     ui: Option<Hook>,
-) -> (
-    Option<tokio::sync::oneshot::Sender<String>>,
-    Option<tokio::sync::oneshot::Sender<()>>,
-) {
+) -> (Option<LinkSender>, Option<tokio::sync::oneshot::Sender<()>>) {
     ui.map_or((None, None), |sink| (Some(sink.link), Some(sink.callback)))
 }
 
@@ -462,10 +463,7 @@ pub(super) fn split_hook(
 #[cfg(not(feature = "webui"))]
 pub(super) fn split_hook(
     ui: Option<Hook>,
-) -> (
-    Option<tokio::sync::oneshot::Sender<String>>,
-    Option<tokio::sync::oneshot::Sender<()>>,
-) {
+) -> (Option<LinkSender>, Option<tokio::sync::oneshot::Sender<()>>) {
     match ui {
         Some(never) => match never {},
         None => (None, None),

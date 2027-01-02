@@ -4,6 +4,8 @@
 
 use super::super::OAuthClient;
 use super::OAUTH_AUTHORIZATION_WINDOW;
+use crate::oauth::callback::{CallbackServer, SuccessPage, start_callback_server_with};
+use crate::oauth::client::sign_in::LinkSender;
 use crate::personal_accounts::config::{AuthorizeExtra, is_google_issuer};
 use crate::{Error, Result};
 use url::Url;
@@ -68,6 +70,38 @@ impl OAuthClient {
             .clear()
             .extend_pairs(kept)
             .extend_pairs(asked);
+    }
+
+    /// The callback server of a login, listed as this server's. A port that
+    /// something else holds is told to the route that started the login.
+    pub(super) async fn listen_for_callback(
+        &self,
+        page: SuccessPage,
+        state: &str,
+        listeners: Option<tokio_util::sync::DropGuard>,
+        link: &mut Option<LinkSender>,
+    ) -> Result<CallbackServer> {
+        let started = start_callback_server_with(
+            page,
+            state.to_owned(),
+            self.callback_host.as_deref(),
+            self.callback_port,
+            self.callback_path.as_deref(),
+        )
+        .await;
+        let mut server = started.map_err(|failed| {
+            if let Some(addr) = failed.taken
+                && let Some(link) = link.take()
+            {
+                let _ = link.send(Err(addr));
+            }
+            Error::OAuth(failed.reason)
+        })?;
+        server.held_by(self.backend_name());
+        if let Some(guard) = listeners {
+            server.hold_until_closed(guard);
+        }
+        Ok(server)
     }
 
     /// Perform the authorization flow
