@@ -175,12 +175,7 @@ impl super::MetaMcp {
             firewall,
             generation: context.generation,
         };
-        let own = (context.method == "tools/list")
-            .then(|| super::own_digests::OwnDigests::take(response.result.as_mut()));
         self.scan_egress(&mut response, &at);
-        if let Some(own) = own {
-            own.put_back(response.result.as_mut());
-        }
         // MIK-7211.PARENT.6: the scope is settled before the chain link and the
         // MAC, which authenticate this in-memory result; a clamp left to the
         // serializer would change bytes they already cover.
