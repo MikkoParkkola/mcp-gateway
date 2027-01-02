@@ -12,11 +12,23 @@ permissions:
 
 jobs:
   red:
-    name: Without the change
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Without the change
+            ref: e75411b1d07b446c5858d98808b2694e4c8bd64c
+            sum: 4 passed; 10 failed
+          - name: Without the review round
+            ref: 444181575f39b76424f5bd14d32935ddfc59b868
+            sum: 13 passed; 1 failed
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
       CI: "true"
+      BEFORE: ${{ matrix.ref }}
+      SUM: ${{ matrix.sum }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +36,7 @@ jobs:
           persist-credentials: false
       - name: Take the code from before the change, and today's tests
         run: |
-          git checkout -q e75411b1d07b446c5858d98808b2694e4c8bd64c -- src
+          git checkout -q "$BEFORE" -- src
           git checkout -q "$GITHUB_SHA" -- src/gateway/router/direct_modern_only_tests.rs
       - uses: ./.github/actions/add-swap
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
@@ -41,15 +53,20 @@ jobs:
           a_ping_asks_a_modern_server_that_is_already_running
           a_ping_fails_when_the_server_no_longer_answers_well
           a_server_that_names_nothing_is_called_by_its_configured_name
+          an_answer_that_describes_no_server_fails_both
           an_old_client_initializes_lists_and_calls_on_a_modern_server
+          every_initialize_asks_the_server_anew
           instructions_the_inspection_refuses_do_not_reach_the_client
           method_not_found_counts_by_what_carries_it
           only_what_this_route_can_serve_an_old_client_is_offered
           the_version_is_settled_between_the_client_and_the_gateway
           LIST
+          if [ "$SUM" = "13 passed; 1 failed" ]; then
+            echo an_answer_that_describes_no_server_fails_both > "$RUNNER_TEMP/listed.txt"
+          fi
           diff "$RUNNER_TEMP/listed.txt" "$RUNNER_TEMP/red.txt"
-          # The three controls hold before the change too.
-          grep -F '3 passed; 8 failed' "$RUNNER_TEMP/lib.log"
+          # The controls hold before the change too.
+          grep -F "$SUM" "$RUNNER_TEMP/lib.log"
 
   green:
     name: With the change, part ${{ matrix.part }}
@@ -78,9 +95,9 @@ jobs:
         run: |
           set -o pipefail
           "$RUNNER_TEMP/lib-bin/p$PART/lib-tests-p$PART" backend:: gateway:: 2>&1 | tee "$RUNNER_TEMP/lib.log"
-      - name: See that the eleven rows ran
+      - name: See that all fourteen rows ran
         if: ${{ !cancelled() && matrix.part == 1 }}
-        run: test "$(grep -cE '^test .*direct_modern_only_tests::.* \.\.\. ok$' "$RUNNER_TEMP/lib.log")" -eq 11
+        run: test "$(grep -cE '^test .*direct_modern_only_tests::.* \.\.\. ok$' "$RUNNER_TEMP/lib.log")" -eq 14
       - name: Lint the gateway
         if: ${{ !cancelled() && matrix.part == 4 }}
         run: cargo clippy --lib --bins -- -D warnings
