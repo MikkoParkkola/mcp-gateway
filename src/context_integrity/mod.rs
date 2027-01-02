@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::security::Severity;
 
 mod kernel;
+mod phone;
 pub use kernel::ContextIntegrityKernel;
 
 /// Version marker for serialized context-integrity evaluations.
