@@ -165,26 +165,7 @@ impl MetaMcp {
     ) -> bool {
         let input = self.context_integrity_input((server, tool), api_key_name, trace_id, carrier);
         let classified = self.context_integrity_kernel.read().classify(input);
-        if !classified.is_clean() && classified.policy.enforcement_applied {
-            use std::io::Write as _;
-            let text = carrier["content"][0]["text"].as_str().unwrap_or_default();
-            let whole = &classified.classification.findings;
-            let _ = writeln!(std::io::stderr(), "OWN-WHOLE {server}:{tool} {whole:?}");
-            for line in text.lines() {
-                let one = serde_json::json!({"content": [{"type": "text", "text": format!("{line}\n.")}]});
-                let input =
-                    self.context_integrity_input((server, tool), api_key_name, trace_id, &one);
-                let found = self.context_integrity_kernel.read().classify(input);
-                if !found.is_clean() {
-                    let findings = &found.classification.findings;
-                    let _ = writeln!(
-                        std::io::stderr(),
-                        "OWN-FINDING {server}:{tool} {line:?} {findings:?}"
-                    );
-                }
-            }
-        }
-        false
+        !classified.is_clean() && classified.policy.enforcement_applied
     }
 
     fn context_integrity_input<'a>(
