@@ -209,11 +209,11 @@ and `passthrough` mode.
 
 ## Google's own servers
 
-Google hosts an MCP server for each of these Workspace products. **From 1 February 2027, Google wants
-outside AI agents to reach Workspace data only through these servers or its command-line tool
-`gwscli`**, no longer through its REST APIs ([Google's
-announcement](https://developers.google.com/workspace/release-notes)). An organisation's own internal
-agents are exempt.
+Google hosts an MCP server for each of these Workspace products. **From 1 February 2027,
+outside AI agents must use these servers or `gwscli` to reach Workspace data**
+([Google's announcement](https://workspaceupdates.googleblog.com/2026/11/mcp-servers-cli-standardized-usage-tiers-now-available.html)).
+`gwscli` is Google's own command-line tool. An organisation's own internal agents are exempt
+([release notes](https://developers.google.com/workspace/release-notes)).
 
 `mcp-gateway add <name>` writes the whole entry:
 
@@ -226,7 +226,7 @@ agents are exempt.
 | `google-sheets` | read and write |
 | `google-slides` | read and write |
 | `google-tasks` | read and write |
-| `google-chat` | read-only; searching for unread messages only does not work |
+| `google-chat` | read-only, unless you [allow sending](#let-chat-send-messages); searching for unread messages only does not work |
 | `google-people` | read-only |
 
 To let a server only read, delete the scopes in its entry that do not end in `.readonly`, before you
@@ -258,6 +258,16 @@ Google does not register the gateway by itself, so you make one OAuth client. It
    missing.
 5. Restart the gateway, then sign in to each server from its Actions tab on the dashboard. Each
    server asks for its own scopes only.
+
+### Let Chat send messages
+
+An assistant that can send Chat messages writes in your name, so you add this right yourself:
+
+1. In your Google Cloud project, [configure a Chat
+   app](https://developers.google.com/workspace/guides/configure-mcp-servers#configure-chat-app).
+   Google asks for one before anything can be sent, and for a Google Workspace account.
+2. Add `https://www.googleapis.com/auth/chat.messages.create` to the `scopes` of `google-chat`.
+3. Restart the gateway and sign in to `google-chat` again.
 
 ### If something does not work
 

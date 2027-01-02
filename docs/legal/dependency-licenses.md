@@ -62,9 +62,19 @@ OFL 1.1 lets the fonts be bundled and sold with software, provided the copyright
 
 ## Regeneration
 
+```sh
+bash -o pipefail <<'LICENCES' && echo "crates.tsv written"
+cargo metadata --format-version 1 --locked | jq -r '
+  ["name","version","authors","repository","license","license_file","description"] as $c | ($c|@tsv),
+  (.workspace_members as $own | [.packages[] | select(.id as $i | $own | index($i) | not)]
+   | sort_by(.name,.version)[] | [.name, .version, (.authors|join("|")), .repository,
+     (.license // "NONE"), .license_file, ((.description // "")|gsub("\\s+";" "))] | @tsv)
+' > crates.tsv
+LICENCES
 ```
-cargo license --tsv > docs/legal/dependency-licenses.tsv
-```
+
+It needs no extra tool. Without the last line, `crates.tsv written`, it failed: do not use the file. Put the crates into `dependency-licenses.tsv` and keep that file's npm and
+Python rows, which cargo does not know. A crate marked `NONE` declares no licence: look it up by hand.
 
 From 4.0.0 on, the inventory is regenerated at each release, and before any
 commercial-license grant, and checked by hand against the allowed license
