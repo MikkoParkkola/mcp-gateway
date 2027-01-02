@@ -29,7 +29,7 @@ jobs:
           toolchain: 1.99.1
       - name: The touched rows pass
         run: |
-          cargo test --locked --lib -- own_texts demo:: capability::backend meta_mcp::protocol meta_mcp::resources meta_mcp_helpers boundary_pins admin_standing issue_555 > rows.log 2>&1 || { grep -E 'panicked|FAILED|^error' -A12 rows.log | head -n 150; exit 1; }
+          cargo test --locked --lib -- own_texts demo:: capability::backend meta_mcp::protocol meta_mcp::resources meta_mcp_helpers boundary_pins admin_standing issue_555 egress own_digests > rows.log 2>&1 || { grep -E 'panicked|FAILED|^error' -A12 rows.log | head -n 150; exit 1; }
           grep -E 'own_texts|a_thousand_tools|the_tools_size|test result' rows.log
   clippy:
     runs-on: ubuntu-latest
