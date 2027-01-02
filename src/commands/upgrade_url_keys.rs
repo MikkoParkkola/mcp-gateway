@@ -210,7 +210,7 @@ pub(super) fn url_report(path: &Path, rewrite: &UrlRewrite, mode: RewriteMode) -
             && rewrite.api_keys.is_empty()
         {
             out.push(format!(
-                "{at}: no `http_url` or `ws_url` to rewrite; nothing changed."
+                "{at}: no `http_url` or `ws_url` to rewrite; its text is unchanged."
             ));
         }
     } else {

@@ -7,6 +7,9 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use super::private_config::{apply, lines};
+use crate::private_fs::upgrade::{Repair, config_access_at};
+
 use crate::private_fs::test_support::{
     OwnerPlant, assert_owner_only, everyone_full_dir, icacls, parse_sddl, plant_any,
     plant_file_with, plant_owner, plant_owner_only, read_sddl, user_sid,
@@ -55,18 +58,27 @@ fn identity(path: &Path) -> (u64, u128) {
 /// `upgrade` and its preview refuse the config and leave it as it is, and the
 /// start does not send the user to `upgrade`.
 fn assert_left_to_the_user(row: &str, install: &Install) {
+    assert_refused_and_untouched(row, install);
+    let why = load(&install.config).expect_err("the start must refuse it");
+    assert!(!why.contains(" upgrade"), "{row}: names `upgrade`: {why}");
+}
+
+fn assert_refused_and_untouched(row: &str, install: &Install) {
     for dry_run in [true, false] {
         assert_untouched(row, install, || {
             assert_ne!(upgrade(install, dry_run), ExitCode::SUCCESS, "{row}");
         });
     }
-    let why = load(&install.config).expect_err("the start must refuse it");
-    assert!(!why.contains(" upgrade"), "{row}: names `upgrade`: {why}");
 }
 
 fn upgrade(install: &Install, dry_run: bool) -> ExitCode {
+    upgrade_at(&install.config, install, dry_run)
+}
+
+/// `upgrade --config <config>`, with the data folder of `install`.
+fn upgrade_at(config: &Path, install: &Install, dry_run: bool) -> ExitCode {
     let data = install.dir.path().join("data");
-    super::run_upgrade_with_config(dry_run, true, Some(&data), Some(&install.config))
+    super::run_upgrade_with_config(dry_run, true, Some(&data), Some(config))
 }
 
 /// The load `serve` uses; the refusal's text when it refuses.
@@ -171,20 +183,121 @@ fn only_a_config_others_could_read_gets_the_advice_to_replace_its_keys() {
     use super::super::config_write::RewriteMode::{Apply, DryRun};
     let row = "UPGRADE-PRIVATE-2D";
     let install = from_3x(row);
-    let said = |mode| {
-        let access = crate::private_fs::upgrade::config_access_at(&install.config);
-        super::private_config::lines(&install.config, access, mode).join("\n")
+    let said = |mode, quiet| {
+        let access = config_access_at(&install.config);
+        let (done, warning) = lines(&install.config, access, mode, quiet);
+        (done.unwrap_or_default(), warning.unwrap_or_default())
     };
     for (mode, made) in [(Apply, "Made "), (DryRun, "Would make ")] {
-        assert!(said(mode).starts_with(made), "{row}: {}", said(mode));
-        assert!(!said(mode).contains("Replace"), "{row}: {}", said(mode));
+        let (done, warning) = said(mode, false);
+        assert!(done.starts_with(made), "{row}: {done}");
+        assert_eq!(warning, "", "{row}");
     }
     plant_file_with(row, &install.config, "(A;;FR;;;WD)");
-    assert!(said(Apply).starts_with("Made "), "{row}: {}", said(Apply));
-    assert!(said(Apply).contains("Replace"), "{row}: {}", said(Apply));
+    let (done, warning) = said(Apply, false);
+    assert!(done.starts_with("Made "), "{row}: {done}");
+    assert!(warning.contains("Replace"), "{row}: {warning}");
+    // After the repair nothing can tell it again, so `--quiet` keeps it.
+    let (done, warning) = said(Apply, true);
+    assert_eq!(done, "", "{row}: --quiet");
+    assert!(warning.contains("Replace"), "{row}: --quiet: {warning}");
     plant_file_with(row, &install.config, "(A;;FA;;;WD)");
-    assert!(!said(Apply).contains("Made"), "{row}: {}", said(Apply));
-    assert!(said(Apply).contains("Replace"), "{row}: {}", said(Apply));
+    let (done, warning) = said(Apply, false);
+    assert_eq!(done, "", "{row}: left to the user");
+    assert!(warning.contains("Replace"), "{row}: {warning}");
+}
+
+/// 2: the report follows the file that was changed, not the first look at it.
+#[test]
+fn the_report_follows_the_file_that_was_changed() {
+    let row = "UPGRADE-PRIVATE-2E";
+    let install = from_3x(row);
+    let seen = config_access_at(&install.config);
+    assert!(!seen.others_read, "{row}: premise");
+
+    // Opened to readers since: still repaired, and they are reported.
+    plant_file_with(row, &install.config, "(A;;FR;;;WD)");
+    let told = apply(&install.config, seen).unwrap();
+    assert_owner_only(row, &install.config, false);
+    assert_eq!(told.repair, Repair::ByUpgrade, "{row}");
+    assert!(told.others_read, "{row}: the readers are not reported");
+
+    // Made private by another program since: `upgrade` did not do it.
+    let told = apply(&install.config, seen).unwrap();
+    assert_eq!(told.repair, Repair::NotNeeded, "{row}: claimed as its own");
+}
+
+/// 2: when the change fails, the error carries the advice to replace the keys.
+#[test]
+fn a_failed_change_still_says_that_others_could_read() {
+    let row = "UPGRADE-PRIVATE-2F";
+    let install = from_3x(row);
+    plant_file_with(row, &install.config, "(A;;FR;;;WD)");
+    let seen = config_access_at(&install.config);
+    assert!(seen.others_read, "{row}: premise");
+    // Opened to writers since: no longer a file `upgrade` may repair.
+    plant_file_with(row, &install.config, "(A;;FA;;;WD)");
+    assert_untouched(row, &install, || {
+        let why = apply(&install.config, seen).expect_err("the change must fail");
+        assert!(why.contains("not made private"), "{row}: {why}");
+        assert!(why.contains("PowerShell"), "{row}: no repair: {why}");
+        assert!(why.contains("Replace the keys"), "{row}: {why}");
+    });
+}
+
+/// The files that crash recovery keeps beside a config are never repaired as
+/// one, by name or as a hard link.
+#[test]
+fn upgrade_leaves_the_recovery_files_of_a_config_alone() {
+    use crate::config_persistence::journal::{journal_path, original_path};
+    let row = "UPGRADE-PRIVATE-8";
+    for beside in [journal_path, original_path] {
+        let mut install = from_3x(row);
+        install.config = beside(&install.config);
+        std::fs::write(&install.config, CONFIG).unwrap();
+        plant_owner(row, &install.config, &user_sid(), OwnerPlant::AsToken);
+        assert_refused_and_untouched(row, &install);
+    }
+    let install = from_3x(row);
+    std::fs::hard_link(&install.config, original_path(&install.config)).unwrap();
+    assert_refused_and_untouched(row, &install);
+}
+
+/// A link to a config: `upgrade` and the guarded read mean the file it names,
+/// and that file is judged like any other.
+#[test]
+fn a_link_to_a_config_stands_for_the_file_it_names() {
+    let row = "UPGRADE-PRIVATE-9";
+    let linked = |install: &Install| {
+        let link = install.dir.path().join("linked.yaml");
+        std::os::windows::fs::symlink_file(&install.config, &link)
+            .unwrap_or_else(|e| panic!("WT-FIXTURE {row}: {e}"));
+        link
+    };
+    let install = from_3x(row);
+    let link = linked(&install);
+    assert!(load(&link).is_err(), "{row}: premise: refused");
+    assert_eq!(
+        upgrade_at(&link, &install, false),
+        ExitCode::SUCCESS,
+        "{row}"
+    );
+    assert_owner_only(row, &install.config, false);
+    assert!(link.is_symlink(), "{row}: the link was replaced");
+    load(&link).unwrap_or_else(|why| panic!("{row}: still refused: {why}"));
+
+    let install = from_3x(row);
+    plant_file_with(row, &install.config, "(A;;FW;;;WD)");
+    let link = linked(&install);
+    for dry_run in [true, false] {
+        assert_untouched(row, &install, || {
+            assert_ne!(
+                upgrade_at(&link, &install, dry_run),
+                ExitCode::SUCCESS,
+                "{row}"
+            );
+        });
+    }
 }
 
 /// Rows that need the privileged CI step, which makes a FAT32 drive.

@@ -54,7 +54,10 @@ fn a_second_upgrade_changes_nothing_and_says_so() {
     let before = std::fs::read_to_string(&path).expect("read");
     let (lines, after) = report(&path, RewriteMode::Apply);
     assert_eq!(before, after);
-    assert!(lines.join("\n").contains("nothing changed"), "{lines:?}");
+    assert!(
+        lines.join("\n").contains("its text is unchanged"),
+        "{lines:?}"
+    );
 }
 
 #[test]
@@ -210,7 +213,7 @@ fn upgrade_removes_the_retired_cache_tools_key() {
         "{applied:?}"
     );
     assert!(
-        !applied.iter().any(|l| l.contains("nothing changed")),
+        !applied.iter().any(|l| l.contains("its text is unchanged")),
         "{applied:?}"
     );
 }
@@ -233,7 +236,7 @@ fn upgrade_names_a_cache_tools_key_it_cannot_remove() {
         "{applied:?}"
     );
     assert!(
-        !applied.iter().any(|l| l.contains("nothing changed")),
+        !applied.iter().any(|l| l.contains("its text is unchanged")),
         "{applied:?}"
     );
 }

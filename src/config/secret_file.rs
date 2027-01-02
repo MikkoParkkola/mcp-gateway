@@ -634,6 +634,16 @@ pub(crate) enum UnreadConfig {
 pub(crate) fn read_config_text(
     path: &Path,
 ) -> std::result::Result<Option<WipedText>, UnreadConfig> {
+    check_is_the_config(path)?;
+    read_text_of(path, SecretFile::Config)
+}
+
+/// Whether `path` may be a config at all, told without opening it.
+///
+/// # Errors
+///
+/// [`UnreadConfig::NotTheConfig`] as [`read_config_text`].
+pub(crate) fn check_is_the_config(path: &Path) -> std::result::Result<(), UnreadConfig> {
     // Refused, not read as a recovery file: switching class here would hide
     // the wrong caller, and a caller that hands the config read a journal or
     // staged original must fail loudly.
@@ -651,7 +661,7 @@ pub(crate) fn read_config_text(
             path.display()
         )));
     }
-    read_text_of(path, SecretFile::Config)
+    Ok(())
 }
 
 /// [`read_guarded_file`] with both failures as today's `Error::Config` texts.
