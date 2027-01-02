@@ -1,0 +1,54 @@
+name: Old client int-b proof
+
+# Throwaway: the whole int-b part, every test file of it even after a failure,
+# and the lint phases that compile the integration tests. Never merged.
+on:
+  push:
+    branches: ["breaks/old-client-int-b"]
+
+permissions:
+  contents: read
+
+jobs:
+  int-b:
+    name: The whole int-b part
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: Allow unprivileged user namespaces (preview sandbox tests)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Every test file, without stopping at a failure
+        env:
+          PREVIEW_SANDBOX_REQUIRED: "1"
+        run: |
+          set -o pipefail
+          python3 scripts/ci/shard_tests.py run linux int-b 2>&1 | tee "$RUNNER_TEMP/int-b.log"
+      - name: The list test itself ran
+        if: ${{ !cancelled() }}
+        run: grep -E '^test source_checks::only_the_shaper_and_the_clamp_name_the_key \.\.\. ok$' "$RUNNER_TEMP/int-b.log"
+      - name: The tests changed no tracked file
+        if: ${{ !cancelled() }}
+        run: git diff --exit-code
+
+  lint:
+    name: The lint phases with the integration tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy, rustfmt
+      - run: cargo fmt --all --check
+      - run: scripts/ci/lib-parts.sh clippy-floor --all-features -- -D warnings
