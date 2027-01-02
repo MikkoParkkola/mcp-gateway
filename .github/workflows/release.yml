@@ -476,6 +476,8 @@ jobs:
           tag_name: ${{ needs.verify.outputs.tag }}
           name: MCP Gateway ${{ needs.verify.outputs.tag }}
           body: |
+            ${{ startsWith(needs.verify.outputs.version, '4.') && format('**Upgrading from 3.x?** Read the [upgrade guide](https://github.com/MikkoParkkola/mcp-gateway/blob/{0}/docs/UPGRADING-4.0.md) first: some changes make the gateway refuse a 3.x config.', needs.verify.outputs.tag) || '' }}
+
             ## Installation
 
             ### Cargo (Recommended)
