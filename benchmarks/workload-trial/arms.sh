@@ -14,7 +14,7 @@ set -euo pipefail
 export DO_NOT_TRACK=1 # no gateway started here or below sends a usage report
 
 BEFORE="fa55a5be7e56acf2bcad0a2e1b1c28b89778eea1"
-BATCH="" # the one value to fill in: the full id of the batch commit
+BATCH="83dc956ca9445c49b74164378c2350de57410f2b" # the head of #6372
 V351_SHA="fd1bd41ee4dc9f6b2b97e26a8ff0b13f09bdfbb551e7483de727572d491c0977"
 
 missing=""
