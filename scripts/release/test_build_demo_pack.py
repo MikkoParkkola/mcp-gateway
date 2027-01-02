@@ -77,7 +77,7 @@ class Script(unittest.TestCase):
         self.refused(["birds_by_id"], files={"a.yaml": GOOD["a.yaml"]})
         self.refused(["birds_list"], files={**GOOD, "c.yaml": GOOD["a.yaml"]})
         config = "providers/primary/config/"
-        for place, value in [("method", "HEAD"), ("path", "/bird"), ("base_url", "https://other.example.test/v1")]:
+        for place, value in [("method", "HEAD"), ("path", "/bird"), ("base_url", f"{HOST}/v2")]:
             with self.subTest(place):
                 self.refused(["birds_list"], files=changed(config + place, value))
 
@@ -158,17 +158,89 @@ class Script(unittest.TestCase):
         pack, left_out = make({**GOOD, "c.yaml": files["a.yaml"]})
         self.assertEqual((pack, left_out), (make()[0], {"files not on the list": 1}))
 
-    def test_p17_an_input_from_another_file_gets_our_definition(self):
-        def document(one, two):
-            return {"paths": {"/birds": {"parameters": [one], "get": {"parameters": [own, two], "summary": "Birds"}}}}
+    def description(self, *inputs, servers=None):
+        """A service's description with `inputs` on its operation, and `servers` at each place that can have them."""
+        more = {} if servers is None else {"servers": servers}
+        flag = {"name": "flag", "in": "query", "schema": {"type": "object"}}
+        return {
+            "components": {"parameters": {"q": {"name": "q", "in": "query"}, "flag": flag}}, **more,
+            "paths": {"/birds": {"parameters": [], "get": {"parameters": list(inputs), **more}, **more}, "/nests": {}},
+        }
 
+    def test_p17_an_input_from_another_file_gets_our_definition(self):
         own = {"$ref": "#/components/parameters/q"}
         limit, sort = list(build.OUTSIDE)[2:]
-        made = build.joined(document({"$ref": f"{HOST}/{limit}"}, {"$ref": f"{HOST}/{sort}"}))
-        self.assertEqual(made, (document(build.OUTSIDE[limit], build.OUTSIDE[sort]), 2))
+        made, done = build.joined(
+            self.description(own, {"$ref": f"{HOST}/{limit}"}, {"$ref": f"{HOST}/{sort}"}), HOST, ["/v1/birds"])
+        ours = self.description(own, build.OUTSIDE[limit], build.OUTSIDE[sort])
+        self.assertEqual((made["paths"], done), (ours["paths"], {"inputs written in": 2}))
         for other in [f"{HOST}/{limit}s", f"{HOST}/other.yaml#/components/parameters/limit"]:
             with self.subTest(other), self.assertRaisesRegex(build.Refused, "no definition"):
-                build.joined(document(own, {"$ref": other}))
+                build.joined(self.description({"$ref": other}), HOST, ["/v1/birds"])
+
+    def test_p18_the_listed_address_is_the_only_server(self):
+        other = self.description(servers=[{"url": "https://other.example.test"}])
+        made, _ = build.joined(other, HOST, ["/v1/birds", "/v1/nests"])
+        self.assertEqual(made, {**self.description(), "servers": [{"url": f"{HOST}/v1"}]})
+        for listed in [["/v1/birds", "/v2/nests"], ["/v1/eggs"], ["/v1/birds", "/v1/eggs"]]:
+            with self.subTest(listed), self.assertRaisesRegex(build.Refused, "one common start"):
+                build.joined(self.description(), HOST, listed)
+        files = {**GOOD, "c.yaml": tool("/nests")}
+        files["c.yaml"]["providers"]["primary"]["config"]["base_url"] = "https://other.example.test"
+        self.refused(["c.yaml", "other.example.test"], files=files)
+
+    def test_p19_only_a_listed_optional_input_is_left_out(self):
+        own, flag = ({"$ref": f"#/components/parameters/{name}"} for name in ("q", "flag"))
+        row = ("/birds", "flag", "why")
+        made, done = build.joined(self.description(own, flag), HOST, ["/birds"], [row])
+        self.assertEqual(made["paths"], self.description(own)["paths"])
+        self.assertEqual(done, {"flag left out of /birds": 1})
+        needed = self.description({"name": "flag", "in": "query", "required": True})
+        for document, told in [(needed, "flag is required"), (self.description(own), "no input flag")]:
+            with self.subTest(told), self.assertRaisesRegex(build.Refused, told):
+                build.joined(document, HOST, ["/birds"], [row])
+
+    def test_p20_the_inputs_left_out_and_the_services_without_sign_in_are_these(self):
+        self.assertEqual({(of, *row[:2]) for of, rows in build.LEFT_OUT.items() for row in rows}, {
+            ("ca-geomet", "/collections/*/items", "vendorSpecificParameters"),
+            ("nws", "/gridpoints/{wfo}/{x},{y}/forecast", "Feature-Flags"),
+            ("nws", "/gridpoints/{wfo}/{x},{y}/forecast/hourly", "Feature-Flags"),
+        })
+        self.assertEqual(list(build.AUTH_DROPPED), ["nws"])
+        self.assertIn("user-agent", build.pairs(build.services()["nws"]["headers"]))
+
+    def test_p21_what_the_importer_adds_is_dropped_or_refused(self):
+        config = "providers/primary/config"
+        for place, value in [("auth", build.NO_AUTH), ("providers/primary/cost_per_call", 0)]:
+            self.assertEqual(make(changed(place, value)), make(), place)
+        self.refused(["a.yaml", "sign-in", "birds"], files=changed("auth", {**build.NO_AUTH, "required": True}))
+        listed = [("nws", *row[1:]) for row in OPERATIONS]
+        self.assertEqual(
+            make(changed("auth", {"key": "env:TOKEN"}), operations=listed, services={"nws": SERVICE}), make())
+
+        pack, _ = make(changed(f"{config}/styles", {"q": "commas"}))
+        file = yaml.safe_load(pack["files"]["birds_list"])
+        self.assertEqual(file["providers"]["primary"]["config"]["styles"], {"q": "commas"})
+        self.refused(["a.yaml", "q", "repeat"], files=changed(f"{config}/styles", {"q": "repeat"}))
+
+        files = copy.deepcopy(GOOD)
+        files["b.yaml"]["schema"]["input"]["properties"] = {}
+        files["b.yaml"]["providers"]["primary"]["config"]["static_params"] = {"id": "wren"}
+        pack, _ = make(files)
+        self.assertEqual(pack["entries"]["birds_by_id"]["path"], "/v1/birds/{id}")
+        inputs = yaml.safe_load(pack["files"]["birds_by_id"])["schema"]["input"]
+        self.assertEqual((inputs["properties"], inputs["required"]), (
+            {"id": {"type": "string", "enum": ["wren"]}}, ["id"]))
+        for fixed in [{"id": "a/b"}, {"other": "wren"}]:
+            files["b.yaml"]["providers"]["primary"]["config"]["static_params"] = fixed
+            self.refused(["b.yaml", *fixed], files=files)
+
+    def test_p22_a_plain_word_is_read_as_the_program_reads_it(self):
+        text = "{a: 2020-01-01, b: no, c: 12, d: 1.5, e: true, f: , g: 12:30, h: 1e3, i: '5', j: -3, k: on, l: ~}"
+        self.assertEqual(build.yaml.load(text, build.LOADER), {
+            "a": "2020-01-01", "b": "no", "c": 12, "d": 1.5, "e": True, "f": None, "g": "12:30", "h": 1000.0, "i": "5",
+            "j": -3, "k": "on", "l": None,
+        })
 
     def test_p16_a_malformed_hash_line_is_refused(self):
         old, _ = make()
@@ -244,6 +316,27 @@ class Lists(unittest.TestCase):
         tool["schema"]["input"]["properties"]["added"] = {"type": "string"}
         text["files"][name] = yaml.safe_dump(tool, sort_keys=False, allow_unicode=True, width=1000)
         self.assertNotEqual(self.again(text)[0], text, "a text changed without its entry")
+
+    def elsewhere(self, pack):
+        """The tools of `pack` whose text or entry has another address than the two lists say, letter by letter."""
+        services = build.services()
+        listed = {name: (method, services[service]["base"] + path) for service, method, path, name in build.operations()}
+        wrong = []
+        for name, entry in pack["entries"].items():
+            config = yaml.load(pack["files"][name], build.LOADER)["providers"]["primary"]["config"]
+            of_text = (config["method"], config["base_url"] + config["path"])
+            if not of_text == (entry["method"], entry["origin"] + entry["path"]) == listed[name]:
+                wrong.append(name)
+        return wrong
+
+    def test_l6_each_tool_calls_the_listed_address(self):
+        shipped = json.loads(build.PACK.read_text(encoding="utf-8"))
+        self.assertEqual(self.elsewhere(shipped), [])
+        name = min(shipped["entries"])
+        text, entry = copy.deepcopy(shipped), copy.deepcopy(shipped)
+        text["files"][name] = text["files"][name].replace("path: /", "path: /x", 1)
+        entry["entries"][name]["path"] += "x"
+        self.assertEqual((self.elsewhere(text), self.elsewhere(entry)), ([name], [name]), "one letter more")
 
 
 if __name__ == "__main__":
