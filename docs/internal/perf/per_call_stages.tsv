@@ -351,6 +351,7 @@ src/gateway/meta_mcp/invoke/gateway_writes.rs	mark	http_invoke_tiny	on the HTTP 
 src/gateway/meta_mcp/invoke/gateway_writes.rs	member	http_invoke_tiny	on the HTTP gateway_invoke path
 src/gateway/meta_mcp/invoke/gateway_writes.rs	member_mut	-	on-path, untimed: relay-receipt, cache-hit and task-row stripping of gateway members only
 src/gateway/meta_mcp/invoke/gateway_writes.rs	note	http_invoke_tiny	on the HTTP gateway_invoke path
+src/gateway/meta_mcp/invoke/gateway_writes.rs	of	http_invoke_tiny	on the HTTP gateway_invoke path, inside note
 src/gateway/meta_mcp/invoke/gateway_writes.rs	write_contract	-	on-path, untimed: response-contract annotations only; the timed rows configure no contract that annotates
 src/gateway/meta_mcp/invoke/gateway_writes.rs	note_task_envelope	-	on-path, untimed: task-augmented calls only; the timed rows carry no task member
 src/gateway/meta_mcp/invoke/gateway_writes.rs	owns	http_invoke_tiny	on the HTTP gateway_invoke path

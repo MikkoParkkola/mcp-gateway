@@ -22,6 +22,40 @@ use crate::protocol::reserved_members;
 /// known path must not be able to steer a collision.
 type Digest = [u8; 32];
 
+/// Longest text a note keeps to hash later; a longer one is hashed at once,
+/// so a note stays small whatever it was made for.
+const MAX_KEPT_TEXT: usize = 64;
+
+/// What a note is bound to. Every call notes its trace id and few calls read
+/// a note back, so a short text is copied when noted and hashed when read.
+/// The copy cannot change: both forms give the same digest.
+#[derive(Debug, Clone)]
+enum Bound {
+    Hash(Digest),
+    Text(Box<str>),
+}
+
+impl Bound {
+    /// `None` as [`digest`] answers it.
+    fn of(member: &Value) -> Option<Self> {
+        match member {
+            Value::String(text) if text.len() <= MAX_KEPT_TEXT => {
+                Some(Self::Text(text.as_str().into()))
+            }
+            other => digest(other).map(Self::Hash),
+        }
+    }
+
+    /// The digest of what was noted. A text always canonicalizes; the zeros
+    /// that stand for a failure are no member's hash, so they match nothing.
+    fn digest(&self) -> Digest {
+        match self {
+            Self::Hash(digest) => *digest,
+            Self::Text(text) => digest(text).unwrap_or_default(),
+        }
+    }
+}
+
 /// Where a noted member lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,7 +82,7 @@ struct Written {
     /// The part of the noted member that `dest` holds, when a projection
     /// took out less than the whole member; empty otherwise.
     within: Vec<String>,
-    digest: Digest,
+    bound: Bound,
     /// Order of noting within the delivery, so one invocation's own notes
     /// are told apart from an earlier step's (MIK-7991). Never reused: a
     /// [`rebind`] that drops a note does not free its number.
@@ -95,7 +129,13 @@ impl WriteRecord {
     /// About how many bytes the notes hold, for the cache that keeps them.
     pub(crate) fn weight(&self) -> usize {
         let path = |names: &[String]| names.iter().map(|name| 24 + name.len()).sum::<usize>();
-        let paths = |written: &Written| path(&written.dest) + path(&written.within);
+        let paths = |written: &Written| {
+            let text = match &written.bound {
+                Bound::Hash(_) => 0,
+                Bound::Text(text) => text.len(),
+            };
+            path(&written.dest) + path(&written.within) + text
+        };
         self.0.len() * size_of::<Written>() + self.0.iter().map(paths).sum::<usize>()
     }
 
@@ -148,7 +188,7 @@ impl serde::Serialize for WriteRecord {
             dest: &w.dest,
             kind: w.kind,
             within: &w.within,
-            digest: hex::encode(w.digest),
+            digest: hex::encode(w.bound.digest()),
         }))
     }
 }
@@ -218,7 +258,7 @@ fn decode_entry(entry: &Value) -> Option<Written> {
         dest,
         kind,
         within,
-        digest,
+        bound: Bound::Hash(digest),
         seq: 0,
     })
 }
@@ -378,7 +418,8 @@ impl WriteRecord {
                     ..written.clone()
                 });
             } else if let Some(inside) = from.strip_prefix(written.dest.as_slice()) {
-                let holds = member(step, &written.dest).and_then(digest) == Some(written.digest);
+                let now = member(step, &written.dest).and_then(digest);
+                let holds = now == Some(written.bound.digest());
                 let Some(part) = member(step, from).filter(|_| holds).and_then(digest) else {
                     continue;
                 };
@@ -387,7 +428,7 @@ impl WriteRecord {
                     dest: to.to_vec(),
                     kind: written.kind,
                     within: written.within.iter().chain(inside).cloned().collect(),
-                    digest: part,
+                    bound: Bound::Hash(part),
                     seq: 0,
                 });
             }
@@ -426,7 +467,7 @@ pub(super) fn scope<F: std::future::Future>(
 // row.
 /// `None` only if `member` cannot be canonicalized, which a parsed `Value`
 /// cannot fail; the note is then not taken, and the member stays receipted.
-fn digest(member: &Value) -> Option<Digest> {
+fn digest<T: serde::Serialize + ?Sized>(member: &T) -> Option<Digest> {
     let canonical = serde_json_canonicalizer::to_vec(member).ok()?;
     Some(<sha2::Sha256 as sha2::Digest>::digest(&canonical).into())
 }
@@ -459,7 +500,7 @@ pub(crate) fn note(layer: Layer, path: &'static [&'static str], value: &Value) {
         reserved_members::noted().any(|noted| noted == path),
         "{path:?} is not a noted row of reserved_members::MEMBERS, so a stored record would drop it"
     );
-    let Some(digest) = member(value, path).and_then(digest) else {
+    let Some(bound) = member(value, path).and_then(Bound::of) else {
         return;
     };
     // A counted member is the gateway's word to the reader on this answer:
@@ -478,7 +519,7 @@ pub(crate) fn note(layer: Layer, path: &'static [&'static str], value: &Value) {
             dest: path.iter().map(|segment| (*segment).to_owned()).collect(),
             kind: path,
             within: Vec::new(),
-            digest,
+            bound,
             seq: 0,
         });
     });
@@ -539,8 +580,8 @@ pub(super) fn owns(layer: Layer, path: &[&str], value: &Value) -> bool {
         .try_with(|writes| {
             writes.borrow().list.iter().any(|w| {
                 w.layer == layer
-                    && w.digest == digest
                     && w.dest.iter().map(String::as_str).eq(path.iter().copied())
+                    && w.bound.digest() == digest
             })
         })
         .unwrap_or(false)
@@ -586,7 +627,7 @@ fn remove_owned(value: &mut Value, writes: &[Written], layer: Layer) -> Vec<Stri
         let Some((last, parent)) = w.dest.split_last() else {
             continue;
         };
-        if member(value, &w.dest).and_then(digest) != Some(w.digest) {
+        if member(value, &w.dest).and_then(digest) != Some(w.bound.digest()) {
             continue;
         }
         let gone = match member_mut(value, parent) {
@@ -642,10 +683,10 @@ pub(super) fn rebind(layer: Layer, before: &Value, after: &Value) {
             if w.layer != layer {
                 return true;
             }
-            let owned = member(before, &w.dest).and_then(digest) == Some(w.digest);
+            let owned = member(before, &w.dest).and_then(digest) == Some(w.bound.digest());
             match member(after, &w.dest).and_then(digest) {
                 Some(now) if owned => {
-                    w.digest = now;
+                    w.bound = Bound::Hash(now);
                     true
                 }
                 _ => false,

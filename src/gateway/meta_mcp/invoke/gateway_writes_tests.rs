@@ -149,6 +149,42 @@ fn the_digest_is_sha256_over_canonical_json() {
     assert_eq!(digest(&reordered), digest(&member));
 }
 
+/// A note hashed when it is read stores the bytes a note hashed when it was
+/// made stored, for every kind of member and on both sides of the length
+/// that is kept as text. Mutant: hash the text without its JSON quotes.
+#[tokio::test]
+async fn a_note_stores_the_hash_of_the_member_as_it_was_noted() {
+    let long = "é".repeat(MAX_KEPT_TEXT);
+    let members = [
+        json!("gw-0b7c"),
+        json!(""),
+        json!("quote \" backslash \\ line\n tab\t nul\u{0} é 😀 \u{2028}"),
+        json!("x".repeat(MAX_KEPT_TEXT)),
+        json!("x".repeat(MAX_KEPT_TEXT + 1)),
+        json!(long),
+        json!(null),
+        json!(7.50),
+        json!({"b": 1, "a": [true]}),
+    ];
+    for written in members {
+        let stored = scope(async {
+            let mut value = json!({"_trace_id": written.clone()});
+            note(Layer::Value, &["_trace_id"], &value);
+            // A later rewrite of the answer must not reach the note.
+            value["_trace_id"] = json!("replaced");
+            serde_json::to_value(recorded()).expect("a record serializes")
+        })
+        .await;
+        let now = hex::encode(digest(&written).expect("hashes"));
+        assert_eq!(stored[0]["digest"], now, "{written}");
+    }
+    // The trace id's form, hashed outside this crate.
+    let quoted = <sha2::Sha256 as sha2::Digest>::digest(b"\"gw-0b7c\"");
+    let kept = Bound::of(&json!("gw-0b7c")).expect("a text binds");
+    assert!(matches!(kept, Bound::Text(_)), "{kept:?}");
+    assert_eq!(kept.digest(), <[u8; 32]>::from(quoted));
+}
+
 /// MIK-7993 r5a: an array segment is a canonical index; an object keeps a
 /// numeric-looking segment as a key; anything else is no member.
 #[test]
@@ -296,7 +332,10 @@ async fn a_projection_carries_only_the_notes_it_takes() {
     let part = record.projected(&step, &part_path, &to);
     assert_eq!(dests(&part), vec![to.clone()]);
     assert_eq!(part.0[0].within, path(&["0", "description"]));
-    assert_eq!(part.0[0].digest, digest(&json!("a pattern")).unwrap());
+    assert_eq!(
+        part.0[0].bound.digest(),
+        digest(&json!("a pattern")).unwrap()
+    );
     // ...and not once the member no longer holds it, even though the
     // projected bytes are the same.
     let mut changed = step.clone();
