@@ -266,8 +266,9 @@ Google does not register the gateway by itself, so you make one OAuth client. It
   **Web application**, which accepts only the return addresses listed in it. A **Desktop app** client
   needs no list, so the simplest way out is to make one and use its id and secret. To keep the client
   you have, set `callback_port: 8085` under the `oauth` of each Google server, add
-  `http://localhost:8085/oauth/callback` to the client's **Authorized redirect URIs**, and restart the
-  gateway. Then start a new sign-in, one server at a time, because they share that port.
+  `http://localhost:8085/oauth/callback` to the client's **Authorized redirect URIs**. The running
+  gateway picks the setting up without a restart. Then start a new sign-in, one server at a time,
+  because they share that port.
 - **The gateway runs on another machine:** your browser must reach the gateway's sign-in port.
   Set `callback_port: 8085` under the server's `oauth`, run
   `ssh -L 39400:localhost:39400 -L 8085:localhost:8085 <host>`, and open the dashboard as
