@@ -1,0 +1,59 @@
+name: Start text proof
+
+# Throwaway, never merged. The new rows must fail on the code before the fix
+# and pass after it, with the rows around them.
+on:
+  push:
+    branches:
+      - "throwaway/start-text-proof"
+
+permissions:
+  contents: read
+
+jobs:
+  red:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: e517f1ab164ae92c8705546f36989e94f2a75106
+      - name: Add swap
+        uses: ./.github/actions/add-swap
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: The new rows fail on the old code
+        run: |
+          if MCP_GATEWAY_TEST_PART=5 cargo test --locked --lib -- own_texts > red.log 2>&1; then
+            echo "they pass: no proof"; exit 1
+          fi
+          grep -E 'test result|panicked|^test ' red.log
+          grep -c '"start"' red.log
+          grep -E 'test result: FAILED. 0 passed; 2 failed' red.log
+  green:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Add swap
+        uses: ./.github/actions/add-swap
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - name: The new rows and their neighbours pass
+        run: |
+          cargo test --locked --lib -- gateway:: demo:: > green.log 2>&1 || { grep -E 'panicked|FAILED|^error' -A12 green.log | head -n 150; exit 1; }
+          grep -E 'own_texts|test result' green.log
+      - name: Clippy
+        run: cargo clippy --locked --lib -- -D warnings 2>&1 | tail -n 60; exit "${PIPESTATUS[0]}"
