@@ -67,6 +67,24 @@ async fn a_bearer_admin_without_a_dashboard_session_is_refused() {
     assert!(gw.row().await["sign_in_flow"].is_null(), "no flow started");
 }
 
+// R2a's way out: the refusal says where a dashboard session comes from, and
+// carries no link, because a link signs its reader in.
+#[cfg(tp2)]
+#[tokio::test]
+async fn the_session_refusal_names_the_way_to_a_dashboard_session() {
+    let gw = Gw::new().await;
+
+    let start = gw.start(&Who::BearerOnly).await;
+    assert_refusal(&start, StatusCode::FORBIDDEN, "dashboard_session_required");
+
+    let body = start.json();
+    let said = body["message"].as_str().expect("a message");
+    for way in ["`mcp-gateway serve`", "`mcp-gateway dashboard-link`"] {
+        assert!(said.contains(way), "names {way}: {said}");
+    }
+    assert!(!said.contains("bootstrap="), "carries no link: {said}");
+}
+
 // R2b: an expired or revoked handle never reaches the handler: the auth layer
 // answers 401, and no flow starts.
 #[cfg(tp2)]

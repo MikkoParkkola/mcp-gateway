@@ -33,6 +33,10 @@ use crate::oauth::PortHolder;
 /// What A12 tells a person whose dashboard is not on the gateway host.
 const GATEWAY_HOST_REASON: &str = "open the dashboard at localhost or 127.0.0.1 on the gateway host to sign in (through a tunnel, forward the callback port too)";
 
+/// What an admin without a dashboard session is told: an API key opens the page
+/// but owns no sign-in. It names where a link comes from, never a link.
+const DASHBOARD_SESSION_REASON: &str = "an API key alone cannot sign in to a server; open the dashboard with the single-use link that `mcp-gateway serve` prints at its start, or get a new link with `mcp-gateway dashboard-link`";
+
 /// Whether `authority` (the request's URI authority, else its `Host`) names
 /// the gateway host itself: a loopback name or address, with any port. No name
 /// is resolved.
@@ -130,7 +134,7 @@ fn session_owner(
             structured_error(
                 StatusCode::FORBIDDEN,
                 "dashboard_session_required",
-                "sign in from a dashboard session",
+                DASHBOARD_SESSION_REASON,
             )
             .into_response(),
         )
