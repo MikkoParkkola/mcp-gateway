@@ -23,6 +23,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - part: lint
+          - part: 2
+            rows: "boundary_pins::"
+          - part: 3
+            rows: "print_sites_tests:: random_secret_tests::"
           - part: 4
             rows: "context_integrity:: an_enforcing_preset build_meta_mcp_applies_context_integrity"
     steps:
@@ -35,7 +40,15 @@ jobs:
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.99.1
+      - name: Lint everything
+        if: matrix.part == 'lint'
+        env:
+          CARGO_BUILD_JOBS: 4
+        run: |
+          rustup component add clippy
+          scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
       - name: Build the part, run nothing
+        if: matrix.part != 'lint'
         timeout-minutes: 30
         shell: bash
         env:
@@ -44,6 +57,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/logs"
           scripts/ci/with-memory-log.sh scripts/ci/lib-parts.sh export "$PART" "$RUNNER_TEMP/lib-bin" 2>&1 | tee "$RUNNER_TEMP/logs/build.log"
       - name: Run the rows
+        if: matrix.part != 'lint'
         timeout-minutes: 10
         shell: bash
         env:
