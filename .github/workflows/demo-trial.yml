@@ -12,11 +12,25 @@ permissions:
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: never
+  CARGO_BUILD_JOBS: 2
 
 jobs:
   rows:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+    name: rows (part ${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: 2
+            rows: "own_digests::tests::"
+          - part: 3
+            rows: "demo::child_tests::"
+          - part: 4
+            rows: "meta_mcp_helpers::tests::"
+          - part: 5
+            rows: "own_list_scan:: own_texts:: egress_content_inspection_serves_the_own_list_on_stdio egress_content_inspection_screens_every_answer_on_stdio"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +41,28 @@ jobs:
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.99.1
-      - name: The touched rows pass
+      - name: Build the part, run nothing
+        timeout-minutes: 30
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
         run: |
-          cargo test --locked --lib --no-fail-fast -- issue_555 egress own_digests meta_mcp_helpers own_texts demo:: > rows.log 2>&1 || { grep -E 'panicked|FAILED|^error|test result' -A12 rows.log | cut -c1-900 | head -n 150; exit 1; }
-          grep -E 'test result' rows.log
+          mkdir -p "$RUNNER_TEMP/logs"
+          scripts/ci/with-memory-log.sh scripts/ci/lib-parts.sh export "$PART" "$RUNNER_TEMP/lib-bin" 2>&1 | tee "$RUNNER_TEMP/logs/build.log"
+      - name: Run the rows
+        timeout-minutes: 10
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+          ROWS: ${{ matrix.rows }}
+        run: |
+          export CARGO_MANIFEST_DIR="$PWD"
+          read -ra rows <<< "$ROWS"
+          "$RUNNER_TEMP/lib-bin/p$PART/lib-tests-p$PART" "${rows[@]}" 2>&1 | tee "$RUNNER_TEMP/logs/rows.log"
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-p${{ matrix.part }}
+          path: ${{ runner.temp }}/logs
+          retention-days: 7
