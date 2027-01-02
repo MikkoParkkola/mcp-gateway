@@ -46,6 +46,8 @@ mod guide;
 #[cfg(tp5)]
 mod meta_tools;
 #[cfg(tp5)]
+mod own_texts;
+#[cfg(tp5)]
 mod residuals;
 
 /// Every backend tool the fixture configures, as `(server, tool)`.
