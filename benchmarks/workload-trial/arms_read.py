@@ -3,22 +3,19 @@
     arms_read.py whole <out> <block>            before a block's times are uploaded
     arms_read.py times <out> <eval_workload.py>
 
-Question: does the set, taken as one change, bring the line under the limit
-against 3.5.0 on the slow kind of machine? Below, "tip" is the arm base and
-"set" the arm kept. Fixed before the run:
+Question, the only one: is the ordinary build of the line, the one release.yml
+makes, over the limit of 1.05 against 3.5.0 (P50) on the slow kind of machine?
+Fixed before the run:
 
-1. The set is accepted if the 95 % interval of set/tip P50 is wholly below 1.00
-   and the interval of set/tip P99 is not wholly above 1.00. It then goes to
-   review as one change, on this result. Otherwise it is dropped for good.
-2. The limit is "met" on this machine only if the upper end of set/3.5.0 is at
-   most 1.05 for P50 and at most 1.10 for P99. It is "over" if a lower end is
-   above its limit, and "not settled" in every other case. After "not settled"
-   there is no further run: the final graded test decides.
+1. One block only. Single blocks of run 51941309434 lay up to 2.6 points from
+   the reading of all eight, more than the interval of one block shows. So the
+   answer is "yes" only if the lower end of line/3.5.0 is above 1.08, "no" only
+   if its upper end is at most 1.02, and "not settled" in every other case.
+2. The other ratios are printed, and decide nothing: one block cannot tell the
+   line from the line a week ago, nor the profiled build from the limit. The
+   run of eight blocks does that.
 3. Only this run's times count. Nothing of an earlier run is added.
-4. 1152 rounds: 8 jobs of 144. By the spread of the slow block of run
-   51910037020 (kept/3.5.1) this gives about 1.0 point either side on P50, and
-   about 80 % chance of an upper end below 1.05 if the true ratio is 1.035.
-   Each round's ratio is taken inside its own job, then all are read together.
+4. 144 rounds in one job. Each round's ratio is taken inside it.
    A job's times are read whole or not at all: 144 passes of 900 calls for each
    arm, taken in the planned order. With one missing there is no verdict.
 5. A job runs on the slow kind only. It first names the processor and times the
@@ -38,11 +35,12 @@ import pathlib
 import sys
 import tempfile
 
-ROUNDS, BLOCK, CALLS = 1152, 144, 900
-ARMS = ("v350", "base", "kept")
-# As in arms.sh: round i takes the order at i % 6.
-ORDERS = ("v350 base kept", "v350 kept base", "base v350 kept", "base kept v350", "kept v350 base", "kept base v350")
-P50_LIMIT, P99_LIMIT = 1.05, 1.10
+ROUNDS, BLOCK, CALLS = 144, 144, 900
+ARMS = ("v350", "before", "line", "lineprof")
+# As in arms.sh: round i takes the order at i % 4.
+ORDERS = ("v350 before lineprof line", "before line v350 lineprof", "line lineprof before v350", "lineprof v350 line before")
+# The limit of 1.05, less and plus what one block may be off.
+SURELY_UNDER, SURELY_OVER = 1.02, 1.08
 
 
 def passes(out, rounds):
@@ -64,23 +62,18 @@ def whole(out, block):
     """A block's files, on the machine that wrote them; prints no time."""
     rounds = range((block - 1) * BLOCK + 1, block * BLOCK + 1)
     passes(out, rounds)
-    want = [f"{arm}.{i}.json" for i in rounds for arm in ORDERS[i % 6].split()]
+    want = [f"{arm}.{i}.json" for i in rounds for arm in ORDERS[i % 4].split()]
     found = sorted(out.glob("*.json"), key=lambda file: file.stat().st_mtime_ns)
     if [file.name for file in found] != want:
         sys.exit("void: the files are not the planned ones in the planned order")
     print(f"WHOLE: block {block}, {len(want)} passes of {CALLS} calls, in the planned order")
 
 
-def accepted(p50, p99):
-    """From the (low, high) intervals of set/tip."""
-    return p50[1] < 1.0 and p99[0] <= 1.0
-
-
-def limit(p50, p99):
-    """From the (low, high) intervals of set/3.5.0."""
-    if p50[0] > P50_LIMIT or p99[0] > P99_LIMIT:
-        return "OVER"
-    return "MET" if p50[1] <= P50_LIMIT and p99[1] <= P99_LIMIT else "NOT SETTLED"
+def over(p50):
+    """From the (low, high) P50 interval of line/3.5.0."""
+    if p50[0] > SURELY_OVER:
+        return "YES"
+    return "NO" if p50[1] <= SURELY_UNDER else "NOT SETTLED"
 
 
 def times(out, grader):
@@ -104,20 +97,22 @@ def times(out, grader):
             ends.append((low, high))
         return ends
 
-    compare("base", "v350")
-    print(f"THE SET: {'ACCEPTED' if accepted(*compare('kept', 'base')) else 'DROPPED FOR GOOD'}")
-    print(f"THE LIMIT against 3.5.0, this machine: {limit(*compare('kept', 'v350'))}")
+    print("For information, decides nothing:")
+    compare("before", "v350")
+    compare("line", "before")
+    compare("lineprof", "v350")
+    compare("lineprof", "line")
+    print("The question:")
+    print(f"IS THE ORDINARY BUILD OVER 1.05 against 3.5.0, this machine: {over(compare('line', 'v350')[0])}")
 
 
 def self_test():
-    assert accepted((0.95, 0.99), (0.97, 1.02))
-    assert not accepted((0.95, 1.00), (0.97, 1.02)), "an upper end at 1.00 is not below it"
-    assert not accepted((0.95, 0.99), (1.01, 1.05)), "P99 wholly above 1"
-    assert limit((1.01, 1.05), (1.00, 1.10)) == "MET", "an upper end at the limit is within it"
-    assert limit((1.01, 1.051), (1.00, 1.02)) == "NOT SETTLED"
-    assert limit((1.01, 1.02), (1.00, 1.11)) == "NOT SETTLED", "P99 alone keeps it open"
-    assert limit((1.051, 1.06), (1.00, 1.02)) == "OVER"
-    assert limit((1.01, 1.02), (1.11, 1.12)) == "OVER"
+    assert over((1.081, 1.10)) == "YES"
+    assert over((1.08, 1.10)) == "NOT SETTLED", "a lower end at the mark is not above it"
+    assert over((1.00, 1.02)) == "NO"
+    assert over((1.00, 1.021)) == "NOT SETTLED"
+    for at in range(4):
+        assert sorted(order.split()[at] for order in ORDERS) == sorted(ARMS), "each arm once in each place"
 
     def refused(out):
         try:
@@ -131,12 +126,12 @@ def self_test():
         good = json.dumps({"calls": CALLS, "times_ms": [0.4] * CALLS})
         at = 0
         for i in range(BLOCK + 1, 2 * BLOCK + 1):
-            for arm in ORDERS[i % 6].split():
+            for arm in ORDERS[i % 4].split():
                 at += 1
                 (out / f"{arm}.{i}.json").write_text(good)
                 os.utime(out / f"{arm}.{i}.json", ns=(at, at))
         whole(out, 2)
-        one = out / "kept.200.json"
+        one = out / "line.200.json"
         os.utime(one, ns=(at + 1, at + 1))
         assert refused(out), "a pass out of order"
         one.write_text(json.dumps({"calls": CALLS - 1, "times_ms": [0.4] * (CALLS - 1)}))

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Throwaway branch only. Diagnostic, grades nothing for the release.
-# Three arms: 3.5.0 / base, the release line / kept, the line plus the changes.
-# 3.5.0 is an ordinary build; the other two are each built from a profile
-# recorded with their own code.
+# Four arms: 3.5.0 / before, the line a week ago / line, the line now / lineprof,
+# the line now built from a profile recorded with its own code. The first three
+# are ordinary builds, as release.yml makes them.
 # Every mode is a job of its own, so a lost one is run again alone.
-#   arms.sh build <out> <v350|base|kept>  one arm's binary, into <out>/bin
+#   arms.sh build <out> <arm>             one arm's binary, into <out>/bin
 #   arms.sh block <out> <1..8>            144 rounds, with the binaries in <out>/bin
 #   arms.sh verdict <out>                 the verdicts, from all blocks' times
 # A block first times the stored 3.5.1 program, <out>/bin/v351.bin. Exit code 75
@@ -12,13 +12,13 @@
 # No arm's time is printed before the verdict. The rule is in arms_read.py.
 set -euo pipefail
 
-BASE="ae7e191b0ad9275f042c809679d5c6cebe1275e9"
-KEPT="48e84bc5b79103d3b9a644c01357801735668f20"
+BEFORE="fa55a5be7e56acf2bcad0a2e1b1c28b89778eea1"
+LINE="f7f8943f48ce70a9b26533781dec0160c8ff469b"
 V351_SHA="fd1bd41ee4dc9f6b2b97e26a8ff0b13f09bdfbb551e7483de727572d491c0977"
 
 missing=""
-[[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || missing+=" BASE"
-[[ "$KEPT" =~ ^[0-9a-f]{40}$ ]] || missing+=" KEPT"
+[[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] || missing+=" BEFORE"
+[[ "$LINE" =~ ^[0-9a-f]{40}$ ]] || missing+=" LINE"
 [[ "$V351_SHA" =~ ^[0-9a-f]{64}$ ]] || missing+=" V351_SHA"
 [[ -z "$missing" ]] || { echo "refused: fill in at the top of arms.sh:$missing"; exit 2; }
 
@@ -85,8 +85,9 @@ case "$MODE" in
     FEATURES="$(sed -n 's/^FEATURES=//p' "$HERE/pgo.sh")"
     case "$WHICH" in
       v350) build v350 v3.5.0 ;;
-      base) profiled base "$BASE" ;;
-      kept) profiled kept "$KEPT" ;;
+      before) build before "$BEFORE" ;;
+      line) build line "$LINE" ;;
+      lineprof) profiled lineprof "$LINE" ;;
       *) echo "unknown arm $WHICH"; exit 2 ;;
     esac
     # Stripped, as a release is.
@@ -97,18 +98,18 @@ case "$MODE" in
       "$HERE/../workload/gateway.workload.yaml" > "$OUT/gateway.yaml"
     grep -q '^    command: "python3 /' "$OUT/gateway.yaml"; chmod 600 "$OUT/gateway.yaml"
     chmod +x "$WORK"/*.bin
-    sha256sum "$WORK"/{v351,v350,base,kept}.bin
-    [[ "$(sha256sum "$WORK"/{v350,base,kept}.bin | cut -d' ' -f1 | sort -u | wc -l)" -eq 3 ]] \
-      || { echo "void: two of the three binaries are the same"; exit 1; }
+    sha256sum "$WORK"/{v351,v350,before,line,lineprof}.bin
+    [[ "$(sha256sum "$WORK"/{v350,before,line,lineprof}.bin | cut -d' ' -f1 | sort -u | wc -l)" -eq 4 ]] \
+      || { echo "void: two of the four binaries are the same"; exit 1; }
     check_machine
-    # Every order of the three, each 24 times in a block.
-    ORDERS=("v350 base kept" "v350 kept base" "base v350 kept" "base kept v350" "kept v350 base" "kept base v350")
+    # Four orders, each 36 times in a block: every arm stands in every place
+    # equally often, and comes right after every other arm equally often.
+    ORDERS=("v350 before lineprof line" "before line v350 lineprof" "line lineprof before v350" "lineprof v350 line before")
     for ((i = (WHICH - 1) * 144 + 1; i <= WHICH * 144; i++)); do
-      for arm in ${ORDERS[i % 6]}; do timed "$arm" "$OUT/$arm.$i"; done
+      for arm in ${ORDERS[i % 4]}; do timed "$arm" "$OUT/$arm.$i"; done
     done
     echo "ROUNDS done: up to $((i - 1)), load $(cat /proc/loadavg)" ;;
   verdict)
-    git worktree add --detach "$SCRATCH/tree-$BASE" "$BASE"
-    python3 "$HERE/arms_read.py" times "$OUT" "$SCRATCH/tree-$BASE/benchmarks/workload/eval_workload.py" ;;
+    python3 "$HERE/arms_read.py" times "$OUT" "$HERE/../workload/eval_workload.py" ;;
   *) echo "unknown mode $MODE"; exit 2 ;;
 esac
