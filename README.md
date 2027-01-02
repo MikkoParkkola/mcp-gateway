@@ -19,7 +19,9 @@
 
 Plug every tool you own into Claude, Cursor, Codex or any MCP client. MCP Gateway is a single Rust binary that sits between an AI client and all of its tools. Connect any number of MCP servers and REST APIs behind it, and the agent sees only a compact meta-surface of 11 tools by default instead of hundreds of tool definitions. It discovers and calls the right backend tool on demand, and never drowns in tool definitions. 120+ REST API capabilities ship built in, and one command imports the servers you already have. On a 100-tool stack that is ~3,000 tokens of tool definitions per request (measured size) instead of ~15,000 for a client that loads every definition (modelled), as the [benchmarks](docs/BENCHMARKS.md) show, and the answer to "how many tools can I connect" becomes "unlimited."
 
-![demo](demo.gif)
+![A terminal: 1,003 tools are connected and the AI's own list has 2. A search finds a weather report tool and the call returns the report for KJFK. A second search and call return the carriages of a train.](docs/site/demo.gif)
+
+*A real run of `mcp-gateway demo` at real speed. A script asks here, not an AI, and pauses between the steps so you can read along.*
 
 Permitted noncommercial and nonprofit use is free, including running the full gateway. Commercial use outside these free permissions needs a [commercial license](#license). From 4.0 the whole gateway is PolyForm Noncommercial; MIT grants on earlier 3.x releases are unchanged.
 
