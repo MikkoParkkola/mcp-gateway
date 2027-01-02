@@ -4836,10 +4836,10 @@ declaring elicitation, as before.
 
 ## Upgrading from 3.5.x: a walkthrough
 
-This is the path CI rehearses on every change: `scripts/release/nfr_upgrade_1_rehearsal.sh`
+An automated rehearsal covers this path: `scripts/release/nfr_upgrade_1_rehearsal.sh`
 upgrades a 3.5.1 gateway with an API key and a mounted backend to this build, checks it, and
-rolls it back. Steps that the rehearsal checks name the check in brackets; the others are
-precautions it does not exercise.
+rolls it back. What the rehearsal checks is named in brackets; it does not exercise the rest. It
+runs `upgrade` without `--config` and replaces the API key as in step 3.
 
 1. Stop the 3.5.x gateway and copy `gateway.yaml` and the data directory
    (`~/.mcp-gateway` by default) somewhere safe. The config copy is what a rollback restores.
@@ -4847,17 +4847,18 @@ precautions it does not exercise.
    breaking-change notice once, advances `version.stamp`, and leaves the OAuth token files
    byte-identical [PHASE2.STAMP_ADVANCED, PHASE2.CREDENTIALS_PRESERVED]. `gateway.yaml` stays
    byte-identical too when `upgrade` finds no config to rewrite, or nothing in it to change
-   [PHASE2.CONFIG_PRESERVED]. To have it rewritten, name it with `--config` (item 41).
-   `--dry-run` shows what it would do without writing.
+   [PHASE2.CONFIG_PRESERVED]. To have it rewritten, name it with `--config` (item 41), as below.
+   Put in your own two paths: without `--data-dir`, `upgrade` marks the default data directory as
+   upgraded, not yours. `--dry-run` shows what it would do without writing.
 
    ```bash
-   mcp-gateway upgrade --dry-run --data-dir ~/.mcp-gateway
-   mcp-gateway upgrade --data-dir ~/.mcp-gateway
+   mcp-gateway --config /path/to/gateway.yaml upgrade --dry-run --data-dir ~/.mcp-gateway
+   mcp-gateway --config /path/to/gateway.yaml upgrade --data-dir ~/.mcp-gateway
    ```
 
 3. Give every API key an explicit `backends` list, or `["*"]` for all: a 3.x key without one
-   reached every backend and now reaches none (item 32). Then replace every plaintext
-   `auth.api_keys[].key` with its digest (item 41). The same key keeps working
+   reached every backend and now reaches none (item 32). Then replace every
+   `auth.api_keys[].key` that `upgrade` left with its digest (item 41). The same key keeps working
    [PHASE2.API_KEY_MIGRATED_TO_DIGEST]:
 
    ```bash

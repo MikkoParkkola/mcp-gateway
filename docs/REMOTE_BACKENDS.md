@@ -211,9 +211,9 @@ and `passthrough` mode.
 
 Google hosts an MCP server for each of these Workspace products. **From 1 February 2027,
 outside AI agents must use these servers or `gwscli` to reach Workspace data**
-([Google's announcement](https://developers.google.com/workspace/release-notes)). `gwscli` is
-Google's own command-line tool. An organisation's own internal
-agents are exempt.
+([Google's announcement](https://workspaceupdates.googleblog.com/2026/11/mcp-servers-cli-standardized-usage-tiers-now-available.html)).
+`gwscli` is Google's own command-line tool. An organisation's own internal agents are exempt
+([release notes](https://developers.google.com/workspace/release-notes)).
 
 `mcp-gateway add <name>` writes the whole entry:
 
