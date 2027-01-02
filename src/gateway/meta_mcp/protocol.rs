@@ -110,10 +110,12 @@ fn discover_prompt_messages(task: &str, shown: &MetaToolExposure) -> Vec<PromptM
 /// Serve the `gateway-compose` prompt for a given goal.
 fn compose_prompt_messages(goal: &str, shown: &MetaToolExposure) -> Vec<PromptMessage> {
     let search = shown.search_tool();
+    // Only this search answers with "chains_with".
+    let chains = search == Some("gateway_search_tools");
     let via = shown.call_tool().map(|call| format!(" via {call}"));
     let steps = numbered([
         search.map(|search| format!("Call {search} to find candidate tools for each step")),
-        search.map(|_| {
+        chains.then(|| {
             "Check \"chains_with\" hints in results to find pre-defined composition paths"
                 .to_owned()
         }),
@@ -125,10 +127,14 @@ fn compose_prompt_messages(goal: &str, shown: &MetaToolExposure) -> Vec<PromptMe
             .is_exposed("gateway_cost_report")
             .then(|| "Use gateway_cost_report() at the end to summarise spend".to_owned()),
     ]);
+    let advice = if chains {
+        "\n\nPrefer composition chains over ad-hoc sequences when they are available."
+    } else {
+        ""
+    };
     user_message(format!(
         "Build a multi-step workflow to: {goal}\n\n\
-         Use gateway tools as building blocks:\n{steps}\n\n\
-         Prefer composition chains over ad-hoc sequences when they are available."
+         Use gateway tools as building blocks:\n{steps}{advice}"
     ))
 }
 

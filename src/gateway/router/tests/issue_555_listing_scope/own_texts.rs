@@ -83,23 +83,17 @@ async fn told(of: &Fixture, uri: &str) -> Vec<(&'static str, String)> {
             prompt("compose"),
             "/messages/0/content/text",
         ),
-        (
-            "guides' list",
-            "resources/list",
-            json!({}),
-            "/resources/0/description",
-        ),
-        (
-            "prompts' list",
-            "prompts/list",
-            json!({}),
-            "/prompts/0/description",
-        ),
+        ("guides' list", "resources/list", json!({}), "/resources"),
+        ("prompts' list", "prompts/list", json!({}), "/prompts"),
     ] {
         let answer = result(of, uri, method, params).await;
-        let text = answer.pointer(at).and_then(Value::as_str);
-        let text = text.unwrap_or_else(|| panic!("premise: {place}: {answer}"));
-        all.push((place, text.to_owned()));
+        let text = match answer.pointer(at) {
+            Some(Value::String(text)) => text.clone(),
+            // A whole list, so each description in it is read.
+            Some(Value::Array(list)) if !list.is_empty() => Value::from(list.clone()).to_string(),
+            _ => panic!("premise: {place}: {answer}"),
+        };
+        all.push((place, text));
     }
     all
 }
@@ -129,6 +123,18 @@ async fn own_texts_name_only_the_tools_of_the_session() {
             let of = gateway(two_tools, left).await;
             let shown = shown(&of, uri).await;
             for (place, text) in told(&of, uri).await {
+                // Each of the two tools is explained, also without the other.
+                for own in ["gateway_search", "gateway_execute"] {
+                    let explained = named(&text).iter().any(|(name, _)| *name == own);
+                    if place == "quickstart" && shown.contains_key(own) && !explained {
+                        wrong.insert(format!("{uri} {left:?}: {own} is not explained"));
+                    }
+                }
+                // Only this search answers with the hints on chains.
+                let hints = shown.contains_key("gateway_search_tools");
+                if place == "compose" && text.contains("chain") != hints {
+                    wrong.insert(format!("{uri} {left:?}: chains, and hints: {hints}"));
+                }
                 for (name, inputs) in named(&text) {
                     let taken = shown.get(name);
                     let bad = |input: &&str| !taken.is_some_and(|taken| taken.contains(*input));
@@ -140,7 +146,7 @@ async fn own_texts_name_only_the_tools_of_the_session() {
             }
         }
     }
-    assert!(wrong.is_empty(), "named but not shown: {wrong:#?}");
+    assert!(wrong.is_empty(), "not the session's tools: {wrong:#?}");
 }
 
 #[tokio::test]

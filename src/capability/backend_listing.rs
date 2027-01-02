@@ -23,26 +23,27 @@ impl CapabilityBackend {
     /// supplied: the catalogue is a library, and a tool that can only fail is
     /// noise in every listing.
     pub fn get_tools(&self) -> Vec<Tool> {
-        let caps = self.capabilities.read();
-        let mut oauth_seen = HashMap::new();
-        caps.winners()
-            .filter(|(entry, _tool)| self.executor.missing_key(entry, &mut oauth_seen).is_none())
-            .map(|(_entry, tool)| tool.clone())
-            .collect()
+        self.of_each_shown(Tool::clone)
     }
 
     /// How many tools [`Self::get_tools`] has, and the bytes of that list as
     /// JSON. Each is written on its own, so a large one is not held twice.
     pub(crate) fn tools_size(&self) -> (usize, usize) {
+        let sizes =
+            self.of_each_shown(|tool| serde_json::to_vec(tool).map_or(0, |text| text.len()));
+        // Two brackets, and a comma between each two tools.
+        let marks = 2 + sizes.len().saturating_sub(1);
+        (sizes.len(), marks + sizes.iter().sum::<usize>())
+    }
+
+    /// What `read` makes of each tool clients are shown.
+    fn of_each_shown<T>(&self, read: impl Fn(&Tool) -> T) -> Vec<T> {
         let caps = self.capabilities.read();
         let mut oauth_seen = HashMap::new();
-        // The list's two brackets less the comma that the last tool has not.
         caps.winners()
             .filter(|(entry, _tool)| self.executor.missing_key(entry, &mut oauth_seen).is_none())
-            .filter_map(|(_entry, tool)| serde_json::to_vec(tool).ok())
-            .fold((0, 1), |(count, bytes), text| {
-                (count + 1, bytes + text.len() + 1)
-            })
+            .map(|(_entry, tool)| read(tool))
+            .collect()
     }
 
     /// Get tools visible in `current_state`.

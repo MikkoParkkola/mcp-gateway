@@ -113,13 +113,15 @@ Example:
   gateway_invoke(server=\"brave\", tool=\"brave_web_search\",
                  arguments={\"query\": \"Rust async runtimes\"})
 
-## Two tools for everything
+## Find a tool
 
   gateway_search(query=\"web search\")
-     Finds tools by keyword. Each match is named server:tool.
+     Finds tools by keyword. Each match is named <server>:<tool>.
 
-  gateway_execute(tool=\"brave:brave_web_search\", arguments={\"query\": \"herons\"})
-     Runs the tool you found.
+## Run a tool
+
+  gateway_execute(tool=\"<server>:<tool>\", arguments={...})
+     Runs one tool. Copy its whole name from a search result.
 
 ## Cost report
 

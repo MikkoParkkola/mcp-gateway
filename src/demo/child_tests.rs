@@ -529,11 +529,10 @@ fn says_its_size(errors: &str, count: usize, list: &Value) {
     for part in [
         format!("{count} tools are connected"),
         format!(
-            "has 2 tools: {bytes} bytes, about {} tokens (measured)",
+            "has 2 tools: {bytes} bytes (measured) about {} tokens.",
             bytes / 4
-        )
-        .replace(',', ""),
-        "tokens (modelled)".to_owned(),
+        ),
+        "tokens (modelled). Tokens are estimated at 4 bytes each.".to_owned(),
     ] {
         assert!(told.contains(&part), "not said: {part}: {errors}");
     }

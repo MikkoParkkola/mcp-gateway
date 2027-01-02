@@ -11,7 +11,7 @@ In any other AI client, add a server with the command `mcp-gateway` and the argu
 
 Two tools: `gateway_search` finds a tool in the catalogue and `gateway_execute` runs it. All tools behind them only read.
 
-At its start the demo prints one line on stderr for you: how many tools are connected, the measured size of the list your AI gets, and the modelled size of that list with every tool in it. An AI client usually keeps this line in its log.
+At its start the demo prints one line on stderr for you: how many tools are connected, the measured size in bytes of the list your AI gets, and the modelled size of that list with every tool in it. Its token figures are estimates, at 4 bytes a token. An AI client usually keeps this line in its log.
 
 ## What the services see
 
