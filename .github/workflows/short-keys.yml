@@ -1,0 +1,45 @@
+name: Short keys in redirects
+
+# Throwaway: the redirect and list-keeping library tests and the lint with the
+# fix, then the two new tests without it. Never merged.
+on:
+  push:
+    branches: ["breaks/short-keys"]
+
+permissions:
+  contents: read
+
+jobs:
+  named:
+    name: Short keys (parts 2 and 4) and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - name: Build the parts
+        timeout-minutes: 35
+        run: scripts/ci/lib-parts.sh export 2,4 "$RUNNER_TEMP/lib-bin"
+      - name: Run the redirect tests and the rest of their folder
+        run: |
+          "$RUNNER_TEMP/lib-bin/p4/lib-tests-p4" capability::executor:: maps_pacing
+      - name: Run the renewal and list-keeping tests
+        if: ${{ !cancelled() }}
+        run: |
+          "$RUNNER_TEMP/lib-bin/p2/lib-tests-p2" upstream_401 boundary_pins
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
+      - name: The new tests without the fix (red is right here)
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q c90ec86d1939ca93caeadfcdd38c0596fb5a8ba4 -- src/capability/executor/client.rs src/capability/executor/sent_keys.rs
+          scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/lib-old"
+          "$RUNNER_TEMP/lib-old/p4/lib-tests-p4" a_short_key_in_the_new_address what_is_no_key_does_not_stop
