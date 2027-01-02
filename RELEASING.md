@@ -107,7 +107,8 @@ For 4.0.0 only, the same pull request also folds the older `## [4.0.0] - Unrelea
 section, so that the release leaves exactly one `[4.0.0]` heading. The
 section of every beta that was tagged stays as history, published or not. Before the fold,
 every pull request that `docs/release/v4.0.0-release-notes-DRAFT.md` cites must be merged,
-or its mention removed from the draft.
+or its mention removed from the draft. Under Thanks, a closed one may stay if its work shipped in
+another pull request, as it did for #1759 and #3419.
 
 0. `[4.0.0-beta.3]` already has its section, added after the tag as history above
    `[4.0.0-beta.2]`; nothing to do here. beta.3 was tagged without a fold, so that section holds
@@ -179,8 +180,8 @@ owner's decision, not this runbook's.
 Also check the manual item `release.yml` names in its `secret-leak-lint` comment: no open
 P0/P1 security tickets in the tracker. No gate automates that.
 
-`ci.yml` runs on pushes to `main` and on pull requests, not on pushes to the release
-branch. That makes the step 2 dispatch the run that exercises the full suite (including
+`ci.yml` runs on pushes to the release line too, but such a push skips the heavy jobs.
+That makes the step 2 dispatch the run that exercises the full suite (including
 `public-claims` and the helm/usability smoke jobs that `docker-build` needs) on the exact
 commit. Tag that commit and no other.
 
