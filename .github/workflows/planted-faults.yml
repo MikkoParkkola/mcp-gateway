@@ -1,0 +1,46 @@
+name: Planted faults (library tests)
+
+# Throwaway: runs only the named library tests on a branch with planted faults,
+# to see each of them fail for its own reason. The last test is a control that
+# no fault touches. Never merged.
+on:
+  push:
+    branches: ["breaks/importer-4"]
+
+permissions:
+  contents: read
+
+jobs:
+  named:
+    name: Named tests (part ${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: 4
+            tests: >-
+              capability::executor::tests::imported_sign_in::the_operations_own_sign_in_counts_then_the_documents
+              capability::executor::tests::imported_sign_in::a_sign_in_we_cannot_do_gives_no_tool_and_a_reason
+              capability::executor::tests::form_body::a_form_body_writes_lists_and_objects_with_brackets
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: Build the part
+        timeout-minutes: 30
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/ci/lib-parts.sh export "$PART" "$RUNNER_TEMP/lib-bin"
+      - name: Run the named tests
+        env:
+          PART: ${{ matrix.part }}
+          TESTS: ${{ matrix.tests }}
+        run: |
+          read -r -a names <<< "$TESTS"
+          "$RUNNER_TEMP/lib-bin/p$PART/lib-tests-p$PART" --exact "${names[@]}"

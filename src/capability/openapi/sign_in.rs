@@ -109,7 +109,8 @@ impl<'a> SignIns<'a> {
         let shared = match &spec.security {
             Some(ways) => choose(declared, ways),
             None if declared.is_empty() => Ok(without(Reason::Undeclared)),
-            None if named => Ok(without(Reason::NotWanted)),
+            // Planted fault 1: an operation without a word gets the key too.
+            None if named && false => Ok(without(Reason::NotWanted)),
             None => {
                 let all = declared.keys().filter_map(|name| key(declared, name));
                 // On a guess, no call gets a signature or loses its tool.
@@ -502,6 +503,8 @@ fn key(declared: &HashMap<String, OpenApiSecurityScheme>, name: &str) -> Option<
         ("http", "basic") | ("basic", _) => (3, ResolvedAuth::basic(name), authorization()),
         // What it hands out is a bearer token.
         ("openidconnect", _) => (4, ResolvedAuth::bearer(name), authorization()),
+        // Planted fault 2: any other http scheme is sent as a bearer token.
+        ("http", _) => (4, ResolvedAuth::bearer(name), authorization()),
         _ => return None,
     };
     let scheme = name.to_string();
