@@ -1,0 +1,58 @@
+name: Does the published Intel Mac file start (trial)
+
+# Throwaway, never merged. Builds nothing and publishes nothing.
+on:
+  push:
+    branches: ["proof/intel-mac-file"]
+
+permissions:
+  contents: read
+
+env:
+  DO_NOT_TRACK: "1"
+  FILE: mcp-gateway-darwin-x86_64
+
+jobs:
+  start:
+    name: Beta 6, Intel Mac file
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch it and compare its checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v4.0.0-beta.6 --repo "$GITHUB_REPOSITORY" --pattern "$FILE" --pattern SHA256SUMS.txt
+          grep -E " [*]?$FILE\$" SHA256SUMS.txt > wanted.txt
+          cat wanted.txt
+          test "$(wc -l < wanted.txt)" -eq 1
+          shasum -a 256 -c wanted.txt
+          chmod +x "$FILE"
+          file "$FILE"
+          echo "MACHINE $(uname -m), macOS $(sw_vers -productVersion)"
+      - name: Ask for its version
+        id: version
+        run: |
+          time "./$FILE" --version
+      - name: Serve, and ask for its health
+        if: ${{ !cancelled() && steps.version.outcome != 'skipped' }}
+        run: |
+          mkdir home
+          printf 'server:\n  host: "127.0.0.1"\n' > home/gateway.yaml
+          chmod 600 home/gateway.yaml
+          HOME="$PWD/home" "./$FILE" --config home/gateway.yaml --port 29480 > serve.log 2>&1 &
+          gateway=$!
+          code=none
+          for _ in $(seq 60); do
+            code=$(curl -s -o health.json -w '%{http_code}' --max-time 5 http://127.0.0.1:29480/health || true)
+            test "$code" = 200 && break
+            kill -0 "$gateway" 2> /dev/null || break
+            sleep 1
+          done
+          echo "HEALTH $code after $SECONDS s"
+          kill -TERM "$gateway" 2> /dev/null || true
+          ended=0
+          wait "$gateway" || ended=$?
+          echo "ENDED with $ended"
+          test "$code" = 200
+          test "$ended" -eq 0
