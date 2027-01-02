@@ -40,19 +40,24 @@ pub(super) fn make_private(path: &Path, mode: RewriteMode, quiet: bool) -> Resul
 }
 
 /// Make it private; `seen` is the verdict that allowed it. Returns the verdict
-/// to report: that of the file changed, or that this run had nothing to do.
+/// to report: that of the file changed, or that this run had nothing to do, and
+/// the readers either look saw.
 pub(super) fn apply(path: &Path, seen: ConfigAccess) -> Result<ConfigAccess, String> {
-    make_config_private(path).or_else(|e| {
+    let told = make_config_private(path).or_else(|e| {
         // The refusal carries the lines that repair it by hand.
         strict_read(path).map_err(|why| {
             let warning = others_could_read(path, seen).map_or_else(String::new, |w| w + " ");
             format!("It was not made private: {e}. {warning}{why}")
         })?;
         // Another program made it private, or removed it.
-        Ok(ConfigAccess {
+        Ok::<_, String>(ConfigAccess {
             repair: Repair::NotNeeded,
             ..seen
         })
+    })?;
+    Ok(ConfigAccess {
+        others_read: told.others_read || seen.others_read,
+        ..told
     })
 }
 
