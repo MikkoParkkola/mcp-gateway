@@ -1,4 +1,4 @@
-"""The demo's live trial: 17 calls, one for each service, then 5 record calls; each once, in this order.
+"""The demo's live trial: 17 calls, one for each service, 5 record calls, then 8 to GitHub; each once, in this order.
 Args: <program> <folder for the answers> [only this call's number]. Never merged or published."""
 import csv
 import json
@@ -8,7 +8,8 @@ import sys
 import time
 from pathlib import Path
 
-PAUSE_SECONDS = 5  # longer than any service's limit: no call is refused for the one before it
+PAUSE_SECONDS = 5  # longer than any service's limit but GitHub's: no call is refused for the one before it
+GITHUB_PAUSE_SECONDS = 61
 ONE = {"limit": 1, "f": "json"}
 
 
@@ -60,6 +61,23 @@ CALLS = [
     ("usgs-water", "usgs_water_collections_daily_items", ONE, one_record),
 ]
 RECORDS = [2, 12, 13, 14, 17]  # the calls whose record is then asked for by its id
+REPO = "github_repos_by_owner_by_repo_"
+CLI = {"owner": "cli", "repo": "cli"}
+BOOK = {"owner": "rust-lang", "repo": "mdBook"}
+# One call for each kind of GitHub tool that may need an account. Each of these has such data, seen with an account,
+# but for the last: GitHub's public roadmap is a project of that organization.
+KINDS = [
+    (f"{REPO}pages", BOOK, says('"html_url"')),
+    (f"{REPO}code_scanning_codeql_databases", CLI, has("language", "go")),
+    (f"{REPO}actions_caches", {**CLI, "per_page": 1}, says('"size_in_bytes"')),
+    (f"{REPO}actions_oidc_customization_sub", CLI, says('"include_claim_keys"')),
+    (f"{REPO}issue_types", CLI, has("name", "Feature")),
+    (f"{REPO}pages_deployments_by_pages_deployment_id",
+     {**BOOK, "pages_deployment_id": "e5cfc56dd8c3a3845469f89f169dc368c7b25942"}, has("status", "succeed")),
+    (f"{REPO}attestations_by_subject_digest", {**CLI, "per_page": 1, "subject_digest":
+     "sha256:09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e"}, says('"bundle"')),
+    ("github_orgs_by_org_projectsv2", {"org": "github", "per_page": 1}, says('"title"')),
+]
 
 
 def unpacked(value):
@@ -128,9 +146,9 @@ def main(program, folder, only=None):
     print("COUNT", next(o["total_available"] for o in objects(unpacked(found)) if "total_available" in o), "tools")
     print(f"MEMORY {demo.peak_mb():.1f} MB before the first call")
 
-    def call(number, service, tool, inputs, good):
+    def call(number, service, tool, inputs, good, pause=None):
         nonlocal failed
-        time.sleep(PAUSE_SECONDS)
+        time.sleep(pause or PAUSE_SECONDS)
         shown, seconds = demo.tool("gateway_search", {"query": tool})
         searches.append(seconds)
         raw, took = demo.tool("gateway_execute", {"tool": f"demo:{tool}", "arguments": inputs})
@@ -166,6 +184,9 @@ def main(program, folder, only=None):
             continue
         print(f"  the id from call {number}: {record}")
         call(f"{number}b", service, f"{tool}_by_featureid", {"featureId": str(record)}, has("id", str(record)))
+    for number, one in enumerate(KINDS, 23):
+        if only in (None, number):
+            call(number, "github", *one, GITHUB_PAUSE_SECONDS)
     searches.sort()
     print(f"SEARCH {len(searches)} times: middle {searches[len(searches) // 2] * 1000:.0f} ms, "
           f"longest {searches[-1] * 1000:.0f} ms (goal 100)")

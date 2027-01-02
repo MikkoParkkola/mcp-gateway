@@ -51,12 +51,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Get the program built from this commit
+      # Built from 80da10a7e2145db03cb97eb3a7dc18e29110e45c: only this file and trial/ differ from it.
+      - name: Get the program
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          run=$(gh run list --branch throwaway/demo-trial-build --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-          gh run download "$run" --name demo-program --dir "$RUNNER_TEMP/program"
+          gh run download 53252581308 --name demo-program --dir "$RUNNER_TEMP/program"
           chmod +x "$RUNNER_TEMP/program/mcp-gateway"
           sha256sum "$RUNNER_TEMP/program/mcp-gateway"
       - name: Make the calls
