@@ -294,6 +294,29 @@ async fn a_parameter_of_a_sign_in_is_known_by_its_value() {
     .await;
 }
 
+/// Spaces may stand around the `=`. An escaped quote does not end a value, which
+/// counts as it is written.
+#[tokio::test]
+async fn a_parameter_is_known_in_every_way_to_write_it() {
+    let around = "Authorization: Custom token = \"abc, 12345\"";
+    let behind = "Authorization: Custom token= abc1234";
+    let escaped = "Authorization: Custom token=\"ab\\\"c, 1234\"";
+    let host = "second.test";
+    all_hidden(&[
+        ["around", around, "", host, "/l?k=abc%2C%2012345", "12345"],
+        ["behind", behind, "", host, "/l?k=abc1234", "abc1234"],
+        [
+            "escaped",
+            escaped,
+            "",
+            host,
+            "/l?k=ab%5C%22c%2C%201234",
+            "1234",
+        ],
+    ])
+    .await;
+}
+
 /// A refusal names the other server with its port.
 #[tokio::test]
 async fn a_header_value_that_is_the_new_port_is_not_shown() {
