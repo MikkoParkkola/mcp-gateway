@@ -22,6 +22,17 @@ pub(crate) fn has_other_spellings(pattern: &str) -> bool {
 /// sides of a star there must be text between: `get_*_file` holds for
 /// `getLogFile`, not for `getFile`.
 pub(crate) fn respelled(pattern: &str, name: &str) -> bool {
+    // A deny list is asked several times on every call, and almost none of its
+    // entries share the tool's first letter. Text before the first star is
+    // read from the start of the name with separators skipped on both sides,
+    // so its first byte decides early. With none there, the rest decides.
+    let wanted = pattern.bytes().find(|b| !is_separator(*b));
+    if let Some(wanted) = wanted.filter(|b| *b != b'*') {
+        let first = name.bytes().find(|b| !is_separator(*b));
+        if first.is_none_or(|b| !b.eq_ignore_ascii_case(&wanted)) {
+            return false;
+        }
+    }
     if !has_other_spellings(pattern) {
         return false;
     }
@@ -91,6 +102,10 @@ const fn is_separator(byte: u8) -> bool {
     matches!(byte, b'.' | b'_' | b'-' | b'/')
 }
 
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "tool_spelling_reference_tests.rs"]
+mod reference_tests;
 #[cfg(tp4)]
 #[cfg(test)]
 #[path = "tool_spelling_tests.rs"]
