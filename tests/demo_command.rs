@@ -85,7 +85,10 @@ fn answer(output: &Output, id: u64) -> Value {
         .filter_map(|line| serde_json::from_str::<Value>(line).ok());
     messages
         .find(|message| message["id"] == id)
-        .unwrap_or_else(|| panic!("no answer to {id}: {lines}"))
+        .unwrap_or_else(|| {
+            let err = String::from_utf8_lossy(&output.stderr);
+            panic!("no answer to {id}: {lines}\n{err}")
+        })
 }
 
 /// The state folders left in the row's temp folder.

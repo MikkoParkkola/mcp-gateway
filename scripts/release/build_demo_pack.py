@@ -148,6 +148,24 @@ def inputs_kept(tool, name, named):
     return schema, dropped
 
 
+def is_object(output):
+    """Whether the gateway takes an answer with this schema for an object."""
+    return output["type"] == "object" if "type" in output else "properties" in output
+
+
+def loadable(file):
+    """Refuse a finished tool that would stop the demo's start: one bad tool is enough for that."""
+    name, output = file["name"], file["schema"]["output"]
+    if not re.fullmatch(r"[a-z0-9_]+", name):
+        raise Refused(f"{name}: a name has small letters, digits and _ only")
+    pace = file["providers"]["primary"]["rate_limit"]["interval_ms"]
+    if not 1 <= pace <= 600_000:
+        raise Refused(f"{name}: its pace of {pace} ms is not from 1 to 600000")
+    place = output.get("properties", {}).get("attribution", {}).get("type")
+    if "attribution" in file and not (file["attribution"].strip() and is_object(output) and place == "string"):
+        raise Refused(f"{name}: its answer has no place for the credit")
+
+
 def finished(tool, inputs, name, address, service):
     """The tool as the pack holds it, and its reviewed entry without a hash."""
     origin = "/".join(address.split("/")[:3])
@@ -170,6 +188,9 @@ def finished(tool, inputs, name, address, service):
     output = dict(tool["schema"].get("output") or {"type": "object"})
     file = {"fulcrum": "1.0", "name": name, "description": tool["description"]}
     if service["credit"]:
+        if not is_object(output):
+            # The gateway sends such an answer as `results`, beside the credit, and checks it after that.
+            output = {"type": "object", "properties": {"results": output}}
         file["attribution"] = service["credit"]
         output["properties"] = {**output.get("properties", {}), "attribution": {"type": "string"}}
         output["additionalProperties"] = True
@@ -185,6 +206,7 @@ def finished(tool, inputs, name, address, service):
         "fixed_query": [[key, value] for key, value in params.items() if "{" not in value],
         "headers": [list(header) for header in headers.items()], "definition": "", "shorten": service["shorten"],
     }
+    loadable(file)
     return yaml.safe_dump(file, sort_keys=False, allow_unicode=True, width=1000), entry
 
 

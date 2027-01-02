@@ -138,6 +138,33 @@ class Script(unittest.TestCase):
         plain, _ = make(services={"birds": {**SERVICE, "credit": ""}})
         self.assertNotIn("attribution", yaml.safe_load(plain["files"]["birds_list"]))
 
+    def test_p23_an_answer_that_is_no_object_stands_beside_its_credit(self):
+        for answer in [{"type": "array", "items": {"type": "string"}}, {"type": ["object", "null"]}, {"anyOf": []}]:
+            with self.subTest(answer):
+                files = changed("schema/output", answer)
+                output = yaml.safe_load(make(files)[0]["files"]["birds_list"])["schema"]["output"]
+                self.assertEqual(output, {
+                    "type": "object", "properties": {"results": answer, "attribution": {"type": "string"}},
+                    "additionalProperties": True,
+                })
+                plain, _ = make(files, services={"birds": {**SERVICE, "credit": ""}})
+                self.assertEqual(yaml.safe_load(plain["files"]["birds_list"])["schema"]["output"], answer)
+
+    def test_p24_a_tool_that_would_stop_the_start_is_refused(self):
+        file = yaml.safe_load(make()[0]["files"]["birds_list"])
+        build.loadable(file)
+        credit = {"type": "object", "properties": {"attribution": {"type": "string"}}}
+        pace = {"primary": {"rate_limit": {"interval_ms": 600_001}}}
+        for words, fault in [
+            ("no place for the credit", {"schema": {"output": {**credit, "type": "array"}}}),
+            ("no place for the credit", {"schema": {"output": {"type": "object"}}}),
+            ("no place for the credit", {"attribution": " "}),
+            ("its pace of 600001 ms", {"providers": pace}),
+            ("small letters", {"name": "Birds"}),
+        ]:
+            with self.subTest(fault), self.assertRaisesRegex(build.Refused, words):
+                build.loadable({**file, **fault})
+
     def test_p10_the_pack_has_a_limit_for_the_program_and_one_for_the_download(self):
         self.assertEqual((build.MAX_BYTES, build.MAX_PACKED_BYTES), (4_194_304, 262_144))
         large = {"files": "a" * build.MAX_BYTES}
