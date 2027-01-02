@@ -23,14 +23,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: 2
-            rows: "own_digests::tests::"
-          - part: 3
-            rows: "demo::child_tests::"
           - part: 4
-            rows: "meta_mcp_helpers::tests::"
+            rows: "context_integrity:: meta_mcp_tool_defs::"
           - part: 5
-            rows: "own_list_scan:: own_texts:: egress_content_inspection_serves_the_own_list_on_stdio egress_content_inspection_screens_every_answer_on_stdio"
+            rows: "an_enforcing_preset build_meta_mcp_applies_context_integrity own_list_scan::"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
