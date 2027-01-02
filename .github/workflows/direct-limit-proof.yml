@@ -1,0 +1,65 @@
+name: Direct limit proof
+
+# Throwaway, never merged.
+on:
+  push:
+    branches:
+      - "throwaway/direct-limit-proof"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  CARGO_BUILD_JOBS: 2
+
+jobs:
+  rows:
+    name: the row as it is and with the planted fault
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ROW: scoped_caller_finds_no_other_backend_at_its_direct_address
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Add swap
+        uses: ./.github/actions/add-swap
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: Build part 1 once
+        timeout-minutes: 35
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          scripts/ci/with-memory-log.sh scripts/ci/lib-parts.sh export 1 "$RUNNER_TEMP/lib-bin" 2>&1 | tee "$RUNNER_TEMP/logs/build.log"
+      - name: As it is, the row passes
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          export CARGO_MANIFEST_DIR="$PWD"
+          "$RUNNER_TEMP/lib-bin/p1/lib-tests-p1" "$ROW" 2>&1 | tee "$RUNNER_TEMP/logs/green.log"
+          grep -q "1 passed; 0 failed" "$RUNNER_TEMP/logs/green.log"
+      - name: With the limit skipped, the row fails on beta
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          export CARGO_MANIFEST_DIR="$PWD"
+          if PLANT_NO_LIMIT=1 "$RUNNER_TEMP/lib-bin/p1/lib-tests-p1" "$ROW" > "$RUNNER_TEMP/logs/red.log" 2>&1; then
+            cat "$RUNNER_TEMP/logs/red.log"
+            echo "::error::the planted fault was not caught"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/logs/red.log"
+          grep -q "resources/list at /mcp/beta by a caller scoped to alpha" "$RUNNER_TEMP/logs/red.log"
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs
+          path: ${{ runner.temp }}/logs
+          retention-days: 7
