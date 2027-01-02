@@ -40,24 +40,26 @@ pub(super) fn make_private(path: &Path, mode: RewriteMode, quiet: bool) -> Resul
 }
 
 /// Make it private; `seen` is the verdict that allowed it. Returns the verdict
-/// to report: that of the file changed, or that this run had nothing to do, and
-/// the readers either look saw.
+/// to report: whether this run did it, and the readers either look saw.
 pub(super) fn apply(path: &Path, seen: ConfigAccess) -> Result<ConfigAccess, String> {
-    let told = make_config_private(path).or_else(|e| {
-        // The refusal carries the lines that repair it by hand.
-        strict_read(path).map_err(|why| {
-            let warning = others_could_read(path, seen).map_or_else(String::new, |w| w + " ");
-            format!("It was not made private: {e}. {warning}{why}")
-        })?;
-        // Another program made it private, or removed it.
-        Ok::<_, String>(ConfigAccess {
-            repair: Repair::NotNeeded,
-            ..seen
-        })
-    })?;
+    let (others_read, made) = make_config_private(path);
+    let others_read = others_read || seen.others_read;
+    let repair = match made {
+        Ok(()) => Repair::ByUpgrade,
+        Err(e) => {
+            // The refusal carries the lines that repair it by hand.
+            strict_read(path).map_err(|why| {
+                let warning =
+                    others_could_read(path, others_read).map_or_else(String::new, |w| w + " ");
+                format!("It was not made private: {e}. {warning}{why}")
+            })?;
+            // Another program made it private, or removed it.
+            Repair::NotNeeded
+        }
+    };
     Ok(ConfigAccess {
-        others_read: told.others_read || seen.others_read,
-        ..told
+        repair,
+        others_read,
     })
 }
 
@@ -95,13 +97,13 @@ pub(super) fn lines(
             path.display()
         )
     });
-    (done, others_could_read(path, access))
+    (done, others_could_read(path, access.others_read))
 }
 
 /// The advice for a config that an account other than the user, SYSTEM and
 /// Administrators could read.
-fn others_could_read(path: &Path, access: ConfigAccess) -> Option<String> {
-    access.others_read.then(|| {
+fn others_could_read(path: &Path, others_read: bool) -> Option<String> {
+    others_read.then(|| {
         format!(
             "Other accounts could read {}. Replace the keys in it once it is private.",
             path.display()
