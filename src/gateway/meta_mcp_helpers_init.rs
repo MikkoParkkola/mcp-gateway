@@ -200,7 +200,7 @@ pub(crate) fn build_discovery_preamble(
             );
         }
         if let Some(call) = call {
-            let _ = writeln!(out, "2. {call} -- run it");
+            let _ = writeln!(out, "2. {call} -- call the tool");
         }
     }
 
