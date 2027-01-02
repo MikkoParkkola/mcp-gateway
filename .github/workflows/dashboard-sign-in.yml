@@ -1,0 +1,102 @@
+name: Dashboard link proof
+
+# Throwaway: the tests for the one-time link, once on the commit before the
+# change (exactly the listed tests must fail) and once with it (none may).
+# Never merged.
+on:
+  push:
+    branches: ["breaks/dashboard-sign-in"]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Without the change
+            ref: 2c7cc3b65eb601993b5b9a036b6d1b0af848a561
+            want: red
+          - name: With the change
+            ref: ""
+            want: green
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CI: "true"
+      WANT: ${{ matrix.want }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Build the three library test parts
+        timeout-minutes: 75
+        run: scripts/ci/lib-parts.sh export 1,3,4 "$RUNNER_TEMP/lib-bin"
+      - name: Build the gateway
+        timeout-minutes: 30
+        run: cargo build --bin mcp-gateway
+      - name: Install Playwright and Chromium
+        working-directory: ui-tests
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install chromium
+          timeout 300 npx playwright install-deps chromium || echo "::warning::relying on the hosted image's libraries"
+      - name: Run the library tests
+        run: |
+          for part in 1 3 4; do
+            "$RUNNER_TEMP/lib-bin/p$part/lib-tests-p$part" e5_dashboard_session_tests signin_form gateway::ui:: warmstart || true
+          done | tee "$RUNNER_TEMP/lib.log"
+          grep -E '^test .* \.\.\. FAILED$' "$RUNNER_TEMP/lib.log" | sed -E 's/^test (.*::)?([a-z0-9_]+) .*/\2/' > "$RUNNER_TEMP/red.txt" || true
+          grep -E '^test .* \.\.\. ok$' "$RUNNER_TEMP/lib.log" | sed -E 's/^test (.*::)?([a-z0-9_]+) .*/\2/' > "$RUNNER_TEMP/green.txt" || true
+      - name: Run the browser tests, and the way through on the real gateway
+        working-directory: ui-tests
+        run: |
+          export JOURNEYS_GATEWAY_BIN="$GITHUB_WORKSPACE/target/debug/mcp-gateway"
+          PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/ui.json" npx playwright test --project=chromium --reporter=list,json || true
+          PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/way.json" npx playwright test --project=journeys first-sign-in --reporter=list,json || true
+          # The no-script rows count by their number.
+          titles='.. | objects | select(has("ok") and has("title")) | select(.ok == $ok) | .title | sub("^(?<row>N[0-9]+[a-z]?) .*"; "\(.row)")'
+          for file in ui way; do
+            jq -r --argjson ok false "$titles" "$RUNNER_TEMP/$file.json" >> "$RUNNER_TEMP/red.txt"
+            jq -r --argjson ok true "$titles" "$RUNNER_TEMP/$file.json" >> "$RUNNER_TEMP/green.txt"
+          done
+      - name: Compare with the list
+        run: |
+          cat > "$RUNNER_TEMP/listed.txt" <<'LIST'
+          a_live_link_opens_the_overview_whatever_the_request_says
+          the_code_signs_in_through_the_proxy
+          render_links_to_the_overview_once
+          the_sign_in_line_names_the_page_of_any_server
+          boot1_a_warm_start_opens_no_browser_and_says_how_to_sign_in
+          boot1_an_expired_grant_waits_for_a_sign_in_at_warm_start
+          boot1_a_failed_refresh_at_warm_start_asks_for_a_sign_in
+          T6 never_signed_in: the card and its button say "Sign in"
+          T6 not_yet_checked: the card and its button say "Sign in"
+          T6 waiting_elsewhere: the card and its button say "Sign in"
+          T6 a_status_of_a_later_gateway: the card and its button say "Sign in"
+          N1
+          the Overview ends with one link to the live statistics
+          the start-up link leads to the sign-in of a waiting server, and to the live statistics
+          the start-up link leads to the live statistics
+          LIST
+          cd "$RUNNER_TEMP"
+          for list in listed red green; do LC_ALL=C sort -u "$list.txt" > "$list.sorted"; done
+          echo "green: $(wc -l < green.sorted), red: $(wc -l < red.sorted)"
+          cat red.sorted
+          if [ "$WANT" = red ]; then
+            diff listed.sorted red.sorted
+          else
+            test ! -s red.sorted
+            test -z "$(LC_ALL=C comm -23 listed.sorted green.sorted)"
+          fi
