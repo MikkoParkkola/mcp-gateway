@@ -1,0 +1,134 @@
+name: Demo recording
+
+# Throwaway, never merged. It proves the newest state, records the demo and
+# adds it to a client with an empty settings folder. No account, no keys.
+on:
+  push:
+    branches:
+      - "throwaway/demo-recording"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  rows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Add swap
+        uses: ./.github/actions/add-swap
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: The touched rows pass
+        run: |
+          cargo test --locked --lib -- own_texts demo:: capability::backend meta_mcp::protocol meta_mcp::resources meta_mcp_helpers boundary_pins admin_standing issue_555 > rows.log 2>&1 || { grep -E 'panicked|FAILED|^error' -A12 rows.log | head -n 150; exit 1; }
+          grep -E 'own_texts|a_thousand_tools|the_tools_size|test result' rows.log
+  clippy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Add swap
+        uses: ./.github/actions/add-swap
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - name: Clippy
+        run: cargo clippy --locked --lib -- -D warnings 2>&1 | tail -n 60; exit "${PIPESTATUS[0]}"
+  program:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Add swap
+        uses: ./.github/actions/add-swap
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: Build the program
+        run: |
+          cargo build --locked --release
+          mkdir "$RUNNER_TEMP/bin"
+          cp target/release/mcp-gateway "$RUNNER_TEMP/bin/"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Keep the program
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program
+          path: ${{ runner.temp }}/bin/mcp-gateway
+          retention-days: 3
+      - name: The line of the real pack
+        run: mcp-gateway demo < /dev/null
+      - name: The script without a recorder
+        run: python3 -I scripts/dev/demo_recording.py
+      - name: Record
+        if: always()
+        env:
+          VHS_NO_SANDBOX: "true"
+        run: |
+          mkdir "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
+          curl -sSfLo vhs.deb https://github.com/charmbracelet/vhs/releases/download/v2.0.1/vhs_2.0.1_amd64.deb
+          curl -sSfLo ttyd https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.x86_64
+          echo "baff563efa176cc17ad76fd03979b308c908efa749723e914a7810feff2a2f76  vhs.deb" | sha256sum -c
+          echo "8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55  ttyd" | sha256sum -c
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -y -q ffmpeg > /dev/null
+          sudo dpkg -i --force-depends vhs.deb
+          sudo install -m 755 ttyd /usr/local/bin/ttyd
+          cd "$GITHUB_WORKSPACE"
+          vhs demo.tape
+          ls -l docs/site/demo.gif
+          sha256sum docs/site/demo.gif
+      - name: Keep the recording
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: recording
+          path: docs/site/demo.gif
+          if-no-files-found: ignore
+          retention-days: 5
+      - name: Add the demo to a client, check it, remove it
+        if: always()
+        run: |
+          export HOME="$RUNNER_TEMP/home" CLAUDE_CONFIG_DIR="$RUNNER_TEMP/settings"
+          export DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+          mkdir "$HOME" "$CLAUDE_CONFIG_DIR" "$RUNNER_TEMP/client" "$RUNNER_TEMP/project"
+          cd "$RUNNER_TEMP/client"
+          package=claude-code-linux-x64
+          curl -sSfLo client.tgz "https://registry.npmjs.org/@anthropic-ai/$package/-/$package-2.1.358.tgz"
+          test "$(openssl dgst -sha512 -binary client.tgz | base64 -w0)" = "hJzq7K+oWwLZAe6VlpCAvk2WE3ZQKybzSveBE3a+9VD5ICQHkoc+J5wu1aiabJuTafMImHES9i9CQYI6LfF1KA=="
+          tar xzf client.tgz
+          find package -type f | head -n 20
+          client="$RUNNER_TEMP/client/package/claude"
+          chmod +x "$client"
+          cd "$RUNNER_TEMP/project"
+          "$client" --version
+          state() { (cd "$CLAUDE_CONFIG_DIR" && find . -type f | sort | xargs -r sha256sum); (cd "$HOME" && find . -type f | sort | xargs -r sha256sum); }
+          echo "== before"; timeout 60 "$client" mcp list < /dev/null
+          state > "$RUNNER_TEMP/before.txt"
+          cp -r "$CLAUDE_CONFIG_DIR" "$RUNNER_TEMP/settings-before"
+          echo "== add"; timeout 60 "$client" mcp add gateway-demo -- mcp-gateway demo < /dev/null
+          echo "== check"; timeout 90 "$client" mcp list < /dev/null
+          timeout 90 "$client" mcp get gateway-demo < /dev/null
+          echo "== remove"; timeout 60 "$client" mcp remove gateway-demo < /dev/null
+          timeout 60 "$client" mcp list < /dev/null
+          state > "$RUNNER_TEMP/after.txt"
+          echo "== files that differ"; diff "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt" || true
+          echo "== settings that differ"; diff -r "$RUNNER_TEMP/settings-before" "$CLAUDE_CONFIG_DIR" || true
+          echo "== files that still name the demo"; grep -rl gateway-demo "$CLAUDE_CONFIG_DIR" "$HOME" || echo none
+          echo "== folders the demo left"; find /tmp -maxdepth 1 -name 'mcp-gateway-demo-*'
