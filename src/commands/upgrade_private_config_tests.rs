@@ -207,7 +207,8 @@ fn only_a_config_others_could_read_gets_the_advice_to_replace_its_keys() {
     assert!(warning.contains("Replace"), "{row}: {warning}");
 }
 
-/// 2: the report follows the file that was changed, not the first look at it.
+/// 2: the report follows the file that was changed, and keeps the readers that
+/// the first look saw.
 #[test]
 fn the_report_follows_the_file_that_was_changed() {
     let row = "UPGRADE-PRIVATE-2E";
@@ -225,6 +226,16 @@ fn the_report_follows_the_file_that_was_changed() {
     // Made private by another program since: `upgrade` did not do it.
     let told = apply(&install.config, seen).unwrap();
     assert_eq!(told.repair, Repair::NotNeeded, "{row}: claimed as its own");
+
+    // Closed to the readers of the first look since, and still to be repaired.
+    plant_file_with(row, &install.config, "(A;;FR;;;WD)");
+    let seen = config_access_at(&install.config);
+    assert!(seen.others_read, "{row}: premise");
+    plant_file_with(row, &install.config, "(A;;FA;;;SY)");
+    let told = apply(&install.config, seen).unwrap();
+    assert_owner_only(row, &install.config, false);
+    assert_eq!(told.repair, Repair::ByUpgrade, "{row}");
+    assert!(told.others_read, "{row}: the earlier readers are forgotten");
 }
 
 /// 2: when the change fails, the error carries the advice to replace the keys.
@@ -232,17 +243,20 @@ fn the_report_follows_the_file_that_was_changed() {
 fn a_failed_change_still_says_that_others_could_read() {
     let row = "UPGRADE-PRIVATE-2F";
     let install = from_3x(row);
-    plant_file_with(row, &install.config, "(A;;FR;;;WD)");
-    let seen = config_access_at(&install.config);
-    assert!(seen.others_read, "{row}: premise");
-    // Opened to writers since: no longer a file `upgrade` may repair.
-    plant_file_with(row, &install.config, "(A;;FA;;;WD)");
-    assert_untouched(row, &install, || {
-        let why = apply(&install.config, seen).expect_err("the change must fail");
-        assert!(why.contains("not made private"), "{row}: {why}");
-        assert!(why.contains("PowerShell"), "{row}: no repair: {why}");
-        assert!(why.contains("Replace the keys"), "{row}: {why}");
-    });
+    // With readers at the first look, and with none until the change.
+    for (entry, readers) in [("(A;;FR;;;WD)", true), ("(A;;FA;;;SY)", false)] {
+        plant_file_with(row, &install.config, entry);
+        let seen = config_access_at(&install.config);
+        assert_eq!(seen.others_read, readers, "{row}: premise");
+        // Opened to all since: no longer a file `upgrade` may repair.
+        plant_file_with(row, &install.config, "(A;;FA;;;WD)");
+        assert_untouched(row, &install, || {
+            let why = apply(&install.config, seen).expect_err("the change must fail");
+            assert!(why.contains("not made private"), "{row}: {why}");
+            assert!(why.contains("PowerShell"), "{row}: no repair: {why}");
+            assert!(why.contains("Replace the keys"), "{row} {readers}: {why}");
+        });
+    }
 }
 
 /// The files that crash recovery keeps beside a config are never repaired as
