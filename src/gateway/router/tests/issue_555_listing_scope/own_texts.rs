@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 const BY_ADDRESS: &str = "/mcp?codemode=search_and_execute";
 
 /// The three ways to a mode: the plain gateway, its setting, the address.
-const MODES: [(bool, &str); 3] = [(false, "/mcp"), (true, "/mcp"), (false, BY_ADDRESS)];
+pub(super) const MODES: [(bool, &str); 3] = [(false, "/mcp"), (true, "/mcp"), (false, BY_ADDRESS)];
 
 /// What an operator may have left of the meta-tools; nothing named is all.
 const LEFT: [&[&str]; 5] = [
@@ -53,7 +53,7 @@ async fn shown(of: &Fixture, uri: &str) -> BTreeMap<String, BTreeSet<String>> {
 }
 
 /// Every text the gateway writes itself, as its answer holds it.
-async fn told(of: &Fixture, uri: &str) -> Vec<(&'static str, String)> {
+pub(super) async fn told(of: &Fixture, uri: &str) -> Vec<(&'static str, String)> {
     let guide = |name| json!({ "uri": format!("gateway://guides/{name}") });
     let prompt = |name| json!({ "name": format!("gateway/gateway-{name}"), "arguments": {} });
     let mut all = Vec::new();
