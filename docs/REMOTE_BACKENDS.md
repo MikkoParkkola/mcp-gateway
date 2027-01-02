@@ -308,6 +308,33 @@ An entry written by `add` is refused to everyone there until you choose one of t
   call the server then acts as that account, within the scopes granted to the server and the tools
   the gateway lets them call. Choose this knowingly.
 
+### From the `gws_*` tools to Google's servers
+
+The gateway's own 18 `gws_*` tools are still there and on by default. This table shows what Google's
+servers offer for each. It follows Google's reference pages as of 2 January 2027; we have not tried the
+replacements against a live account yet. "Writes" means the server entry must keep its write scopes.
+
+| Tool | On Google's servers | What differs |
+|---|---|---|
+| `gws_calendar_events` | `google-calendar`: [`list_events`](https://developers.google.com/workspace/calendar/api/v3/reference/mcp/tools_list/list_events) | Nothing, by Google's description, which does not say whether a repeating event comes back as single dates. |
+| `gws_calendar_insert` (writes) | `google-calendar`: [`create_event`](https://developers.google.com/workspace/calendar/api/v3/reference/mcp/tools_list/create_event) | Google's tool mails every guest unless you set `notificationLevel`; ours has no such setting and does not say whether guests get mail. |
+| `gws_chat_send` (writes) | None through the `google-chat` entry, which is read-only | Google does have [`send_message`](https://developers.google.com/workspace/chat/api/reference/mcp/tools_list/send_message), but the entry does not ask for the scope it needs. |
+| `gws_docs_create` (writes) | `google-drive`: [`create_file`](https://developers.google.com/workspace/drive/api/reference/mcp/tools_list/create_file) with the type `application/vnd.google-apps.document` | Nothing, by Google's description, but it is on the Drive server: `google-docs` cannot create a document. |
+| `gws_docs_read` | `google-docs`: [`read_doc`](https://developers.google.com/workspace/docs/api/reference/mcp/tools_list/read_doc) | Nothing, by Google's description. |
+| `gws_docs_write` (writes) | `google-docs`: [`update_doc`](https://developers.google.com/workspace/docs/api/reference/mcp/tools_list/update_doc) | Ours only adds text at the end; Google's can also replace text that is there. To add only, send an `insertText` request with `endOfSegmentLocation`. |
+| `gws_drive_list` | `google-drive`: [`search_files`](https://developers.google.com/workspace/drive/api/reference/mcp/tools_list/search_files) | In part. Queries say `title`, not `name`, and only listed terms work. Sorts only by time changed or time viewed. |
+| `gws_drive_upload` (writes) | `google-drive`: [`create_file`](https://developers.google.com/workspace/drive/api/reference/mcp/tools_list/create_file) | In part. It takes the content in the call, not a file path, and turns supported files into Google's own types unless told not to. Neither tool says what happens when the name is already taken. |
+| `gws_gmail_forward` (writes) | `google-gmail`: [`forward`](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/forward) | Nothing, by Google's description. Both mail the address you give; Google's can also copy others in. |
+| `gws_gmail_reply` (writes) | `google-gmail`: [`reply`](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/reply) | Google's tool can also answer everyone (`replyAll`, off by default) or the addresses you name; ours has neither choice and does not say who gets the reply. |
+| `gws_gmail_search` | `google-gmail`: [`search_threads`](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/search_threads) | In part. It lists conversations, not single messages: at most 50 a page, each with up to 5 messages. |
+| `gws_gmail_send` (writes) | `google-gmail`: [`send_message`](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/send_message) | Nothing, by Google's description. Both mail the to, cc and bcc addresses you give. |
+| `gws_gmail_triage` (writes) | `google-gmail`: [`update_message_labels`](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/update_message_labels) | In part. `TRASH` and `SPAM` need other tools, such as `trash_message` and `mark_message_spam`. |
+| `gws_gmail_watch` (writes) | None | Google's [list of Gmail tools](https://developers.google.com/workspace/gmail/api/reference/mcp) has nothing for push notifications. |
+| `gws_sheets_append` (writes) | `google-sheets`: [`append_values`](https://developers.google.com/workspace/sheets/api/reference/mcp/tools_list/append_values) | In part. Both add rows after the last one. Ours reads values as if typed unless you choose otherwise; Google's has no such choice and does not say how it reads them. |
+| `gws_sheets_read` | `google-sheets`: [`get_values`](https://developers.google.com/workspace/sheets/api/reference/mcp/tools_list/get_values) | Nothing, by Google's description. |
+| `gws_tasks_create` (writes) | `google-tasks`: [`create_task`](https://developers.google.com/workspace/tasks/reference/mcp/tools_list/create_task) | In part. It cannot create a subtask. The due date is `deadlineDate`; a task with `scheduledDate` and `scheduledTime` also notifies you at that time. |
+| `gws_tasks_list` | `google-tasks`: [`list_tasks`](https://developers.google.com/workspace/tasks/reference/mcp/tools_list/list_tasks) | Nothing, by Google's description. Without a list id it returns the tasks of every list. |
+
 To work with Google Workspace from a shell instead, use Google's own command-line tool, `gwscli`.
 
 ## Undeclared argument keys
