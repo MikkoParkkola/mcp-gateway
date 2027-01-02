@@ -4844,9 +4844,11 @@ precautions it does not exercise.
 1. Stop the 3.5.x gateway and copy `gateway.yaml` and the data directory
    (`~/.mcp-gateway` by default) somewhere safe. The config copy is what a rollback restores.
 2. Install 4.0 and run the upgrade step against the same data directory. It prints the
-   breaking-change notice once, advances `version.stamp`, and leaves `gateway.yaml` and the
-   OAuth token files byte-identical [PHASE2.STAMP_ADVANCED, PHASE2.CONFIG_PRESERVED,
-   PHASE2.CREDENTIALS_PRESERVED]. `--dry-run` shows what it would do without writing.
+   breaking-change notice once, advances `version.stamp`, and leaves the OAuth token files
+   byte-identical [PHASE2.STAMP_ADVANCED, PHASE2.CREDENTIALS_PRESERVED]. `gateway.yaml` stays
+   byte-identical too when `upgrade` finds no config to rewrite, or nothing in it to change
+   [PHASE2.CONFIG_PRESERVED]. To have it rewritten, name it with `--config` (item 41).
+   `--dry-run` shows what it would do without writing.
 
    ```bash
    mcp-gateway upgrade --dry-run --data-dir ~/.mcp-gateway
@@ -4930,8 +4932,8 @@ per-tool and per-key rows only, so spend 4.0 kept in its overflow totals is not 
 if 3.x will not reach the same `costs.json` 4.0 saved (a different state directory, not a symlink to the same one), it does not see this file.
 
 Keep the 3.x `gateway.yaml` you had before making the 4.0 edits, and put it back to roll back.
-4.0.0 itself never edits the file, but several items ask you to, and 3.x cannot read the
-result: 3.x reads `key` and not `key_sha256` (item 41), and reads a `file:` secret as the
+Starting 4.0.0 does not edit the file, but `mcp-gateway upgrade` can, and several items ask you
+to, and 3.x cannot read the result: 3.x reads `key` and not `key_sha256` (item 41), and reads a `file:` secret as the
 literal text `file:...` (item 44). The upgrade leaves the 3.x token files in place — its
 migration prints the notice and stamps the version, and touches no credential
 (`migrate_4_0_0_release_notice` in `src/commands/upgrade.rs`). A rollback therefore picks those
