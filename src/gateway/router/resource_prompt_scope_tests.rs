@@ -182,9 +182,19 @@ async fn call(
     method: &str,
     params: Value,
 ) -> (StatusCode, Value) {
+    call_at(router, "/mcp", key, method, params).await
+}
+
+async fn call_at(
+    router: &axum::Router,
+    path: &str,
+    key: &str,
+    method: &str,
+    params: Value,
+) -> (StatusCode, Value) {
     let request = axum::http::Request::builder()
         .method("POST")
-        .uri("/mcp")
+        .uri(path)
         .header("authorization", format!("Bearer {key}"))
         .header("content-type", "application/json")
         .body(axum::body::Body::from(
@@ -334,6 +344,57 @@ async fn scoped_caller_cannot_reach_or_detect_another_backends_resources_and_pro
             status == StatusCode::OK && body.get("error").is_none(),
             "{method} on beta by an unscoped caller must succeed: {body}"
         );
+    }
+}
+
+/// The same limit on a backend's own address, listings included: beta answers
+/// a caller scoped to alpha as a backend that does not exist, and is not asked.
+#[tokio::test]
+async fn scoped_caller_finds_no_other_backend_at_its_direct_address() {
+    let f = fixture().await;
+    let asks = |backend: &str| {
+        [
+            ("resources/list", json!({})),
+            ("resources/templates/list", json!({})),
+            ("resources/read", json!({ "uri": uri_of(backend) })),
+            ("prompts/list", json!({})),
+            ("prompts/get", json!({ "name": "greet" })),
+        ]
+    };
+    for (method, params) in asks("beta") {
+        let mut answers = Vec::new();
+        for name in ["beta", "nosuch"] {
+            let path = format!("/mcp/{name}");
+            let (status, body) =
+                call_at(&f.router, &path, "alpha-key", method, params.clone()).await;
+            assert_eq!(
+                status,
+                StatusCode::NOT_FOUND,
+                "{method} at {path} by a caller scoped to alpha: {body}"
+            );
+            answers.push(body.to_string().replace(name, "<name>"));
+        }
+        assert_eq!(
+            answers[0], answers[1],
+            "{method}: beta must be indistinguishable from a backend that does not exist"
+        );
+    }
+    assert_eq!(
+        f.beta.transcript(),
+        Vec::<String>::new(),
+        "beta must not be contacted for a caller not authorized for it"
+    );
+
+    // CONTROL: each method is served to a caller who may reach the backend.
+    for (key, backend) in [("alpha-key", "alpha"), ("open-key", "beta")] {
+        for (method, params) in asks(backend) {
+            let path = format!("/mcp/{backend}");
+            let (status, body) = call_at(&f.router, &path, key, method, params).await;
+            assert!(
+                status == StatusCode::OK && body.get("result").is_some(),
+                "{method} at {path} by {key} must succeed: {body}"
+            );
+        }
     }
 }
 
