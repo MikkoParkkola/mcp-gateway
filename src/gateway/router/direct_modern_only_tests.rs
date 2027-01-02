@@ -194,8 +194,13 @@ struct Reply {
 }
 
 impl Reply {
+    /// The JSON-RPC answer, bare or as the event `/mcp` may frame it in.
     fn json(&self) -> Value {
-        serde_json::from_str(&self.raw)
+        let event = self.raw.lines().find_map(|line| {
+            let data = line.strip_prefix("data:")?.trim_start();
+            data.starts_with('{').then_some(data)
+        });
+        serde_json::from_str(event.unwrap_or(&self.raw))
             .unwrap_or_else(|e| panic!("{}: not JSON ({e}): {:?}", self.status, self.raw))
     }
 

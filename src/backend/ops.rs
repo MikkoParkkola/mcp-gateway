@@ -9,6 +9,8 @@ use std::sync::atomic::Ordering;
 use serde_json::Value;
 
 use super::Backend;
+use super::old_client::OnModern;
+use crate::error::rpc_codes::METHOD_NOT_FOUND;
 use crate::failsafe::{RetryPolicy, with_retry_unless};
 use crate::gateway::delivery_facts::{before_send as presend, counted_send, refused_before_send};
 use crate::protocol::JsonRpcResponse;
@@ -232,7 +234,7 @@ impl Backend {
             params,
             extra_headers,
             identity_key,
-            Attempts::WithRetry,
+            (Attempts::WithRetry, &mut OnModern::Refuse),
         )
         .await
     }
@@ -293,7 +295,7 @@ impl Backend {
             params,
             extra_headers,
             identity_key,
-            Attempts::TaskCapabilityOnce,
+            (Attempts::TaskCapabilityOnce, &mut OnModern::Refuse),
         )
         .await
     }
@@ -304,7 +306,7 @@ impl Backend {
         params: Option<Value>,
         extra_headers: crate::transport::LentCredential,
         identity_key: Option<&str>,
-        attempts: Attempts,
+        (attempts, on_modern): (Attempts, &mut OnModern),
     ) -> Result<JsonRpcResponse> {
         let start_time = std::time::Instant::now();
 
@@ -371,9 +373,12 @@ impl Backend {
         // headers, so a lent-only slot sends it as this dispatch's loan.
         let transport = {
             let _starting = loan.as_ref().map(|held| entry.lender.starting(held.id()));
-            presend(self.start_judged(&key, &entry, start_time, method).await)?
+            let judged = self.start_judged(&key, &entry, start_time, method, on_modern);
+            presend(judged.await)?
         };
         presend(self.refuse_unredacted(injects, transport.as_ref()))?;
+        // From here on, the method is the one the slot's peer is asked.
+        let (method, params) = on_modern.sent(method, params);
 
         // Execute with retry
         let name = self.name.clone();
@@ -489,10 +494,20 @@ impl Backend {
         if crate::oauth::client::is_credential_lock_busy(error) {
             return;
         }
-        // An answer over the size limit: the backend answered, so it is no
-        // sample of failing health. Counted as a failure, a few big answers
-        // would open the breaker and shed every other caller.
-        if matches!(error, Error::ResponseTooLarge { .. }) {
+        // The backend answered, so neither is a sample of failing health: an
+        // answer over the size limit, or "method not found" under an error
+        // status, which counts as it does under a 200. Counted as failures, a
+        // few would open the breaker and shed every other caller.
+        // The status wins where it says the server is in trouble: under a 408,
+        // a 429 or a 5xx the code arrives as `JsonRpcRetryable`, judged below.
+        if matches!(
+            error,
+            Error::ResponseTooLarge { .. }
+                | Error::BackendJsonRpc {
+                    code: METHOD_NOT_FOUND,
+                    ..
+                }
+        ) {
             entry.failsafe.record_success(latency);
             self.count_outcome("error");
             return;
