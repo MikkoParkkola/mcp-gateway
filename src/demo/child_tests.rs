@@ -514,9 +514,37 @@ fn a_thousand_tools_are_served_and_found() {
         assert_eq!(all["total_available"], count, "not all are served");
         let peak = running.peak_memory();
         println!("{count} tools: search in {searched:?}, {peak}");
+        let list = running.ask("tools/list", &json!({}));
         let (well, _, errors) = running.end();
         assert!(well, "{errors}");
+        says_its_size(&errors, count, &list["result"]["tools"]);
     }
+}
+
+/// The user reads the number of tools and the size of `list`, the one the AI
+/// gets, and that the figure for all tools in the list is no measurement.
+fn says_its_size(errors: &str, count: usize, list: &Value) {
+    let told = errors.replace(',', "");
+    let bytes = list.to_string().len();
+    for part in [
+        format!("{count} tools are connected"),
+        format!(
+            "has 2 tools: {bytes} bytes, about {} tokens (measured)",
+            bytes / 4
+        )
+        .replace(',', ""),
+        "tokens (modelled)".to_owned(),
+    ] {
+        assert!(told.contains(&part), "not said: {part}: {errors}");
+    }
+    let all = told.split_once("would be about ").expect("the figure").1;
+    let all: usize = all
+        .split(' ')
+        .next()
+        .and_then(|figure| figure.parse().ok())
+        .expect("a number");
+    // No tool of the pack is described in less than 80 bytes.
+    assert!(all >= count * 20, "{count} tools: {all} tokens");
 }
 
 /// Row R3. The user reads which tool, why, and whose fault it is.
