@@ -286,8 +286,8 @@ async fn meta_mcp_dispatch(
                 .meta_mcp
                 .revalidate_caller_slots(invoke_scope.caller)
                 .await;
-            state.meta_mcp.handle_initialize(
-                id,
+            state.meta_mcp.handle_initialize_on(
+                (id, surface_request),
                 params,
                 Some(session_id.as_str()),
                 header_profile.as_deref(),
@@ -467,12 +467,12 @@ async fn meta_mcp_dispatch(
                 client.as_ref(),
                 (session_id, &intake.generation),
             );
-            // Boxed like `handle_tools_call` above: an inline future would
-            // enlarge `meta_mcp_dispatch`'s own state, which every request
-            // through it holds on the stack (a 2 MiB test thread overflowed).
+            let id = (id, surface_request);
+            // Boxed like `handle_tools_call` above: inline, it would sit on the
+            // stack of every request (a 2 MiB test thread overflowed).
             Box::pin(relay::as_caller(
                 caller,
-                meta.handle_resources_read(id, params, standing, scope, identity),
+                meta.handle_resources_read_on(id, params, standing, scope, identity),
             ))
             .await
         }
@@ -504,7 +504,7 @@ async fn meta_mcp_dispatch(
             );
             Box::pin(relay::as_caller(
                 caller,
-                meta.handle_prompts_get(id, params, scope, identity),
+                meta.handle_prompts_get_on((id, surface_request), params, scope, identity),
             ))
             .await
         }

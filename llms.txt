@@ -50,7 +50,7 @@ These four discovery tools are always present. The minimum operational surface h
 ## Usage Pattern
 
 1. gateway_search_tools(query="your keyword") -- find tools matching your need
-2. gateway_invoke(server="X", tool="Y", arguments={...}) -- call the tool
+2. gateway_invoke(server="X", tool="Y", arguments={...}) -- run it
 
 ## Key Features
 

@@ -48,7 +48,8 @@ providers:
 
 fn guide(meta: &super::MetaMcp) -> (String, u64) {
     let scope = super::InvokeScope::unscoped(crate::gateway::router::CallerStanding::Admin);
-    let (instructions, measured) = measure(|| meta.build_instructions(scope, None));
+    let surface = crate::gateway::recovery::SurfaceRequest::Configured;
+    let (instructions, measured) = measure(|| meta.build_instructions(scope, None, surface));
     assert!(
         instructions.contains("caps/probe"),
         "the guide names the capability: {instructions}"
