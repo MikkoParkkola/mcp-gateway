@@ -1,7 +1,7 @@
-name: Shipped tools answer
+name: Refusal shows no parameter
 
-# Throwaway: runs the tests of a response path with and without the fix, and
-# calls the shipped stock quote tool once. Never merged.
+# Throwaway: runs the tests of the folder and the lint with the repair, then
+# the new test without it. Never merged.
 on:
   push:
     branches: ["proof/shipped-tools-answer"]
@@ -11,14 +11,14 @@ permissions:
 
 jobs:
   tests:
-    name: Response path tests and lint
+    name: Part 4 and lint
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 8
+          fetch-depth: 20
       - uses: ./.github/actions/add-swap
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
@@ -33,40 +33,9 @@ jobs:
       - name: Lint
         if: ${{ !cancelled() }}
         run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
-      - name: The new tests without the fix (red is right here)
+      - name: The new test without the repair (red is right here)
         if: ${{ !cancelled() }}
         run: |
-          git checkout -q 6f16256de4dd809820ae1e90759d29cc5a53e9e0 -- src/capability/executor/params.rs src/capability/executor/graphql.rs
+          git checkout -q fce2753b15773bfcc665b3da901893f54093cf39 -- src/capability/executor/sent_keys.rs
           scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/lib-old"
-          "$RUNNER_TEMP/lib-old/p4/lib-tests-p4" an_index_in_brackets the_stock_quote_tool_finds
-
-  quote:
-    name: Stock quote tool answers
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/add-swap
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-        with:
-          toolchain: 1.99.1
-      - name: Build the program
-        timeout-minutes: 60
-        run: cargo build --release --locked --bin mcp-gateway
-      - name: Call the tool once
-        timeout-minutes: 5
-        shell: python
-        run: |
-          import json, os, subprocess, tempfile
-          root, empty = os.environ["GITHUB_WORKSPACE"], tempfile.mkdtemp()
-          p = subprocess.run(
-              [f"{root}/target/release/mcp-gateway", "cap", "test",
-               f"{root}/capabilities/finance/yahoo_stock_quote.yaml",
-               "--args", '{"symbol": "AAPL"}', "--json"],
-              cwd=empty, env={"PATH": os.environ["PATH"], "HOME": empty},
-              capture_output=True, text=True, timeout=120)
-          print("exit", p.returncode, p.stdout[:1500], p.stderr[-800:])
-          quote = json.loads(p.stdout)["result"]
-          assert quote["symbol"] == "AAPL" and quote["regularMarketPrice"] > 0
+          "$RUNNER_TEMP/lib-old/p4/lib-tests-p4" executor::sent_keys
