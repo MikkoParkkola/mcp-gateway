@@ -172,6 +172,23 @@ async fn a_refused_keyed_read_shows_no_host_with_its_key() {
     assert!(first.got()[0].target().contains(TOKEN), "premise");
 }
 
+/// Only a redirect is looked at: a 201 says where the new thing is, and stays
+/// the answer wherever that is.
+#[tokio::test]
+async fn a_created_answer_stays_one_whatever_its_location_repeats() {
+    let second = Site::landing().await;
+    let to = second.url("fixture-key.second.test", "/made");
+    let first = Site::start(move |_, _| Say::Made(to.clone())).await;
+    let executor = plain();
+    let tool = Tool::get(first.url("first.test", "/start")).method("POST");
+    let (outcome, effect) = recorded(tool.call(&executor)).await;
+    first.asked_once_with_the_key("201");
+    assert_eq!(second.count(), 0, "{outcome:?}");
+    assert_eq!(outcome.expect("answered"), json!({ "made": true }));
+    assert!(!says_refused(effect.as_ref()), "{effect:?}");
+    assert_eq!(counters(&executor), (1, 0));
+}
+
 /// A paced call gets the redirect as its answer. Neither its error nor the log
 /// shows the host, and the log of a refused write does not either.
 #[test]

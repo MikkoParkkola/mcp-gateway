@@ -71,6 +71,8 @@ enum Say {
     Moved(u16, String),
     Status(u16),
     Json(&'static str),
+    /// A 201 for something new at this `Location`.
+    Made(String),
     /// A 200 that promises more than it sends.
     BreaksOff,
     Silent,
@@ -240,6 +242,7 @@ async fn serve(
         Say::Moved(status, to) => (status, place(&to), ""),
         Say::Status(status) => (status, String::new(), "{}"),
         Say::Json(body) => (200, String::new(), body),
+        Say::Made(to) => (201, place(&to), "{\"made\":true}"),
         Say::BreaksOff => {
             let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
                         Content-Length: 100\r\nConnection: close\r\n\r\n{\"half\":";
