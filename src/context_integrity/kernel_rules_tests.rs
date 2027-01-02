@@ -129,6 +129,43 @@ fn shared_passes_find_what_one_pass_per_rule_finds() {
     );
 }
 
+/// A match that is a calendar date and nothing more is no phone number; the
+/// date takes nothing else of the text out.
+#[test]
+fn a_calendar_date_is_no_phone_number() {
+    for date in [
+        "2025-11-25",
+        "from 2026-12-31 to 2027-01-02",
+        "2025-11-25 10:30",
+        "2024-02-29",
+        "2025-11-25T10:30:00Z",
+    ] {
+        let found = shared_passes(date);
+        assert!(found.is_empty(), "{date}: {found:?}");
+    }
+    for number in [
+        // Beside a date, before it and after it.
+        "2025-11-25, call 040 123 4567",
+        "040-123-4567 until 2025-11-25",
+        // Glued to a date.
+        "2025-11-25 040 123 4567",
+        "2025-11-25-12",
+        "2025-11-25 1030",
+        // In the form of a date, but none.
+        "2025-13-25",
+        "2025-02-30",
+        "0401-12-12",
+        "2025-11-25 24:30",
+        "2025 11 25",
+    ] {
+        let found = shared_passes(number);
+        let phone = found.iter().any(|finding| {
+            finding.description == "personal data pattern" && finding.evidence == "pattern 1"
+        });
+        assert!(phone, "{number}: {found:?}");
+    }
+}
+
 #[test]
 fn a_shared_set_holds_every_pattern_of_its_rules() {
     for scan in &RULE_SCANS {
