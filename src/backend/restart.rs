@@ -308,10 +308,6 @@ pub(crate) enum RestartCause {
     Unhealthy,
     /// Asked for in the web UI: as [`Self::Requested`], but a login is only
     /// ended, never begun. A person begins the next one with Sign in.
-    #[cfg_attr(
-        not(feature = "webui"),
-        expect(dead_code, reason = "constructed only on the web UI restart route")
-    )]
     NoNewLogin,
 }
 
