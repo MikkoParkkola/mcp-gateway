@@ -139,6 +139,10 @@ fn a_calendar_date_is_no_phone_number() {
         "2025-11-25 10:30",
         "2024-02-29",
         "2025-11-25T10:30:00Z",
+        "2025-11-25 10:30:15",
+        "2025-11-25 9:30",
+        "1900-01-01",
+        "2199-12-31",
     ] {
         let found = shared_passes(date);
         assert!(found.is_empty(), "{date}: {found:?}");
@@ -155,8 +159,17 @@ fn a_calendar_date_is_no_phone_number() {
         "2025-13-25",
         "2025-02-30",
         "0401-12-12",
-        "2025-11-25 24:30",
         "2025 11 25",
+        "x+2025-1-25",
+        "1899-12-31",
+        "2200-01-01",
+        // Behind a date, but no time of the clock.
+        "2025-11-25 10",
+        "2025-11-25 10 30",
+        "2025-11-25 10:3",
+        "2025-11-25 10:75",
+        "2025-11-25 10:300",
+        "2025-11-25 24:30",
     ] {
         let found = shared_passes(number);
         let phone = found.iter().any(|finding| {

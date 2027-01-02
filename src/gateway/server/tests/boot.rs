@@ -195,12 +195,18 @@ async fn remote_docs_answer(
     .unwrap()
 }
 
-/// The two ways to a preset that enforces: named, and raised by the posture.
-fn enforcing_configs() -> [(&'static str, Config); 2] {
+/// Each way to a preset that enforces: named, and raised by the posture.
+fn enforcing_configs() -> [(&'static str, Config); 3] {
     let hardened = "security:\n  posture: hardened\n  message_signing:\n    \
                     shared_secret: a-secret-of-this-row-only-0123456789\n";
-    let named = "security:\n  context_integrity:\n    preset: team_shared\n";
-    [("team_shared", named), ("hardened", hardened)].map(|(name, yaml)| {
+    let team = "security:\n  context_integrity:\n    preset: team_shared\n";
+    let strict = "security:\n  context_integrity:\n    preset: enterprise_strict\n";
+    [
+        ("team_shared", team),
+        ("enterprise_strict", strict),
+        ("hardened", hardened),
+    ]
+    .map(|(name, yaml)| {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("gateway.yaml");
         crate::gateway::test_helpers::write_owner_only(&path, yaml).unwrap();
@@ -239,6 +245,15 @@ async fn an_enforcing_preset_lets_a_client_start_list_and_read_a_date() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn an_enforcing_preset_lists_the_tools_of_code_mode() {
+    let [(_, mut config), ..] = enforcing_configs();
+    config.code_mode.enabled = true;
+    let answer = remote_docs_answer(config, "", "tools/list", json!({})).await;
+    let listed = answer["result"].to_string();
+    assert!(listed.contains("gateway_execute"), "{answer}");
 }
 
 #[tokio::test]
