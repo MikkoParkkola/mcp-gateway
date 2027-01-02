@@ -160,11 +160,18 @@ const EGRESS: [(&str, &str, &str, &str, Proof); 9] = [
     ),
 ];
 
-/// The per-backend route: it collects a call's notifications and drops them.
-const DIRECT: (&str, &str) = (
-    "src/gateway/router/backend_handlers/direct_send.rs",
-    "send_in_scope",
-);
+/// The per-backend route's two sends: each collects a call's notifications and
+/// drops them.
+const DIRECT: [(&str, &str); 2] = [
+    (
+        "src/gateway/router/backend_handlers/direct_send.rs",
+        "send_in_scope",
+    ),
+    (
+        "src/gateway/router/backend_handlers/direct_send.rs",
+        "dispatch_handshake",
+    ),
+];
 
 /// Where an `sse_channel` map may be built.
 const MAP_FILES: &str = "src/transport/http/";
