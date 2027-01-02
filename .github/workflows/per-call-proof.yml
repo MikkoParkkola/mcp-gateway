@@ -1,7 +1,8 @@
 name: Per-call savings proof
 
-# Throwaway: a handle kept before the recorder exists must fail its test; the
-# branch as it is must pass every test and CI's lint. Never merged.
+# Throwaway: the branch must pass every test and CI's lint. That a handle kept
+# before the recorder exists fails its test was shown by run 53336373317.
+# Never merged.
 on:
   push:
     branches: ["breaks/per-call-proof"]
@@ -10,38 +11,6 @@ permissions:
   contents: read
 
 jobs:
-  red:
-    name: A handle kept too early fails
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    env:
-      CI: "true"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Keep the handle whether or not the recorder is installed
-        run: |
-          sed -i 's/let keep = installed();/let keep = installed() || true;/' src/kept_metric.rs
-          grep -n 'let keep = installed() || true;' src/kept_metric.rs
-      - uses: ./.github/actions/add-swap
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-        with:
-          toolchain: 1.99.1
-      - name: Build the library test part
-        timeout-minutes: 90
-        run: scripts/ci/lib-parts.sh export 5 "$RUNNER_TEMP/lib-bin"
-      - name: The test must run and fail on the first counted call
-        run: |
-          if "$RUNNER_TEMP/lib-bin/p5/lib-tests-p5" kept_metric_tests > "$RUNNER_TEMP/red.log" 2>&1; then
-            cat "$RUNNER_TEMP/red.log"
-            echo "the test passed with a handle kept too early"
-            exit 1
-          fi
-          tail -n 60 "$RUNNER_TEMP/red.log"
-          grep -F 'every call after it is counted' "$RUNNER_TEMP/red.log"
-          grep -F '0 passed; 1 failed' "$RUNNER_TEMP/red.log"
-
   lib:
     name: Library tests, part ${{ matrix.part }}
     strategy:
@@ -61,6 +30,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.99.1
+      # As in CI's library job: the read-only mount test needs a mount of its own.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build the library test part
         timeout-minutes: 90
         run: scripts/ci/lib-parts.sh export "$PART" "$RUNNER_TEMP/lib-bin"
