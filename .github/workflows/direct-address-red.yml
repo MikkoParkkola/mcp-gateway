@@ -94,7 +94,7 @@ jobs:
       - name: Run the tests of the backend and the gateway
         run: |
           set -o pipefail
-          "$RUNNER_TEMP/lib-bin/p$PART/lib-tests-p$PART" backend:: gateway:: 2>&1 | tee "$RUNNER_TEMP/lib.log"
+          "$RUNNER_TEMP/lib-bin/p$PART/lib-tests-p$PART" backend:: gateway:: random_secret error_ log_under_lock print_sites 2>&1 | tee "$RUNNER_TEMP/lib.log"
       - name: See that all fourteen rows ran
         if: ${{ !cancelled() && matrix.part == 1 }}
         run: test "$(grep -cE '^test .*direct_modern_only_tests::.* \.\.\. ok$' "$RUNNER_TEMP/lib.log")" -eq 14
