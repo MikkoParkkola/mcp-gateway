@@ -1,9 +1,7 @@
 service	method	path	name
 aviation-weather	GET	/api/data/airmet	aviation_weather_api_data_airmet
 aviation-weather	GET	/api/data/airport	aviation_weather_api_data_airport
-aviation-weather	GET	/api/data/areafcst	aviation_weather_api_data_areafcst
 aviation-weather	GET	/api/data/cwa	aviation_weather_api_data_cwa
-aviation-weather	GET	/api/data/fcstdisc	aviation_weather_api_data_fcstdisc
 aviation-weather	GET	/api/data/feature	aviation_weather_api_data_feature
 aviation-weather	GET	/api/data/fix	aviation_weather_api_data_fix
 aviation-weather	GET	/api/data/gairmet	aviation_weather_api_data_gairmet
@@ -16,7 +14,6 @@ aviation-weather	GET	/api/data/sigmet	aviation_weather_api_data_sigmet
 aviation-weather	GET	/api/data/stationinfo	aviation_weather_api_data_stationinfo
 aviation-weather	GET	/api/data/taf	aviation_weather_api_data_taf
 aviation-weather	GET	/api/data/tcf	aviation_weather_api_data_tcf
-aviation-weather	GET	/api/data/windtemp	aviation_weather_api_data_windtemp
 ca-geomet	GET	/collections/ahccd-annual/items	ca_geomet_collections_ahccd_annual_items
 ca-geomet	GET	/collections/ahccd-annual/items/{featureId}	ca_geomet_collections_ahccd_annual_items_by_featureid
 ca-geomet	GET	/collections/ahccd-monthly/items	ca_geomet_collections_ahccd_monthly_items
@@ -419,7 +416,6 @@ github	GET	/gitignore/templates/{name}	github_gitignore_templates_by_name
 github	GET	/licenses	github_licenses
 github	GET	/licenses/{license}	github_licenses_by_license
 github	GET	/meta	github_meta
-github	GET	/octocat	github_octocat
 github	GET	/organizations	github_organizations
 github	GET	/orgs/{org}	github_orgs_by_org
 github	GET	/orgs/{org}/attestations/{subject_digest}	github_orgs_by_org_attestations_by_subject_digest
@@ -442,7 +438,6 @@ github	GET	/repos/{owner}/{repo}/actions/artifacts/{artifact_id}	github_repos_by
 github	GET	/repos/{owner}/{repo}/actions/cache/usage	github_repos_by_owner_by_repo_actions_cache_usage
 github	GET	/repos/{owner}/{repo}/actions/caches	github_repos_by_owner_by_repo_actions_caches
 github	GET	/repos/{owner}/{repo}/actions/concurrency_groups	github_repos_by_owner_by_repo_actions_concurrency_groups
-github	GET	/repos/{owner}/{repo}/actions/concurrency_groups/{concurrency_group_name}	github_repos_by_owner_by_repo_actions_concurrency_groups_by_concurrency_group_name
 github	GET	/repos/{owner}/{repo}/actions/jobs/{job_id}	github_repos_by_owner_by_repo_actions_jobs_by_job_id
 github	GET	/repos/{owner}/{repo}/actions/oidc/customization/sub	github_repos_by_owner_by_repo_actions_oidc_customization_sub
 github	GET	/repos/{owner}/{repo}/actions/runs	github_repos_by_owner_by_repo_actions_runs
@@ -471,7 +466,6 @@ github	GET	/repos/{owner}/{repo}/check-suites/{check_suite_id}	github_repos_by_o
 github	GET	/repos/{owner}/{repo}/check-suites/{check_suite_id}/check-runs	github_repos_by_owner_by_repo_check_suites_by_check_suite_id_check_runs
 github	GET	/repos/{owner}/{repo}/code-scanning/codeql/databases	github_repos_by_owner_by_repo_code_scanning_codeql_databases
 github	GET	/repos/{owner}/{repo}/code-scanning/codeql/databases/{language}	github_repos_by_owner_by_repo_code_scanning_codeql_databases_by_language
-github	GET	/repos/{owner}/{repo}/code-scanning/codeql/variant-analyses/{codeql_variant_analysis_id}	github_repos_by_owner_by_repo_code_scanning_codeql_variant_analyses_by_codeql_variant_analysis_id
 github	GET	/repos/{owner}/{repo}/codeowners/errors	github_repos_by_owner_by_repo_codeowners_errors
 github	GET	/repos/{owner}/{repo}/comments	github_repos_by_owner_by_repo_comments
 github	GET	/repos/{owner}/{repo}/comments/{comment_id}	github_repos_by_owner_by_repo_comments_by_comment_id
@@ -506,7 +500,6 @@ github	GET	/repos/{owner}/{repo}/git/commits/{commit_sha}	github_repos_by_owner_
 github	GET	/repos/{owner}/{repo}/git/tags/{tag_sha}	github_repos_by_owner_by_repo_git_tags_by_tag_sha
 github	GET	/repos/{owner}/{repo}/git/trees/{tree_sha}	github_repos_by_owner_by_repo_git_trees_by_tree_sha
 github	GET	/repos/{owner}/{repo}/hash-algorithm	github_repos_by_owner_by_repo_hash_algorithm
-github	GET	/repos/{owner}/{repo}/issue-types	github_repos_by_owner_by_repo_issue_types
 github	GET	/repos/{owner}/{repo}/issues	github_repos_by_owner_by_repo_issues
 github	GET	/repos/{owner}/{repo}/issues/{issue_number}	github_repos_by_owner_by_repo_issues_by_issue_number
 github	GET	/repos/{owner}/{repo}/issues/{issue_number}/artifacts	github_repos_by_owner_by_repo_issues_by_issue_number_artifacts
@@ -535,11 +528,6 @@ github	GET	/repos/{owner}/{repo}/license	github_repos_by_owner_by_repo_license
 github	GET	/repos/{owner}/{repo}/milestones	github_repos_by_owner_by_repo_milestones
 github	GET	/repos/{owner}/{repo}/milestones/{milestone_number}	github_repos_by_owner_by_repo_milestones_by_milestone_number
 github	GET	/repos/{owner}/{repo}/milestones/{milestone_number}/labels	github_repos_by_owner_by_repo_milestones_by_milestone_number_labels
-github	GET	/repos/{owner}/{repo}/pages	github_repos_by_owner_by_repo_pages
-github	GET	/repos/{owner}/{repo}/pages/builds	github_repos_by_owner_by_repo_pages_builds
-github	GET	/repos/{owner}/{repo}/pages/builds/{build_id}	github_repos_by_owner_by_repo_pages_builds_by_build_id
-github	GET	/repos/{owner}/{repo}/pages/builds/latest	github_repos_by_owner_by_repo_pages_builds_latest
-github	GET	/repos/{owner}/{repo}/pages/deployments/{pages_deployment_id}	github_repos_by_owner_by_repo_pages_deployments_by_pages_deployment_id
 github	GET	/repos/{owner}/{repo}/planning-statuses	github_repos_by_owner_by_repo_planning_statuses
 github	GET	/repos/{owner}/{repo}/private-vulnerability-reporting	github_repos_by_owner_by_repo_private_vulnerability_reporting
 github	GET	/repos/{owner}/{repo}/properties/values	github_repos_by_owner_by_repo_properties_values
@@ -581,7 +569,6 @@ github	GET	/repos/{owner}/{repo}/subscribers	github_repos_by_owner_by_repo_subsc
 github	GET	/repos/{owner}/{repo}/tags	github_repos_by_owner_by_repo_tags
 github	GET	/repos/{owner}/{repo}/topics	github_repos_by_owner_by_repo_topics
 github	GET	/repositories	github_repositories
-github	GET	/search/code	github_search_code
 github	GET	/search/commits	github_search_commits
 github	GET	/search/issues	github_search_issues
 github	GET	/search/labels	github_search_labels
@@ -600,7 +587,6 @@ github	GET	/users/{username}/repos	github_users_by_username_repos
 github	GET	/users/{username}/starred	github_users_by_username_starred
 github	GET	/users/{username}/subscriptions	github_users_by_username_subscriptions
 github	GET	/versions	github_versions
-github	GET	/zen	github_zen
 nws	GET	/alerts	nws_alerts
 nws	GET	/alerts/active	nws_alerts_active
 nws	GET	/alerts/active/area/{area}	nws_alerts_active_area_by_area
@@ -1000,13 +986,6 @@ pokeapi	GET	/api/v2/version/	pokeapi_api_v2_version
 pokeapi	GET	/api/v2/version/{id}/	pokeapi_api_v2_version_by_id
 pokeapi	GET	/api/v2/version-group/	pokeapi_api_v2_version_group
 pokeapi	GET	/api/v2/version-group/{id}/	pokeapi_api_v2_version_group_by_id
-usgs-samples	GET	/samples-data/activities/{profile}	usgs_samples_samples_data_activities_by_profile
-usgs-samples	GET	/samples-data/locations/{profile}	usgs_samples_samples_data_locations_by_profile
-usgs-samples	GET	/samples-data/monitoring-locations	usgs_samples_samples_data_monitoring_locations
-usgs-samples	GET	/samples-data/organizations/{profile}	usgs_samples_samples_data_organizations_by_profile
-usgs-samples	GET	/samples-data/projects/{profile}	usgs_samples_samples_data_projects_by_profile
-usgs-samples	GET	/samples-data/results/{profile}	usgs_samples_samples_data_results_by_profile
-usgs-samples	GET	/samples-data/summary/{monitoringLocationIdentifier}	usgs_samples_samples_data_summary_by_monitoringlocationidentifier
 usgs-water	GET	/ogcapi/v0/collections/continuous/items	usgs_water_collections_continuous_items
 usgs-water	GET	/ogcapi/v0/collections/continuous/items/{featureId}	usgs_water_collections_continuous_items_by_featureid
 usgs-water	GET	/ogcapi/v0/collections/daily/items	usgs_water_collections_daily_items
