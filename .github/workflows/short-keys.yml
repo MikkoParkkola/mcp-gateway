@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 5
+          fetch-depth: 12
       - uses: ./.github/actions/add-swap
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
@@ -40,6 +40,6 @@ jobs:
       - name: The new tests without the fix (red is right here)
         if: ${{ !cancelled() }}
         run: |
-          git checkout -q c90ec86d1939ca93caeadfcdd38c0596fb5a8ba4 -- src/capability/executor/client.rs src/capability/executor/sent_keys.rs
+          git checkout -q 9877f5fadb8e6fa1faffd42b609f7520e0c9b248 -- src/capability/executor/client.rs src/capability/executor/sent_keys.rs src/capability/executor/params.rs
           scripts/ci/lib-parts.sh export 4 "$RUNNER_TEMP/lib-old"
-          "$RUNNER_TEMP/lib-old/p4/lib-tests-p4" a_short_key_in_the_new_address what_is_no_key_does_not_stop
+          "$RUNNER_TEMP/lib-old/p4/lib-tests-p4" bare_hop_tests::hidden an_index_in_brackets
