@@ -25,9 +25,10 @@ use super::super::account_resolver_fixture::{
     grant,
 };
 use super::super::account_rest_fixture::{
-    Captured, backend_with, call, capability, capture_endpoint_answering, installed_gateway,
-    managed,
+    CAPABILITIES, Captured, backend_with, call, capability, capture_endpoint_answering,
+    installed_gateway, managed, tls_capture_endpoint,
 };
+use crate::identity_propagation::AccountStrategyRegistry;
 
 /// Never expires, so only a 401 can make custody refresh.
 const FRESH: u64 = u64::MAX;
@@ -45,13 +46,7 @@ async fn managed_capability(
     Custody,
     Arc<Captured>,
 ) {
-    let custody = custody_with_steps(
-        &[(account_key("alice", WORK), grant(ALICE_WORK_TOKEN, FRESH))],
-        ROTATED_TOKEN,
-        steps,
-    );
-    let installed: Arc<dyn AccountCustody> = custody.installed();
-    let (log, _meta, registry) = installed_gateway(&[(WORK, managed(WORK))], &installed);
+    let (log, registry, custody) = managed_account(steps);
     let (port, captured) = capture_endpoint_answering(statuses).await;
     let backend = backend_with(
         &registry,
@@ -64,6 +59,18 @@ async fn managed_capability(
     .expect("the capability must register");
     backend.set_multi_user(multi_user);
     (log, backend, custody, captured)
+}
+
+/// One managed account, and a provider that answers `steps` first.
+fn managed_account(steps: &[ProviderStep]) -> (TempLog, Arc<AccountStrategyRegistry>, Custody) {
+    let custody = custody_with_steps(
+        &[(account_key("alice", WORK), grant(ALICE_WORK_TOKEN, FRESH))],
+        ROTATED_TOKEN,
+        steps,
+    );
+    let installed: Arc<dyn AccountCustody> = custody.installed();
+    let (log, _meta, registry) = installed_gateway(&[(WORK, managed(WORK))], &installed);
+    (log, registry, custody)
 }
 
 #[track_caller]
@@ -139,14 +146,43 @@ async fn single_user_upstream_401_still_reaches_the_forced_refresh() {
 async fn upstream_401_with_live_grant_refreshes_and_says_retry() {
     let (_log, backend, custody, captured) =
         managed_capability(&[401], &[ProviderStep::Rotate(FORCED_TOKEN)], true).await;
+    refreshes_and_says_retry(&backend, &custody, &captured).await;
+}
 
-    let first = call(&backend, Some("alice"))
+/// The same when the service moved the path inside its own address: the 401
+/// comes after the redirect, and the retry carries the rotated token there. By
+/// name, as no redirect may lead to an address of this machine.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn upstream_401_after_a_redirect_at_home_refreshes_and_says_retry() {
+    use crate::capability::{CapabilityBackend, CapabilityExecutor};
+    use crate::test_fixture_host::{fixture_client_builder, fixture_https_url};
+    let (_log, registry, custody) = managed_account(&[ProviderStep::Rotate(FORCED_TOKEN)]);
+    let (port, captured) = tls_capture_endpoint().await;
+    captured.answers.lock().push_back(401);
+    // The route finds the fixture; the redirect rules are the ones in use.
+    let executor = CapabilityExecutor::with_test_route(fixture_client_builder)
+        .with_account_strategies(registry);
+    let backend = CapabilityBackend::new(CAPABILITIES, Arc::new(executor));
+    let moved = format!("{}/moved", fixture_https_url(port));
+    backend
+        .register_capability(capability(&moved, "oauth:google", Some(WORK)))
+        .expect("the capability must register");
+    backend.set_multi_user(true);
+    refreshes_and_says_retry(&backend, &custody, &captured).await;
+}
+
+async fn refreshes_and_says_retry(
+    backend: &crate::capability::CapabilityBackend,
+    custody: &Custody,
+    captured: &Captured,
+) {
+    let first = call(backend, Some("alice"))
         .await
         .expect_err("the 401 is reported");
     assert_rejected(&first, "UPSTREAM_AUTH_REJECTED", true, "after a rotation");
     assert_eq!(custody.refreshes(), 1);
 
-    call(&backend, Some("alice"))
+    call(backend, Some("alice"))
         .await
         .expect("the retry presents the rotated token and succeeds");
     let seen = captured.authorizations();

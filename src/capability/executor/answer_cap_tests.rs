@@ -131,7 +131,7 @@ async fn a_small_gzip_answer_that_unpacks_past_the_limit_is_refused() {
     let read = |limit| {
         send_attempts(
             client.get(&url),
-            &redirects,
+            super::client::Hops::ByClient(&redirects),
             "test",
             true,
             &health,

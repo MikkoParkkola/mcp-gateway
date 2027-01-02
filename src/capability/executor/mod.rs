@@ -584,17 +584,14 @@ impl CapabilityExecutor {
         // redirects, no protocol retries) and the attempts together, taken
         // immediately before the send: nothing between can fail or wait.
         let (paced, max_answer) = self.permit(capability, &request, &url, config)?;
-        let client = if paced {
-            &self.client.paced
-        } else {
-            &self.client.http
-        };
+        let here = decides_here(capability, config, &url, &request);
+        let (client, hops) = self.client.way(paced, here);
         // Retry timeouts only for idempotent HTTP methods; a timeout on a
         // mutating method may have already been processed upstream.
         let idempotent = matches!(method_upper.as_str(), "GET" | "HEAD" | "OPTIONS" | "TRACE");
         let response = send_attempts(
             request::with_plain_commas(client, request, &config.styles),
-            &self.client.redirects,
+            hops,
             "Request",
             idempotent,
             &self.health,
@@ -662,6 +659,33 @@ impl CapabilityExecutor {
     }
 }
 
+/// Whether the send itself decides on the redirects of this call, whose
+/// address the tool file gives as `url`. Only for a read that is safe to ask
+/// of another server once its headers are gone: no body, no key left in the
+/// address, and nothing that the tool file calls a change.
+fn decides_here(
+    capability: &CapabilityDefinition,
+    config: &RestConfig,
+    url: &str,
+    request: &reqwest::Request,
+) -> bool {
+    let reads = matches!(*request.method(), Method::GET | Method::HEAD);
+    // The client turns these into a header, so `request` no longer shows them.
+    let signs_in = url::Url::parse(url).map_or(true, |url| {
+        !url.username().is_empty() || url.password().is_some()
+    });
+    let keyed = capability.auth.param.is_some()
+        || (config.params.values()).any(|value| crate::secrets::names_secret(value))
+        || request.url().query_pairs().any(|(name, _)| {
+            crate::config::secret_values::names_a_credential(&name)
+                || ["key", "appid"].contains(&name.to_lowercase().as_str())
+        });
+    let metadata = &capability.metadata;
+    let changes =
+        metadata.destructive == Some(true) || metadata.registers_external_callback == Some(true);
+    reads && request.body().is_none() && !signs_in && !keyed && !changes
+}
+
 /// A paced call's 3xx answer as an error naming the host it pointed to. Only
 /// the host: a Location can carry a signed token or a credential in its path
 /// or query.
@@ -684,6 +708,10 @@ fn paced_redirect_error(request_url: &str, response: &reqwest::Response) -> Erro
 #[cfg(tp4)]
 #[cfg(test)]
 mod answer_cap_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+mod bare_hop_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]
