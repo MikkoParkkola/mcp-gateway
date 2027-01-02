@@ -164,7 +164,7 @@ async fn gateway(stub: Stub, arm: impl FnOnce(&mut MetaMcp)) -> (Fx, Arc<Backend
 
     let fx = fixture(Answer::Ok, arm).await;
     let mut failsafe = FailsafeConfig::default();
-    failsafe.retry.enabled = false;
+    failsafe.retry.max_attempts = 1;
     let backend = Arc::new(Backend::new(
         NAME,
         BackendConfig {
