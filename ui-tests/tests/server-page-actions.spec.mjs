@@ -153,7 +153,7 @@ test.describe('T5 Restart', () => {
     });
     await page.getByRole('button', { name: `Restart ${NAME}` }).click();
     await dialog(page).getByRole('button', { name: `Restart ${NAME}` }).click();
-    await expect(page.locator('.done-title')).toContainText(`${NAME} did not restart: the gateway is shutting down.`);
+    await expect(page.locator('.done-title')).toContainText(`${NAME} did not restart. Look at its Status tab, then try again.`);
   });
 
   test('T5 a restart that finds no sign-in points at the sign-in, not at a shutdown', async ({ page }) => {

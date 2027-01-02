@@ -634,7 +634,7 @@ async fn a_switch_while_a_refresh_is_in_flight_installs_nothing_old() {
         "the old issuer's answer is not cached"
     );
     assert!(
-        matches!(cell.snapshot(), SignIn::SignedIn { expires_at: Some(at) }
+        matches!(cell.snapshot(), SignIn::SignedIn { expires_at: Some(at), .. }
             if at == std::time::UNIX_EPOCH + std::time::Duration::from_secs(4_000_000_000)),
         "the new sign-in's status stands: {:?}",
         cell.snapshot()
@@ -722,7 +722,7 @@ fn a_switch_while_a_client_credentials_grant_is_in_flight_renews_nothing() {
         "no renewal is logged: {logged}"
     );
     assert!(
-        matches!(status, SignIn::SignedIn { expires_at: Some(at) }
+        matches!(status, SignIn::SignedIn { expires_at: Some(at), .. }
             if at == std::time::UNIX_EPOCH + std::time::Duration::from_secs(4_000_000_000)),
         "the new sign-in's status stands: {status:?}"
     );

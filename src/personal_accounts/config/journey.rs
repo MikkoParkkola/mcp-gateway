@@ -67,6 +67,47 @@ pub(crate) struct AuthorizeExtra {
     pub(crate) include_granted_scopes: Option<bool>,
 }
 
+impl AuthorizeExtra {
+    /// What makes Google give a refresh token at every sign-in, not only at
+    /// the first.
+    pub(crate) const LASTING: Self = Self {
+        access_type: Some(AccessType::Offline),
+        prompt: Some(Prompt::Consent),
+        include_granted_scopes: None,
+    };
+
+    /// The query pairs for a sign-in at `issuer`. Every key and value is a
+    /// literal chosen by an exhaustive match on the closed config type, so no
+    /// pair can shadow a pinned parameter. Google always gets the account
+    /// chooser, so the person sees which account they connect; `none` cannot
+    /// go with it.
+    pub(crate) fn pairs(self, issuer: &str) -> Vec<(&'static str, &'static str)> {
+        let access_type = self.access_type.map(|value| match value {
+            AccessType::Offline => ("access_type", "offline"),
+            AccessType::Online => ("access_type", "online"),
+        });
+        let prompt = match (super::is_google_issuer(issuer), self.prompt) {
+            (true, Some(Prompt::Consent)) => Some("consent select_account"),
+            (true, None | Some(Prompt::SelectAccount | Prompt::Silent))
+            | (false, Some(Prompt::SelectAccount)) => Some("select_account"),
+            (false, Some(Prompt::Consent)) => Some("consent"),
+            (false, Some(Prompt::Silent)) => Some("none"),
+            (false, None) => None,
+        };
+        let prompt = prompt.map(|value| ("prompt", value));
+        let include = self.include_granted_scopes.map(|value| {
+            (
+                "include_granted_scopes",
+                if value { "true" } else { "false" },
+            )
+        });
+        [access_type, prompt, include]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum AccessType {

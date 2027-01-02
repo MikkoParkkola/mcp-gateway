@@ -35,6 +35,19 @@ impl Backend {
         self.force_restart_for(RestartCause::Requested).await
     }
 
+    /// [`Self::force_restart`] for the web UI: it ends a login in flight but
+    /// begins none, so it waits for nobody at a browser.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::force_restart`]; [`Error::AuthorizationRequired`] when the
+    /// backend cannot start without a new sign-in.
+    #[cfg(feature = "webui")]
+    pub(crate) async fn restart_without_login(&self) -> Result<RestartOutcome> {
+        crate::oauth::login_gate::non_interactive(self.force_restart_for(RestartCause::NoNewLogin))
+            .await
+    }
+
     /// [`Self::force_restart`], with the cause that decides how the old stdio
     /// child ends: killed at once when it failed its health probe, else the
     /// graceful stop, within `close_stage`.
@@ -67,11 +80,12 @@ impl Backend {
         // A non-interactive restart (the health probe's rebuild) neither ends
         // a login, nor bumps the cancel epoch under a start still
         // discovering, nor queues behind a start in flight: it does nothing.
-        let interactive = crate::oauth::login_gate::interactive();
+        // A person's restart does both, whether or not it may log in.
+        let asked = crate::oauth::login_gate::interactive() || cause == RestartCause::NoNewLogin;
         let required = || Error::AuthorizationRequired {
             backend: self.name.clone(),
         };
-        if interactive {
+        if asked {
             self.login_gate.cancel_and_join().await;
         } else if self.login_gate.in_flight() {
             return Err(required());
@@ -84,7 +98,7 @@ impl Backend {
         let set_out_cohort = self.login_gate.cohort();
 
         let entry = self.shared_entry();
-        let start_held = if interactive {
+        let start_held = if asked {
             entry.start_lock.lock().await
         } else {
             entry.start_lock.try_lock().map_err(|_| required())?
@@ -116,7 +130,7 @@ impl Backend {
         // other start publishes in between. Interactive restarts can log in,
         // and stdio keeps take-then-start: two children of one server at once
         // can fight over a port or lock file.
-        if !interactive && matches!(self.config.transport, TransportConfig::Http { .. }) {
+        if !asked && matches!(self.config.transport, TransportConfig::Http { .. }) {
             let old = entry.transport.read().clone();
             return match crate::oauth::login_gate::set_out_with_cohort(
                 set_out,
@@ -289,6 +303,13 @@ pub(crate) enum RestartCause {
     Requested,
     /// Its health probe failed: the old child is killed at once.
     Unhealthy,
+    /// Asked for in the web UI: as [`Self::Requested`], but a login is only
+    /// ended, never begun. A person begins the next one with Sign in.
+    #[cfg_attr(
+        not(feature = "webui"),
+        expect(dead_code, reason = "constructed only on the web UI restart route")
+    )]
+    NoNewLogin,
 }
 
 /// Close a replaced transport within `budget`, a hard limit: an unbounded

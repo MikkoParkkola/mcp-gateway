@@ -221,6 +221,13 @@ impl AuthorizationServerMetadata {
             .contains(&"S256".to_string())
     }
 
+    /// Whether it offers the grant the gateway can run without a person.
+    pub(crate) fn lists_client_credentials(&self) -> bool {
+        self.grant_types_supported
+            .iter()
+            .any(|grant| grant == "client_credentials")
+    }
+
     /// This document, or a refusal when it does not announce S256, as MCP
     /// 2025-11-25 (basic/authorization) requires of a client. `name` is the
     /// backend or account signing in. For a new sign-in only: a renewal
