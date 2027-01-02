@@ -366,6 +366,7 @@ async fn run_two_step_playbook(deny_tools: &[&str]) -> (Value, Vec<String>) {
     ] {
         let upstream = Arc::new(super::super::super::Upstream {
             tools,
+            plant: serde_json::Value::Null,
             calls: parking_lot::Mutex::new(Vec::new()),
         });
         backend(&state, name)

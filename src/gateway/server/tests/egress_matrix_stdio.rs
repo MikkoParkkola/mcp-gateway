@@ -283,8 +283,6 @@ async fn egress_warn_redacts_an_answer_and_refuses_a_question_on_stdio() {
     );
 }
 
-/// MIK-8146 CATSCAN.1, MIK-8139 over stdio: with no firewall, the content
-/// inspection alone withholds a credential in any method's answer or error.
 /// The gateway's own list, whose cards carry two digests, is served; a tool's
 /// answer that names such a field is a finding as before.
 #[tokio::test]
@@ -297,10 +295,16 @@ async fn egress_content_inspection_serves_the_own_list_on_stdio() {
     ));
     let (meta, _) = stdio_on(backend, Setup::InspectionOnly).await;
     let list = Box::pin(send_as(&meta, ("tools/list", json!({})))).await;
-    assert!(
-        !refused(&list) && list.contains("trustCardDigestSha256"),
-        "{list}"
-    );
+    let answer: Value = serde_json::from_str(&list).expect("one answer, no other frame");
+    let tools = answer["result"]["tools"].as_array();
+    let tools = tools.unwrap_or_else(|| panic!("no list: {answer}"));
+    assert!(!tools.is_empty(), "{answer}");
+    for tool in tools {
+        for field in ["trustCardDigestSha256", "cbomDigestSha256"] {
+            let digest = tool["trustCard"][field].as_str().unwrap_or_default();
+            assert_eq!(digest.len(), 64, "{field} of {tool}");
+        }
+    }
     let seen = Box::pin(cell(
         Setup::InspectionOnly,
         "tools/call",
@@ -316,6 +320,8 @@ async fn egress_content_inspection_serves_the_own_list_on_stdio() {
     assert!(!seen.body.contains(&"5e".repeat(32)), "{}", seen.body);
 }
 
+/// MIK-8146 CATSCAN.1, MIK-8139 over stdio: with no firewall, the content
+/// inspection alone withholds a credential in any method's answer or error.
 #[tokio::test]
 async fn egress_content_inspection_screens_every_answer_on_stdio() {
     let leak = secret();

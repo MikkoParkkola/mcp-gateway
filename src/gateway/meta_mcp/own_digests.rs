@@ -110,11 +110,23 @@ mod tests {
     #[test]
     fn another_list_or_none_gets_nothing_back() {
         let digest = "5e".repeat(32);
-        let mut result = list([&digest, &digest]);
-        let own = OwnDigests::take(Some(&mut result));
-        let mut shorter = json!({ "tools": [{ "name": "a" }] });
+        let taken = || {
+            let mut result = list([&digest, &digest]);
+            result["tools"][0] = result["tools"][1].clone();
+            let own = OwnDigests::take(Some(&mut result));
+            assert_eq!(own.taken.len(), 4, "premise: both cards held digests");
+            (own, result)
+        };
+        // One tool fewer, and still a card at the first remembered place.
+        let (own, mut shorter) = taken();
+        shorter["tools"].as_array_mut().expect("a list").pop();
+        let left = shorter.clone();
         own.put_back(Some(&mut shorter));
-        assert_eq!(shorter, json!({ "tools": [{ "name": "a" }] }));
-        OwnDigests::take(None).put_back(None);
+        assert_eq!(shorter, left);
+        // A refused list has no result, or one without tools.
+        taken().0.put_back(None);
+        let mut refused = json!({});
+        taken().0.put_back(Some(&mut refused));
+        assert_eq!(refused, json!({}));
     }
 }
