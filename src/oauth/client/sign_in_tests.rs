@@ -118,9 +118,11 @@ fn oauth_backend_at(name: &str, url: Option<&str>) -> Backend {
 async fn each_sign_in_variant_from_its_fixture() {
     let signed_in = SignIn::SignedIn {
         expires_at: Some(UNIX_EPOCH + Duration::from_secs(FAR_FUTURE)),
+        renews: true,
     };
     let refreshable = SignIn::SignedIn {
         expires_at: Some(UNIX_EPOCH + Duration::from_secs(LONG_PAST)),
+        renews: true,
     };
     let plain = Backend::new(
         "plain",
@@ -153,14 +155,51 @@ async fn each_sign_in_variant_from_its_fixture() {
     );
 }
 
+/// A sign-in that ends for good says so; one that renews itself does not.
+#[tokio::test]
+async fn a_sign_in_without_a_refresh_token_reads_as_not_renewing() {
+    for (refresh, renews) in [
+        (None, serde_json::json!(false)),
+        (Some("r"), serde_json::Value::Null),
+    ] {
+        let held = published(Some(token(refresh, FAR_FUTURE)), false, true).await;
+        let read = serde_json::to_value(held).unwrap();
+        assert_eq!(read["status"], "signed_in", "{read}");
+        assert!(read["expires_at"].is_string(), "{read}");
+        assert_eq!(read["renews"], renews, "{read}");
+    }
+}
+
+/// The gateway renews by client credentials without a person, so such a
+/// sign-in does not end. One with no end time names none.
+#[tokio::test]
+async fn only_a_sign_in_a_person_must_repeat_reads_as_not_renewing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (issuer, _forms) = token_endpoint(None).await;
+    let (mut client, cell) = publishing(dir.path(), &issuer, true);
+    let mut endless = token(None, FAR_FUTURE);
+    endless.expires_at = None;
+    seed(&client, &endless);
+    client.publish_sign_in();
+    let read = serde_json::to_value(cell.snapshot()).unwrap();
+    assert!(read["expires_at"].is_null(), "{read}");
+    assert_eq!(read["renews"], false, "{read}");
+
+    let metadata = client.auth_metadata.as_mut().unwrap();
+    metadata.grant_types_supported = vec!["client_credentials".into()];
+    client.publish_sign_in();
+    let read = serde_json::to_value(cell.snapshot()).unwrap();
+    assert!(read["renews"].is_null(), "{read}");
+}
+
 // S2: a wait over a held token reads `Expired`, never `SignedIn`.
 #[tokio::test]
 async fn a_token_with_auth_wait_reads_expired() {
     let backend = oauth_backend("waiting");
-    backend
-        .sign_in
-        .status
-        .set(SignIn::SignedIn { expires_at: None });
+    backend.sign_in.status.set(SignIn::SignedIn {
+        expires_at: None,
+        renews: true,
+    });
     backend.shared_entry_for_test().auth_wait.set();
 
     assert_eq!(backend.sign_in(), SignIn::Expired);
@@ -224,6 +263,7 @@ async fn the_status_survives_a_transport_restart() {
     let backend = oauth_backend("restarting");
     let seeded = SignIn::SignedIn {
         expires_at: Some(UNIX_EPOCH + Duration::from_secs(FAR_FUTURE)),
+        renews: true,
     };
     backend.sign_in.status.set(seeded);
     assert_eq!(backend.sign_in(), seeded, "the seeded status is read back");
@@ -267,7 +307,7 @@ async fn a_never_started_oauth_backend_reads_not_yet_checked() {
 
 fn expires_of(status: SignIn) -> Option<u64> {
     match status {
-        SignIn::SignedIn { expires_at } => expires_at
+        SignIn::SignedIn { expires_at, .. } => expires_at
             .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
             .map(|since| since.as_secs()),
         other => panic!("expected SignedIn, got {other:?}"),

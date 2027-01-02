@@ -78,6 +78,7 @@ src/gateway/restart_config_certify.rs	validate	via refuse (closure)	1	no-record	
 src/gateway/restart_config_certify.rs	validate	via refuse (closure)	2	no-record	restart checkpoint fault (FloorFault::SaveFailed, not a crate::Error): no call delivery exists; the coordinator reports Cancelled with this reason
 src/gateway/router/accounts/offer.rs	attach	Error::Config(..)	1	not-delivered	a message string for an account offer, never the error answered
 src/gateway/router/backend_handlers/direct_failure.rs	answer	Error::IdentitySlotsExhausted (in macro)	1	not-delivered	predicate: a matches! pattern reads an error, builds none
+src/gateway/router/backend_handlers/direct_handshake.rs	answer	Error::Protocol(..)	1	not-a-decision	the backend's answer to server/discover is malformed, which is no policy decision about the caller
 src/gateway/router/backend_handlers/direct_preflight.rs	unforwarded_refusal	Error::Config(..)	1	feeds	built by a refusal-named function the refusal scan classifies at each call
 src/gateway/router/direct_guards.rs	run	Error::Protocol (in macro)	1	not-delivered	predicate: a matches! pattern reads an error, builds none
 src/gateway/router/handlers/dispatch_tools_call/route_stage.rs	authorize_call_targets	Error::ToolNotFound (in macro)	1	not-delivered	predicate: a matches! pattern reads an error, builds none
@@ -129,6 +130,7 @@ src/gateway/ui/activity/key_lookup.rs	scan	via refuse (closure)	1	no-record	the 
 src/gateway/ui/activity/key_lookup.rs	scan	via refuse (closure)	2	no-record	the admin email lookup: a refusal answered to its admin caller, with its outcome noted on the request's own admin_action record (finish); no call delivery exists
 src/gateway/ui/activity/key_lookup.rs	throttled	via refuse (closure)	1	no-record	the admin email lookup: a refusal answered to its admin caller, with its outcome noted on the request's own admin_action record (finish); no call delivery exists
 src/gateway/ui/activity/key_lookup.rs	what_it_needs	via refuse (closure)	1	no-record	the admin email lookup: a refusal answered to its admin caller, with its outcome noted on the request's own admin_action record (finish); no call delivery exists
+src/gateway/ui/backends.rs	revive_backend	Error::AuthorizationRequired (in macro)	1	not-delivered	predicate: a matches! pattern reads an error, builds none
 src/gateway/ui/backends/add_checks.rs	request_answer	via refuse (closure)	1	no-record	the panel's backend add and preview: a field refusal (422) answered to its admin caller before anything is resolved or stored; no call delivery exists
 src/gateway/ui/backends/add_checks.rs	request_answer	via refuse (closure)	2	no-record	the panel's backend add and preview: a field refusal (422) answered to its admin caller before anything is resolved or stored; no call delivery exists
 src/gateway/ui/backends/add_checks.rs	request_answer	via refuse (closure)	3	no-record	the panel's backend add and preview: a field refusal (422) answered to its admin caller before anything is resolved or stored; no call delivery exists

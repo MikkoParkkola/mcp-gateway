@@ -149,6 +149,9 @@ mod source_checks {
             "src/gateway/router/direct_guards_fixture.rs",
             // Its answer builders, moved out of it unchanged (MIK-8089).
             "src/gateway/router/direct_guards_fixture_answers.rs",
+            // Its stub is a modern HTTP backend, which that fixture's transport
+            // double cannot be: the key is only in what the backend answers.
+            "src/gateway/router/direct_modern_only_tests.rs",
             // MIK-8022 rows: they read the key from delivered bodies.
             "src/gateway/router/direct_modern_shape_rows.rs",
             "src/gateway/router/direct_modern_shape_tests.rs",

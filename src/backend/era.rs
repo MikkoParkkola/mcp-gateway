@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use super::Backend;
 use super::PooledEntry;
+use super::old_client::OnModern;
 use crate::Result;
 use crate::error::Error;
 use crate::protocol::JsonRpcResponse;
@@ -19,10 +20,10 @@ use crate::protocol::era::{EraObservation, PeerEra, ProbeOutcome, classify};
 use crate::transport::{ResendPermission, Transport};
 
 /// Method a modern peer answers with its discovery document.
-const DISCOVER_METHOD: &str = "server/discover";
+pub(super) const DISCOVER_METHOD: &str = "server/discover";
 
 /// Liveness method of every revision before 2026-07-28, removed by that one.
-const PING_METHOD: &str = "ping";
+pub(super) const PING_METHOD: &str = "ping";
 
 /// Upper bound on how long a start waits for the probe to come back.
 ///
@@ -206,15 +207,20 @@ impl Backend {
     /// is admitted and started, on the slot actually used: another slot's peer may speak a different revision, and a cold
     /// slot has a verdict only once its own start has probed (MIK-7217
     /// OUTBOUND.1, MIK-8186).
+    ///
+    /// An old client's handshake (`OnModern::Discover`) is marked to be asked
+    /// as discovery instead of refused, on the same judgment.
     pub(super) async fn start_judged(
         &self,
         key: &super::pool::PoolKey,
         entry: &PooledEntry,
         started_at: std::time::Instant,
         method: &str,
+        on_modern: &mut OnModern,
     ) -> crate::Result<Arc<dyn Transport>> {
         let transport = self.start_recorded(key, entry, started_at).await?;
-        if !crate::protocol::meta::REMOVED_IN_2026_07_28.contains(&method) {
+        let refuses = *on_modern == OnModern::Refuse;
+        if refuses && !crate::protocol::meta::REMOVED_IN_2026_07_28.contains(&method) {
             return Ok(transport);
         }
         // The start may have replaced the claimed entry (an eviction or a
@@ -242,6 +248,10 @@ impl Backend {
             ));
         }
         if verdict == Some(PeerEra::Modern) {
+            if !refuses {
+                *on_modern = OnModern::Discovered;
+                return Ok(transport);
+            }
             note_removed_method_refused(&self.name, method);
             return Err(removed_method_refusal(method));
         }

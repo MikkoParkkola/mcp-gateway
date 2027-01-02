@@ -310,8 +310,6 @@ tr:hover td { background: var(--bg3); }
     <a href="#config" class="nav-link" data-page="config">Config</a>
     <a href="#costs" class="nav-link" data-page="costs">Costs</a>
     <a href="#key-audit" class="nav-link" data-page="key-audit" id="nav-key-audit" style="display:none">Key audit</a>
-    <!-- The new web UI, still a preview: not every page is built there yet. -->
-    <a href="/ui/overview" id="new-ui-link">New web UI (preview)</a>
   </nav>
 
   <main>
@@ -1251,16 +1249,30 @@ function renderControlPlaneCoverage(entries, limits) {
 }
 
 // Servers
+/**
+ * The status of a server that waits for a person, with the way to its sign-in.
+ * The gateway can sign in only to a server with OAuth; any other gets no link.
+ */
+function signInCell({ name, sign_in }) {
+  const way = sign_in?.status === 'waiting_elsewhere'
+    ? '<span class="muted">Sign in at the server itself, or turn on OAuth for it in the gateway\'s configuration.</span>'
+    : `<a href="/ui/servers/${esc(encodeURIComponent(name))}/actions" aria-label="Sign in to ${esc(name)}">Sign in</a>`;
+  return `<span class="badge badge-halfopen">Needs sign-in</span> ${way}`;
+}
+
 function refreshServersTable(servers) {
   const tbody = document.getElementById('servers-tbody');
   if (!servers || servers.length === 0) {
     tbody.innerHTML = '<tr><td colspan="10" style="color:var(--fg2)">No servers</td></tr>';
     return;
   }
+  // The rebuild drops a focused sign-in link; a keyboard user gets it back.
+  const active = document.activeElement;
+  const focused = tbody.contains(active) ? active.getAttribute('href') : null;
   tbody.innerHTML = servers.map(s => `<tr>
     <td><strong>${esc(s.name)}</strong></td>
     <td>${esc(s.transport)}</td>
-    <td>${statusBadge(s.running)}</td>
+    <td>${s.needs_sign_in ? signInCell(s) : statusBadge(s.running)}</td>
     <td>${cbBadge(s.circuit_state)}</td>
     <td>${fmtCount(s.request_count)}</td>
     <td>${fmtCount(s.success_count)}</td>
@@ -1269,6 +1281,9 @@ function refreshServersTable(servers) {
     <td>${fmtMs(s.latency_p95_ms)}</td>
     <td><button class="btn btn-sm btn-danger" data-action="remove-server" data-value="${esc(s.name)}">Remove</button></td>
   </tr>`).join('');
+  if (focused) {
+    [...tbody.querySelectorAll('a')].find(a => a.getAttribute('href') === focused)?.focus({ preventScroll: true });
+  }
 }
 
 async function removeServer(name) {

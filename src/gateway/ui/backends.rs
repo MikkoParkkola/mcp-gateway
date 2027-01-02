@@ -270,23 +270,24 @@ async fn revive_backend(
     backend.reset_circuit_breaker();
     // A backend that is shutting down reports Ok without rebuilding anything;
     // saying "revived" there would misreport it to the operator.
-    let outcome = backend.force_restart().await;
+    let outcome = backend.restart_without_login().await;
     let rebuilt = matches!(outcome, Ok(crate::backend::RestartOutcome::Rebuilt));
+    let needs_sign_in = matches!(outcome, Err(crate::Error::AuthorizationRequired { .. }));
     // No announcement: a restart keeps the stored tool list, so what discovery
     // shows is unchanged; a list the new transport stores later is announced by
     // the change drain if it differs (`MIK-8127`).
     let status = if rebuilt { "revived" } else { "not_revived" };
+    let mut answer = json!({
+        "backend": name,
+        "status": status,
+        "breaker_was_open": breaker_was_open,
+        "transport_rebuilt": rebuilt,
+    });
+    if needs_sign_in {
+        answer["reason"] = json!("needs_sign_in");
+    }
 
-    (
-        StatusCode::OK,
-        Json(json!({
-            "backend": name,
-            "status": status,
-            "breaker_was_open": breaker_was_open,
-            "transport_rebuilt": rebuilt,
-        })),
-    )
-        .into_response()
+    (StatusCode::OK, Json(answer)).into_response()
 }
 
 /// The transport a PATCH asks for. A URL goes through
