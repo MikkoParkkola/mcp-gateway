@@ -153,13 +153,13 @@ async fn build_meta_mcp_applies_the_error_budget_section() {
 }
 
 /// What a client gets from a gateway of `config` with one more backend, which
-/// answers each call with `said`.
-async fn remote_docs_answer(
+/// answers each call with `said`. Boxed here, for its future is large.
+fn remote_docs_answer<'a>(
     mut config: Config,
-    said: &str,
-    method: &str,
+    said: &'a str,
+    method: &'a str,
     params: serde_json::Value,
-) -> serde_json::Value {
+) -> futures::future::LocalBoxFuture<'a, serde_json::Value> {
     config.backends.insert(
         "remote_docs".to_string(),
         BackendConfig {
@@ -171,28 +171,30 @@ async fn remote_docs_answer(
             ..BackendConfig::r2_off()
         },
     );
-    let gateway = Gateway::new(config).await.unwrap();
-    let backend = gateway.backends.get("remote_docs").unwrap();
-    backend.set_transport_for_test(Arc::new(ContextIntegrityToolCallTransport {
-        result: json!({
-            "content": [{
-                "type": "text",
-                "text": said
-            }],
-            "isError": false
-        }),
-    }));
+    Box::pin(async move {
+        let gateway = Gateway::new(config).await.unwrap();
+        let backend = gateway.backends.get("remote_docs").unwrap();
+        backend.set_transport_for_test(Arc::new(ContextIntegrityToolCallTransport {
+            result: json!({
+                "content": [{
+                    "type": "text",
+                    "text": said
+                }],
+                "isError": false
+            }),
+        }));
 
-    let built = gateway.build_meta_mcp_published().await.unwrap();
-    Gateway::dispatch_single(
-        &built.meta_mcp,
-        &crate::gateway::authz::published_line(&built.meta_mcp),
-        &built.mtls_policy,
-        &json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }),
-        "session-1",
-    )
-    .await
-    .unwrap()
+        let built = gateway.build_meta_mcp_published().await.unwrap();
+        Gateway::dispatch_single(
+            &built.meta_mcp,
+            &crate::gateway::authz::published_line(&built.meta_mcp),
+            &built.mtls_policy,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }),
+            "session-1",
+        )
+        .await
+        .unwrap()
+    })
 }
 
 /// Each way to a preset that enforces: named, and raised by the posture.
