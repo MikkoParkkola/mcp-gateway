@@ -1,0 +1,41 @@
+diff --git a/src/gateway/health_metrics/layers.rs b/src/gateway/health_metrics/layers.rs
+index 7106fea19a..b57f18232d 100644
+--- a/src/gateway/health_metrics/layers.rs
++++ b/src/gateway/health_metrics/layers.rs
+@@ -109,6 +109,15 @@ pub(crate) async fn latency_layer(request: Request, next: Next) -> Response {
+     response
+ }
+ 
++/// The count of [`error_layer`] on an answer already in hand.
++pub(crate) fn count_final(response: Response) -> Response {
++    if response.extensions().get::<StreamAccounted>().is_none() {
++        let marker = response.extensions().get::<RpcError>().copied();
++        count_answer(response.status().as_u16(), marker);
++    }
++    response
++}
++
+ /// Counts the error, if any, the client receives, once per answer, from the
+ /// final status and marker. A stream counts its own.
+ pub(crate) async fn error_layer(request: Request, next: Next) -> Response {
+diff --git a/src/gateway/router/assemble.rs b/src/gateway/router/assemble.rs
+index 139ecbacc9..9c8cc3cd6f 100644
+--- a/src/gateway/router/assemble.rs
++++ b/src/gateway/router/assemble.rs
+@@ -338,8 +338,14 @@ pub(crate) fn create_router_with_accounts(
+ /// it sees the final answer of every route, authentication's and the admin
+ /// routes' refusals included.
+ pub(super) fn outermost(app: Router, pin_source: Arc<crate::config_reload::LiveConfig>) -> Router {
+-    app.layer(middleware::from_fn_with_state(pin_source, pin_generation))
+-        .layer(middleware::from_fn(error_layer))
++    app.layer(
++        tower::ServiceBuilder::new()
++            .map_response(crate::gateway::health_metrics::layers::count_final)
++            .map_request(move |mut request: axum::extract::Request| {
++                request.extensions_mut().insert(pin_source.generation());
++                request
++            }),
++    )
+ }
+ 
+ /// A `POST` route whose calls leave an added-latency sample.
