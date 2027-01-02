@@ -18,9 +18,13 @@ static MATCHES: LazyLock<Regex> = LazyLock::new(|| {
 /// Whether all that [`PHONE`] matches in `text` is dates. Each match is judged
 /// whole, so a number beside a date, or glued to one, still counts.
 pub(super) fn only_dates(text: &str) -> bool {
-    MATCHES
-        .find_iter(text)
-        .all(|found| is_date(found.as_str(), &text[found.end()..]))
+    MATCHES.find_iter(text).all(|found| {
+        // A plus stands inside the match only behind a letter or digit;
+        // elsewhere the match starts after it.
+        let number = found.as_str().trim_start_matches('+');
+        let (before, after) = (&text[..found.end() - number.len()], &text[found.end()..]);
+        !before.ends_with('+') && is_date(number, after)
+    })
 }
 
 /// A date of 1900 to 2199, alone or with its time: in `2025-11-25 10:30` the
@@ -31,7 +35,6 @@ fn is_date(found: &str, after: &str) -> bool {
         None => (found, None),
     };
     date.len() == 10
-        && !date.starts_with('+')
         && hour.is_none_or(|hour| is_hour(hour) && starts_with_minutes(after))
         && NaiveDate::parse_from_str(date, "%Y-%m-%d")
             .is_ok_and(|date| (1900..2200).contains(&date.year()))
