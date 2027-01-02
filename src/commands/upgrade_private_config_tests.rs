@@ -231,7 +231,7 @@ fn the_report_follows_the_file_that_was_changed() {
     plant_file_with(row, &install.config, "(A;;FR;;;WD)");
     let seen = config_access_at(&install.config);
     assert!(seen.others_read, "{row}: premise");
-    plant_file_with(row, &install.config, "(A;;FA;;;SY)");
+    plant_file_with(row, &install.config, &format!("(A;;FA;;;{SYSTEM})"));
     let told = apply(&install.config, seen).unwrap();
     assert_owner_only(row, &install.config, false);
     assert_eq!(told.repair, Repair::ByUpgrade, "{row}");
@@ -244,8 +244,8 @@ fn a_failed_change_still_says_that_others_could_read() {
     let row = "UPGRADE-PRIVATE-2F";
     let install = from_3x(row);
     // With readers at the first look, and with none until the change.
-    for (entry, readers) in [("(A;;FR;;;WD)", true), ("(A;;FA;;;SY)", false)] {
-        plant_file_with(row, &install.config, entry);
+    for (account, readers) in [("WD", true), (SYSTEM, false)] {
+        plant_file_with(row, &install.config, &format!("(A;;FR;;;{account})"));
         let seen = config_access_at(&install.config);
         assert_eq!(seen.others_read, readers, "{row}: premise");
         // Opened to all since: no longer a file `upgrade` may repair.
