@@ -9,7 +9,9 @@ use super::super::authorize_tests::client;
 /// whose sign-in page is at `page`.
 fn asked(issuer: &str, page: &str, key: &str) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
-    let url = client(dir.path(), Some(issuer))
+    let mut client = client(dir.path(), Some(issuer));
+    client.scopes = vec!["mail.read".into(), "mail.send".into()];
+    let url = client
         .build_authorize_url(
             page,
             "a-client",
@@ -47,6 +49,16 @@ fn a_google_address_with_its_own_values_names_each_once() {
     assert_eq!(asked(google, &page, "access_type"), ["offline"]);
     assert_eq!(asked(google, &page, "prompt"), ["consent select_account"]);
     assert_eq!(asked(google, &page, "hd"), ["example.org"]);
+    for (key, value) in [
+        ("state", "a-state"),
+        ("code_challenge", "a-challenge"),
+        ("code_challenge_method", "S256"),
+        ("redirect_uri", "http://127.0.0.1:8085/oauth/callback"),
+        ("client_id", "a-client"),
+        ("scope", "mail.read mail.send"),
+    ] {
+        assert_eq!(asked(google, &page, key), [value], "{key}");
+    }
     // Another provider's own values are not ours to change.
     let other = "https://provider.example";
     assert_eq!(asked(other, &page, "prompt"), ["none"]);
