@@ -482,6 +482,20 @@ async fn a_body_is_sent_in_the_type_the_document_names() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The importer and the call must agree on what JSON is: a text needs quotes.
+#[tokio::test]
+async fn a_whole_text_goes_out_as_json_under_every_json_type() {
+    for media in ["text/json", "application/merge-patch+json"] {
+        let operation = takes_body(&json!([]), media, &json!({ "type": "string" }));
+        let names = inputs("/t", &operation);
+        assert_eq!(names.len(), 1, "{media}: {names:?}");
+        let got = sent("/t", &operation, json!({ names[0].clone(): "a b" })).await;
+        let got = got.unwrap();
+        assert_eq!(got.body, "\"a b\"", "{media}");
+        assert_eq!(got.header("content-type"), Some(media));
+    }
+}
+
 /// Without `explode: false` a list repeats the name.
 #[tokio::test]
 async fn a_query_list_is_sent_in_the_style_the_document_names() {

@@ -414,6 +414,16 @@ pub(crate) fn secret_templates(config: &super::RestConfig) -> Vec<(String, &str)
     out
 }
 
+/// Whether a body of the type `kind`, without parameters, is JSON: its last word
+/// says so, as in `text/json` and `application/merge-patch+json`. `x-ndjson` is
+/// one JSON text on each line, which as a whole is not.
+pub(crate) fn is_json_type(kind: &str) -> bool {
+    let mut words = kind.rsplit(|c: char| !c.is_ascii_alphanumeric());
+    words
+        .next()
+        .is_some_and(|last| last.eq_ignore_ascii_case("json"))
+}
+
 fn url_targets_loopback_ip(url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(url) else {
         return false;
