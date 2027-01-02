@@ -177,7 +177,8 @@ def only_json(params, inputs, name):
         schema = inputs["properties"].get(value[1:-1], {}) if "{" in value else {}
         forms = [str(form) for form in schema.get("enum") or schema.get("items", {}).get("enum") or []]
         if "{" in value and key.lower() in FORM_INPUTS:
-            fixed = next((form for form in JSON_FORMS if form in (forms or JSON_FORMS)), None)
+            # Without a list the name alone is no proof: then only the input's own default counts.
+            fixed = next((form for form in JSON_FORMS if form in (forms or [schema.get("default")])), None)
             if not fixed:
                 raise Refused(f"{name}: {key} offers no JSON")
             params[key] = fixed
