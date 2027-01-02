@@ -583,8 +583,7 @@ fn holds_a_sent_value(headers: &reqwest::header::HeaderMap, to: &str) -> bool {
             return false;
         }
         let value = String::from_utf8_lossy(value.as_bytes()).to_lowercase();
-        let cookies = value.split(';').filter(|_| name == COOKIE);
-        let cookies = cookies.filter_map(|pair| Some(pair.split_once('=')?.1.trim()));
+        let cookies = super::sent_keys::cookie_values(&value).filter(|_| name == COOKIE);
         std::iter::once(value.trim())
             .chain(value.split_whitespace())
             .chain(cookies)
