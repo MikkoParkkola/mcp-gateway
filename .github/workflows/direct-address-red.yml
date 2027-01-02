@@ -1,0 +1,42 @@
+name: Direct address proof
+
+# Throwaway: the tests of an older client on the address of a modern-only
+# server, on the commit before the change. Exactly the listed tests must fail.
+# Never merged.
+on:
+  push:
+    branches: ["breaks/direct-address"]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    name: Without the change
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: Build the library test part
+        timeout-minutes: 90
+        run: scripts/ci/lib-parts.sh export 1 "$RUNNER_TEMP/lib-bin"
+      - name: Run the tests
+        run: |
+          "$RUNNER_TEMP/lib-bin/p1/lib-tests-p1" direct_modern_only_tests 2>&1 | tee "$RUNNER_TEMP/lib.log" || true
+          grep -E '^test .* \.\.\. FAILED$' "$RUNNER_TEMP/lib.log" | sed -E 's/^test (.*::)?([a-z0-9_]+) .*/\2/' | LC_ALL=C sort -u > "$RUNNER_TEMP/red.txt" || true
+      - name: Compare with the list
+        run: |
+          cat > "$RUNNER_TEMP/listed.txt" <<'LIST'
+          a_2025_client_initializes_lists_and_calls_on_a_modern_only_server
+          a_2025_clients_ping_is_answered_for_a_modern_only_server
+          method_not_found_from_a_server_that_answers_opens_no_breaker
+          LIST
+          diff "$RUNNER_TEMP/listed.txt" "$RUNNER_TEMP/red.txt"
