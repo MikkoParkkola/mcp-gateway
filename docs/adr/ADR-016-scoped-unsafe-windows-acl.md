@@ -175,7 +175,7 @@ Every `unsafe` block carries a `// SAFETY:` comment naming which of these it rel
   providers (an SMB server, a filter driver) may refuse an owner with another code, which
   then fails as itself; a non-elevated token, whose default owner is already the user,
   keeps the same owner, list and bytes as before.
-- `set_file_private` (amendment 4, proposed 2027-01-02, for the maintainer to ratify):
+- `set_file_private` (amendment 4, lead-ratified 2027-01-02 on two independent reviews):
   `SetSecurityInfo` with `SE_FILE_OBJECT`, for `mcp-gateway upgrade` only, on a config file
   3.x left with the permissions of its folder. It is the one call that changes the access of
   a file that exists; every other rule still sets access at creation. The handle is borrowed
