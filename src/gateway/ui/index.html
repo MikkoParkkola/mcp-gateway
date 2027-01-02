@@ -310,8 +310,6 @@ tr:hover td { background: var(--bg3); }
     <a href="#config" class="nav-link" data-page="config">Config</a>
     <a href="#costs" class="nav-link" data-page="costs">Costs</a>
     <a href="#key-audit" class="nav-link" data-page="key-audit" id="nav-key-audit" style="display:none">Key audit</a>
-    <!-- The new web UI, still a preview: not every page is built there yet. -->
-    <a href="/ui/overview" id="new-ui-link">New web UI (preview)</a>
   </nav>
 
   <main>
@@ -1251,6 +1249,12 @@ function renderControlPlaneCoverage(entries, limits) {
 }
 
 // Servers
+/** The status of a server that waits for a person, with the way to its sign-in. */
+function signInCell(name) {
+  return `<span class="badge badge-halfopen">Needs sign-in</span>
+    <a href="/ui/servers/${encodeURIComponent(name)}/actions" aria-label="Sign in to ${esc(name)}">Sign in</a>`;
+}
+
 function refreshServersTable(servers) {
   const tbody = document.getElementById('servers-tbody');
   if (!servers || servers.length === 0) {
@@ -1260,7 +1264,7 @@ function refreshServersTable(servers) {
   tbody.innerHTML = servers.map(s => `<tr>
     <td><strong>${esc(s.name)}</strong></td>
     <td>${esc(s.transport)}</td>
-    <td>${statusBadge(s.running)}</td>
+    <td>${s.needs_sign_in ? signInCell(s.name) : statusBadge(s.running)}</td>
     <td>${cbBadge(s.circuit_state)}</td>
     <td>${fmtCount(s.request_count)}</td>
     <td>${fmtCount(s.success_count)}</td>

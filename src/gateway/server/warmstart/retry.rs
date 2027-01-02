@@ -89,8 +89,8 @@ pub(super) fn gap_before_attempt(
 pub(super) fn log_sign_in_needed(name: &str) {
     warn!(
         backend = %name,
-        "Warm start needs an OAuth sign-in for this backend; no login was started. To sign in, open this backend's \
-         Actions tab under Servers in the dashboard, or have an MCP client call one of its tools, which opens the login"
+        "Warm start needs an OAuth sign-in for this backend; no login was started. To sign in, open the \
+         dashboard's Servers page (/ui#servers) and use Sign in, or have an MCP client call one of its tools, which opens the login"
     );
 }
 
