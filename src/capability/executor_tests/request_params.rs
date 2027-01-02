@@ -152,6 +152,47 @@ fn test_extract_path() {
     assert_eq!(result, "Alice");
 }
 
+/// `name[0]` is how most people write the first of a list.
+#[test]
+fn a_response_path_takes_an_index_in_brackets() {
+    let executor = CapabilityExecutor::new();
+    let value = serde_json::json!({ "a": [{ "b": [[1, 2]] }], "c": { "b": 3 } });
+    let list = serde_json::json!([{ "b": 4 }]);
+    for (value, path, wanted) in [
+        (&value, "a[0].b", serde_json::json!([[1, 2]])),
+        (&value, "a.0.b", serde_json::json!([[1, 2]])),
+        (&value, "a[0].b[0][1]", serde_json::json!(2)),
+        (&list, "[0].b", serde_json::json!(4)),
+        (&value, "c.b", serde_json::json!(3)),
+        (&value, "a[1].b", serde_json::Value::Null),
+    ] {
+        let found = executor.extract_path(value, path).unwrap();
+        assert_eq!(found, wanted, "{path}");
+    }
+}
+
+/// The shipped tool, over the shape in which the service answers.
+#[test]
+fn the_stock_quote_tool_finds_the_quote() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/capabilities/finance/yahoo_stock_quote.yaml"
+    );
+    let tool = std::fs::read_to_string(file).expect(file);
+    let tool = crate::capability::parse_capability(&tool).expect(file);
+    let config = &tool.primary_provider().expect("a provider").config;
+    let path = config.response_path.as_deref().expect("a response path");
+    let quote = serde_json::json!({ "symbol": "AAPL", "regularMarketPrice": 1.5 });
+    let answer = serde_json::json!({
+        "chart": {
+            "result": [{ "meta": quote, "timestamp": [1], "indicators": { "quote": [{}] } }],
+            "error": null
+        }
+    });
+    let found = CapabilityExecutor::new().extract_path(&answer, path);
+    assert_eq!(found.unwrap(), quote);
+}
+
 #[test]
 fn test_cache() {
     let cache = ResponseCache::new();

@@ -520,6 +520,15 @@ mod tests {
     }
 
     #[test]
+    fn parse_response_path_takes_an_index_in_brackets() {
+        let response = serde_json::json!({ "data": { "items": [{ "id": 7 }] } });
+        for path in ["items[0].id", "data.items[0].id", "data.items.0.id"] {
+            let found = GraphqlExecutor::parse_response(response.clone(), Some(path)).unwrap();
+            assert_eq!(found, 7, "{path}");
+        }
+    }
+
+    #[test]
     fn parse_response_data_path_skips_data_prefix() {
         let response = serde_json::json!({
             "data": {
