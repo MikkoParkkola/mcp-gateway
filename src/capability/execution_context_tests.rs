@@ -218,6 +218,8 @@ fn oauth_isolation_refuses_shared_gateway_oauth_on_multi_user_gateway_with_no_pe
     let err = validate_oauth_isolation(&cap, &CapabilityExecutionContext::default(), true)
         .expect_err("shared oauth:<provider> credential on a multi-user gateway must be refused");
     assert!(err.to_string().contains("not isolated per user"), "{err}");
+    let sole_user = crate::config::AuthConfig::SOLE_USER_REMEDY;
+    assert!(err.to_string().contains(sole_user), "{err}");
 }
 
 #[test]

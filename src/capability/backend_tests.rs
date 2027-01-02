@@ -143,6 +143,19 @@ fn capability_backend_get_returns_none_for_unknown() {
 }
 
 #[test]
+fn the_tools_size_is_that_of_the_served_list() {
+    let backend = make_backend();
+    for name in ["", "one", "two", "three"] {
+        if !name.is_empty() {
+            backend.capabilities.write().upsert(make_cap(name));
+        }
+        let served = backend.get_tools();
+        let bytes = serde_json::to_vec(&served).expect("JSON").len();
+        assert_eq!(backend.tools_size(), (served.len(), bytes));
+    }
+}
+
+#[test]
 fn capability_backend_get_tools_returns_prefetched_cache() {
     // GIVEN: a backend with capabilities loaded via direct index manipulation
     let executor = Arc::new(CapabilityExecutor::new());
