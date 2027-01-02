@@ -29,6 +29,22 @@ test('the classic page has no link to the new UI', async ({ page }) => {
   await expect(row(page, 'plain')).toBeVisible();
   await expect(page.locator('a[href^="/ui/overview"]')).toHaveCount(0);
   await expect(page.getByRole('link', { name: /new web UI/i })).toHaveCount(0);
+  // Its address still opens it.
+  const opened = await page.goto('/ui/overview');
+  expect(opened.ok(), 'the new UI answers /ui/overview').toBe(true);
+  await expect(page).toHaveURL(/\/ui\/overview/);
+});
+
+test('the sign-in link keeps the keyboard focus when the table refreshes', async ({ page }) => {
+  await openServers(page, [
+    { name: 'first', running: false, needs_sign_in: true },
+    { name: 'second', running: false, needs_sign_in: true },
+  ]);
+  const link = page.getByRole('link', { name: 'Sign in to second', exact: true });
+  await link.focus();
+  const before = await link.elementHandle();
+  await expect.poll(() => before.evaluate((el) => el.isConnected), { timeout: 15_000 }).toBe(false);
+  await expect(link).toBeFocused();
 });
 
 test('a server that waits for a sign-in says so and links to it; another does neither', async ({ page }) => {
