@@ -1,11 +1,11 @@
-name: Is the ordinary build over the limit, one block (diagnostic)
+name: Speed of the batch against 3.5.0, ordinary and profiled (diagnostic)
 
 # Throwaway branch only, never merged. The arms are listed in arms.sh, the rule
 # fixed before the run in arms_read.py; its point 6 says when a job may be
 # repeated.
 on:
   push:
-    branches: ["proof/speed-one-block"]
+    branches: ["proof/speed-full"]
 
 permissions:
   contents: read
@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [v350, before, line, lineprof]
+        arm: [v350, before, batch, batchprof]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        block: [1]
+        block: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

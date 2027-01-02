@@ -3,19 +3,22 @@
     arms_read.py whole <out> <block>            before a block's times are uploaded
     arms_read.py times <out> <eval_workload.py>
 
-Question, the only one: is the ordinary build of the line, the one release.yml
-makes, over the limit of 1.05 against 3.5.0 (P50) on the slow kind of machine?
-Fixed before the run:
+Two questions, on the slow kind of machine. Did the line get slower after the
+speed changes? Is the program we mean to ship, the profiled one, within the
+limits against 3.5.0? Fixed before the run, with 95 % intervals:
 
-1. One block only. Single blocks of run 51941309434 lay up to 2.6 points from
-   the reading of all eight, more than the interval of one block shows. So the
-   answer is "yes" only if the lower end of line/3.5.0 is above 1.08, "no" only
-   if its upper end is at most 1.02, and "not settled" in every other case.
-2. The other ratios are printed, and decide nothing: one block cannot tell the
-   line from the line a week ago, nor the profiled build from the limit. The
-   run of eight blocks does that.
+1. "Slowdown" if the interval of batch/before P50 is wholly above 1.00, both as
+   ordinary builds. We then look for the cause before the freeze. Otherwise "no
+   slowdown seen".
+2. batchprof/3.5.0 is "fine" only if its upper end is at most 1.05 for P50 and
+   at most 1.10 for P99. It is "broken" if a lower end is above its limit, and
+   "not settled" in every other case. The ordinary build is read against the
+   same limits, for information: it is not the program we mean to ship.
 3. Only this run's times count. Nothing of an earlier run is added.
-4. 144 rounds in one job. Each round's ratio is taken inside it.
+4. 1152 rounds: 8 jobs of 144. In run 51941309434 that gave 0.65 points either
+   side on P50 against 3.5.0. Single jobs lay up to 2.6 points from the whole,
+   so fewer jobs would read too much into the machines they happened to get.
+   Each round's ratio is taken inside its own job, then all are read together.
    A job's times are read whole or not at all: 144 passes of 900 calls for each
    arm, taken in the planned order. With one missing there is no verdict.
 5. A job runs on the slow kind only. It first names the processor and times the
@@ -35,12 +38,11 @@ import pathlib
 import sys
 import tempfile
 
-ROUNDS, BLOCK, CALLS = 144, 144, 900
-ARMS = ("v350", "before", "line", "lineprof")
+ROUNDS, BLOCK, CALLS = 1152, 144, 900
+ARMS = ("v350", "before", "batch", "batchprof")
 # As in arms.sh: round i takes the order at i % 4.
-ORDERS = ("v350 before lineprof line", "before line v350 lineprof", "line lineprof before v350", "lineprof v350 line before")
-# The limit of 1.05, less and plus what one block may be off.
-SURELY_UNDER, SURELY_OVER = 1.02, 1.08
+ORDERS = ("v350 before batchprof batch", "before batch v350 batchprof", "batch batchprof before v350", "batchprof v350 batch before")
+P50_LIMIT, P99_LIMIT = 1.05, 1.10
 
 
 def passes(out, rounds):
@@ -69,11 +71,16 @@ def whole(out, block):
     print(f"WHOLE: block {block}, {len(want)} passes of {CALLS} calls, in the planned order")
 
 
-def over(p50):
-    """From the (low, high) P50 interval of line/3.5.0."""
-    if p50[0] > SURELY_OVER:
-        return "YES"
-    return "NO" if p50[1] <= SURELY_UNDER else "NOT SETTLED"
+def slower(p50):
+    """From the (low, high) P50 interval of batch/before."""
+    return "SLOWDOWN" if p50[0] > 1.0 else "NO SLOWDOWN SEEN"
+
+
+def limit(p50, p99):
+    """From the (low, high) intervals against 3.5.0."""
+    if p50[0] > P50_LIMIT or p99[0] > P99_LIMIT:
+        return "BROKEN"
+    return "FINE" if p50[1] <= P50_LIMIT and p99[1] <= P99_LIMIT else "NOT SETTLED"
 
 
 def times(out, grader):
@@ -99,18 +106,21 @@ def times(out, grader):
 
     print("For information, decides nothing:")
     compare("before", "v350")
-    compare("line", "before")
-    compare("lineprof", "v350")
-    compare("lineprof", "line")
-    print("The question:")
-    print(f"IS THE ORDINARY BUILD OVER 1.05 against 3.5.0, this machine: {over(compare('line', 'v350')[0])}")
+    compare("batchprof", "batch")
+    print(f"The ordinary build against 3.5.0: {limit(*compare('batch', 'v350'))}")
+    print("The questions:")
+    print(f"THE LINE SINCE THE SPEED CHANGES: {slower(compare('batch', 'before')[0])}")
+    print(f"THE PROFILED BUILD against 3.5.0, this machine: {limit(*compare('batchprof', 'v350'))}")
 
 
 def self_test():
-    assert over((1.081, 1.10)) == "YES"
-    assert over((1.08, 1.10)) == "NOT SETTLED", "a lower end at the mark is not above it"
-    assert over((1.00, 1.02)) == "NO"
-    assert over((1.00, 1.021)) == "NOT SETTLED"
+    assert slower((1.001, 1.02)) == "SLOWDOWN"
+    assert slower((1.00, 1.02)) == "NO SLOWDOWN SEEN", "a lower end at 1.00 is not above it"
+    assert limit((1.01, 1.05), (1.00, 1.10)) == "FINE", "an upper end at the limit is within it"
+    assert limit((1.01, 1.051), (1.00, 1.02)) == "NOT SETTLED"
+    assert limit((1.01, 1.02), (1.00, 1.11)) == "NOT SETTLED", "P99 alone keeps it open"
+    assert limit((1.051, 1.06), (1.00, 1.02)) == "BROKEN"
+    assert limit((1.01, 1.02), (1.11, 1.12)) == "BROKEN"
     for at in range(4):
         assert sorted(order.split()[at] for order in ORDERS) == sorted(ARMS), "each arm once in each place"
 
@@ -131,7 +141,7 @@ def self_test():
                 (out / f"{arm}.{i}.json").write_text(good)
                 os.utime(out / f"{arm}.{i}.json", ns=(at, at))
         whole(out, 2)
-        one = out / "line.200.json"
+        one = out / "batch.200.json"
         os.utime(one, ns=(at + 1, at + 1))
         assert refused(out), "a pass out of order"
         one.write_text(json.dumps({"calls": CALLS - 1, "times_ms": [0.4] * (CALLS - 1)}))

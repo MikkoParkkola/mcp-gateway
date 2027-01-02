@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Throwaway branch only. Diagnostic, grades nothing for the release.
-# Four arms: 3.5.0 / before, the line a week ago / line, the line now / lineprof,
-# the line now built from a profile recorded with its own code. The first three
-# are ordinary builds, as release.yml makes them.
+# Four arms: 3.5.0 / before, the line after the speed changes / batch, the line
+# now / batchprof, the line now built from a profile recorded with its own code.
+# The first three are ordinary builds, as release.yml makes them.
 # Every mode is a job of its own, so a lost one is run again alone.
 #   arms.sh build <out> <arm>             one arm's binary, into <out>/bin
 #   arms.sh block <out> <1..8>            144 rounds, with the binaries in <out>/bin
@@ -13,12 +13,12 @@
 set -euo pipefail
 
 BEFORE="fa55a5be7e56acf2bcad0a2e1b1c28b89778eea1"
-LINE="f7f8943f48ce70a9b26533781dec0160c8ff469b"
+BATCH="" # the one value to fill in: the full id of the batch commit
 V351_SHA="fd1bd41ee4dc9f6b2b97e26a8ff0b13f09bdfbb551e7483de727572d491c0977"
 
 missing=""
 [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] || missing+=" BEFORE"
-[[ "$LINE" =~ ^[0-9a-f]{40}$ ]] || missing+=" LINE"
+[[ "$BATCH" =~ ^[0-9a-f]{40}$ ]] || missing+=" BATCH"
 [[ "$V351_SHA" =~ ^[0-9a-f]{64}$ ]] || missing+=" V351_SHA"
 [[ -z "$missing" ]] || { echo "refused: fill in at the top of arms.sh:$missing"; exit 2; }
 
@@ -86,8 +86,8 @@ case "$MODE" in
     case "$WHICH" in
       v350) build v350 v3.5.0 ;;
       before) build before "$BEFORE" ;;
-      line) build line "$LINE" ;;
-      lineprof) profiled lineprof "$LINE" ;;
+      batch) build batch "$BATCH" ;;
+      batchprof) profiled batchprof "$BATCH" ;;
       *) echo "unknown arm $WHICH"; exit 2 ;;
     esac
     # Stripped, as a release is.
@@ -98,13 +98,13 @@ case "$MODE" in
       "$HERE/../workload/gateway.workload.yaml" > "$OUT/gateway.yaml"
     grep -q '^    command: "python3 /' "$OUT/gateway.yaml"; chmod 600 "$OUT/gateway.yaml"
     chmod +x "$WORK"/*.bin
-    sha256sum "$WORK"/{v351,v350,before,line,lineprof}.bin
-    [[ "$(sha256sum "$WORK"/{v350,before,line,lineprof}.bin | cut -d' ' -f1 | sort -u | wc -l)" -eq 4 ]] \
+    sha256sum "$WORK"/{v351,v350,before,batch,batchprof}.bin
+    [[ "$(sha256sum "$WORK"/{v350,before,batch,batchprof}.bin | cut -d' ' -f1 | sort -u | wc -l)" -eq 4 ]] \
       || { echo "void: two of the four binaries are the same"; exit 1; }
     check_machine
     # Four orders, each 36 times in a block: every arm stands in every place
     # equally often, and comes right after every other arm equally often.
-    ORDERS=("v350 before lineprof line" "before line v350 lineprof" "line lineprof before v350" "lineprof v350 line before")
+    ORDERS=("v350 before batchprof batch" "before batch v350 batchprof" "batch batchprof before v350" "batchprof v350 batch before")
     for ((i = (WHICH - 1) * 144 + 1; i <= WHICH * 144; i++)); do
       for arm in ${ORDERS[i % 4]}; do timed "$arm" "$OUT/$arm.$i"; done
     done
