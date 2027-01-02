@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 
 use super::OAuthClient;
 use crate::oauth::TokenInfo;
+use crate::oauth::metadata::AuthorizationServerMetadata;
 #[cfg(feature = "webui")]
 use crate::personal_accounts::{GOOGLE_NOT_ASKED, ProviderOutcome};
 use crate::personal_accounts::{GoogleElsewhere, ProviderFamily};
@@ -38,6 +39,10 @@ pub(crate) enum SignIn {
         /// When the access token expires, if it says.
         #[serde(skip_serializing_if = "Option::is_none", serialize_with = "rfc3339")]
         expires_at: Option<SystemTime>,
+        /// Whether the gateway can renew it without a person. Only a `false`
+        /// is sent: nobody has to act on the other.
+        #[serde(skip_serializing_if = "bool::clone")]
+        renews: bool,
     },
     /// A token is held but expired with no refresh token, or its slot waits
     /// on a sign-in.
@@ -101,6 +106,7 @@ enum Stored {
     Held {
         expires_at: Option<u64>,
         refreshable: bool,
+        alone: bool,
     },
 }
 
@@ -297,9 +303,10 @@ impl SignInStatus {
         raised
     }
 
-    /// Keep a held token's expiry and whether it can be refreshed, so the
-    /// status ages with the clock instead of freezing at publish time.
-    pub(crate) fn set_held(&self, expires_at: Option<u64>, refreshable: bool) {
+    /// Keep a held token's expiry, whether it can be refreshed, and whether
+    /// its provider lets the gateway renew `alone` without that, so the status
+    /// ages with the clock instead of freezing at publish time.
+    pub(crate) fn set_held(&self, expires_at: Option<u64>, refreshable: bool, alone: bool) {
         let mut cell = self.cell.lock();
         if matches!(*cell, Stored::Fixed(SignIn::ProviderChanged)) {
             return;
@@ -307,6 +314,7 @@ impl SignInStatus {
         *cell = Stored::Held {
             expires_at,
             refreshable,
+            alone,
         };
     }
 
@@ -321,6 +329,7 @@ impl SignInStatus {
             Stored::Held {
                 expires_at,
                 refreshable,
+                alone,
             } => {
                 let mut token = TokenInfo::from_response_at(
                     String::new(),
@@ -331,7 +340,7 @@ impl SignInStatus {
                     0,
                 );
                 token.expires_at = expires_at;
-                token_state(&token)
+                token_state(&token, alone)
             }
         }
     }
@@ -407,12 +416,16 @@ impl PendingGrant {
     }
 }
 
+/// Takes a login's link, or the callback address something else holds.
+pub(crate) type LinkSender =
+    tokio::sync::oneshot::Sender<std::result::Result<String, std::net::SocketAddr>>;
+
 /// What a UI-started login hands the OAuth client: the channels its route and
 /// engine wait on.
 #[cfg(feature = "webui")]
 pub(crate) struct UiSink {
     /// The authorization link goes here, once, and nowhere else.
-    pub(crate) link: tokio::sync::oneshot::Sender<String>,
+    pub(crate) link: LinkSender,
     /// Told when the callback has landed and its code is being redeemed.
     pub(crate) callback: tokio::sync::oneshot::Sender<()>,
     /// How long the redemption of the code may take from the callback: the
@@ -443,10 +456,7 @@ pub(super) fn confirm_window_of(_ui: Option<&Hook>) -> Duration {
 #[cfg(feature = "webui")]
 pub(super) fn split_hook(
     ui: Option<Hook>,
-) -> (
-    Option<tokio::sync::oneshot::Sender<String>>,
-    Option<tokio::sync::oneshot::Sender<()>>,
-) {
+) -> (Option<LinkSender>, Option<tokio::sync::oneshot::Sender<()>>) {
     ui.map_or((None, None), |sink| (Some(sink.link), Some(sink.callback)))
 }
 
@@ -454,10 +464,7 @@ pub(super) fn split_hook(
 #[cfg(not(feature = "webui"))]
 pub(super) fn split_hook(
     ui: Option<Hook>,
-) -> (
-    Option<tokio::sync::oneshot::Sender<String>>,
-    Option<tokio::sync::oneshot::Sender<()>>,
-) {
+) -> (Option<LinkSender>, Option<tokio::sync::oneshot::Sender<()>>) {
     match ui {
         Some(never) => match never {},
         None => (None, None),
@@ -522,6 +529,13 @@ impl OAuthClient {
         }
     }
 
+    /// Whether the provider offers a grant the gateway renews with alone.
+    fn renews_alone(&self) -> bool {
+        self.auth_metadata
+            .as_ref()
+            .is_some_and(AuthorizationServerMetadata::lists_client_credentials)
+    }
+
     /// What the task that completes a refresh runs once the state is settled:
     /// publish the stored token's state, so a caller that left earlier still
     /// sees it. Nothing under a credential key the latest install is not.
@@ -532,10 +546,11 @@ impl OAuthClient {
             self.resource_url.clone(),
             key.to_owned(),
         );
+        let alone = self.renews_alone();
         Some(Box::new(move || {
             status.if_current(Some(&key), || {
                 if let Some(token) = storage.stored(&key, &resource_url).token() {
-                    status.set_held(token.expires_at, token.refresh_token.is_some());
+                    status.set_held(token.expires_at, token.refresh_token.is_some(), alone);
                 }
             });
         }))
@@ -668,7 +683,8 @@ impl OAuthClient {
             self.publish_pause.pause_blocking();
             match held {
                 Some(token) if self.auth_metadata.is_some() => {
-                    status.set_held(token.expires_at, token.refresh_token.is_some());
+                    let refreshable = token.refresh_token.is_some();
+                    status.set_held(token.expires_at, refreshable, self.renews_alone());
                 }
                 _ => status.set(self.sign_in_of(held)),
             }
@@ -680,7 +696,7 @@ impl OAuthClient {
             return SignIn::NotYetChecked;
         }
         match held {
-            Some(token) => token_state(token),
+            Some(token) => token_state(token, self.renews_alone()),
             None if self
                 .storage
                 .legacy_token_exists(&self.backend_name, &self.resource_url) =>
@@ -693,8 +709,9 @@ impl OAuthClient {
 }
 
 /// The state a held token is in: refreshable (a refresh token is present) or
-/// unexpired is signed in.
-fn token_state(token: &TokenInfo) -> SignIn {
+/// unexpired is signed in. `alone`: the provider offers a grant the gateway
+/// renews with by itself, without a refresh token.
+fn token_state(token: &TokenInfo, alone: bool) -> SignIn {
     if token.is_expired() && token.refresh_token.is_none() {
         return SignIn::Expired;
     }
@@ -702,5 +719,6 @@ fn token_state(token: &TokenInfo) -> SignIn {
         expires_at: token
             .expires_at
             .map(|secs| UNIX_EPOCH + Duration::from_secs(secs)),
+        renews: alone || token.refresh_token.is_some(),
     }
 }
