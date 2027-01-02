@@ -355,6 +355,54 @@ async fn stdio_median_ns(stdio: &mut StdioLoop, blob: usize, batch: usize) -> u1
     samples[samples.len() / 2]
 }
 
+/// Serves `PER_CALL_COUNTS` tiny calls through one router, the recorder
+/// installed and a counter store attached as on a running gateway, and prints
+/// what they allocated. Two runs of different length under a tool that counts
+/// instructions give the instructions of one call.
+#[test]
+#[ignore = "counting harness: prints allocations"]
+fn per_call_counts() {
+    let calls: u64 = std::env::var("PER_CALL_COUNTS")
+        .expect("PER_CALL_COUNTS is set")
+        .parse()
+        .expect("a number of calls");
+    #[cfg(feature = "metrics")]
+    crate::metrics::install();
+    super::signing_nonce_allocations_support::runtime().block_on(async {
+        let (state, _store) = bench_state().await;
+        let store = attach_counters(&state);
+        let router = create_router(Arc::clone(&state));
+        let body = http_call("http_invoke_tiny", 16);
+        let serve = async |rounds: u64| {
+            for _ in 0..rounds {
+                let request = axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/mcp")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(body.clone()))
+                    .expect("request");
+                let response = router.clone().oneshot(request).await.expect("router");
+                axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .expect("body");
+            }
+        };
+        serve(50).await;
+        let before = dispatched();
+        let ((), measured) = super::alloc_meter::measure_async(|| serve(calls)).await;
+        assert_eq!(
+            (dispatched() - before) as u64,
+            calls,
+            "every call reached the backend"
+        );
+        assert_eq!(calls_counted(&store), calls + 50, "every call was counted");
+        println!(
+            "PER_CALL_COUNTS calls={calls} allocations={} bytes={}",
+            measured.calls, measured.bytes
+        );
+    });
+}
+
 #[test]
 #[ignore = "timing harness: run by scripts/perf/per_call_gate.py on the bench host"]
 fn per_call_timing() {

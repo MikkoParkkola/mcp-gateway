@@ -1,0 +1,30 @@
+name: Per-call counts
+
+# Throwaway: counts the allocations and instructions of one tools/call before
+# and after each of three commits. One runner, one job. Never merged.
+on:
+  push:
+    branches: ["breaks/per-call-savings"]
+
+permissions:
+  contents: read
+
+jobs:
+  counts:
+    name: Count one call per commit
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/add-swap
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: Install valgrind
+        run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      - name: Count
+        run: |
+          bash scripts/perf/count_calls.sh f7f8943f48ce70a9b26533781dec0160c8ff469b 5d271fea29 16942b88ec ad42193594
