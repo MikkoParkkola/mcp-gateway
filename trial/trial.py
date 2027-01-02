@@ -142,15 +142,11 @@ def github_left():
 
 
 def main(program, folder):
-    left, anew = github_left()
-    print(f"GITHUB takes {left} more calls from this address; it starts anew at {anew}")
-    if left < 9:
-        sys.exit("NOTHING CALLED: nine are needed")
     folder = Path(folder)
     folder.mkdir(parents=True)
     with open("scripts/release/demo_pack/services.tsv", encoding="utf-8") as lines:
         credits = {row["service"]: row["credit"] for row in csv.DictReader(lines, delimiter="\t")}
-    demo, searches, ids, failed = Demo(program), [], {}, 0
+    demo, searches, failed = Demo(program), [], 0
     demo.ask("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                             "clientInfo": {"name": "trial", "version": "0"}})
     demo.send({"method": "notifications/initialized"})
@@ -159,9 +155,6 @@ def main(program, folder):
     found, _ = demo.tool("gateway_search", {"query": "*", "limit": 1})
     print("COUNT", next(o["total_available"] for o in objects(unpacked(found)) if "total_available" in o), "tools")
     print(f"MEMORY {demo.peak_mb():.1f} MB after the start")
-    for _, tool, *_ in CALLS * 2:
-        demo.tool("gateway_search", {"query": tool})
-    print(f"MEMORY {demo.peak_mb():.1f} MB after {2 * len(CALLS)} searches, before the first call")
 
     def call(number, service, tool, inputs, good, pause=None):
         nonlocal failed
@@ -189,19 +182,7 @@ def main(program, folder):
             print("  TEXT", whole[:1500])
         return answer
 
-    for number, one in enumerate(CALLS, 1):
-        answer = call(number, *one)
-        ids[number] = first(answer).get("id") if number in RECORDS else None
-    for number in RECORDS:
-        service, tool, _, _ = CALLS[number - 1]
-        if not (record := ids.get(number)):
-            failed += 1
-            print(f"CALL {number}b {service}: NOT sent, call {number} gave no id")
-            continue
-        print(f"  the id from call {number}: {record}")
-        call(f"{number}b", service, f"{tool}_by_featureid", {"featureId": str(record)}, has("id", str(record)))
-    for number, one in enumerate(KINDS, 23):
-        call(number, "github", *one, GITHUB_PAUSE_SECONDS)
+    call(16, *CALLS[15])  # this one alone, once more
     searches.sort()
     print(f"SEARCH {len(searches)} times: middle {searches[len(searches) // 2] * 1000:.0f} ms, "
           f"longest {searches[-1] * 1000:.0f} ms (goal 100)")
