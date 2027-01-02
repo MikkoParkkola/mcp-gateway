@@ -14,12 +14,12 @@ use super::*;
 async fn an_import_without_force_leaves_the_other_name_alone() {
     let folder = TempDir::new().unwrap();
     let folder = folder.path();
-    std::fs::write(folder.join(ON), "name: mine\n").unwrap();
+    std::fs::write(folder.join(ON), "name: delete_it\n").unwrap();
     let (code, said) = apply("openapi", &pet_store(), folder, &[]);
     assert_ne!(code, Some(0), "{said}");
     assert_eq!(tools(folder), [ON], "{said}");
     let mine = std::fs::read_to_string(folder.join(ON)).unwrap();
-    assert_eq!(mine, "name: mine\n");
+    assert_eq!(mine, "name: delete_it\n");
     let (code, said) = apply("openapi", &pet_store(), folder, &["--force"]);
     assert_eq!(code, Some(0), "{said}");
     assert_eq!(tools(folder), [OFF, "good.yaml"], "{said}");
@@ -183,6 +183,66 @@ fn a_forced_write_replaces_a_yml_file_too() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What `folder` holds: each name, and the text of a file. Without the lock.
+fn held(folder: &Path) -> Vec<(String, Option<String>)> {
+    let entries = std::fs::read_dir(folder).unwrap().map(|entry| {
+        let entry = entry.unwrap();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        (name, std::fs::read_to_string(entry.path()).ok())
+    });
+    let mut held: Vec<_> = entries.filter(|(name, _)| name != ".import.lock").collect();
+    held.sort();
+    held
+}
+
+/// A file can have a tool's name and hold something else. Only its owner can
+/// say whether it may go, so nothing at all is written or removed.
+#[test]
+fn a_forced_write_refuses_a_file_that_is_not_that_tool() {
+    let mut wrong = Vec::new();
+    // Without a text it is a folder.
+    for (name, text) in [
+        ("a.yml", Some("name: my_own\n")),
+        ("a.yml", None),
+        ("a.yaml.off", Some("# no name\n")),
+        ("a.yml.off", Some("name: [a\n")),
+        // The tool before it has no conflict.
+        ("b.yml", Some("name: my_own\n")),
+    ] {
+        let folder = TempDir::new().unwrap();
+        let folder = folder.path();
+        std::fs::write(folder.join("a.yaml"), "name: a\n").unwrap();
+        match text {
+            Some(text) => std::fs::write(folder.join(name), text).unwrap(),
+            None => std::fs::create_dir(folder.join(name)).unwrap(),
+        }
+        let before = held(folder);
+        let document = api("T", ADDRESS, &[("get", "a"), ("get", "b")]);
+        let (code, said) = apply("openapi", &document, folder, &["--force"]);
+        let after = held(folder);
+        let told = said.contains(name) && said.contains("move or rename");
+        if code == Some(0) || after != before || !told {
+            wrong.push(format!("{name}, {text:?}: {code:?} {after:?}\n{said}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_forced_write_replaces_every_other_file_of_its_tool() {
+    let folder = TempDir::new().unwrap();
+    let folder = folder.path();
+    for name in ["a.yml", "a.yaml.off", "a.yml.off"] {
+        std::fs::write(folder.join(name), "name: a\n").unwrap();
+    }
+    let document = api("T", ADDRESS, &[("get", "a")]);
+    let (code, said) = apply("openapi", &document, folder, &["--force"]);
+    assert_eq!(code, Some(0), "{said}");
+    let mut names: Vec<_> = held(folder).into_iter().map(|(name, _)| name).collect();
+    names.retain(|name| !name.ends_with(".manifest.json"));
+    assert_eq!(names, ["a.yaml"], "{said}");
 }
 
 /// Row 14. The printed command works before a switch and after it.

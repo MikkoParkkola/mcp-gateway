@@ -134,6 +134,23 @@ fn the_cleartext_check_refuses_every_hostless_endpoint() {
 }
 
 #[test]
+fn a_json_type_ends_in_the_word_json() {
+    for (kind, wanted) in [
+        ("application/json", true),
+        ("text/json", true),
+        ("application/merge-patch+json", true),
+        ("APPLICATION/JSON", true),
+        ("application/x-ndjson", false),
+        ("application/jwt", false),
+        ("", false),
+        ("application/json;", false),
+        ("application/json+", false),
+    ] {
+        assert_eq!(is_json_type(kind), wanted, "{kind:?}");
+    }
+}
+
+#[test]
 fn default_context_keeps_loopback_blocked() {
     assert!(
         validate_capability_url_for_context(

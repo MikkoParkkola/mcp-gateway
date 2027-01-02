@@ -74,3 +74,7 @@ impl CapabilityExecutor {
         sent.into_iter().flat_map(forms).collect()
     }
 }
+
+#[cfg(test)]
+#[path = "sent_keys_tests.rs"]
+mod tests;
