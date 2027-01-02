@@ -11,6 +11,7 @@
 //! capped, so memory and `counters.json` are bounded by the constants below,
 //! never by traffic.
 
+use std::borrow::{Borrow, Cow};
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 
@@ -21,6 +22,8 @@ use serde::{Deserialize, Serialize};
 use crate::security::audit::{AuditOutcome, CredentialKind};
 
 use crate::local_day as day;
+mod borrowed_pair;
+use borrowed_pair::{owned, view as pair_view};
 mod latency;
 // The latency readers serve the web UI, as `view` does.
 #[cfg(any(test, feature = "webui"))]
@@ -225,17 +228,22 @@ pub(crate) fn caller_label(kind: CredentialKind, account: &str) -> String {
 /// `label` cut to [`MAX_LABEL_BYTES`] on a character boundary, with an 8-hex
 /// SHA-256 suffix when cut, so two long labels sharing a prefix stay apart.
 pub(crate) fn normalize(label: &str) -> String {
+    normalized(label).into_owned()
+}
+
+/// [`normalize`], borrowing a label that is kept as it is.
+fn normalized(label: &str) -> Cow<'_, str> {
     if label.len() <= MAX_LABEL_BYTES {
-        return label.to_owned();
+        return Cow::Borrowed(label);
     }
     let digest = crate::hashing::sha256_hex(label.as_bytes());
     let marker = format!("~{}", &digest[..8]);
-    crate::truncate::truncate(
+    Cow::Owned(crate::truncate::truncate(
         label,
         crate::truncate::Budget::Bytes(MAX_LABEL_BYTES),
         &marker,
         crate::truncate::Suffix::Within,
-    )
+    ))
 }
 
 /// A daily bucket's key: the local date as days from the common era.
@@ -306,13 +314,23 @@ impl<K: Hash + Eq + Clone> Dimension<K> {
     }
 
     /// Add `counts` under `key`, or to the overflow when `key` is `None` or
-    /// the cap is met. Returns whether a sweep ran.
-    fn add(&mut self, key: Option<K>, at: u64, day: Option<u64>, counts: [u64; 5]) -> bool {
+    /// the cap is met. Returns whether a sweep ran. `own` makes the stored
+    /// key, so only a label's first call copies its name.
+    fn add<Q: Hash + Eq + ?Sized>(
+        &mut self,
+        key: Option<&Q>,
+        own: impl FnOnce(&Q) -> K,
+        (at, day): (u64, Option<u64>),
+        counts: [u64; 5],
+    ) -> bool
+    where
+        K: Borrow<Q>,
+    {
         let Some(key) = key else {
             self.overflow.add(at, day, counts);
             return false;
         };
-        if let Some(series) = self.labels.get_mut(&key) {
+        if let Some(series) = self.labels.get_mut(key) {
             series.add(at, day, counts);
             return false;
         }
@@ -325,7 +343,7 @@ impl<K: Hash + Eq + Clone> Dimension<K> {
         }
         if self.labels.len() < self.cap {
             self.labels
-                .entry(key)
+                .entry(own(key))
                 .or_insert_with(|| Series::admitted_at(at))
                 .add(at, day, counts);
         } else {
@@ -336,13 +354,15 @@ impl<K: Hash + Eq + Clone> Dimension<K> {
 
     /// Record one call's backend send time on `key`'s series, or on the
     /// overflow when `key` is `None` or holds no slot (it was counted there).
-    fn sample(
+    fn sample<Q: Hash + Eq + ?Sized>(
         &mut self,
-        key: Option<&K>,
+        key: Option<&Q>,
         at: u64,
         day: Option<u64>,
         sample: (std::time::Duration, End),
-    ) {
+    ) where
+        K: Borrow<Q>,
+    {
         let series = match key.and_then(|k| self.labels.get_mut(k)) {
             Some(series) => series,
             None => &mut self.overflow,
@@ -484,30 +504,33 @@ impl CounterStore {
             return;
         }
         let counts = call.tally.counts();
-        let server = match call.server {
-            Label::Known(name) => Some(normalize(name)),
+        let known = |label| match label {
+            Label::Known(name) => Some(normalized(name)),
             Label::Untrusted => None,
         };
-        let tool = match (&server, call.tool) {
-            (Some(server), Label::Known(tool)) => Some((server.clone(), normalize(tool))),
-            _ => None,
-        };
-        let caller = normalize(call.caller);
-        let pair = server.clone().map(|server| (caller.clone(), server));
-        let sampled = sample.map(|sample| (server.clone(), sample));
+        let (server, tool) = (known(call.server), known(call.tool));
+        let caller = normalized(call.caller);
+        let (server, caller) = (server.as_deref(), &*caller);
+        let tool = server.zip(tool.as_deref());
+        let pair = server.map(|server| (caller, server));
         let mut inner = self.inner.lock();
         let day = Some(inner.day_of(at, zone));
+        let when = (at, day);
         inner.global.add(at, day, counts);
         let swept = [
-            inner.server.add(server, at, day, counts),
-            inner.tool.add(tool, at, day, counts),
-            inner.caller.add(Some(caller), at, day, counts),
-            inner.caller_server.add(pair, at, day, counts),
+            inner.server.add(server, str::to_owned, when, counts),
+            inner
+                .tool
+                .add(tool.as_ref().map(pair_view), owned, when, counts),
+            inner.caller.add(Some(caller), str::to_owned, when, counts),
+            inner
+                .caller_server
+                .add(pair.as_ref().map(pair_view), owned, when, counts),
         ];
         inner.sweeps += swept.iter().map(|&s| u64::from(s)).sum::<u64>();
-        if let Some((server, sample)) = sampled {
+        if let Some(sample) = sample {
             inner.global.latency.add(at, day, sample.0, sample.1);
-            inner.server.sample(server.as_ref(), at, day, sample);
+            inner.server.sample(server, at, day, sample);
         }
     }
 
@@ -675,6 +698,11 @@ impl CounterStore {
 #[cfg(test)]
 #[path = "store_tests.rs"]
 mod store_tests;
+
+#[cfg(tp4)]
+#[cfg(test)]
+#[path = "borrowed_keys_tests.rs"]
+mod borrowed_keys_tests;
 
 #[cfg(tp4)]
 #[cfg(test)]

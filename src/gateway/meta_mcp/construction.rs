@@ -33,6 +33,7 @@ impl MetaMcp {
             demo: std::sync::OnceLock::new(),
             events: std::sync::OnceLock::new(),
             counters: std::sync::OnceLock::new(),
+            tool_calls_ok: crate::kept_metric::Kept::default(),
             #[cfg(feature = "webui")]
             decisions: std::sync::OnceLock::new(),
             #[cfg(feature = "webui")]

@@ -30,6 +30,8 @@ const LIST_DRAIN_BUDGET: Duration = Duration::from_secs(120);
 
 mod annotations;
 mod cached_metadata;
+mod call_metrics;
+pub(crate) use call_metrics::record_invocation;
 mod caller_slots;
 pub(crate) use caller_slots::{ColdClaim, LendRefusal};
 mod catalogue_verdict;
@@ -121,6 +123,8 @@ pub struct Backend {
     /// `name` as the `backend` metric label, shared so that recording a
     /// metric costs a reference count, not a copy of the name (MIK-8014.PERF.5).
     metric_label: telemetry_metrics::SharedString,
+    /// The metric handles this backend's calls update.
+    call_metrics: call_metrics::CallMetrics,
     /// `name` as the sender a notification raised in this backend's calls
     /// names (`transport::notify_ingress`), built once so a send costs a
     /// reference count.

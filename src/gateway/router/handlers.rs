@@ -708,12 +708,8 @@ async fn meta_mcp_dispatch(
         execution.complete_delivery(&finalized, signing_context.as_ref());
     }
 
-    telemetry_metrics::counter!(
-        "mcp_jsonrpc_requests_total",
-        "method" => method.clone(),
-        "status" => if response.error.is_some() { "error" } else { "ok" }
-    )
-    .increment(1);
+    let failed = response.error.is_some();
+    state.meta_mcp.count_request(method, failed);
 
     // A confirmation or delivery refusal is the gate working, not a misbehaving
     // client: excluded from BOTH arms (a success would clear a tripped breaker).

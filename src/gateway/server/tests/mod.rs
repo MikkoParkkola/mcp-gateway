@@ -46,6 +46,9 @@ mod is_connected_count;
 #[cfg(feature = "firewall")]
 mod judge_allocations;
 #[cfg(tp5)]
+#[cfg(feature = "metrics")]
+mod kept_metric_tests;
+#[cfg(tp5)]
 mod mik8488_alloc_probe;
 #[cfg(tp5)]
 mod per_call_timing;

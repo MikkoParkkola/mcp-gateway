@@ -538,25 +538,6 @@ impl Backend {
         });
     }
 
-    /// Count one dispatch outcome under its `status` label.
-    fn count_outcome(&self, status: &'static str) {
-        telemetry_metrics::counter!(
-            "mcp_backend_requests_total",
-            "backend" => self.metric_label.clone(),
-            "status" => status
-        )
-        .increment(1);
-    }
-
-    /// Record how long one dispatch took, whatever its outcome.
-    fn record_dispatch_latency(&self, latency: std::time::Duration) {
-        telemetry_metrics::histogram!(
-            "mcp_backend_request_duration_seconds",
-            "backend" => self.metric_label.clone()
-        )
-        .record(latency.as_secs_f64());
-    }
-
     /// Record the outcome of one dispatch attempt against the slot's failsafe and
     /// the request-duration metrics; split out of [`Self::request_attempted`] for
     /// its line budget, logic and ordering unchanged.
