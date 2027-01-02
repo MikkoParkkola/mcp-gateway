@@ -123,7 +123,7 @@ async fn a_start_without_a_key_tells_an_administrator_how_to_set_one() {
 // The port is taken, so the sign-in ends before it has a link. The address
 // stands in for a configured secret that a reason might repeat.
 #[test]
-fn another_reason_is_logged_once_and_answered_in_general_terms() {
+fn a_taken_port_is_logged_once_without_configured_secrets() {
     let attempt = async {
         let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = taken.local_addr().unwrap();
@@ -139,9 +139,8 @@ fn another_reason_is_logged_once_and_answered_in_general_terms() {
     });
     let (reply, secret) = answer.unwrap();
     let body = reply.json();
-    assert_eq!(reply.status, StatusCode::BAD_GATEWAY, "{body}");
-    assert_eq!(body["error"], "sign_in_unavailable", "{body}");
-    assert_eq!(body["message"], "the sign-in could not be started");
+    assert_eq!(reply.status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "sign_in_port_busy", "{body}");
 
     let reasons: Vec<&str> = log
         .iter()

@@ -153,6 +153,21 @@ async fn each_sign_in_variant_from_its_fixture() {
     );
 }
 
+/// A sign-in that ends for good says so; one that renews itself does not.
+#[tokio::test]
+async fn a_sign_in_without_a_refresh_token_reads_as_not_renewing() {
+    for (refresh, renews) in [
+        (None, serde_json::json!(false)),
+        (Some("r"), serde_json::Value::Null),
+    ] {
+        let held = published(Some(token(refresh, FAR_FUTURE)), false, true).await;
+        let read = serde_json::to_value(held).unwrap();
+        assert_eq!(read["status"], "signed_in", "{read}");
+        assert!(read["expires_at"].is_string(), "{read}");
+        assert_eq!(read["renews"], renews, "{read}");
+    }
+}
+
 // S2: a wait over a held token reads `Expired`, never `SignedIn`.
 #[tokio::test]
 async fn a_token_with_auth_wait_reads_expired() {

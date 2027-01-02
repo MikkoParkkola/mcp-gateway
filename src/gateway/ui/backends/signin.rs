@@ -417,6 +417,10 @@ mod outcome_tests;
 mod owner_tests;
 #[cfg(tp2)]
 #[cfg(test)]
+#[path = "signin_port_tests.rs"]
+mod port_tests;
+#[cfg(tp2)]
+#[cfg(test)]
 #[path = "signin_read_tests.rs"]
 mod read_tests;
 #[cfg(tp2)]

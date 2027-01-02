@@ -1,0 +1,54 @@
+// SPDX-FileCopyrightText: 2026 Mikko Parkkola
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+//! Google gives a web client a refresh token only when the sign-in address
+//! asks for one. Every other provider gets the address without that.
+
+use super::super::authorize_tests::client;
+
+/// The values of `key` in the sign-in address for a provider named `issuer`
+/// whose sign-in page is at `page`.
+fn asked(issuer: &str, page: &str, key: &str) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let url = client(dir.path(), Some(issuer))
+        .build_authorize_url(
+            page,
+            "a-client",
+            "http://127.0.0.1:8085/oauth/callback",
+            "a-state",
+            "a-challenge",
+        )
+        .expect("the address builds");
+    url.query_pairs()
+        .filter(|(name, _)| name == key)
+        .map(|(_, value)| value.into_owned())
+        .collect()
+}
+
+const GOOGLE_PAGE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
+
+#[test]
+fn a_google_sign_in_asks_for_one_that_lasts() {
+    let google = "https://accounts.google.com";
+    assert_eq!(asked(google, GOOGLE_PAGE, "access_type"), ["offline"]);
+    // Consent again, or Google gives a second sign-in no refresh token; the
+    // chooser, so a person with several accounts picks the one they mean.
+    assert_eq!(
+        asked(google, GOOGLE_PAGE, "prompt"),
+        ["consent select_account"]
+    );
+}
+
+#[test]
+fn no_other_provider_is_asked_that_way() {
+    for issuer in [
+        "https://accounts.google.com/",
+        "http://accounts.google.com",
+        "https://accounts.google.com.example",
+        "https://accounts.google.com/tenant",
+        "https://provider.example",
+    ] {
+        for key in ["access_type", "prompt"] {
+            assert!(asked(issuer, GOOGLE_PAGE, key).is_empty(), "{issuer} {key}");
+        }
+    }
+}
