@@ -47,6 +47,18 @@ test('the sign-in link keeps the keyboard focus when the table refreshes', async
   await expect(link).toBeFocused();
 });
 
+test('a waiting server the gateway cannot sign in to says what it needs, without a link', async ({ page }) => {
+  await openServers(page, [
+    { name: 'own', running: false, needs_sign_in: true, sign_in: { status: 'waiting_elsewhere' } },
+    { name: 'oauth', running: false, needs_sign_in: true, sign_in: { status: 'expired' } },
+  ]);
+  await expect(row(page, 'own')).toContainText('Needs sign-in');
+  await expect(row(page, 'own')).toContainText('Sign in at the server itself, or turn on OAuth for it');
+  await expect(row(page, 'own').getByRole('link')).toHaveCount(0);
+  await expect(row(page, 'oauth').getByRole('link', { name: 'Sign in to oauth', exact: true })).toBeVisible();
+  await expect(row(page, 'oauth')).not.toContainText('at the server itself');
+});
+
 test('a server that waits for a sign-in says so and links to it; another does neither', async ({ page }) => {
   const name = 'mail "& co/1';
   await openServers(page, [
