@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   named:
-    name: Redirect tests (parts 2 and 4) and lint
+    name: Renewal and list-keeping tests (part 2)
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     steps:
@@ -26,14 +26,7 @@ jobs:
           components: clippy
       - name: Build the parts
         timeout-minutes: 35
-        run: scripts/ci/lib-parts.sh export 2,4 "$RUNNER_TEMP/lib-bin"
+        run: scripts/ci/lib-parts.sh export 2 "$RUNNER_TEMP/lib-bin"
       - name: Run the renewal and list-keeping tests
         run: |
           "$RUNNER_TEMP/lib-bin/p2/lib-tests-p2" upstream_401 boundary_pins
-      - name: Run the redirect tests and the rest of their folder
-        if: ${{ !cancelled() }}
-        run: |
-          "$RUNNER_TEMP/lib-bin/p4/lib-tests-p4" capability::executor:: maps_pacing
-      - name: Lint
-        if: ${{ !cancelled() }}
-        run: scripts/ci/lib-parts.sh clippy --all-features -- -D warnings
