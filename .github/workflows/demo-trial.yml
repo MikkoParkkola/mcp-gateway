@@ -1,0 +1,71 @@
+name: Start line proof
+
+# Throwaway, never merged. The rows on the demo's start line and on the guide
+# must fail without their change and pass with it.
+on:
+  push:
+    branches:
+      - "throwaway/demo-line-proof"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  red:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 10
+      - name: Add swap
+        uses: ./.github/actions/add-swap
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+      - name: The row on the start line fails without the line
+        run: |
+          git checkout 4fd62fa30b034336046bf96c5b7fc397ed9918cf -- src
+          if MCP_GATEWAY_TEST_PART=3 cargo test --locked --lib -- a_thousand_tools_are_served > line.log 2>&1; then
+            echo "it passes: no proof"; exit 1
+          fi
+          grep -E 'test result|not said|^error' line.log
+          grep -q 'not said: 1 tools are connected' line.log
+      - name: The row on the guide fails without the section
+        run: |
+          git checkout HEAD -- src
+          git checkout a6fc4a2c2b96e3e93d1658c05a359880805984e8 -- src/gateway/meta_mcp/resources.rs
+          if MCP_GATEWAY_TEST_PART=5 cargo test --locked --lib -- own_texts > guide.log 2>&1; then
+            echo "it passes: no proof"; exit 1
+          fi
+          grep -E 'test result|no gateway_search|^error' guide.log
+          grep -q 'no gateway_search( in' guide.log
+  green:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Add swap
+        uses: ./.github/actions/add-swap
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - name: All rows of the gateway, the demo and the tools pass
+        run: |
+          cargo test --locked --lib -- gateway:: demo:: capability:: > green.log 2>&1 || { grep -E 'panicked|FAILED|^error' -A12 green.log | head -n 150; exit 1; }
+          grep -E 'own_texts|a_thousand_tools|test result' green.log
+      - name: Clippy
+        run: cargo clippy --locked --lib -- -D warnings 2>&1 | tail -n 60; exit "${PIPESTATUS[0]}"
+      - name: The line of the real pack
+        run: |
+          cargo build --locked
+          target/debug/mcp-gateway demo < /dev/null
