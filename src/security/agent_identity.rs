@@ -369,8 +369,7 @@ mod validate;
 pub(crate) use validate::validate_agent_identity;
 
 mod extract;
-#[cfg(test)]
-use extract::percent_decode;
+pub(crate) use extract::percent_decode;
 use extract::{extract_from_header, extract_from_query};
 
 // ── Audit ─────────────────────────────────────────────────────────────────────
