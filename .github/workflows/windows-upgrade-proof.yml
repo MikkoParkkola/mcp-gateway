@@ -34,7 +34,7 @@ jobs:
         timeout-minutes: 20
         run: |
           $env:CARGO_MANIFEST_DIR = "$PWD"
-          & "$env:RUNNER_TEMP\lib-bin\lib-tests.exe" private_config_tests private_fs:: secret_file win_acl upgrade unsafe_allowlist --test-threads=4
+          & "$env:RUNNER_TEMP\lib-bin\lib-tests.exe" private_config_tests private_fs:: secret_file win_acl upgrade unsafe_allowlist boundary_pins print_sites scan pin_tests guard_tests population raw_exit --test-threads=4
           exit $LASTEXITCODE
       - name: Run the rows that need a FAT drive
         if: ${{ !cancelled() }}
