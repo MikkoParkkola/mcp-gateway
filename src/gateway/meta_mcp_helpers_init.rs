@@ -149,7 +149,7 @@ pub(crate) fn build_initialize_result(
 /// * `tool_count`   — total tools across all backends, or `None` when any backend
 ///   has yet to be enumerated (a cached count of `0` would otherwise read as "no tools")
 /// * `server_count` — number of registered backends (running or not)
-/// * `exposure`     — the meta-tool allow-list; only exposed tools are named
+/// * `exposure`     — the meta-tools this session is shown; no other is named
 ///
 /// # Examples
 ///
@@ -164,6 +164,8 @@ pub(crate) fn build_discovery_preamble(
     server_count: usize,
     exposure: &MetaToolExposure,
 ) -> String {
+    use std::fmt::Write as _;
+
     // Only name tools the operator actually exposed. `initialize` reaches every
     // client before any `tools/list`, so an unfiltered preamble would announce
     // the existence of tools the allow-list hides - the same disclosure the
@@ -176,29 +178,29 @@ pub(crate) fn build_discovery_preamble(
         "This server manages {} across {server_count} backends.\n",
         tool_count.phrase()
     );
-    let search = exposure.is_exposed("gateway_search_tools");
-    let invoke = exposure.is_exposed("gateway_invoke");
+    let search = exposure.search_tool();
+    let call = exposure.call_example("X", "Y");
     let list_tools = exposure.is_exposed("gateway_list_tools");
     let list_servers = exposure.is_exposed("gateway_list_servers");
 
-    if search {
-        out.push_str(
-            "Use gateway_search_tools FIRST to find relevant tools by keyword before invoking.\n",
+    if let Some(search) = search {
+        let _ = writeln!(
+            out,
+            "Use {search} FIRST to find relevant tools by keyword before invoking."
         );
     }
     out.push_str("Tool schemas are not listed directly so the prompt stays compact.\n");
 
-    if search || invoke {
+    if search.is_some() || call.is_some() {
         out.push_str("\nDiscovery pattern:\n");
-        if search {
-            out.push_str(
-                "1. gateway_search_tools(query=\"your keyword\") -- find tools matching your need\n",
+        if let Some(search) = search {
+            let _ = writeln!(
+                out,
+                "1. {search}(query=\"your keyword\") -- find tools matching your need"
             );
         }
-        if invoke {
-            out.push_str(
-                "2. gateway_invoke(server=\"X\", tool=\"Y\", arguments={...}) -- call the tool\n",
-            );
+        if let Some(call) = call {
+            let _ = writeln!(out, "2. {call} -- run it");
         }
     }
 

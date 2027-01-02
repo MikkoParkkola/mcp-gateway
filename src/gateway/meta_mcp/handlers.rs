@@ -9,6 +9,8 @@ use super::{
     project_tool_descriptors_trust_cards, session_fp, session_key, tool_total,
     tools_list_result_with_trust_cards, warn,
 };
+use crate::gateway::meta_mcp_tool_defs::MetaToolExposure;
+use crate::gateway::recovery::SurfaceRequest;
 
 // ============================================================================
 // MCP protocol handlers — initialize + tools
@@ -121,6 +123,21 @@ impl MetaMcp {
         era: crate::protocol::meta::Era,
         scope: InvokeScope<'_>,
     ) -> JsonRpcResponse {
+        let id = (id, SurfaceRequest::Configured);
+        self.handle_initialize_on(id, params, session_id, header_profile, era, scope)
+    }
+
+    /// [`Self::handle_initialize`] for a request that may ask for the two-tool
+    /// mode itself.
+    pub(crate) fn handle_initialize_on(
+        &self,
+        (id, surface): (RequestId, SurfaceRequest),
+        params: Option<&Value>,
+        session_id: Option<&str>,
+        header_profile: Option<&str>,
+        era: crate::protocol::meta::Era,
+        scope: InvokeScope<'_>,
+    ) -> JsonRpcResponse {
         // MIK-7996: the profile binding below is a session write.
         let _session = self.hold_session(session_id);
         let client_version = extract_client_version(params);
@@ -158,7 +175,7 @@ impl MetaMcp {
             }
         }
 
-        let instructions = self.build_instructions(scope, session_id);
+        let instructions = self.build_instructions(scope, session_id, surface);
         // `era` is threaded from the dispatcher rather than re-derived from
         // `params` here: the dispatcher reads the mirrored header as well as
         // `_meta`, and a second derivation is the two-predicate defect
@@ -168,16 +185,33 @@ impl MetaMcp {
         JsonRpcResponse::success_serialized(id, result)
     }
 
+    /// The meta-tools this session is shown, by the builders of its tool list.
+    /// A text the gateway writes for an AI names no other.
+    pub(super) fn shown_meta_tools(
+        &self,
+        standing: CallerStanding,
+        surface: SurfaceRequest,
+        counts: (ToolTotal, usize),
+    ) -> MetaToolExposure {
+        match surface {
+            SurfaceRequest::CodeMode => MetaToolExposure::shown(&self.code_mode_tools(standing)),
+            SurfaceRequest::Configured => {
+                MetaToolExposure::shown(&self.meta_tools_for(standing, counts))
+            }
+        }
+    }
+
     /// The initialize instructions as this caller may read them: counts over
     /// what it could invoke, and a guide naming only those capabilities (A3).
     pub(super) fn build_instructions(
         &self,
         scope: InvokeScope<'_>,
         session_id: Option<&str>,
+        surface: SurfaceRequest,
     ) -> String {
-        let (tool_total, server_count) = self.admitted_counts(scope, session_id);
-        let mut instructions =
-            build_discovery_preamble(tool_total, server_count, &self.meta_tool_exposure);
+        let counts = self.admitted_counts(scope, session_id);
+        let shown = self.shown_meta_tools(CallerStanding::from(scope), surface, counts);
+        let mut instructions = build_discovery_preamble(counts.0, counts.1, &shown);
 
         if let Some(cap) = self.get_capabilities()
             && self.admits_backend(&cap.name, scope, session_id)
@@ -193,8 +227,11 @@ impl MetaMcp {
                     }
                 })
                 .collect();
-            let routing =
-                crate::gateway::meta_mcp_helpers::build_routing_guide(&entries, &cap.name);
+            let routing = crate::gateway::meta_mcp_helpers::build_routing_guide(
+                &entries,
+                &cap.name,
+                shown.tool_separator(),
+            );
             if !routing.is_empty() {
                 instructions.push_str(&routing);
             }
@@ -258,6 +295,20 @@ impl MetaMcp {
                 request: request_variant,
             },
         )
+    }
+
+    /// Tell the demo's user how many tools are `connected`, and the size of
+    /// the list its AI gets. On stderr: stdout is the client's.
+    pub(crate) fn tell_demo_size(&self, connected: &crate::capability::CapabilityBackend) {
+        use std::io::Write as _;
+
+        let scope = InvokeScope::unscoped(CallerStanding::Standard);
+        let list = self.served_tools_list(RequestId::Number(0), None, scope);
+        if let Some(list) = list.result.as_ref().map(|result| &result["tools"]) {
+            let line = crate::demo::told::size(connected.tools_size(), list);
+            // A client may have closed stderr; the demo runs on without it.
+            let _ = writeln!(std::io::stderr(), "{line}");
+        }
     }
 
     /// Session-aware variant of `handle_tools_list` used by the router.
@@ -368,13 +419,19 @@ impl MetaMcp {
 
     /// The two fixed Code Mode tools a URL-activated Code Mode serves. Still
     /// filtered - a URL parameter must not widen what the operator exposed.
+    fn code_mode_tools(&self, standing: CallerStanding) -> Vec<crate::protocol::Tool> {
+        let mut tools = self.meta_tool_exposure.filter(build_code_mode_tools());
+        tools.retain(|tool| standing.permits(&tool.name));
+        tools
+    }
+
+    /// The list a URL-activated Code Mode answers with.
     pub(crate) fn code_mode_url_list(
         &self,
         id: RequestId,
         scope: InvokeScope<'_>,
     ) -> JsonRpcResponse {
-        let mut tools = self.meta_tool_exposure.filter(build_code_mode_tools());
-        tools.retain(|tool| CallerStanding::from(scope).permits(&tool.name));
+        let tools = self.code_mode_tools(CallerStanding::from(scope));
         let mut tool_descriptors =
             project_tool_descriptors_trust_cards("gateway:meta", "mcp-gateway", &tools);
         mark_load_upfront(&mut tool_descriptors);

@@ -18,6 +18,7 @@ P	src/commands/upgrade.rs	migrate_4_0_0_release_notice	eprintln!("v4.0.0: {} cha
 P	src/commands/upgrade.rs	print_whats_new	println!("  - {item}")	serve path, but printed only when not quiet (serve passes quiet: true): version strings and fixed items
 P	src/commands/upgrade.rs	print_whats_new	println!("What's new in v{current}:")	serve path, but printed only when not quiet (serve passes quiet: true): version strings and fixed items
 P	src/commands/upgrade.rs	UpgradeContext::run	println!("  {verb}: {}" , m . description)	serve path, but printed only when not quiet (serve passes quiet: true): version strings and fixed items
+P	src/gateway/meta_mcp/handlers.rs	MetaMcp::tell_demo_size	writeln!(std :: io :: stderr () , "{line}")	serve path, the demo only: one line saying how many tools are connected and how large the AI's list is; stdout carries the protocol; fixed words and counts, no value of a user or a backend
 P	src/gateway/server/stdio_single.rs	Gateway::run_stdio	tokio::io::stdout()	the stdio transport JSON-RPC stream: serde_json frames escape control characters
 P	src/oauth/client/browser.rs	announce_on_stderr	std::io::stderr()	the OAuth link: a serialized url::Url carries no control characters
 P	src/oauth/client/browser.rs	tell_on_stderr	writeln!(std :: io :: stderr () , "{sentence}")	one fixed sentence saying Google was not asked to end the access; its only caller passes a constant, so no token and no link

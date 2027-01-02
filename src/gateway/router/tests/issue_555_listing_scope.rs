@@ -46,6 +46,10 @@ mod guide;
 #[cfg(tp5)]
 mod meta_tools;
 #[cfg(tp5)]
+mod own_list_scan;
+#[cfg(tp5)]
+mod own_texts;
+#[cfg(tp5)]
 mod residuals;
 
 /// Every backend tool the fixture configures, as `(server, tool)`.
@@ -63,6 +67,8 @@ pub(super) const CATALOGUE: &[(&str, &str)] = &[
 /// error, which is what an MCP server does for a name it does not have.
 pub(super) struct Upstream {
     tools: Vec<&'static str>,
+    /// Members each listed tool has besides, or instead of, the usual ones.
+    plant: Value,
     pub(super) calls: parking_lot::Mutex<Vec<String>>,
 }
 
@@ -73,7 +79,13 @@ impl crate::transport::Transport for Upstream {
         match method {
             "tools/list" => Ok(JsonRpcResponse::success(
                 id,
-                json!({ "tools": self.tools.iter().map(|t| tool_json(t)).collect::<Vec<_>>() }),
+                json!({ "tools": self.tools.iter().map(|t| {
+                    let mut tool = tool_json(t);
+                    for (member, value) in self.plant.as_object().into_iter().flatten() {
+                        tool[member] = value.clone();
+                    }
+                    tool
+                }).collect::<Vec<_>>() }),
             )),
             "tools/call" => {
                 let name = params
@@ -244,6 +256,15 @@ pub(super) struct Fixture {
 /// Build the fixture gateway. `tune` edits the Meta-MCP before it is frozen
 /// into the state, for the cells that need one more knob.
 pub(super) async fn fixture_with(auth: Auth, tune: impl FnOnce(MetaMcp) -> MetaMcp) -> Fixture {
+    fixture_planted(auth, Value::Null, tune).await
+}
+
+/// [`fixture_with`] over backends that add `plant` to each tool they list.
+async fn fixture_planted(
+    auth: Auth,
+    plant: Value,
+    tune: impl FnOnce(MetaMcp) -> MetaMcp,
+) -> Fixture {
     let config = AuthConfig {
         enabled: auth == Auth::Keys,
         api_keys: if auth == Auth::Keys {
@@ -267,6 +288,7 @@ pub(super) async fn fixture_with(auth: Auth, tune: impl FnOnce(MetaMcp) -> MetaM
         ));
         backend.set_transport_for_test(Arc::new(Upstream {
             tools,
+            plant: plant.clone(),
             calls: parking_lot::Mutex::new(Vec::new()),
         }) as Arc<dyn crate::transport::Transport>);
         backend

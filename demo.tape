@@ -1,139 +1,20 @@
-# MCP Gateway — give your AI every tool without burning context
+# MCP Gateway: a real run of `mcp-gateway demo`, asked by a script, not by an AI
 # Run from the repository root: vhs demo.tape
-Output demo.gif
+Output docs/site/demo.gif
 
 Require mcp-gateway
+Require python3
 
 Set Shell "bash"
-Set FontSize 14
+Set FontSize 18
 Set Width 1200
-Set Height 800
+Set Height 700
 Set Padding 16
-Set TypingSpeed 25ms
+Set Framerate 10
+Set TypingSpeed 40ms
 Set Theme "Catppuccin Mocha"
 
-# ─── Scene 1: The Problem ───────────────────────────────────────────────
-
-Type "# The Problem: every MCP tool burns ~150 context tokens"
+Type "python3 scripts/dev/demo_recording.py"
 Enter
-Sleep 1500ms
-
-Type "# A typical setup - 5 MCP servers, 100+ tools:"
-Enter
-Sleep 1s
-
-Type@20ms "cat examples/servers.yaml"
-Enter
-Sleep 8s
-
-Type ""
-Enter
-Type "# Each server exposes 5-30 tools. ALL loaded EVERY request."
-Enter
-Type "# 100 tools x 150 tokens = 15,000 tokens burned before you even start."
-Enter
+Wait+Screen@90s /The demo has ended/
 Sleep 4s
-
-Ctrl+L
-Sleep 200ms
-
-# ─── Scene 2: The Solution — Small Fixed Meta-Tool Surface ──────────────
-
-Type "# The Solution: connect to ONE gateway, keep a small fixed tool surface"
-Enter
-Sleep 2s
-
-Type@20ms "cat /tmp/gw-demo/client-config.json"
-Enter
-Sleep 4s
-
-Type ""
-Enter
-Type "# That is your entire MCP config. The gateway keeps a compact Meta-MCP surface:"
-Enter
-Sleep 1500ms
-
-Type@20ms "cat /tmp/gw-demo/meta-tools.txt"
-Enter
-Sleep 4s
-
-Ctrl+L
-Sleep 200ms
-
-# ─── Scene 3: Works With ANY MCP Server ──────────────────────────────────
-
-Type "# Works with ANY MCP server - stdio, HTTP, or SSE"
-Enter
-Sleep 2s
-
-Type "# Backends in your gateway config:"
-Enter
-Sleep 1s
-
-Type@20ms "cat /tmp/gw-demo/backends.txt"
-Enter
-Sleep 5s
-
-Type ""
-Enter
-Type "# Add backends as you need them. Circuit breakers isolate failures."
-Enter
-Type "# Capabilities and backends hot-reload. AI session stays alive."
-Enter
-Sleep 4s
-
-Ctrl+L
-Sleep 200ms
-
-# ─── Scene 4: REST APIs Without MCP Servers ──────────────────────────────
-
-Type "# REST APIs without an MCP server? Drop a YAML file:"
-Enter
-Sleep 2s
-
-Type@20ms "head -35 capabilities/examples/check_weather.yaml"
-Enter
-Sleep 7s
-
-Type ""
-Enter
-Type "# Hot-reloaded automatically after file changes. No server to build. 100+ ship out of the box:"
-Enter
-Sleep 1500ms
-
-Type@20ms "ls capabilities/*/*.yaml | wc -l"
-Enter
-Sleep 2s
-
-Type@20ms "ls capabilities/*/"
-Enter
-Sleep 4s
-
-Type ""
-Enter
-Type "# Several need no credentials at all (weather, Hacker News, country info)"
-Enter
-Sleep 3s
-
-Ctrl+L
-Sleep 200ms
-
-# ─── Scene 5: Token Savings ──────────────────────────────────────────────
-
-Type "# Measured task-token result"
-Enter
-Sleep 2s
-
-Type@20ms "python3 benchmarks/token_savings.py"
-Enter
-Sleep 6s
-
-# ─── End Card ────────────────────────────────────────────────────────────
-
-Type "# cargo install mcp-gateway"
-Enter
-Type "# brew install MikkoParkkola/tap/mcp-gateway"
-Enter
-Type "# github.com/MikkoParkkola/mcp-gateway"
-Enter
-Sleep 3s

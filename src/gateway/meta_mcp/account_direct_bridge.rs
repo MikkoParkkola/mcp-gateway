@@ -764,8 +764,7 @@ impl AccountCustody for ReleaseBudget {
 pub(crate) fn cooldown_refusal(server: &str, tool: &str) -> String {
     format!(
         "Capability '{tool}' on server '{server}' is temporarily disabled due to a high error \
-         rate. It will auto-recover after the cooldown period. Use \
-         gateway_list_disabled_capabilities to see all disabled capabilities."
+         rate. It will auto-recover after the cooldown period."
     )
 }
 
