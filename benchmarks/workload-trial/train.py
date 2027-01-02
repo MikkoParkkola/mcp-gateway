@@ -141,7 +141,8 @@ backends:
     description: "Orders"
 {extra}""")
     config.chmod(0o600)
-    env = {"PATH": os.environ["PATH"], "HOME": str(home), "RUST_LOG": "error"}
+    # Training sends no usage report: it would count as a user, and it needs no network.
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "RUST_LOG": "error", "DO_NOT_TRACK": "1"}
     log = open(home / "log", "w")
     started.append(subprocess.Popen([BINARY, *arguments, "--config", str(config)], env=env, stderr=log, text=True, **pipes))
     return started[-1]
