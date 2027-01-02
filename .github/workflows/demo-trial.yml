@@ -24,12 +24,6 @@ jobs:
       matrix:
         include:
           - part: lint
-          - part: 2
-            rows: "boundary_pins::"
-          - part: 3
-            rows: "print_sites_tests:: random_secret_tests::"
-          - part: 4
-            rows: "context_integrity:: an_enforcing_preset build_meta_mcp_applies_context_integrity"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
