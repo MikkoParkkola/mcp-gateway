@@ -459,6 +459,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "Windows store custody: no-follow open, DACL judged on the handle (ADR-016)",
     ),
     (
+        "src/private_fs_upgrade.rs",
+        "Windows config repair: opens the config for its access rights only, never its content (ADR-016)",
+    ),
+    (
         "src/playbook/engine/mod.rs",
         "playbook YAML definitions; public",
     ),
