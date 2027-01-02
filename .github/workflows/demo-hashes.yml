@@ -1,7 +1,8 @@
 name: Demo pack (checksums and sizes)
 
-# Throwaway: prints the checksums of the demo's tools, runs the demo's tests
-# and measures what the pack adds to the program. Never merged or published.
+# Throwaway: prints the checksums of the demo's tools and runs the demo's
+# tests. Never merged or published. The whole library test binary needs more
+# memory than the machine has, so each leg builds one part, as the CI does.
 on:
   push:
     branches: ["throwaway/demo-hashes"]
@@ -11,98 +12,47 @@ permissions:
 
 jobs:
   tests:
-    name: Demo tests
+    name: Demo tests (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: part 3
+            part: "3"
+            tests: --lib -- demo
+          - name: part 4
+            part: "4"
+            tests: --lib -- demo
+          - name: built program
+            part: ""
+            tests: --test demo_command
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/add-swap
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.99.1
 
-      - name: Tests inside the program
+      - name: Test
         shell: bash
+        env:
+          PART: ${{ matrix.part }}
         run: |
           set -o pipefail
-          cargo test --locked --lib -- demo 2>&1 | tee demo-tests.txt
-
-      - name: Tests through the built program
-        if: always()
-        shell: bash
-        run: |
-          set -o pipefail
-          cargo test --locked --test demo_command 2>&1 | tee demo-command.txt
+          if [ -n "$PART" ]; then export MCP_GATEWAY_TEST_PART="$PART"; fi
+          cargo test --locked ${{ matrix.tests }} 2>&1 | tee demo-tests.txt
 
       - name: Upload what the tests printed
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: demo-tests
-          path: |
-            demo-tests.txt
-            demo-command.txt
+          name: demo-tests-${{ strategy.job-index }}
+          path: demo-tests.txt
           if-no-files-found: error
           retention-days: 5
-
-  sizes:
-    name: Size (${{ matrix.target }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-musl
-            suffix: ""
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            suffix: ""
-          - os: windows-2025
-            target: x86_64-pc-windows-msvc
-            suffix: .exe
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Install system packages
-        if: runner.os == 'Linux'
-        run: |
-          bash scripts/ci/apt-drop-microsoft.sh
-          sudo apt-get update && sudo apt-get install -y musl-tools
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-        with:
-          toolchain: 1.99.1
-          targets: ${{ matrix.target }}
-
-      - name: Install cargo-auditable
-        run: cargo install cargo-auditable --locked --version 0.7.6
-
-      # Both builds run in the same folder, so only the source differs.
-      - name: Build without and with the pack
-        shell: bash
-        env:
-          WITHOUT: 58073474be55852516806d90c941132b0f9b5a85
-          WITH: ${{ github.sha }}
-          PROGRAM: target/${{ matrix.target }}/release/mcp-gateway${{ matrix.suffix }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/sizes"
-          for which in WITHOUT WITH; do
-            git checkout -q "${!which}"
-            cargo auditable build --release --target ${{ matrix.target }}
-            cp "$PROGRAM" "$RUNNER_TEMP/sizes/$which"
-          done
-          for which in WITHOUT WITH; do
-            plain=$(wc -c < "$RUNNER_TEMP/sizes/$which")
-            packed=$(gzip -9 -n -c "$RUNNER_TEMP/sizes/$which" | wc -c)
-            echo "SIZE ${{ matrix.target }} $which program $plain packed $packed"
-          done
