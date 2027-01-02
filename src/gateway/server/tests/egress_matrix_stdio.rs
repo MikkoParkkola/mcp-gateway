@@ -157,6 +157,11 @@ async fn cell(setup: Setup, method: &'static str, part: Part, text: String) -> S
 /// notification scope the stdio server opens: every frame the client was
 /// written, notifications first, as one text.
 async fn send(meta: &Arc<MetaMcp>, method: &'static str, part: Part) -> String {
+    send_as(meta, params(method, part)).await
+}
+
+/// [`send`] with the method and params as they go over the wire.
+async fn send_as(meta: &Arc<MetaMcp>, (sent, params): (&'static str, Value)) -> String {
     let mtls = Arc::new(crate::mtls::MtlsPolicy::from_config(
         &crate::mtls::MtlsConfig::default(),
     ));
@@ -166,7 +171,6 @@ async fn send(meta: &Arc<MetaMcp>, method: &'static str, part: Part) -> String {
         None,
     );
     let (writer, mut queue) = tokio::sync::mpsc::channel(super::super::STDOUT_QUEUE_DEPTH);
-    let (sent, params) = params(method, part);
     let request = json!({"jsonrpc": "2.0", "id": 7, "method": sent, "params": params});
     let (answer, _) = Box::pin(super::super::Gateway::dispatch_streaming_notifications(
         Box::pin(super::super::Gateway::dispatch_single(
@@ -277,6 +281,43 @@ async fn egress_warn_redacts_an_answer_and_refuses_a_question_on_stdio() {
         "question not refused whole: {}",
         seen.body
     );
+}
+
+/// The gateway's own list, whose cards carry two digests, is served; a tool's
+/// answer that names such a field is a finding as before.
+#[tokio::test]
+async fn egress_content_inspection_serves_the_own_list_on_stdio() {
+    let digests = json!({ "trustCardDigestSha256": "5e".repeat(32) }).to_string();
+    let backend = Arc::new(Planted::with_text(
+        "tools/call",
+        Part::ResultText,
+        digests.clone(),
+    ));
+    let (meta, _) = stdio_on(backend, Setup::InspectionOnly).await;
+    let list = Box::pin(send_as(&meta, ("tools/list", json!({})))).await;
+    let answer: Value = serde_json::from_str(&list).expect("one answer, no other frame");
+    let tools = answer["result"]["tools"].as_array();
+    let tools = tools.unwrap_or_else(|| panic!("no list: {answer}"));
+    assert!(!tools.is_empty(), "{answer}");
+    for tool in tools {
+        for field in ["trustCardDigestSha256", "cbomDigestSha256"] {
+            let digest = tool["trustCard"][field].as_str().unwrap_or_default();
+            assert_eq!(digest.len(), 64, "{field} of {tool}");
+        }
+    }
+    let seen = Box::pin(cell(
+        Setup::InspectionOnly,
+        "tools/call",
+        Part::ResultText,
+        digests,
+    ))
+    .await;
+    assert!(
+        seen.calls > 0,
+        "premise: the tool was called: {}",
+        seen.body
+    );
+    assert!(!seen.body.contains(&"5e".repeat(32)), "{}", seen.body);
 }
 
 /// MIK-8146 CATSCAN.1, MIK-8139 over stdio: with no firewall, the content

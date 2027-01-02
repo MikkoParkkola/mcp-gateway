@@ -264,7 +264,7 @@ fn build_routing_instructions_includes_chain_section_when_chains_present() {
     ];
 
     let instructions = build_routing_instructions(&caps, "cap");
-    assert!(instructions.contains("Composition chains"));
+    assert!(instructions.contains("Composition chains from cap ("));
     assert!(instructions.contains("linear_get_teams -> linear_create_issue"));
 }
 

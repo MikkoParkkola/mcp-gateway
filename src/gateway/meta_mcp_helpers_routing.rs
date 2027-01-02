@@ -21,7 +21,7 @@ pub(crate) fn build_routing_instructions(
             chains_with: &cap.metadata.chains_with,
         })
         .collect();
-    build_routing_guide(&entries, capability_backend_name)
+    build_routing_guide(&entries, capability_backend_name, '/')
 }
 
 /// What the routing guide reads of one capability (MIK-8014 PERF.8a).
@@ -31,10 +31,12 @@ pub(crate) struct RoutingEntry<'a> {
     pub(crate) chains_with: &'a [String],
 }
 
-/// The initialize routing guide, built from the fields it reads.
+/// The initialize routing guide, built from the fields it reads. `separator`
+/// stands between the backend and a tool, as the session's call tool wants it.
 pub(crate) fn build_routing_guide(
     capabilities: &[RoutingEntry<'_>],
     capability_backend_name: &str,
+    separator: char,
 ) -> String {
     use std::collections::BTreeMap;
 
@@ -55,7 +57,7 @@ pub(crate) fn build_routing_guide(
         by_category
             .entry(category)
             .or_default()
-            .push(format!("{}/{}", capability_backend_name, cap.name));
+            .push(format!("{capability_backend_name}{separator}{}", cap.name));
     }
 
     // Also track chains_with hints per category: source_tool -> [downstream_tools]
@@ -79,7 +81,9 @@ pub(crate) fn build_routing_guide(
     }
 
     if !chains.is_empty() {
-        lines.push("\nComposition chains (tool -> next steps):".to_string());
+        lines.push(format!(
+            "\nComposition chains from {capability_backend_name} (tool -> next steps):"
+        ));
         for (source, targets) in &chains {
             lines.push(format!("  {source} -> {}", targets.join(", ")));
         }

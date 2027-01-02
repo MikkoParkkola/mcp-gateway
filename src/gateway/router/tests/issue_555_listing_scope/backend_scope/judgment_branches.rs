@@ -148,6 +148,7 @@ async fn direct_under_session(
         .set_profile(&session, session_profile);
     let upstream = Arc::new(super::super::Upstream {
         tools: vec!["alpha_read"],
+        plant: serde_json::Value::Null,
         calls: parking_lot::Mutex::new(Vec::new()),
     });
     backend(&state, "alpha")
@@ -463,6 +464,7 @@ async fn hidden_recorded() -> (
     .await;
     let upstream = Arc::new(super::super::Upstream {
         tools: vec!["beta_tool"],
+        plant: serde_json::Value::Null,
         calls: parking_lot::Mutex::new(Vec::new()),
     });
     backend(&state, "beta")
@@ -644,6 +646,7 @@ async fn the_execution_count_sees_a_visible_capability_on_every_route() {
     // proven live with an MCP backend's recorded sends instead.
     let upstream = Arc::new(super::super::Upstream {
         tools: vec!["beta_tool"],
+        plant: serde_json::Value::Null,
         calls: parking_lot::Mutex::new(Vec::new()),
     });
     backend(&state, "beta")

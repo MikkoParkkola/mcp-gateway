@@ -8,6 +8,7 @@ pub(crate) mod check;
 pub(crate) mod manifest;
 mod request;
 pub(crate) mod run;
+pub(crate) mod told;
 
 #[cfg(tp3)]
 #[cfg(test)]
