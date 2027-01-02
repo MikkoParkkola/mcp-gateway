@@ -635,6 +635,10 @@ mod prerelease_tests;
 #[cfg(all(test, windows))]
 #[path = "upgrade_winacl_tests.rs"]
 mod winacl_tests;
+#[cfg(tp2)]
+#[cfg(all(test, windows))]
+#[path = "upgrade_private_config_tests.rs"]
+mod private_config_tests;
 
 #[cfg(tp2)]
 #[cfg(test)]
