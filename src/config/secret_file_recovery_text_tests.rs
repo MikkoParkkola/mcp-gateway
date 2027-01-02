@@ -222,6 +222,9 @@ fn the_recovery_and_config_reads_have_their_known_callers() {
     assert_eq!(
         callers("read_config_text("),
         [
+            // `upgrade` on Windows asks the strict read why it refuses a config
+            // it leaves to the user; it writes nothing.
+            "commands/upgrade_private_config.rs",
             "config/secret_file.rs",
             "config_persistence.rs",
             "config_persistence_journal.rs",
