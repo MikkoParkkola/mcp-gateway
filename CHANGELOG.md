@@ -15430,6 +15430,160 @@ Router guards: the direct-route response firewall reads the tool name from the v
   Persisted credentials gain an issuer-keyed storage key, since a credential is
   not valid with an authorization server that never issued it.
 
+## [3.5.8] - 2027-01-01
+
+### Security
+
+- **An imported OpenAPI document can no longer take a key or a secret that is
+  not its own.** A header or query parameter named like a secret reference
+  (`env.NAME`, `keychain.NAME`) was filled in by the gateway and sent to the
+  document's server, and a line break in some names or addresses could add
+  fields to the generated file. Some paths, and some server addresses in a
+  document fetched from a URL, sent the key to another host. The importer now refuses such documents and writes every
+  name as plain text, and a call whose path leaves the host in `base_url` is
+  refused before any key is read. Key names now have two underscores after the
+  host (`API_GITHUB_COM__BEARERAUTH_TOKEN`), so that no two hosts share one.
+  The shared key name affects 2.0.1 up to 3.5.6, and in 3.5.7 still two hosts
+  that differ only in punctuation, such as `api.github.com` and
+  `api-github.com`; the rest affects 2.0.1 up to 3.5.7, with capabilities
+  imported from an OpenAPI document. The 3.5.7 entry below names 2.10.0 as the
+  first release with a shared key name, but earlier ones gave every import that
+  needs a key `API_TOKEN`. OAuth imports shared one `oauth:` entry in the same
+  way, and only imports without `--auth-key` were affected by the shared name.
+  Files imported earlier stay as they are, and a key set under the name in such
+  a file keeps working. That holds for files from 3.5.7 too, but a new import
+  gives them the new name, so set the key again under it. What to do after the
+  upgrade:
+  1. Search the directory that holds your imported files:
+     `grep -rnE '\{(env|keychain)\.' capabilities/`. Files written by the
+     importer carry the tags `openapi` and `generated`. A match under `headers:`
+     or `params:` in such a file, unless you added it yourself, means the
+     document asked for that secret. If the tool was ever called, the secret
+     went to the address in `base_url`, and perhaps on to wherever that address
+     redirected: replace it, and delete the file.
+     `mcp-gateway cap validate FILE` and the start-up log name the same fields
+     as CAP-015, in files that still carry both tags.
+  2. Look at `path:` in the same files. One that does not start with `/` can
+     change the host: if the tool was called before, replace its key. A
+     `base_url` with `{…}` before the path, such as `https://{domain}/v1`, lets
+     the caller choose the host: write the real host there, and replace the key
+     if the tool was called.
+  3. Import the documents again, set each key under the name in the new file's
+     `auth.key`, and remove the old variable. The name ends in 16 more
+     characters when the host alone does not tell the address apart: a port,
+     plain `http`, an IP address, a hyphen in the host, or a document without an
+     address. Two documents with the same title that name no server still get the
+     same key name, and so do two APIs on one host whose documents use the same
+     scheme name: give each its own with `--auth-key`.
+  4. If one key was set while two imported APIs read the same name, replace it.
+
+  An import that is now refused says why. When the server address leaves the
+  host open, as `https://{domain}/v1` does, and a key would be sent there, it
+  says "the document's server address names no single host, so no key can be sent
+  there safely". Put the real address in `servers` in the document and import it
+  again; `--auth-key` does not get past it. A `servers` entry must be a whole
+  address or a path that starts with `/`.
+
+- **What a caller types for a REST tool's address can no longer leave its own
+  place.** Text for a placeholder in `base_url`, `path` or `endpoint` used to be
+  pasted in unescaped. With the right characters a caller could make the gateway
+  spend the tool's credential on a different resource of that service, and, for
+  tools with a placeholder inside the server name, on a different server. This
+  affects every REST tool with a placeholder in its address, in 2.0.1 up to
+  3.5.7. The tools we ship need no change. In your own tool files:
+  1. **Path**, `/items/{id}`: the value is encoded, and an empty one, `.` or `..`
+     is refused. Where a value holds a `/` on purpose, use one argument per part:
+     `/repos/{owner}/{repo}`. Send values as plain text: one that is already
+     encoded is encoded again. Some servers turn `%2F` back into `/` before they
+     look at the path, and there the encoding does not hold a caller in place.
+  2. **Query**, `?q={q}`: the value is encoded.
+  3. **Server**, `https://{region}.example.com`: only letters, digits, hyphens
+     and dots, with no dot at either end. Write `https` and the port in the file:
+     a placeholder there lets the caller choose them. Two arguments in a row,
+     `{base}{path}`, both follow this rule: write `{base}/items/{id}`.
+  4. **One argument as the whole server or address**, `https://{host}/items`,
+     `{base}/items` or `endpoint: "{url}"`: the caller still picks the server, and
+     the tool's key goes there. When the tool sends a key, write the host in the
+     file, or at least its ending. `https://api.{host}` is not enough.
+
+  If people you do not trust could call such a tool, replace its key: in every
+  case when a placeholder is in the server name, because the old key may have
+  reached another server; otherwise when the key opens more than the tool needs.
+
+- **A redirect no longer takes a tool's key to another server.** When the
+  service behind a tool answered with a redirect, the gateway followed it to
+  other hosts too. A key in a header with a name of its own, such as
+  `X-API-Key`, went along, and after a 307 or 308 so did the text sent with the
+  call. Such a call now stops with an error that names the new server. A
+  redirect on the same server is still followed; another port, or `https`
+  instead of `http`, counts as another server. Calls to agents reached through
+  A2A stop too, but their error does not name the new server. A request that
+  renews a token follows no redirect at all.
+  This affects 2.0.1 up to 3.5.7. What to do when a tool reports "refusing a
+  redirect to another origin": check that the new server belongs to the service,
+  then put its full address in the tool file, taken from the service's own
+  documentation and not from the error. If it does not, replace the tool's key.
+
+- **A saved sign-in stays with the server that issued it.** For each backend
+  with an OAuth sign-in, the gateway now remembers the sign-in server and the
+  host that renews its tokens. Saved tokens, client secrets and sign-in codes go
+  nowhere else. The gateway checks each address it contacts for a sign-in. The
+  sign-in page opens in your browser: if its address uses `https` and a name, the
+  gateway does not look up where that name leads. Sign-in codes are also gone
+  from the debug log. This affects 2.0.1 up to
+  3.5.7, with a backend that uses OAuth, and a client secret set in the
+  configuration from 2.10.1. What to do: upgrade.
+  Existing sign-ins carry on; the first start notes the server in use then, also
+  if it is a wrong one and nobody has signed in yet: the error names the files to
+  remove. Where a proxy looks up the name, a sign-in address given by name is not
+  checked. Library code: `OAuthClient::new` no longer uses the HTTP client you
+  pass in, so its proxy, certificates and headers do not apply.
+  What changes: a few setups that worked before now get an error. They are:
+  - **Unencrypted `http` beyond your own network.** Switch the backend, or the
+    sign-in address it gives, to `https`. Inside your network `http` is fine.
+  - **An internal sign-in server behind a public backend address.** Put the
+    backend's internal address in the configuration. With a proxy in between,
+    list that address in `NO_PROXY` too, provided the gateway can connect
+    without the proxy. If the error stays, write the proxy by its IP address in
+    the proxy variable.
+  - **A proxy and a sign-in address that share a host name.** Give the proxy's
+    IP address in `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` and restart.
+  - **Redirects from the token or registration address.** Only the provider can
+    fix this, by publishing the address the redirect leads to.
+  - **A different sign-in server or token host than before.** This happens when
+    a provider moves, and also when a backend that offers several servers puts
+    another one first. Ask whoever runs the backend whether the change is
+    intended, and do not sign in until you know. If it is: shut down all
+    gateways sharing `~/.mcp-gateway/oauth`, enter the new client id and secret
+    if yours are in the configuration, remove the files listed in the error,
+    and sign in once more after the restart.
+  - **A damaged or unreadable record of the server.** Fix the file's
+    permissions or bring it back from a backup. Failing that, confirm the
+    backend's sign-in server is the one you expect, then remove the listed files
+    and sign in as described for a move.
+  - **A sign-in folder the gateway cannot write to.** Allow writing for one
+    start. Afterwards read-only works until a token is due for renewal.
+
+### Fixed
+
+- **A yes to the question before `gateway_kill_server` now runs it.** The
+  gateway read a client's yes as a no, so the server stayed in use. A
+  decline, a cancel, an error or an unclear answer still leaves it in use.
+- **A repeated tool call now runs again unless the tool only reads.** With the
+  response cache on, which is the default, the gateway answered an identical
+  call within 60 seconds from its cache for any tool. A second write reported
+  success and never ran. A capability with its own `cache:` block did the same
+  for as long as that block's `ttl`. Only a tool whose server marks it
+  `readOnlyHint: true`, or a capability marked `read_only: true`, is answered
+  from a cache now. Other calls run each time, also when they only read. If a
+  capability of your own has a `cache:` block and only reads, add
+  `read_only: true` under `metadata` to keep its cache.
+  A capability that switches its cache off with `strategy: none` is now asked
+  afresh on every call; before, an answer such as a video's status could be up
+  to 60 seconds old.
+  Reported with a fix by @terafin in
+  [#3773](https://github.com/MikkoParkkola/mcp-gateway/pull/3773).
+
 ## [3.5.7] - 2026-12-25
 
 ### Security
@@ -17307,6 +17461,7 @@ credential path.
 [4.0.0-beta.2]: https://github.com/MikkoParkkola/mcp-gateway/compare/v4.0.0-beta.1...v4.0.0-beta.2
 [4.0.0-beta.1]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.1...v4.0.0-beta.1
 [4.0.0]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.1...v4.0.0-beta.1
+[3.5.8]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.7...v3.5.8
 [3.5.7]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.6...v3.5.7
 [3.5.6]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.5...v3.5.6
 [3.5.5]: https://github.com/MikkoParkkola/mcp-gateway/compare/v3.5.4...v3.5.5
