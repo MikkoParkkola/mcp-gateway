@@ -81,7 +81,7 @@ fn sign_in_lines(logs: &[serde_json::Value], backend: &Backend) -> usize {
         let message = line["fields"]["message"].as_str().unwrap_or_default();
         for fact in [
             SIGN_IN_LINE,
-            "open this backend's Actions tab under Servers in the dashboard",
+            "open the dashboard's Servers page (/ui#servers) and use Sign in",
             "have an MCP client call one of its tools, which opens the login",
         ] {
             assert!(
