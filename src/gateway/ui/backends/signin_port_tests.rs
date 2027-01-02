@@ -214,15 +214,20 @@ async fn a_restart_waits_out_a_busy_start() {
         .await
         .expect("the sign-in is confirmed");
 
-    let entry = gw
-        .state
-        .backends
-        .get(FIRST)
-        .unwrap()
-        .shared_entry_for_test();
+    let first = gw.state.backends.get(FIRST).unwrap();
+    let entry = first.shared_entry_for_test();
     let busy_start = entry.start_lock.lock().await;
+    let before = first.login_gate.epoch();
+    // The restart ends any login right before it queues for the start lock.
+    let queued = async {
+        while first.login_gate.epoch() == before {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
     let release = async {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::timeout(Duration::from_secs(10), queued)
+            .await
+            .expect("the restart queues behind the busy start");
         drop(busy_start);
     };
     let (restarted, ()) = tokio::join!(post(&gw, &who, FIRST, "revive", ""), release);
