@@ -8,6 +8,7 @@ use crate::cli::stdout::println;
 use std::path::Path;
 
 use super::super::config_write::RewriteMode;
+use crate::config::{UnreadConfig, check_is_the_config};
 use crate::private_fs::upgrade::{ConfigAccess, Repair, config_access_at, make_config_private};
 
 /// Make the config at `path` private when [`config_access_at`] allows it.
@@ -15,9 +16,11 @@ use crate::private_fs::upgrade::{ConfigAccess, Repair, config_access_at, make_co
 ///
 /// # Errors
 ///
-/// A pending write, as the real run refuses it; the strict read's refusal of a
+/// A file that crash recovery keeps beside a config; a pending write, as the
+/// real run refuses it; the strict read's refusal of a
 /// file left to the user, which a preview would not meet; a failed change.
 pub(super) fn make_private(path: &Path, mode: RewriteMode, quiet: bool) -> Result<bool, String> {
+    check_is_the_config(path).map_err(reason)?;
     crate::config_persistence::refuse_pending_journal(path)?;
     let mut access = config_access_at(path);
     if access.repair == Repair::ByUpgrade && mode == RewriteMode::Apply {
@@ -37,40 +40,50 @@ pub(super) fn make_private(path: &Path, mode: RewriteMode, quiet: bool) -> Resul
 }
 
 /// Make it private; `seen` is the verdict that allowed it. Returns the verdict
-/// to report.
+/// to report: that of the file changed, or that this run had nothing to do.
 pub(super) fn apply(path: &Path, seen: ConfigAccess) -> Result<ConfigAccess, String> {
-    if let Err(e) = make_config_private(path) {
+    make_config_private(path).or_else(|e| {
         // The refusal carries the lines that repair it by hand.
-        strict_read(path).map_err(|why| format!("It was not made private: {e}. {why}"))?;
-    }
-    Ok(seen)
+        strict_read(path).map_err(|why| {
+            let warning = others_could_read(path, seen).map_or_else(String::new, |w| w + " ");
+            format!("It was not made private: {e}. {warning}{why}")
+        })?;
+        // Another program made it private, or removed it.
+        Ok(ConfigAccess {
+            repair: Repair::NotNeeded,
+            ..seen
+        })
+    })
 }
 
 /// The guarded read's refusal of the config at `path`, if it refuses it.
 fn strict_read(path: &Path) -> Result<(), String> {
-    use crate::config::UnreadConfig::{Failed, NotTheConfig, Refused};
-    match crate::config::read_config_text(path) {
-        Ok(_) => Ok(()),
-        Err(Refused(why) | Failed(why) | NotTheConfig(why)) => Err(why),
+    crate::config::read_config_text(path)
+        .map(drop)
+        .map_err(reason)
+}
+
+fn reason(unread: UnreadConfig) -> String {
+    use UnreadConfig::{Failed, NotTheConfig, Refused};
+    match unread {
+        Refused(why) | Failed(why) | NotTheConfig(why) => why,
     }
 }
 
 /// What to tell the user about the config's permissions: what was done, for
-/// stdout, and a warning, for stderr.
+/// stdout, and a warning, for stderr. `quiet` keeps the warning: after the
+/// repair nothing can show it again.
 pub(super) fn lines(
     path: &Path,
     access: ConfigAccess,
     mode: RewriteMode,
     quiet: bool,
 ) -> (Option<String>, Option<String>) {
-    if quiet {
-        return (None, None);
-    }
     let (verb, effect) = match mode {
         RewriteMode::Apply => ("Made", "only your account can open it now"),
         RewriteMode::DryRun => ("Would make", "only your account could open it then"),
     };
-    let done = (access.repair == Repair::ByUpgrade).then(|| {
+    let done = (access.repair == Repair::ByUpgrade && !quiet).then(|| {
         format!(
             "{verb} {} private: {effect}. A gateway that runs under another account needs its own \
              config file.",

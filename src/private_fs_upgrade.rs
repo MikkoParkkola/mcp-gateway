@@ -113,16 +113,17 @@ pub(crate) fn config_access_at(path: &Path) -> ConfigAccess {
 }
 
 /// Make the config at `path` private where it is: judged, changed and checked
-/// on one handle, so the file changed is the file judged.
-pub(crate) fn make_config_private(path: &Path) -> io::Result<()> {
+/// on one handle, so the file changed is the file judged. Returns that verdict.
+pub(crate) fn make_config_private(path: &Path) -> io::Result<ConfigAccess> {
     let file = open_config(path, WRITE_DAC)?;
-    if config_access(&file).repair != Repair::ByUpgrade {
+    let access = config_access(&file);
+    if access.repair != Repair::ByUpgrade {
         return Err(io::Error::other("its permissions changed meanwhile"));
     }
     crate::win_acl::set_file_private(&file, user()?)?;
     let left = privacy_refusals(&file);
     if left.is_empty() {
-        return Ok(());
+        return Ok(access);
     }
     Err(io::Error::other(format!(
         "it is still not private: {left:?}"

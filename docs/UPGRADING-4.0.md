@@ -3129,10 +3129,10 @@ SYSTEM and Administrators can change it, and no entry denies anyone access. It c
 rights in place and nothing else. `--dry-run` says what it would do. It names a file that others
 could read, so that you can replace the keys in it. A config in your own profile folder is repaired
 this way; one in a shared place such as `C:\mcp` usually needs the printed lines, because other
-accounts can change files there. A file made by a program you ran as administrator belongs to
-Administrators and needs them too. On a FAT or exFAT drive, move the file to an NTFS folder.
-`upgrade` changes no other file: it names an env file that is refused, with the lines that
-repair it.
+accounts can change files there. A file that belongs to Administrators needs them too: a program you
+ran as administrator may have made it. On a FAT or exFAT drive, move the file to an NTFS folder.
+`upgrade` changes the access rights of no other file: it names an env file that is refused, with the
+lines that repair it.
 
 Unix behaviour is unchanged.
 
