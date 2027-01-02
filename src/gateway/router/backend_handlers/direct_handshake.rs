@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::backend::OldClientMethod;
 use crate::gateway::meta_mcp_helpers::extract_client_version;
+use crate::protocol::era::names_a_modern_version;
 use crate::protocol::meta::KEY_SERVER_INFO;
 use crate::protocol::{JsonRpcResponse, negotiate_version};
 
@@ -27,7 +28,9 @@ pub(super) fn answer(
     if discovery.error.is_some() {
         return Ok(discovery);
     }
-    let Some(Value::Object(document)) = discovery.result.take() else {
+    // The rule the era verdict uses: an object that names no modern revision
+    // is no sign that the server is well.
+    let Some(document) = discovery.result.take().filter(names_a_modern_version) else {
         return Err(crate::Error::Protocol(format!(
             "backend '{server}' answered server/discover with no document"
         )));
@@ -41,7 +44,7 @@ pub(super) fn answer(
 
 /// The version is settled between the client and the gateway, which speaks to
 /// both sides: the server's own list names no revision the client has.
-fn initialize_result(server: &str, params: Option<&Value>, document: &Map<String, Value>) -> Value {
+fn initialize_result(server: &str, params: Option<&Value>, document: &Value) -> Value {
     // Presence alone: a flag such as `listChanged` promises a notice that this
     // route has no stream to send on.
     let capabilities: Map<String, Value> = SERVED
