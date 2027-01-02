@@ -530,6 +530,27 @@ pub(super) static ROWS: &[Row] = &[
         false,
     ),
     row(
+        routes::UI_IMPORTS,
+        Get,
+        Admin(AdminRequired),
+        &[(Page::Servers, Tab::Actions)],
+        false,
+    ),
+    row(
+        routes::UI_IMPORTS,
+        Post,
+        Admin(AdminRequired),
+        &[(Page::Servers, Tab::Actions)],
+        false,
+    ),
+    row(
+        routes::UI_IMPORT_ACCESS,
+        Post,
+        Admin(AdminRequired),
+        &[(Page::Servers, Tab::Actions)],
+        false,
+    ),
+    row(
         routes::UI_PREVIEWS,
         Post,
         Admin(AdminRequired),

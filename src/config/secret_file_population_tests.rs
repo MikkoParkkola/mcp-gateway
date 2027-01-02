@@ -36,6 +36,10 @@ const SECRET_FILE_POPULATION: &[(&str, &str)] = &[
         "Windows: opens the config file only to read its file identity, never its content; the lock itself is read through the confined reader",
     ),
     (
+        "src/capability/openapi/access.rs",
+        "imported tool files, for their access setting; public definitions",
+    ),
+    (
         "src/capability/openapi/convert.rs",
         "OpenAPI spec input; public",
     ),

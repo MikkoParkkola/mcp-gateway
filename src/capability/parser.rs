@@ -256,6 +256,8 @@ pub(crate) fn validate_cli_templates(capability: &CapabilityDefinition) -> Resul
 /// URL off this machine: the backend guard's rule, on the same loopback
 /// classifier. A URL that does not parse yet (a `{placeholder}` base) is left
 /// to the send-time check, which sees the URL the caller filled.
+///
+/// A capability whose calls are signed for Amazon has rules of its own first.
 fn validate_credential_transport(capability: &CapabilityDefinition) -> Result<()> {
     let providers = &capability.providers;
     let named = providers.named.iter().map(|(name, p)| (name.clone(), p));
@@ -263,6 +265,12 @@ fn validate_credential_transport(capability: &CapabilityDefinition) -> Result<()
         (providers.fallback.iter().enumerate()).map(|(i, p)| (format!("fallback[{i}]"), p));
     for (name, provider) in named.chain(fallback) {
         let config = &provider.config;
+        if let Some(fault) = super::amazon::fault(&capability.auth, &provider.service, config) {
+            return Err(Error::Config(format!(
+                "Capability '{}': providers.{name}: {fault}",
+                capability.name
+            )));
+        }
         let secret_field = super::secret_templates(config)
             .into_iter()
             .find(|(_, template)| crate::secrets::names_secret(template))

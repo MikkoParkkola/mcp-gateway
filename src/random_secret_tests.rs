@@ -196,6 +196,7 @@ const ID_CALLERS: &[(&str, usize)] = &[
     ("src/capability/executor/cli_run.rs", 1),
     ("src/capability/executor/jsonrpc.rs", 1),
     ("src/capability/executor/mod.rs", 2),
+    ("src/capability/executor/upload.rs", 1),
     ("src/config_persistence_journal_v2_drain.rs", 1),
     ("src/config_reload/grant_audit.rs", 1),
     // The demo's state folder name (an owner-only temp folder, not a secret).

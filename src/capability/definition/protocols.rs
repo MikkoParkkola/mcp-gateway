@@ -105,13 +105,16 @@ pub struct RestConfig {
     /// Override the `Content-Type` header for the request body.
     ///
     /// When empty (the default) POST/PUT/PATCH bodies are sent as
-    /// `application/json`.  Set to `"text/plain"` to send a raw string body
+    /// `application/json`.  Any type that is not JSON, a form or an upload,
+    /// such as `"text/plain"`, sends a raw string body
     /// (useful for databases like `SurrealDB` whose `/sql` endpoint requires
     /// `text/plain`).  The `body` template value must be a JSON string
     /// (`"SELECT ..."`) — it is serialised without the outer quotes before
     /// sending.  Set to `"application/x-www-form-urlencoded"` to send the
     /// `body` template's fields, or without one the inputs, as a form: nested
-    /// values as `a[b]`, lists as `a[]`.
+    /// values as `a[b]`, lists as `a[]`.  `"multipart/form-data"` sends the
+    /// same fields as an upload; `styles` names the files in it.  `none`
+    /// sends no body at all.
     ///
     /// # Example (YAML)
     ///
@@ -125,6 +128,19 @@ pub struct RestConfig {
     /// ```
     #[serde(default)]
     pub body_content_type: String,
+
+    /// How one field writes a list, an object or a file, by the field's name
+    /// in the query, form or upload.  A field that is not named here uses
+    /// brackets in a form or upload; in a query a list is repeated per entry
+    /// and an object is JSON.
+    ///
+    /// ```yaml
+    /// config:
+    ///   body_content_type: "multipart/form-data"
+    ///   styles: { tags: commas, document: file }
+    /// ```
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub(crate) styles: HashMap<String, FieldStyle>,
 }
 
 /// Declarative selection of a REST path template from an input parameter.
@@ -141,6 +157,23 @@ pub struct PathSelectorConfig {
     /// Selector value to path-template mapping.
     #[serde(default)]
     pub paths: HashMap<String, String>,
+}
+
+/// How a field that is not one plain value is written.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum FieldStyle {
+    /// `tags[]=a&tags[]=b`, `item[id]=1`
+    #[default]
+    Brackets,
+    /// `tags=a&tags=b`
+    Repeat,
+    /// `tags=a,b`
+    Commas,
+    /// `tags=["a","b"]`
+    Json,
+    /// The content of a file, given as base64 text. Uploads only.
+    File,
 }
 
 impl RestConfig {

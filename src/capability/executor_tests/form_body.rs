@@ -175,7 +175,9 @@ async fn answered(status: u16, body: &'static str) -> crate::Result<Value> {
         response_path: Some("data".to_string()),
         ..Default::default()
     };
-    executor.handle_response(response, &config).await
+    executor
+        .handle_response(response, &config, Vec::new())
+        .await
 }
 
 /// Many services answer a change with nothing at all. That is a success; an

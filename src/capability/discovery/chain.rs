@@ -130,6 +130,7 @@ impl<'a> DiscoveryChain<'a> {
         match req.send().await {
             Ok(resp) if resp.status().is_success() => {
                 let host = answering_host(&resp);
+                let found_at = resp.url().to_string();
                 let whole = match read_within(resp, SPEC_LIMIT).await {
                     Ok(whole) => whole,
                     Err(refused) => {
@@ -146,7 +147,7 @@ impl<'a> DiscoveryChain<'a> {
                     Ok(body) if Self::looks_like_spec(&body, probe.format) => {
                         debug!(probe = probe.path, format = ?probe.format, "Probe succeeded");
                         Some(super::DiscoveryResult {
-                            spec_url: url,
+                            spec_url: found_at,
                             format: probe.format,
                             spec_content: body,
                             discovery_method: super::DiscoveryMethod::WellKnownPath(

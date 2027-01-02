@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 
-use super::{BEARER, CliExit, Gw, Ran, agree, cli, upstream};
+use super::{BEARER, CliExit, Gw, Ran, VIEWER, agree, cli, upstream};
 
 /// The capability directory a gateway in `dir` serves, made.
 pub(super) fn dirs(dir: &tempfile::TempDir) -> Vec<String> {
@@ -184,7 +184,7 @@ async fn backends_preview_confirmed_run_matches_the_ui() {
 }
 
 /// An `OpenAPI` document with one operation.
-const SPEC: &str = "openapi: 3.0.0\ninfo:\n  title: probe\n  version: \"1\"\npaths:\n  /ping:\n    get:\n      operationId: ping\n      responses:\n        \"200\":\n          description: ok\n";
+const SPEC: &str = "openapi: 3.0.0\nservers:\n  - url: https://api.example.com\ninfo:\n  title: probe\n  version: \"1\"\npaths:\n  /ping:\n    get:\n      operationId: ping\n      responses:\n        \"200\":\n          description: ok\n";
 
 /// `cap import --preview` and `cap import` with an inline spec: the same
 /// answer, and the same capability files written, as the UI's two requests.
@@ -210,7 +210,7 @@ async fn cap_import_matches_the_ui() {
             json!({ "spec": text }).to_string().into_bytes(),
         ))
     };
-    let (preview, import) = ("/ui/api/import/openapi/preview", "/ui/api/import/openapi");
+    let (preview, import) = ("/ui/api/import/openapi/preview", "/ui/api/imports");
     for (want, exit, path, text, argv) in [
         (
             200,
@@ -243,7 +243,10 @@ async fn cap_import_matches_the_ui() {
         .await;
     }
     assert!(
-        !cli_gw.caps_files().is_empty(),
+        cli_gw
+            .caps_files()
+            .iter()
+            .any(|(name, _)| name.contains(".yaml")),
         "premise: the import wrote capability files"
     );
 }
@@ -295,7 +298,7 @@ type UiRequest<'a> = (reqwest::Method, &'a str, RawBody<'a>, Option<&'a str>);
 fn changes_capabilities(method: &reqwest::Method, path: &str) -> bool {
     matches!(*method, reqwest::Method::PUT | reqwest::Method::DELETE)
         || (*method == reqwest::Method::POST
-            && matches!(path, "/ui/api/capabilities" | "/ui/api/import/openapi"))
+            && matches!(path, "/ui/api/capabilities" | "/ui/api/imports"))
 }
 
 /// The UI's GET of `path` on `gw`, which must leave the capability directory
@@ -469,4 +472,65 @@ async fn each_cap_remote_command_matches_the_ui() {
         ],
     )
     .await;
+}
+
+/// The setting of an import is a change like any other: only an admin key can
+/// make it, and its record names the import, the value and the tools.
+#[tokio::test]
+async fn a_change_of_an_imports_access_needs_an_admin_and_is_recorded() {
+    let gw = Gw::new(&upstream().await).await;
+    let spec = SPEC
+        .replace("title: probe", "title: Pet Store")
+        .replace("    get:", "    delete:");
+    let json = |body: Value| Some(("application/json", body.to_string().into_bytes()));
+    let post = reqwest::Method::POST;
+    let body = json(json!({ "spec": spec }));
+    let (status, ..) = ui_raw(&gw, (post.clone(), "/ui/api/imports"), body, None).await;
+    assert_eq!(status, 200, "the import");
+    let names = || {
+        gw.caps_files()
+            .into_iter()
+            .map(|(name, _)| name)
+            // An import leaves it, so that two changes wait for each other.
+            .filter(|name| name != ".import.lock")
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(), ["ping.yaml.off"]);
+
+    let path = "/ui/api/imports/pet_store/access";
+    let wanted = json!({ "access": "read-write" });
+    let refused = reqwest::Client::new()
+        .post(format!("{}{path}", gw.base))
+        .bearer_auth(VIEWER)
+        .json(&wanted);
+    let refused = refused.send().await.expect("the gateway answers");
+    assert_eq!(refused.status().as_u16(), 403);
+    assert_eq!(names(), ["ping.yaml.off"], "a refusal changes nothing");
+
+    let before = gw.events().len();
+    let (status, ..) = ui_raw(&gw, (post, path), json(wanted), None).await;
+    assert_eq!(status, 200, "the switch");
+    assert_eq!(names(), ["ping.yaml"]);
+    // The web page lists the tool, and not the file that the import locks.
+    assert!(gw.dir.path().join("caps/.import.lock").exists());
+    let list = (reqwest::Method::GET, "/ui/api/capabilities");
+    let (status, _, listed) = ui_raw(&gw, list, None, None).await;
+    let listed = String::from_utf8(listed).expect("text");
+    assert!(
+        status == 200 && listed.contains("ping") && !listed.contains("import.lock"),
+        "{status} {listed}"
+    );
+    // The whole record: `events` keeps only the fields two gateways share.
+    let log = std::fs::read_to_string(gw.log.path()).expect("the audit log reads");
+    let added: Vec<Value> = log
+        .lines()
+        .skip(before)
+        .map(|line| serde_json::from_str(line).expect("a record"))
+        .collect();
+    let [record] = &added[..] else {
+        panic!("one record for the switch: {added:?}");
+    };
+    assert_eq!(record["route"], "/ui/api/imports/{name}/access");
+    let change = json!({ "name": "pet_store", "access": "read-write", "tools": ["ping"] });
+    assert_eq!(record["import"], change, "{record}");
 }

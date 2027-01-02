@@ -738,7 +738,7 @@ pub(crate) fn write_completions(
     Ok(())
 }
 
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 #[cfg(all(
     feature = "runtime-substrate",

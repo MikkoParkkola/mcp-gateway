@@ -302,7 +302,7 @@ const CAPABILITY: &str = concat!(
 );
 
 /// A one-operation `OpenAPI` document `import apply` turns into drafts.
-const OPENAPI: &str = r#"{"openapi":"3.0.0","info":{"title":"t","version":"1"},"paths":{"/x":{"get":{"operationId":"getX","responses":{"200":{"description":"ok"}}}}}}"#;
+const OPENAPI: &str = r#"{"openapi":"3.0.0","servers":[{"url":"https://api.example.com"}],"info":{"title":"t","version":"1"},"paths":{"/x":{"get":{"operationId":"getX","responses":{"200":{"description":"ok"}}}}}}"#;
 
 /// T3g, the other legs: `validate --fix` and `import apply --force` already state consent, so piped they run as
 /// today and ask nothing.

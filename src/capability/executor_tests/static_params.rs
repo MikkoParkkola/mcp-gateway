@@ -27,6 +27,30 @@ fn static_params_flow_into_url_substitution() {
     assert_eq!(url, "https://api.example.com/v1/forecast/json");
 }
 
+/// The upgrade notes say so, and name `params` for a service that needs both.
+#[test]
+fn a_fixed_value_of_a_header_reaches_the_query_only_through_params() {
+    let fields = |more: &str| {
+        let config: RestConfig = crate::yaml::from_str(&format!(
+            "static_params: {{version: v2, page: 1}}\nheaders: {{X-Version: \"{{version}}\"}}\n{more}"
+        ))
+        .unwrap();
+        let executor = CapabilityExecutor::new();
+        let none = serde_json::json!({});
+        let args = config.merge_with_static_params(&none);
+        let mut sent = executor.query_fields(&config, &args).unwrap();
+        sent.extend(executor.build_extra_static_params(&config, &args));
+        sent.sort();
+        sent
+    };
+    let pair = |name: &str, value: &str| (name.to_string(), value.to_string());
+    assert_eq!(fields(""), [pair("page", "1")]);
+    assert_eq!(
+        fields("params: {version: \"{version}\"}\n"),
+        [pair("page", "1"), pair("version", "v2")]
+    );
+}
+
 #[test]
 fn static_params_flow_into_query_params() {
     // GIVEN: RestConfig with static_params and a query params template referencing them

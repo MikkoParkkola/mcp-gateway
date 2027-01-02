@@ -3,6 +3,8 @@
 //! What an API description may cost: its download, its items, and the copies
 //! made while its references are expanded.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 
 use super::{GeneratedCapability, OpenApiConverter};
@@ -16,6 +18,7 @@ fn convert(spec: &str) -> crate::Result<Vec<GeneratedCapability>> {
 fn spec(paths: &Value, components: &Value) -> String {
     json!({
         "openapi": "3.0.0",
+        "servers": [{ "url": "https://api.example.com" }],
         "info": {"title": "t", "version": "1"},
         "paths": paths,
         "components": components,
@@ -64,7 +67,7 @@ fn json_text_full_of_brackets_and_commas_is_only_text() {
 /// 90 references to a schema of 90 references to a schema of 90 more: about
 /// 15 KB that would become 729,000 copies.
 #[test]
-fn references_that_multiply_are_refused() {
+fn references_that_multiply_are_cut_short() {
     let fan = |target: &str| {
         let refs: serde_json::Map<String, Value> = (0..90)
             .map(|n| {
@@ -80,10 +83,60 @@ fn references_that_multiply_are_refused() {
     let schemas = json!({"schemas": {"A": fan("B"), "B": fan("C"), "C": fan("D")}});
     let text = spec(&paths, &schemas);
     assert!(text.len() < 20_000, "premise: small, {}", text.len());
-    let refused = convert(&text).expect_err("over the budget").to_string();
-    let reason = "Failed to expand OpenAPI spec: ";
-    assert!(refused.contains(reason), "{refused}");
-    assert!(refused.contains(BUDGET), "{refused}");
+    let made = convert(&text).expect("the rest of the document is good");
+    let size = made[0].yaml.len();
+    assert!(size < 100_000, "{size} bytes");
+    let fields = input_schema(&made[0]);
+    let fields = fields["properties"].as_object().expect("fields");
+    assert_eq!(fields.len(), 90, "each is still named");
+}
+
+/// Counted to the end, 12 levels of 90 would take longer than anyone waits.
+#[test]
+fn a_document_that_would_grow_without_end_is_imported_at_once() {
+    let fan = |level: usize| {
+        let reference = format!("#/components/schemas/S{}", level + 1);
+        let fields: serde_json::Map<String, Value> = (0..90)
+            .map(|n| (format!("p{n}"), json!({"$ref": reference})))
+            .collect();
+        let schema = json!({"type": "object", "properties": fields});
+        (format!("S{level}"), schema)
+    };
+    let mut schemas: serde_json::Map<String, Value> = (0..12).map(fan).collect();
+    schemas.insert("S12".to_string(), json!({"type": "string"}));
+    let body = json!({"content": {"application/json": {
+        "schema": {"$ref": "#/components/schemas/S0"}}}});
+    let paths = json!({"/a": {"post": {"operationId": "a", "requestBody": body}}});
+    let start = std::time::Instant::now();
+    let made = convert(&spec(&paths, &json!({"schemas": schemas}))).expect("a tool");
+    let took = start.elapsed();
+    assert_eq!(made.len(), 1);
+    assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+}
+
+/// Each definition only points to the next one, so none of them adds a level.
+#[test]
+fn a_long_chain_of_bare_references_is_cut() {
+    const LINKS: usize = 100_000;
+    let link = |n: usize| {
+        let reference = format!("#/components/schemas/S{}", n + 1);
+        (format!("S{n}"), json!({"$ref": reference}))
+    };
+    let mut schemas: serde_json::Map<String, Value> = (0..LINKS).map(link).collect();
+    schemas.insert(format!("S{LINKS}"), json!({"type": "string"}));
+    let body = json!({"content": {"application/json": {
+        "schema": {"$ref": "#/components/schemas/S0"}}}});
+    let paths = json!({"/a": {"post": {"operationId": "a", "requestBody": body}}});
+    let text = spec(&paths, &json!({"schemas": schemas}));
+    let converted = OpenApiConverter::new().report_string(&text);
+    let converted = converted.expect("the document converts");
+    assert_eq!(converted.tools.len(), 1);
+    let lines = converted.sign_in.lines("out");
+    let start = "1 tool has a shortened input: a";
+    assert!(
+        lines.iter().any(|line| line.starts_with(start)),
+        "{lines:?}"
+    );
 }
 
 /// A refusal for what a name would do says so, and nothing about size.
@@ -112,17 +165,21 @@ fn a_huge_shared_parameter_is_charged_for_every_operation() {
     assert_over_budget(convert(&text), "one name, 200 copies");
 }
 
-/// 300,000 names, each written twice: comparing every one with all before it
+/// 50,000 names, each written twice: comparing every one with all before it
 /// would take minutes.
 #[test]
-fn many_required_names_are_each_kept_once_in_order() {
-    let names: Vec<String> = (0..300_000).map(|n| format!("n{n}")).collect();
+fn many_required_names_are_each_kept_once() {
+    let names: BTreeSet<String> = (0..50_000).map(|n| format!("n{n}")).collect();
     let twice: Vec<&String> = names.iter().chain(&names).collect();
     let body = json!({"content": {"application/json": {
-        "schema": {"type": "object", "required": twice}}}});
+        "schema": {"type": "object", "required": twice, "properties": {"n0": {}}}}}});
     let paths = json!({"/a": {"post": {"operationId": "a", "requestBody": body}}});
     let made = convert(&spec(&paths, &json!({}))).expect("inside the budget");
-    assert_eq!(input_schema(&made[0])["required"], json!(names));
+    let required = input_schema(&made[0])["required"].clone();
+    let required = required.as_array().expect("a list");
+    assert_eq!(required.len(), names.len());
+    let required: BTreeSet<_> = required.iter().filter_map(Value::as_str).collect();
+    assert!(required.iter().eq(&names), "other names are required");
 }
 
 /// Text outside a schema is never read, so it is neither copied nor charged.

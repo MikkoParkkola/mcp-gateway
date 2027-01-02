@@ -12,8 +12,87 @@ use serde_json::Value;
 
 use super::{CapabilityExecutor, RestConfig};
 use crate::capability::CapabilityExecutionContext;
+use crate::capability::definition::FieldStyle;
 use crate::capability::execution_context::{RefusalTest, record_refusal};
 use crate::{Error, Result};
+
+/// Whether `template` is only `{name}`, and nobody gave that input. Sent as it
+/// is, the service would read the braces as a value.
+pub(super) fn is_not_given(template: &str, params: &Value) -> bool {
+    let name = template.trim().strip_prefix('{');
+    let Some(name) = name.and_then(|rest| rest.strip_suffix('}')) else {
+        return false;
+    };
+    // `{}` and a JSON fragment such as `{"a":1}` name no input.
+    let named = !name.trim().is_empty() && !name.trim_start().starts_with('"');
+    named
+        && !name.contains(['{', '}'])
+        && !crate::secrets::names_secret(template)
+        && params.get(name).is_none()
+}
+
+/// The cookies of `template` that a call has a value for. A caller's value that
+/// could end its cookie is refused: it might add one named like the sign-in's.
+fn given_cookies(template: &str, params: &Value) -> Result<String> {
+    let mut given = Vec::new();
+    for cookie in template.split(';').map(str::trim) {
+        let mut open = false;
+        crate::secrets::fill_placeholders(cookie, |name| {
+            let value = match params.get(name) {
+                None | Some(Value::Null) => {
+                    open |= !crate::secrets::names_secret(&format!("{{{name}}}"));
+                    return Ok(None);
+                }
+                Some(Value::String(text)) => text.clone(),
+                Some(other) => other.to_string(),
+            };
+            // Some servers start the next cookie at a blank as well.
+            if value.contains(|c: char| c == ';' || c.is_whitespace() || c.is_control()) {
+                return Err(Error::Config(format!(
+                    "the argument {name:?} is sent in a cookie: it cannot hold `;`, a blank, a \
+                     line break or another control character"
+                )));
+            }
+            Ok(None)
+        })?;
+        if !open && !cookie.is_empty() {
+            given.push(cookie);
+        }
+    }
+    Ok(given.join("; "))
+}
+
+/// `request`, to be sent by `client`, with [`plain_commas`] in its query.
+pub(super) fn with_plain_commas(
+    client: &reqwest::Client,
+    mut request: reqwest::Request,
+    styles: &HashMap<String, FieldStyle>,
+) -> reqwest::RequestBuilder {
+    if !styles.is_empty() {
+        plain_commas(request.url_mut(), styles);
+    }
+    reqwest::RequestBuilder::from_parts(client.clone(), request)
+}
+
+/// Writes the commas between the entries of a list as they are: the standard
+/// encodes only the entries, and none of them holds a comma.
+pub(super) fn plain_commas(url: &mut url::Url, styles: &HashMap<String, FieldStyle>) {
+    let list = |field: &str| {
+        let mut read = url::form_urlencoded::parse(field.as_bytes());
+        let style = read.next().and_then(|(name, _)| styles.get(&*name));
+        style == Some(&FieldStyle::Commas)
+    };
+    let fields = url.query().unwrap_or_default().split('&');
+    let plain = fields.map(|one| {
+        if list(one) {
+            one.replace("%2C", ",")
+        } else {
+            one.into()
+        }
+    });
+    let plain = plain.collect::<Vec<_>>().join("&");
+    url.set_query(Some(&plain).filter(|query| !query.is_empty()).map(|q| &**q));
+}
 
 /// `base_url` says where a call and its credential go. The path is appended
 /// to it as text, so one that starts with `@` or `.` would change the host.
@@ -72,11 +151,12 @@ fn split_address(template: &str) -> (&str, &str) {
     template.split_at(end)
 }
 
-/// Percent-encodes all but the characters every part of a URL leaves alone.
-fn encode(text: &str) -> String {
+/// Percent-encodes all but the characters every part of a URL leaves alone,
+/// and `keep`.
+pub(super) fn encoded(text: &str, keep: &[u8]) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) || keep.contains(&byte) {
             out.push(char::from(byte));
         } else {
             let _ = write!(out, "%{byte:02X}");
@@ -141,7 +221,7 @@ fn fill_url(template: &str, input_schema: &Value, params: &Value) -> Result<Stri
                 "the path argument {{{key}}} is empty; give it a value"
             )));
         }
-        Ok(text(key).map(|t| encode(&t)))
+        Ok(text(key).map(|t| encoded(&t, b"")))
     })?;
     // A URL parser reads `\` as `/` too. An encoded value holds neither, so
     // the segments still pair up.
@@ -157,7 +237,7 @@ fn fill_url(template: &str, input_schema: &Value, params: &Value) -> Result<Stri
     }
     url.push_str(&filled);
     url.push_str(&crate::secrets::fill_placeholders(query, |key| {
-        Ok(text(key).map(|t| encode(&t)))
+        Ok(text(key).map(|t| encoded(&t, b"")))
     })?);
     Ok(url)
 }
@@ -232,6 +312,19 @@ impl CapabilityExecutor {
         let mut headers = HeaderMap::new();
 
         for (name, value_template) in &config.headers {
+            if is_not_given(value_template, params) {
+                continue;
+            }
+            let cookies;
+            let value_template = if name.eq_ignore_ascii_case("cookie") {
+                cookies = given_cookies(value_template, params)?;
+                if cookies.is_empty() {
+                    continue;
+                }
+                &cookies
+            } else {
+                value_template
+            };
             let value = self.substitute_string(value_template, params)?;
 
             // Skip an Authorization header whose TEMPLATE names {access_token}
@@ -252,8 +345,10 @@ impl CapabilityExecutor {
             }
         }
 
-        // Skip header injection when auth.param is set (credential goes as query param).
-        if auth.required && auth.param.is_none() {
+        // Skip header injection when auth.param is set (credential goes as query param),
+        // and for a signed call, whose signature is made as it is sent.
+        let signed = crate::capability::amazon::signs(auth);
+        if auth.required && auth.param.is_none() && !signed {
             self.inject_auth(&mut headers, auth, context).await?;
         }
 
@@ -285,9 +380,10 @@ impl CapabilityExecutor {
                 let header_name: HeaderName = name.parse().map_err(|_| {
                     Error::Config("Invalid account credential header name".to_string())
                 })?;
-                let header_value: HeaderValue = value
+                let mut header_value: HeaderValue = value
                     .parse()
                     .map_err(|_| Error::Config("Invalid credential format".to_string()))?;
+                header_value.set_sensitive(true);
                 headers.insert(header_name, header_value);
             }
             return Ok(());
@@ -317,9 +413,10 @@ impl CapabilityExecutor {
             format!("{prefix} {credential}")
         };
 
-        let header_val: HeaderValue = header_value
+        let mut header_val: HeaderValue = header_value
             .parse()
             .map_err(|_| Error::Config("Invalid credential format".to_string()))?;
+        header_val.set_sensitive(true);
         headers.insert(header_name, header_val);
 
         Ok(())
@@ -328,7 +425,8 @@ impl CapabilityExecutor {
     // ── Private helpers ───────────────────────────────────────────────────────
 
     /// Collect `static_params` that are not already covered by `config.params`
-    /// or `config.param_map` templates (GET requests only).
+    /// or `config.param_map` templates (GET requests only). One that a
+    /// template names has its place already, and no second one in the query.
     #[allow(clippy::unused_self)] // method interface kept for future use
     pub(super) fn build_extra_static_params(
         &self,
@@ -341,11 +439,17 @@ impl CapabilityExecutor {
             .chain(config.param_map.keys())
             .map(String::as_str)
             .collect();
+        let placed = |name: &str| {
+            let place = format!("{{{name}}}");
+            let templates = config.headers.values().chain(config.params.values());
+            let mut templates = templates.chain([&config.path, &config.endpoint]);
+            templates.any(|template| template.contains(&place))
+        };
 
         config
             .static_params
             .iter()
-            .filter(|(k, _)| !covered_keys.contains(k.as_str()))
+            .filter(|(k, _)| !covered_keys.contains(k.as_str()) && !placed(k))
             .flat_map(|(k, v)| {
                 super::params::query_texts(v)
                     .into_iter()

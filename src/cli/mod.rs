@@ -51,7 +51,7 @@ pub(crate) mod credential;
 pub mod dashboard_link;
 pub(crate) mod entry;
 pub mod events;
-#[cfg(tp1)]
+#[cfg(tp3)]
 #[cfg(test)]
 #[cfg(all(
     feature = "runtime-substrate",
