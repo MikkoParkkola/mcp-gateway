@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //! The keys one call sent, so that the text of a refusal shows none of them.
 
-use reqwest::header::{COOKIE, HeaderMap};
+use reqwest::header::{
+    AUTHORIZATION, COOKIE, HeaderMap, HeaderName, HeaderValue, PROXY_AUTHORIZATION,
+};
 
 use super::CapabilityExecutor;
 use super::cli::redact_untruncated;
 use crate::Error;
-use crate::config::secret_values::credential_name;
+use crate::config::secret_values::{credential_name, stores_header_value};
 use crate::secrets::{fill_placeholders, names_secret};
 
 /// The keys in `headers`: what the sign-in of a call put there, and what the
@@ -18,7 +20,7 @@ use crate::secrets::{fill_placeholders, names_secret};
 pub(super) fn keys_in(headers: &HeaderMap) -> Vec<String> {
     let mut keys = Vec::new();
     for (name, value) in headers {
-        if value.is_sensitive() || credential_name(name.as_str()) {
+        if holds_a_key(name, value) {
             let text = String::from_utf8_lossy(value.as_bytes()).into_owned();
             if name == COOKIE {
                 keys.extend(cookie_values(&text).map(str::to_string));
@@ -29,9 +31,37 @@ pub(super) fn keys_in(headers: &HeaderMap) -> Vec<String> {
     keys
 }
 
+fn holds_a_key(name: &HeaderName, value: &HeaderValue) -> bool {
+    value.is_sensitive() || credential_name(name.as_str())
+}
+
+/// Whether `seen` finds a part of a sent header: the whole value, a word of it
+/// or the value of a cookie. A key counts at any length: each cookie, and in
+/// another header with a key the value and what stands behind its first word.
+/// The rest counts from the length of a stored header value on, as a `1` is in
+/// most addresses. The scheme of a sign-in (`Bearer`) never counts.
+pub(super) fn repeats_a_part(
+    (name, value): (&HeaderName, &HeaderValue),
+    seen: impl Fn(&str) -> bool,
+) -> bool {
+    let text = String::from_utf8_lossy(value.as_bytes());
+    let text = text.trim();
+    let behind = text.split_once(' ').map(|(_, rest)| rest.trim());
+    let signs_in = name == AUTHORIZATION || name == PROXY_AUTHORIZATION;
+    let scheme = usize::from(signs_in && behind.is_some());
+    let long = std::iter::once(text)
+        .chain(text.split_whitespace().skip(scheme))
+        .filter(|part| stores_header_value(part));
+    let whole = holds_a_key(name, value) && name != COOKIE;
+    let keys = [Some(text), behind].into_iter().flatten();
+    let keys = keys.filter(|part| whole && !part.is_empty());
+    let cookies = cookie_values(text).filter(|_| name == COOKIE);
+    long.chain(keys).chain(cookies).any(seen)
+}
+
 /// The value of each cookie in `line` that has one. Without its quotes: that
 /// also finds it where an answer repeats it with them.
-pub(super) fn cookie_values(line: &str) -> impl Iterator<Item = &str> {
+fn cookie_values(line: &str) -> impl Iterator<Item = &str> {
     let mut rest = Some(line);
     let cookies = std::iter::from_fn(move || {
         let text = rest?;

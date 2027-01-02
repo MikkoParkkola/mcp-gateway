@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::time::Duration;
 
 use super::CapabilityExecutor;
-use super::params::status_error;
+use super::params::{path_steps, status_error, value_at};
 use super::rest::{ExecutionContext, ProtocolExecutor};
 use super::sent_keys::{keys_in, without_keys};
 use crate::capability::definition::ProtocolConfig;
@@ -142,41 +142,13 @@ impl GraphqlExecutor<'_> {
 
         // Apply response_path extraction if configured
         if let Some(path) = response_path {
-            Ok(extract_path(&result, path))
+            // `data` is unwrapped already.
+            let steps = path_steps(path).skip_while(|step| *step == "data");
+            Ok(value_at(&result, steps))
         } else {
             Ok(result)
         }
     }
-}
-
-/// Extract a value at a dot-separated path from a JSON value.
-fn extract_path(value: &Value, path: &str) -> Value {
-    let mut current = value;
-
-    for segment in path.split('.') {
-        if segment.is_empty() {
-            continue;
-        }
-
-        // Skip the "data" prefix since we already unwrapped it
-        if segment == "data" && std::ptr::eq(current, value) {
-            continue;
-        }
-
-        current = match current {
-            Value::Object(map) => map.get(segment).unwrap_or(&Value::Null),
-            Value::Array(arr) => {
-                if let Ok(index) = segment.parse::<usize>() {
-                    arr.get(index).unwrap_or(&Value::Null)
-                } else {
-                    &Value::Null
-                }
-            }
-            _ => &Value::Null,
-        };
-    }
-
-    current.clone()
 }
 
 #[async_trait]
@@ -517,6 +489,15 @@ mod tests {
 
         let result = GraphqlExecutor::parse_response(response.clone(), None).unwrap();
         assert_eq!(result, response);
+    }
+
+    #[test]
+    fn parse_response_path_takes_an_index_in_brackets() {
+        let response = serde_json::json!({ "data": { "items": [{ "id": 7 }] } });
+        for path in ["items[0].id", "data.items[0].id", "data.items.0.id"] {
+            let found = GraphqlExecutor::parse_response(response.clone(), Some(path)).unwrap();
+            assert_eq!(found, 7, "{path}");
+        }
     }
 
     #[test]
