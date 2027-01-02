@@ -6,7 +6,6 @@ use std::sync::LazyLock;
 use regex::RegexSet;
 use serde_json::Value;
 
-use super::phone::{PHONE, only_dates};
 use crate::{
     hashing::canonical_json_sha256,
     security::{ResponseScanner, Severity, response_inspect::inspect_response},
@@ -44,7 +43,7 @@ const VALUE_RULES: &[TextRule] = &[
     TextRule {
         patterns: &[
             r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
-            PHONE,
+            r"\b(?:\+?\d[\d .-]{7,}\d)\b",
             r"\b\d{3}-\d{2}-\d{4}\b",
         ],
         classifier: ContextIntegrityClassifier::PersonalData,
@@ -492,7 +491,7 @@ fn append_rule_findings(
     let mut first = 0;
     for rule in rules {
         for idx in 0..rule.patterns.len() {
-            if matched.matched(first + idx) && !(rule.patterns[idx] == PHONE && only_dates(text)) {
+            if matched.matched(first + idx) {
                 findings.push(ContextIntegrityFinding {
                     classifier: rule.classifier,
                     severity: rule.severity,
