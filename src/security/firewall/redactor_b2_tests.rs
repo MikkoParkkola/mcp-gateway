@@ -239,17 +239,23 @@ fn expected(text: &str) -> String {
     out.out
 }
 
+#[path = "redactor_b2_text_tests.rs"]
+mod text_rows;
+use text_rows::{assert_same_text, brief};
+
 /// Every row: delivered as the oracle says, findings as base records, and a
 /// second pass changes nothing.
 fn assert_projected(text: &str) -> String {
     let (out, findings) = deliver(text);
-    assert_eq!(out, expected(text), "delivered text for {text:?}");
-    assert_eq!(findings, base_findings(text), "findings for {text:?}");
+    assert_same_text(&out, &expected(text), "delivered text for", text);
+    let shown = brief(text, 0);
+    assert_eq!(findings, base_findings(text), "findings for {shown}");
     let (again, refound) = deliver(&out);
-    assert_eq!(again, out, "second pass changed {out:?}");
+    assert_same_text(&again, &out, "second pass changed", &out);
+    let shown = brief(&out, 0);
     assert!(
         refound.is_empty(),
-        "second pass found {refound:?} in {out:?}"
+        "second pass found {refound:?} in {shown}"
     );
     out
 }

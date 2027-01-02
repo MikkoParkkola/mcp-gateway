@@ -99,12 +99,8 @@ fn s2_validity_over_the_cap_agrees_with_value() {
     for doc in rows {
         let text = over_cap(&doc);
         let (out, _) = deliver(&text);
-        assert_eq!(
-            out,
-            expected(&text),
-            "row {}",
-            &doc[doc.len().saturating_sub(40)..]
-        );
+        let row = &doc[doc.len().saturating_sub(40)..];
+        assert_same_text(&out, &expected(&text), "delivered text for row", row);
     }
 }
 
@@ -206,7 +202,8 @@ fn s7_over_the_cap_cost() {
     let started = std::time::Instant::now();
     warm.scan_and_redact(&mut value);
     let walked = started.elapsed();
-    assert_eq!(value["content"][0]["text"].as_str(), Some(text.as_str()));
+    let out = value["content"][0]["text"].as_str().expect("text");
+    assert_same_text(out, &text, "delivered text for", &text);
     let started = std::time::Instant::now();
     assert!(!warm.set.is_match(&text));
     let base = started.elapsed();
@@ -301,7 +298,7 @@ fn time_against(label: &str, text: &str, differs: bool) -> (String, f64) {
     );
     let out = value["content"][0]["text"].as_str().expect("text");
     if differs {
-        assert_ne!(out, whole, "{label}: the projection must have run");
+        assert!(out != whole, "{label}: the projection must have run");
     }
     let ratio = projected.as_secs_f64() / base.as_secs_f64();
     println!("{label}: projection {projected:?}, whole leaf {base:?}, ratio {ratio:.2}");
@@ -316,7 +313,7 @@ const PASS: &str = "hunter2-long-enough";
 fn assert_as_under_cap(doc: &str, exempt: &dyn Fn(&str) -> bool) {
     let (small, small_findings) = deliver_unless(doc, exempt);
     let (large, large_findings) = deliver_unless(&over_cap(doc), exempt);
-    assert_eq!(large, over_cap(&small), "{doc}");
+    assert_same_text(&large, &over_cap(&small), "delivered text for", doc);
     assert_eq!(large_findings, small_findings, "findings for {doc}");
 }
 
@@ -416,7 +413,7 @@ fn s4_the_raw_value_token_over_the_cap_reads_as_value_does() {
     ] {
         assert!(!parses(&doc), "{doc}");
         let text = over_cap(&doc);
-        assert_eq!(deliver(&text).0, today(&text), "{doc}");
+        assert_same_text(&deliver(&text).0, &today(&text), "delivered text for", &doc);
     }
 }
 
@@ -669,7 +666,7 @@ fn f1_projection_cost() {
             let ((out, projected), (whole, base)) =
                 fastest_pair(|| timed_deliver(&text), || timed_today(&text));
             assert!(parses(&out), "every {every}");
-            assert_ne!(out, whole, "every {every}: the projection must have run");
+            assert!(out != whole, "every {every}: the projection must have run");
             let ratio = projected.as_secs_f64() / base.as_secs_f64();
             println!(
                 "every {every}: projection {projected:?}, whole leaf {base:?}, ratio {ratio:.2}"
@@ -693,7 +690,7 @@ fn f1_projection_cost() {
     let (ratio, ratios) = confirmed_ratio(|| {
         let ((out, projected), (whole, base)) =
             fastest_pair(|| timed_deliver(&text), || timed_today(&text));
-        assert_eq!(out, whole, "matches inside one literal redact as base");
+        assert_same_text(&out, &whole, "one literal redacts as base:", &text);
         let ratio = projected.as_secs_f64() / base.as_secs_f64();
         println!(
             "one literal, 40000 matches: projection {projected:?}, whole leaf {base:?}, ratio {ratio:.2}"

@@ -371,6 +371,33 @@ fn a_tool_with_a_variable_that_may_be_empty_stays_on() {
     assert_eq!(line, "  plan - Open");
 }
 
+/// A variable that only the body names is needed only when a body is sent.
+#[test]
+fn a_body_that_is_never_sent_hides_no_tool() {
+    let (_dir, executor) = executor_holding("");
+    for (method, named, off) in [
+        ("GET", "", ""),
+        ("POST", "none", ""),
+        ("POST", "", " off: needs LISTED_BODY_KEY"),
+        ("DELETE", "", " off: needs LISTED_BODY_KEY"),
+    ] {
+        let tool = serde_json::json!({
+            "name": "plan",
+            "description": "Open",
+            "providers": { "primary": { "service": "rest", "config": {
+                "base_url": "https://api.invalid",
+                "path": "/k",
+                "method": method,
+                "body_content_type": named,
+                "body": { "key": "{env.LISTED_BODY_KEY}" },
+            } } },
+        });
+        let tool = crate::capability::parse_capability(&tool.to_string()).unwrap();
+        let line = executor.list_line(&tool);
+        assert_eq!(line, format!("  plan - Open{off}"), "{method} {named:?}");
+    }
+}
+
 /// Guard: a shipped tool needs its own key and nothing else. A template that
 /// reads another secret must not take it out of the listing.
 #[test]

@@ -567,15 +567,8 @@ impl CapabilityExecutor {
             }
         }
 
-        // A DELETE has a body only where the file writes one: without
-        // `body:`, the others send every input.
         let method_upper = config.method.to_uppercase();
-        let sends_body = match method_upper.as_str() {
-            "POST" | "PUT" | "PATCH" => true,
-            "DELETE" => config.body.is_some(),
-            _ => false,
-        };
-        if sends_body {
+        if body::has_body(config) {
             request = self.attach_request_body(request, config, params, &body_nulls)?;
         }
 

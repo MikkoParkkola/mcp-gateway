@@ -160,19 +160,24 @@ pub(super) async fn hold_across_processes(
     let lock_path = token_path.with_extension("refresh.lock");
     ExclusiveFileLock::lease(&lock_path, LOCK_POLL, deadline)
         .await
-        .map_err(|error| not_taken(&error))
+        .map_err(|error| not_taken(&lock_path, &error))
 }
 
 /// What a caller reads when the lock was not taken; only the log names a path.
 /// A login cannot fix any of these, so each carries the busy marker.
-fn not_taken(error: &std::io::Error) -> crate::Error {
+fn not_taken(lock_path: &Path, error: &std::io::Error) -> crate::Error {
     if crate::fs_lock::open_to_everyone(error) {
         busy_error("the gateway cannot use the folder of its saved sign-ins; its log says why")
     } else if error.kind() == std::io::ErrorKind::TimedOut {
         // A spent contention budget, not proof the holder stalled: try again later.
         busy_error("the refresh lock stayed held past the contention budget")
     } else {
-        warn!(%error, "could not take the refresh lock of a saved sign-in");
+        let file = lock_path.display();
+        warn!(
+            lock_path = %file,
+            %error,
+            "could not take the refresh lock of a saved sign-in"
+        );
         busy_error("could not take the refresh lock; the gateway's log says why")
     }
 }
@@ -742,61 +747,4 @@ fn names_an_oauth_error(body: &str) -> bool {
 
 #[cfg(tp3)]
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// MIK-8658 (K3): no OAuth text is a busy lock, whatever server-chosen value it carries.
-    #[test]
-    fn oauth_text_holding_the_busy_marker_is_never_busy() {
-        for s in [
-            "authorization response came from issuer 'credential lock busy: x', not the recorded 'https://as.example'; the code was not redeemed",
-            "OAuth metadata issuer mismatch: discovered at https://as.example, metadata claims credential lock busy: x",
-            "Backend unavailable: credential lock busy: x",
-        ] {
-            assert!(
-                !is_credential_lock_busy(&Error::OAuth(s.to_string())),
-                "{s}"
-            );
-        }
-    }
-
-    /// Only the folder that Everyone may change has a text of its own, and no
-    /// text shows a caller where the sign-ins are.
-    #[test]
-    fn each_lock_failure_is_busy_and_says_which() {
-        use crate::fs_lock::OpenToEveryone;
-        use std::io::{Error as IoError, ErrorKind};
-        let open = OpenToEveryone("lock directory /secret/path".to_owned());
-        for (error, says) in [
-            (
-                IoError::new(ErrorKind::PermissionDenied, open),
-                "the gateway cannot use the folder of its saved sign-ins; its log says why",
-            ),
-            (
-                IoError::new(ErrorKind::PermissionDenied, "/secret/path is not readable"),
-                "could not take the refresh lock; the gateway's log says why",
-            ),
-            (
-                IoError::from(ErrorKind::TimedOut),
-                "the refresh lock stayed held past the contention budget",
-            ),
-        ] {
-            let whole = format!("Backend unavailable: {CREDENTIAL_LOCK_BUSY}: {says}");
-            let told = not_taken(&error).to_string();
-            assert!(!told.contains("/secret/path"), "{told}");
-            assert_eq!(told, whole);
-        }
-    }
-
-    /// The short wait answers before the probe's own timeout fires, so a busy
-    /// probe returns the marked error instead of timing out and rebuilding.
-    /// A test, not a const assertion: the probe timeout lives in config.
-    #[test]
-    fn the_short_wait_is_strictly_below_the_probe_timeout() {
-        let probe = crate::config::HealthCheckConfig::default().timeout;
-        assert!(
-            SHORT_CONTENTION_WAIT < probe,
-            "the short wait ({SHORT_CONTENTION_WAIT:?}) must answer before the probe timeout ({probe:?})"
-        );
-    }
-}
+mod tests;
