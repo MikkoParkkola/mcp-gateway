@@ -270,7 +270,9 @@ export async function actionsTab(body, ctx) {
     run: () => ctx.api(backendApi(name, 'revive'), { method: 'POST' }),
     done: (v) => (v?.status === 'revived'
       ? { path: serverPath(name, 'status'), notice: `${name} was restarted.` }
-      : { path: serverPath(name, 'actions'), notice: `${name} did not restart: the gateway is shutting down.` }),
+      : { path: serverPath(name, 'actions'), notice: v?.reason === 'needs_sign_in'
+        ? `${name} needs a sign-in before it can start. Sign in to it on this page.`
+        : `${name} did not restart. Look at its Status tab, then try again.` }),
   }));
   const remove = el('button', { type: 'button', class: 'btn danger' }, `Remove ${name}`);
   remove.addEventListener('click', async () => {
